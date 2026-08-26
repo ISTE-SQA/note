@@ -127,6 +127,87 @@ export function fromBibtex(entry: BibtexEntry): { title: string; source: SourceF
     };
 }
 
+/**
+ * What a lookup did to a record that already had something in it (ADR 0073).
+ *
+ * `filled` is what the lookup supplied and the record did not have; `kept` is where the two disagreed
+ * and the record won. Both are reported rather than applied silently, because the second one is a
+ * statement about somebody's typing and they are entitled to know it was not taken.
+ */
+export interface SourceMerge {
+    source: SourceFields;
+    title: string;
+    filled: string[];
+    kept: { field: string; mine: string; theirs: string }[];
+}
+
+/**
+ * A looked-up record folded **into** the one that is already here, rather than over it (ADR 0073).
+ *
+ * The rule is one line: what is here wins, what is missing is filled in. It used to be a wholesale
+ * replace, and the cost of that was invisible until it bit — a source somebody had typed a page
+ * number and a note into, filled in from its DOI, came back as whatever Crossref happens to hold and
+ * the hand-typed fields were gone with no undo. Crossref is right about a journal's name far more
+ * often than a person is; it is not more right about what *this reader* wrote down, and there is no
+ * way to tell those two apart from in here.
+ *
+ * `title` follows the same rule and is worth stating separately because it is the container's, not a
+ * field: a record still called "Untitled source" takes the looked-up title, and one somebody has
+ * named keeps its name.
+ *
+ * A field the record holds as an empty string counts as missing — that is what the form writes when
+ * a box is cleared (`setField`).
+ */
+export function mergeSource(
+    current: SourceFields,
+    currentTitle: string,
+    imported: SourceFields,
+    importedTitle: string,
+    untitled = "Untitled source"
+): SourceMerge {
+    const fields = { ...current.fields };
+    const filled: string[] = [];
+    const kept: { field: string; mine: string; theirs: string }[] = [];
+
+    for (const [name, value] of Object.entries(imported.fields)) {
+        if (!value.trim()) {
+            continue;
+        }
+        const mine = (fields[name] ?? "").trim();
+        if (!mine) {
+            fields[name] = value;
+            filled.push(name);
+        } else if (mine !== value.trim()) {
+            kept.push({ field: name, mine, theirs: value.trim() });
+        }
+    }
+
+    const blankTitle = !currentTitle.trim() || currentTitle.trim() === untitled;
+    const title = blankTitle && importedTitle ? importedTitle : currentTitle;
+    if (blankTitle && importedTitle) {
+        filled.push("title");
+    } else if (!blankTitle && importedTitle && importedTitle.trim() !== currentTitle.trim()) {
+        kept.push({ field: "title", mine: currentTitle.trim(), theirs: importedTitle.trim() });
+    }
+
+    return {
+        source: {
+            // The type and the key are the lookup's only where this record has not been given one. A
+            // citation key is a name somebody uses in a paper they are writing; changing it under
+            // them breaks every `\cite` they have typed.
+            entryType: current.entryType || imported.entryType,
+            citationKey: current.citationKey || imported.citationKey,
+            fields,
+            // Never the lookup's: the comment is a page of our own about this source, and an import
+            // is not a reason to lose it.
+            commentId: current.commentId
+        },
+        title,
+        filled,
+        kept
+    };
+}
+
 /** Every entry in a `.bib` paste, ready to become containers. */
 export function parseSources(bibtex: string): { title: string; source: SourceFields }[] {
     return parseBibtex(bibtex).map(fromBibtex);

@@ -30,6 +30,7 @@ export type Identifier =
     | { kind: "doi"; value: string }
     | { kind: "arxiv"; value: string }
     | { kind: "isbn"; value: string }
+    | { kind: "pmid"; value: string }
     | { kind: "url"; value: string }
     | { kind: "bibtex"; value: string }
     | { kind: "unknown"; value: string };
@@ -53,6 +54,14 @@ export function identify(input: string): Identifier {
     }
     if (/@[a-z]+\s*[{(]/i.test(text)) {
         return { kind: "bibtex", value: text };
+    }
+
+    // Before the DOI, because a PubMed id is what a search hit from PubMed carries when the record
+    // has no DOI, and it is written `pmid:` for exactly that reason. Also what people paste out of
+    // PubMed itself (ADR 0073).
+    const pmid = /^pmid:\s*(\d{4,9})$/i.exec(text) ?? /\bPMID:?\s*(\d{4,9})\b/i.exec(text);
+    if (pmid) {
+        return { kind: "pmid", value: pmid[1]! };
     }
 
     const doi = doiPattern.exec(text);
@@ -117,7 +126,7 @@ export function isValidIsbn(digits: string): boolean {
 export interface LookupResult {
     bibtex: string;
     /** Which source answered, for the line the UI shows under the box. */
-    from: "doi" | "arxiv" | "isbn" | "url" | "bibtex";
+    from: "doi" | "arxiv" | "isbn" | "pmid" | "url" | "bibtex";
     /**
      * Where the paper itself is, when the answer said so.
      *
@@ -154,14 +163,174 @@ export async function lookup(input: string, deps: LookupDeps): Promise<LookupRes
             return { ...(await fromArxiv(identifier.value, deps)), from: "arxiv" };
         case "isbn":
             return { bibtex: await fromIsbn(identifier.value, deps), from: "isbn" };
+        case "pmid":
+            return { bibtex: await fromPubmed(identifier.value, deps), from: "pmid" };
         case "url":
             return { ...(await fromUrl(identifier.value, deps)), from: "url" };
         default:
             throw new Error(
-                "That is not a DOI, an arXiv id, an ISBN, a URL or a BibTeX entry. Paste one of those, " +
-                    "or fill the fields in by hand."
+                "That is not a DOI, an arXiv id, a PubMed id, an ISBN, a URL or a BibTeX entry. " +
+                    "Search for it by title instead, paste one of those, or fill the fields in by hand."
             );
     }
+}
+
+/**
+ * One result of a search by title (ADR 0073).
+ *
+ * Deliberately not BibTeX. A search answers with candidates and a person picks one; fetching the full
+ * record for eight papers to draw a list of eight lines would be eight requests for seven answers
+ * nobody wanted. What comes back is enough to *recognise* a paper — and the identifier, so that
+ * picking it runs the ordinary lookup and lands the publisher's own record.
+ */
+export interface SourceHit {
+    title: string;
+    /** "Vaswani, Shazeer, Parmar and 5 more" — the shape a person scans, not a full author list. */
+    authors: string;
+    year: string;
+    /** The journal, the conference, the preprint server. */
+    venue: string;
+    /** What to look up when this row is picked: a DOI, or a PubMed id where there is no DOI. */
+    identifier: string;
+    from: "crossref" | "pubmed";
+}
+
+/**
+ * Papers whose title looks like this, from Crossref and PubMed at once (ADR 0073).
+ *
+ * The gap this closes is the one everybody hits first: you remember a paper by its name, and until
+ * now this plugin could only be given a DOI, an arXiv id, an ISBN or a URL — none of which anybody
+ * knows by heart. "Attention is all you need" was a query it answered with "that is not a DOI".
+ *
+ * **Two sources, asked together**, because the two halves of a library are in different places:
+ * Crossref holds the DOI system's own metadata and covers everything published with a DOI; PubMed
+ * covers medicine, where an enormous amount is indexed and a good deal of it reaches Crossref late.
+ * Neither needs a key. One failing is one list shorter, not a failed search — a search box that goes
+ * blank because a server in Bethesda is down is worse than one that finds fewer papers.
+ *
+ * Bounded at both ends: `limit` rows per source, one page, no paging. This is a picker, not a
+ * literature review.
+ */
+export async function searchByTitle(query: string, deps: LookupDeps, limit = 8): Promise<SourceHit[]> {
+    const text = query.trim();
+    if (text.length < 3) {
+        return [];
+    }
+    const [crossref, pubmed] = await Promise.all([
+        fromCrossrefSearch(text, deps, limit).catch(() => [] as SourceHit[]),
+        fromPubmedSearch(text, deps, limit).catch(() => [] as SourceHit[])
+    ]);
+
+    // Interleaved rather than concatenated: whichever source is better for this query, its first
+    // answer is on the first screen. A list that is Crossref's eight and then PubMed's eight is a
+    // list whose second half nobody sees.
+    const merged: SourceHit[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < Math.max(crossref.length, pubmed.length); index += 1) {
+        for (const hit of [crossref[index], pubmed[index]]) {
+            const key = hit?.title.toLowerCase().replace(/\W+/g, " ").trim();
+            if (hit && key && !seen.has(key)) {
+                seen.add(key);
+                merged.push(hit);
+            }
+        }
+    }
+    return merged.slice(0, limit);
+}
+
+interface CrossrefWork {
+    DOI?: string;
+    title?: string[];
+    author?: { family?: string; given?: string; name?: string }[];
+    issued?: { "date-parts"?: number[][] };
+    "container-title"?: string[];
+    type?: string;
+}
+
+async function fromCrossrefSearch(query: string, deps: LookupDeps, limit: number): Promise<SourceHit[]> {
+    /*
+     * `query.title`, not `query.bibliographic`.
+     *
+     * The latter is Crossref's recommendation for a whole citation string and is the wrong tool for
+     * a title: measured on 2026-08-26, "attention is all you need" through `query.bibliographic`
+     * answers with *Is Attention All You Need?*, a valuation paper and a CISO essay, and through
+     * `query.title` with three records actually called Attention Is All You Need. What this box is
+     * given is words somebody remembers a paper by, which is a title.
+     */
+    const url =
+        `https://api.crossref.org/works?rows=${limit}&select=DOI,title,author,issued,container-title,type` +
+        `&query.title=${encodeURIComponent(query)}`;
+    const response = await get(url, deps);
+    const body = (await response.json()) as { message?: { items?: CrossrefWork[] } };
+    return (body.message?.items ?? [])
+        .filter((work): work is CrossrefWork & { DOI: string } => Boolean(work.DOI && work.title?.[0]))
+        .map((work) => ({
+            title: work.title![0]!.trim(),
+            authors: namesOf((work.author ?? []).map((one) => one.family ?? one.name ?? "").filter(Boolean)),
+            year: String(work.issued?.["date-parts"]?.[0]?.[0] ?? ""),
+            venue: (work["container-title"]?.[0] ?? work.type ?? "").trim(),
+            identifier: work.DOI,
+            from: "crossref" as const
+        }));
+}
+
+/**
+ * PubMed, which takes two requests and always has: `esearch` answers with ids and `esummary` with
+ * what they are. There is no endpoint that does both.
+ */
+async function fromPubmedSearch(query: string, deps: LookupDeps, limit: number): Promise<SourceHit[]> {
+    const base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils";
+    // `[Title]`, for the reason Crossref's `query.title` is used above: a bare `term=` is PubMed's
+    // everything-search, and asking it for a title answers with eight papers that merely mention the
+    // words. Measured on 2026-08-26: "attention is all you need" came back with a paper on neonatal
+    // encephalopathy and one on tomato leaf disease.
+    const found = await get(
+        `${base}/esearch.fcgi?db=pubmed&retmode=json&retmax=${limit}&term=${encodeURIComponent(`${query}[Title]`)}`,
+        deps
+    );
+    const ids = ((await found.json()) as { esearchresult?: { idlist?: string[] } }).esearchresult?.idlist ?? [];
+    if (ids.length === 0) {
+        return [];
+    }
+    const summary = await get(`${base}/esummary.fcgi?db=pubmed&retmode=json&id=${ids.join(",")}`, deps);
+    const body = (await summary.json()) as {
+        result?: Record<
+            string,
+            {
+                title?: string;
+                authors?: { name?: string }[];
+                pubdate?: string;
+                source?: string;
+                articleids?: { idtype?: string; value?: string }[];
+            }
+        >;
+    };
+    const records = body.result ?? {};
+    return ids
+        .map((id) => ({ id, record: records[id] }))
+        .filter((entry) => entry.record?.title)
+        .map(({ id, record }) => {
+            // A DOI where PubMed knows one, because the ordinary lookup then reaches the publisher's
+            // own BibTeX; the PubMed id otherwise, which `identify` reads as a plain search term and
+            // which the picker turns back into this row.
+            const doi = record!.articleids?.find((entry) => entry.idtype === "doi")?.value;
+            return {
+                title: record!.title!.replace(/\.$/, "").trim(),
+                authors: namesOf((record!.authors ?? []).map((one) => one.name ?? "").filter(Boolean)),
+                year: /\b(\d{4})\b/.exec(record!.pubdate ?? "")?.[1] ?? "",
+                venue: (record!.source ?? "").trim(),
+                identifier: doi ?? `pmid:${id}`,
+                from: "pubmed" as const
+            };
+        });
+}
+
+/** "Vaswani, Shazeer, Parmar and 5 more" — three names is what a row has space for. */
+function namesOf(names: string[]): string {
+    if (names.length <= 3) {
+        return names.join(", ");
+    }
+    return `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
 }
 
 async function get(url: string, deps: LookupDeps, headers: Record<string, string> = {}): Promise<Response> {
@@ -294,6 +463,62 @@ async function fromIsbn(isbn: string, deps: LookupDeps): Promise<string> {
  * they are what reference managers have read for fifteen years, which is exactly why a "just paste
  * the link" box can work at all.
  */
+/**
+ * One PubMed record as BibTeX, from `esummary` (ADR 0073).
+ *
+ * Assembled here rather than fetched, because PubMed has no BibTeX endpoint — `efetch` answers with
+ * MEDLINE or with its own XML, and converting either is the same work with more parsing. Where the
+ * record names a DOI the entry carries it, so the source can be upgraded to the publisher's own
+ * record later by looking that up.
+ */
+async function fromPubmed(id: string, deps: LookupDeps): Promise<string> {
+    const response = await get(
+        `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${encodeURIComponent(id)}`,
+        deps
+    );
+    const body = (await response.json()) as {
+        result?: Record<
+            string,
+            {
+                title?: string;
+                authors?: { name?: string }[];
+                pubdate?: string;
+                source?: string;
+                volume?: string;
+                issue?: string;
+                pages?: string;
+                articleids?: { idtype?: string; value?: string }[];
+            }
+        >;
+    };
+    const record = body.result?.[id];
+    if (!record?.title) {
+        throw new Error(`PubMed has no record ${id}`);
+    }
+    const doi = record.articleids?.find((entry) => entry.idtype === "doi")?.value ?? "";
+    const authors = (record.authors ?? []).map((one) => one.name ?? "").filter(Boolean);
+    const year = /\b(\d{4})\b/.exec(record.pubdate ?? "")?.[1] ?? "";
+    const fields: [string, string][] = [
+        ["title", record.title.replace(/\.$/, "").trim()],
+        // BibTeX's own separator, and `esummary` gives "Vaswani A" — surname first, which is what
+        // BibTeX wants and is why no reordering happens here.
+        ["author", authors.join(" and ")],
+        ["journal", (record.source ?? "").trim()],
+        ["year", year],
+        ["volume", record.volume ?? ""],
+        ["number", record.issue ?? ""],
+        ["pages", (record.pages ?? "").replace(/-/g, "--")],
+        ["doi", doi],
+        ["pmid", id]
+    ];
+    const key = `${(authors[0] ?? "pubmed").split(/\s+/)[0]!.toLowerCase()}${year}`;
+    const lines = fields
+        .filter(([, value]) => value.trim())
+        .map(([name, value]) => `  ${name} = {${value.trim()}}`)
+        .join(",\n");
+    return `@article{${key},\n${lines}\n}`;
+}
+
 async function fromUrl(url: string, deps: LookupDeps): Promise<Omit<LookupResult, "from">> {
     // `followSafely`, not `get`: this is the one address the *user* chose, so every redirect hop is
     // re-checked rather than trusted because the first hostname was public.

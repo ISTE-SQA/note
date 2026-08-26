@@ -1,4 +1,12 @@
-import { downloadPdf, identify, isPrivate, isValidIsbn, lookup, type LookupDeps } from "../service/sources.js";
+import {
+    downloadPdf,
+    identify,
+    isPrivate,
+    isValidIsbn,
+    lookup,
+    searchByTitle,
+    type LookupDeps
+} from "../service/sources.js";
 import { parseBibtex } from "../src/lib/bibtex.js";
 import { describe, expect, it } from "vitest";
 
@@ -348,5 +356,100 @@ describe("the SSRF guard", () => {
         };
         await expect(lookup("https://public.example/paper", context)).rejects.toThrow(/private address/);
         expect(checked).toEqual(["https://public.example/paper", "http://169.254.169.254/"]);
+    });
+});
+
+describe("searching by title", () => {
+    /**
+     * The gap this closes (ADR 0073): people remember a paper by its name, and every identifier this
+     * plugin accepts is something nobody knows by heart.
+     */
+    const crossref = JSON.stringify({
+        message: {
+            items: [
+                {
+                    DOI: "10.5555/attention",
+                    title: ["Attention Is All You Need"],
+                    author: [
+                        { family: "Vaswani" },
+                        { family: "Shazeer" },
+                        { family: "Parmar" },
+                        { family: "Uszkoreit" }
+                    ],
+                    issued: { "date-parts": [[2017]] },
+                    "container-title": ["NeurIPS"]
+                }
+            ]
+        }
+    });
+    const esearch = JSON.stringify({ esearchresult: { idlist: ["31452104"] } });
+    const esummary = JSON.stringify({
+        result: {
+            "31452104": {
+                title: "Attention and the brain.",
+                authors: [{ name: "Meier A" }, { name: "Okafor B" }],
+                pubdate: "2019 Aug 20",
+                source: "Nature Neuroscience",
+                volume: "22",
+                issue: "9",
+                pages: "1400-1409",
+                articleids: [{ idtype: "pubmed", value: "31452104" }]
+            }
+        }
+    });
+
+    const routes = {
+        "https://api.crossref.org/works": { body: crossref },
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi": { body: esearch },
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi": { body: esummary }
+    };
+
+    it("asks Crossref and PubMed at once, and interleaves what they answer", async () => {
+        const context = deps(routes);
+        const found = await searchByTitle("attention is all you need", context);
+
+        expect(found.map((hit) => hit.from)).toEqual(["crossref", "pubmed"]);
+        expect(found[0]).toMatchObject({
+            title: "Attention Is All You Need",
+            year: "2017",
+            venue: "NeurIPS",
+            identifier: "10.5555/attention"
+        });
+        // Three names and a count, which is what a row has space for.
+        expect(found[0]!.authors).toBe("Vaswani, Shazeer, Parmar and 1 more");
+        // No DOI in that PubMed record, so the row carries the id the lookup can resolve.
+        expect(found[1]).toMatchObject({ identifier: "pmid:31452104", year: "2019" });
+    });
+
+    it("still answers when one of the two is down", async () => {
+        // A search box that goes blank because a server in Bethesda is down is worse than one that
+        // finds fewer papers.
+        const context = deps({ "https://api.crossref.org/works": { body: crossref } });
+        const found = await searchByTitle("attention", context);
+        expect(found).toHaveLength(1);
+        expect(found[0]!.from).toBe("crossref");
+    });
+
+    it("does not go to the network for two characters", async () => {
+        const context = deps(routes);
+        expect(await searchByTitle("at", context)).toEqual([]);
+        expect(context.calls).toEqual([]);
+    });
+
+    it("reads a PubMed id, and builds an entry out of the record", async () => {
+        expect(identify("PMID: 31452104")).toEqual({ kind: "pmid", value: "31452104" });
+        expect(identify("pmid:31452104")).toEqual({ kind: "pmid", value: "31452104" });
+
+        const context = deps(routes);
+        const result = await lookup("PMID:31452104", context);
+        expect(result.from).toBe("pmid");
+        const entry = parseBibtex(result.bibtex)[0]!;
+        expect(entry.type).toBe("article");
+        expect(entry.fields.title).toBe("Attention and the brain");
+        // BibTeX's own separator, and the names arrive surname-first, which is what it wants.
+        expect(entry.fields.author).toBe("Meier A and Okafor B");
+        expect(entry.fields.year).toBe("2019");
+        // An en-dash range, as BibTeX writes one.
+        expect(entry.fields.pages).toBe("1400--1409");
     });
 });

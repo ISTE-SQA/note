@@ -1,6 +1,6 @@
 import { readSource, sourceToText } from "../src/lib/model.js";
 import { attachPdf } from "./attach.js";
-import { lookup, type LookupDeps } from "./sources.js";
+import { lookup, searchByTitle, type LookupDeps } from "./sources.js";
 import type { PluginRpcEnvelope } from "@note/protocol";
 import { PluginServiceClient, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
 
@@ -116,6 +116,35 @@ const rpc = serveRpc({
                 const message = error instanceof Error ? error.message : "That could not be looked up.";
                 logger.warn(`lookup failed: ${message}`);
                 return { ok: false, message };
+            }
+        },
+
+        /**
+         * Papers whose title looks like this (ADR 0073).
+         *
+         * The other half of "paste anything": you remember a paper by its name, and until this
+         * existed the answer to a title was "that is not a DOI". Crossref and PubMed are asked at
+         * once and the answer is candidates rather than records — picking one runs `lookup` on its
+         * identifier, which lands the publisher's own BibTeX exactly as pasting the DOI would have.
+         *
+         * A failure is an empty list with a message, like `lookup`: a search box that turns red is
+         * worse than one that says it found nothing.
+         */
+        async searchSources(envelope) {
+            const payload = (envelope.payload ?? {}) as { query?: unknown; limit?: unknown };
+            const query = typeof payload.query === "string" ? payload.query.trim() : "";
+            const limit = typeof payload.limit === "number" ? Math.min(Math.max(payload.limit, 1), 20) : 8;
+            if (query.length < 3) {
+                return { ok: true, hits: [] };
+            }
+            try {
+                const hits = await searchByTitle(query, deps, limit);
+                logger.info(`searched for “${query}”: ${hits.length} hits`, { user: envelope.userId });
+                return { ok: true, hits };
+            } catch (error) {
+                const message = error instanceof Error ? error.message : "That search could not be made.";
+                logger.warn(`search failed: ${message}`);
+                return { ok: false, hits: [], message };
             }
         },
 

@@ -52,6 +52,22 @@ const emit = defineEmits<{ applied: [source: SourceFields, title: string]; creat
 const query = ref("");
 const state = ref<"idle" | "looking" | "failed">("idle");
 const message = ref("");
+
+/**
+ * What a search by title found, when the box was given words rather than an identifier (ADR 0073).
+ *
+ * Candidates, not records: picking one runs the ordinary lookup on its identifier and lands the
+ * publisher's own BibTeX, exactly as pasting that DOI would have.
+ */
+interface SourceHit {
+    title: string;
+    authors: string;
+    year: string;
+    venue: string;
+    identifier: string;
+    from: string;
+}
+const hits = ref<SourceHit[]>([]);
 /** The PDF is fetched after the fields land, so it gets its own line rather than the Add button. */
 const attaching = ref(false);
 const busy = computed(() => state.value === "looking" || attaching.value);
@@ -124,6 +140,33 @@ async function fetchPdf(answer: LookupAnswer, into: string): Promise<void> {
     }
 }
 
+/**
+ * Words rather than an identifier: ask what papers are called that (ADR 0073).
+ *
+ * Tried **after** the lookup has refused, not instead of it, and that order is the whole design: a
+ * DOI is an answer and a title is a question, so anything that can be resolved is resolved, and only
+ * what cannot becomes a list to choose from. It also means no second control — one box, and what you
+ * put in it decides what happens.
+ */
+async function searchFor(input: string): Promise<boolean> {
+    const answer = (await props.ctx.rpc({
+        containerId: props.ctx.containerId,
+        action: "searchSources",
+        payload: { query: input },
+        permission: "edit"
+    })) as { ok?: boolean; hits?: SourceHit[]; message?: string };
+
+    hits.value = answer?.hits ?? [];
+    return hits.value.length > 0;
+}
+
+/** A row was chosen: look it up properly, and take the same path a pasted DOI takes. */
+async function pick(hit: SourceHit): Promise<void> {
+    hits.value = [];
+    query.value = hit.identifier;
+    await run();
+}
+
 async function run(): Promise<void> {
     const input = query.value.trim();
     if (!input || busy.value) {
@@ -131,6 +174,7 @@ async function run(): Promise<void> {
     }
     state.value = "looking";
     message.value = "";
+    hits.value = [];
     try {
         const answer = await bibtexFor(input);
         const { bibtex, from } = answer;
@@ -196,13 +240,24 @@ async function run(): Promise<void> {
         // source has fields — the toasts are what report the outcome.
         await fetchPdf(answer, pdfInto);
     } catch (error) {
+        // Not an identifier: it may still be a title. The list replaces the error where there is one,
+        // and the error stands where there is not.
+        try {
+            if (await searchFor(input)) {
+                state.value = "idle";
+                message.value = "";
+                return;
+            }
+        } catch (searchError) {
+            props.ctx.log.debug("the title search did not answer", { error: String(searchError) });
+        }
         state.value = "failed";
         message.value = error instanceof Error ? error.message : String(error);
     }
 }
 
 function label(from: string): string {
-    return { doi: "DOI", arxiv: "arXiv record", isbn: "ISBN", url: "page" }[from] ?? from;
+    return { doi: "DOI", arxiv: "arXiv record", isbn: "ISBN", pmid: "PubMed record", url: "page" }[from] ?? from;
 }
 
 /**
@@ -217,7 +272,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 /** Sample text under the box, so nobody has to guess what it accepts. */
-const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · 978-0-201-13447-6 · a link · a BibTeX entry";
+const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · PMID:31452104 · 978-0-201-13447-6 · a link · a title";
 
 const input = ref<HTMLTextAreaElement | { $el?: HTMLElement }>();
 
@@ -245,7 +300,7 @@ defineExpose({
         "
     >
         <label class="text-[0.75rem] font-medium text-muted-foreground" :for="`import-${ctx.containerId}`">
-            Paste a DOI, an arXiv id, an ISBN, a link, or BibTeX
+            Paste a DOI, an arXiv id, an ISBN, a link or BibTeX — or type a title
         </label>
         <div class="flex items-start gap-2">
             <Textarea
@@ -263,6 +318,24 @@ defineExpose({
                 {{ state === "looking" ? "Looking…" : "Add" }}
             </Button>
         </div>
+        <!-- What a title matched, when the box was given one (ADR 0073). A list of candidates; the
+             record itself is fetched when one is chosen. -->
+        <ul v-if="hits.length > 0" class="flex list-none flex-col gap-0.5 p-0" data-testid="import-hits">
+            <li v-for="hit in hits" :key="`${hit.from}:${hit.identifier}`">
+                <button
+                    class="w-full cursor-pointer rounded-[var(--radius)] border-0 bg-transparent px-2 py-1.5 text-left font-[inherit] hover:bg-accent hover:text-accent-foreground"
+                    type="button"
+                    :disabled="busy"
+                    @click="pick(hit)"
+                >
+                    <span class="block text-[0.8125rem] font-medium">{{ hit.title }}</span>
+                    <span class="block text-[0.75rem] text-muted-foreground">
+                        {{ [hit.authors, hit.year, hit.venue].filter(Boolean).join(" · ") }}
+                    </span>
+                </button>
+            </li>
+        </ul>
+
         <p v-if="state === 'failed'" class="text-[0.75rem] text-destructive">{{ message }}</p>
         <!-- The citation is already on screen by now; this says the paper is still coming. -->
         <p v-else-if="attaching" class="text-[0.75rem] text-muted-foreground" data-testid="import-fetching">

@@ -6,6 +6,7 @@ import {
     entryTypes,
     formatCitation,
     knownFields,
+    mergeSource,
     readSource,
     sourceConfig,
     sourceUrl,
@@ -197,14 +198,42 @@ function setField(name: string, value: string): void {
     schedule();
 }
 
-/** What the import box produced, applied to this container. */
+/**
+ * What the import box produced, folded into this container (ADR 0073).
+ *
+ * **Merged, not applied.** What is here wins and what is missing is filled in — see `mergeSource`.
+ * This used to be a replace with the comment carried across by hand, which meant a source somebody
+ * had typed a page number, a note and a corrected author into came back as whatever the DOI holds.
+ *
+ * Where the two disagree the record keeps its value and the person is told, once, in the toast: they
+ * are the only one who can decide whether their own typing or Crossref is right about this paper, and
+ * they cannot decide it if nobody says the question was asked.
+ */
 async function onImported(imported: SourceFields, importedTitle: string): Promise<void> {
-    // The comment is ours and not the record's: filling a half-typed source in from its DOI must not
-    // throw away the page somebody had already started writing about it.
-    source.value = { ...imported, commentId: source.value.commentId };
-    title.value = importedTitle || title.value;
+    const merged = mergeSource(source.value, title.value, imported, importedTitle);
+    source.value = merged.source;
+    title.value = merged.title;
     showImport.value = false;
     await write();
+
+    if (merged.kept.length > 0) {
+        props.ctx.ui.toast(
+            merged.filled.length > 0
+                ? `Filled in ${merged.filled.length} ${merged.filled.length === 1 ? "field" : "fields"}`
+                : "Nothing was missing",
+            {
+                kind: "info",
+                description:
+                    `Kept what you had for ${merged.kept.map((entry) => entry.field).join(", ")} — ` +
+                    `the lookup says ${merged.kept[0]!.field} is “${clip(merged.kept[0]!.theirs)}”.`
+            }
+        );
+    }
+}
+
+/** A value in a sentence: long enough to recognise, short enough to read. */
+function clip(value: string): string {
+    return value.length > 60 ? `${value.slice(0, 59)}…` : value;
 }
 
 /** The comment page was made, or emptied and taken away: either way the source records where it is. */

@@ -7438,3 +7438,28 @@ and changed their technique.
 
 **Run the e2e suite after editor work.** All three of these were invisible to 1300 unit tests and to
 the browser probes, because each is about what the _next_ gesture finds.
+
+---
+
+**2026-08-27, the diagram's appearance.** The first real use of the HyLiMo plugin turned up nine
+things, and only one of them was in the parts a unit test can reach. Worth reading as a list of what
+a shadow root does to a library that was written for a page:
+
+- **`@font-face` in a shadow tree is ignored** — the CSS Fonts spec collects faces from the
+  *document's* font source. HyLiMo renders its subsetted fonts as a `<style>` inside the SVG, so every
+  diagram drew in the browser's default sans while `getComputedStyle` reported the right family.
+  `lib/fonts.ts` puts them in the document, one constructed sheet per canvas, two slots (the diagram
+  and the toolbox's element preview, which is a separate layout with a subset of its own).
+- **A class name shared with the library** — this plugin put `hylimo` on the canvas wrapper and
+  declared the `sprotty` container query on it; the toolbox puts `hylimo` on *itself*, so it became a
+  size container and answered `60cqw` against its own 300px. Every tool button was half size.
+- **CodeMirror's base theme beats a plugin stylesheet** in a shadow root, because adopted sheets are
+  ordered before the root's own `<style>` elements. The selection, the completion menu, the lint
+  tooltip and the fold placeholder are all `EditorView.theme` for that reason. A rule in `style.css`
+  looks right in review and does nothing.
+
+Also new, and platform-wide: **a container type may ship its own glyph** (`iconPaths` in the manifest,
+ADR 0085). Path data on lucide's grid, rendered by the shell; no markup crosses. Note that a container
+is *stamped* with its type's icon name at creation, so `container.icon` is not evidence that anybody
+chose one — `containerIcon` compares it with the type's default, and every place that used to resolve
+a glyph by hand now goes through that one function.

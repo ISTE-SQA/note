@@ -7357,3 +7357,27 @@ tests, and the last three would each have passed before the fix if asserted less
 The toolbox is hidden in an embed (300px of chrome over a small card) and shown in a tab. Nothing
 about the language server, the grammar or the two-worker relay changed: those were right the first
 time.
+
+---
+
+**2026-08-27, the e2e gate.** `documents.spec.ts` had four failures — ADRs 0081–0084 shipped without
+an e2e run behind them. Two were real bugs, both about a **block that went missing when it was
+dropped**, and both now fixed in `containers.ts`:
+
+- At the **end of a page** an embed left no line after it, so clicking below the card put the caret on
+  the card's own line and typing went inside `!embed[…]`. ADR 0081's "neither wants a trailing
+  newline" is true before a line and false at the end, where there is nothing to push.
+- A **reference dropped on a card** resolved to a position inside the card's markup and appended to
+  it, so the line stopped being a lone embed and the card became an inline badge — which reads as the
+  first embed vanishing.
+- A **card dragged into a cell** was deleted from the page and never arrived: `announceBlockTaken`
+  fires synchronously while the insert is still awaiting `canEmbed`, so the source's deletion
+  re-rendered the table and the dispatch landed on a destroyed view. Nothing announces until the block
+  is somewhere.
+
+The other two were tests holding behaviour that was deliberately changed — the empty line under a card
+in a cell (ADR 0084) and `.note-markdown` for an embedded document (ADR 0083). Both kept their subject
+and changed their technique.
+
+**Run the e2e suite after editor work.** All three of these were invisible to 1300 unit tests and to
+the browser probes, because each is about what the _next_ gesture finds.

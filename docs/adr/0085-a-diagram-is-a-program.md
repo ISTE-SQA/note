@@ -91,15 +91,43 @@ document _is_ the CodeMirror instance, because `client.plugin(uri)` is what send
 syncs every change, and what a graphical edit is applied through — so a collapsed source pane is a
 collapsed pane and not an absent editor.
 
+What an embed does _not_ get is the toolbox: it is 300px of editing chrome pinned to a corner, which
+is right in a tab and covers a third of a card. Dragging an element is the canvas's own, so an
+embedded diagram stays live under the pointer; building one is a click on the caption away. It is
+hidden in CSS rather than switched off, because `toolboxEnabled` belongs to the one shared server's
+configuration and turning it off here would turn it off in the tab beside it.
+
 ## Consequences
 
 **Four things reach for `document` inside sprotty and had to be answered** (`lib/canvas.ts`). Sprotty
-half knows about shadow DOM: `ViewerOptions.shadowRoot` is the one lookup that had to work for
-anything to render. The other three fail silently and differently — the toolbox never appears
-(`AbstractUIExtension.initialize`), dragging an element does nothing (`document.elementFromPoint`
-answers with the shadow _host_ by specification), and clicking the canvas does not focus it, so every
-keyboard shortcut in the diagram is dead. Two are instance methods that are replaced; the third is a
-listener. Sprotty is bundled into this plugin, so nothing outside these containers is touched.
+half knows about shadow DOM, and the half it knows is one level deep. `ViewerOptions.shadowRoot` names
+a host it resolves with `document.getElementById`, which works in a tab and cannot work in an embed:
+a plugin inside another plugin is two boundaries down, and the document cannot see into the first. So
+nothing was drawn at all in the one place this feature was built for, and all that reached the console
+was sprotty's own `element not in DOM` at a log level nothing turns on. The other three fail silently
+and differently — the toolbox never appears (`AbstractUIExtension.initialize`), dragging an element
+does nothing (`document.elementFromPoint` answers with the shadow _host_ by specification), and
+clicking the canvas does not focus it, so every keyboard shortcut in the diagram is dead. Three are
+instance methods that are replaced; the fourth is a listener. Sprotty is bundled into this plugin, so
+nothing outside these containers is touched.
+
+**A diagnostic had to be clipped to the document it is about** (`clipDiagnostics`). "To the end of the
+file" is written in LSP as a position past the end of it — HyLiMo reports "no diagram returned" over a
+range ending at line 2147483647, which is both idiomatic and, by the specification, the client's job
+to clamp. `@codemirror/lsp-client` asks CodeMirror for line 2147483648 instead, and the `RangeError`
+takes the whole notification with it: no mistake is ever underlined, and one exception is thrown per
+keystroke on a document that does not parse yet, which is every document while it is being written.
+The picture goes on drawing throughout — layouting is the other server's job — which is why only a
+browser could find it.
+
+**On a page, the diagram supplies its own height.** A card is a block in a paragraph flow and takes the
+height of what is in it, so a view asking for `h-full` there resolves against nothing, the card
+collapses to its caption, and a canvas with no height fits the picture into no pixels: drawn, and
+invisible. The layout engine already knows how big the diagram is (`Root.rootBounds`, in the model
+rather than in the rendered SVG, so it is available before the element has a box), and that is handed
+up as an **aspect ratio** rather than a height — how wide the card is remains the page's business, and
+a ratio is the one claim about size that stays true at any width. Clamped at both ends, because a
+ratio is not a promise about scale.
 
 **The server had to be told to declare a capability it already implements.** HyLiMo's `LanguageServer`
 advertises formatting and completion and syncs documents through `TextDocuments`, which handles

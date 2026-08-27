@@ -2,8 +2,9 @@
 import "reflect-metadata";
 import { DiagramActionNotification, DiagramCloseNotification, DiagramOpenNotification } from "@hylimo/diagram-protocol";
 import { DiagramServerProxy, ResetCanvasBoundsAction, TYPES } from "@hylimo/diagram-ui";
+import type { Bounds } from "@hylimo/diagram-common";
 import type { ActionHandlerRegistry, IActionDispatcher } from "sprotty";
-import { RequestModelAction, type ActionMessage } from "sprotty-protocol";
+import { RequestModelAction, type Action, type ActionMessage } from "sprotty-protocol";
 import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
 import { createShadowCanvas } from "../lib/canvas.js";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
@@ -35,6 +36,30 @@ const props = defineProps<{
     focusEditor: () => void;
 }>();
 
+const emit = defineEmits<{
+    /** The size the layout engine gave this diagram, in its own units. See {@link measure}. */
+    natural: [{ width: number; height: number }];
+}>();
+
+/**
+ * How big the diagram is, according to the thing that laid it out.
+ *
+ * A canvas fills the box it is given and fits the picture into it, which is the right behaviour in a
+ * tab and no answer at all on a page: an embed has to *have* a height before anything is drawn, and
+ * the only honest source for one is the diagram. `rootBounds` is HyLiMo's own extent of the whole
+ * drawing — not sprotty's viewport, not the scaled SVG — so it is available before this component has
+ * a box and does not change when the box does.
+ *
+ * Read off the wire rather than out of the model index, because it is wanted at exactly the moment
+ * the model arrives and both `setModel` and `updateModel` carry it in the same field.
+ */
+function measure(action: Action): void {
+    const size = (action as { newRoot?: { rootBounds?: Bounds } }).newRoot?.rootBounds?.size;
+    if (size !== undefined && size.width > 0 && size.height > 0) {
+        emit("natural", { width: size.width, height: size.height });
+    }
+}
+
 const wrapper = useTemplateRef<HTMLDivElement>("wrapper");
 const canvas = createShadowCanvas(props.root, { readonly: !props.editable });
 const dispatcher = shallowRef<IActionDispatcher>();
@@ -59,6 +84,7 @@ onMounted(() => {
                     if (message.clientId !== this.clientId) {
                         return;
                     }
+                    measure(message.action);
                     this.messageReceived(message);
                 })
             );

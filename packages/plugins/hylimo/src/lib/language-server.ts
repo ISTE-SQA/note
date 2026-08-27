@@ -10,8 +10,14 @@ import {
     SetLanguageServerIdNotification,
     UpdateEditorConfigNotification
 } from "@hylimo/diagram-protocol";
-import type { ApplyWorkspaceEditParams, NotificationType, Position, TextDocumentEdit } from "vscode-languageserver-protocol";
-import { ApplyWorkspaceEditRequest } from "vscode-languageserver-protocol";
+import type {
+    ApplyWorkspaceEditParams,
+    NotificationType,
+    Position,
+    PublishDiagnosticsParams,
+    TextDocumentEdit
+} from "vscode-languageserver-protocol";
+import { ApplyWorkspaceEditRequest, PublishDiagnosticsNotification } from "vscode-languageserver-protocol";
 import { sanitizeHtml } from "./sanitize.js";
 
 /**
@@ -198,6 +204,12 @@ export class HylimoLanguageServer {
                 this.dispatch(message);
                 return;
             }
+            if (message.method === PublishDiagnosticsNotification.type.method) {
+                const params = message.params as PublishDiagnosticsParams;
+                const doc = this.client.workspace.getFile(params.uri)?.doc;
+                this.toClient(doc === undefined ? message : { ...message, params: clipDiagnostics(doc, params) });
+                return;
+            }
             this.toClient(message);
             return;
         }
@@ -356,6 +368,35 @@ export class HylimoLanguageServer {
  * turns that into an edit in the wrong place, which the CRDT will settle; throwing would turn it
  * into a dead diagram.
  */
+/**
+ * Diagnostics, clipped to the document they are about.
+ *
+ * "To the end of the file" is written in LSP as a position past the end of it, and the specification
+ * tells the client to clamp — HyLiMo's parser reports an unexpected end of input as ending at line
+ * 2147483647, which is the usual way of saying it. `@codemirror/lsp-client` does not clamp: it asks
+ * CodeMirror for line 2147483648, and the `RangeError` takes the **whole notification** with it. So
+ * no error was ever underlined, and one exception was thrown per keystroke on a document that does
+ * not parse — which is every document while it is being written, and exactly when a person wants to
+ * be told where the mistake is.
+ *
+ * Clipped against the document the client will convert against: the workspace's copy is the synced
+ * one, which is the same text `LSPPlugin.syncedDoc` holds, and the client maps whatever has been
+ * typed since on top of the offsets this produces.
+ */
+export function clipDiagnostics(doc: Text, params: PublishDiagnosticsParams): PublishDiagnosticsParams {
+    const at = (position: Position): Position => {
+        const line = doc.line(Math.min(Math.max(position.line + 1, 1), doc.lines));
+        return { line: line.number - 1, character: Math.min(Math.max(position.character, 0), line.length) };
+    };
+    return {
+        ...params,
+        diagnostics: params.diagnostics.map((diagnostic) => ({
+            ...diagnostic,
+            range: { start: at(diagnostic.range.start), end: at(diagnostic.range.end) }
+        }))
+    };
+}
+
 function offsetOf(doc: Text, position: Position): number {
     const number = Math.min(Math.max(position.line + 1, 1), doc.lines);
     const line = doc.line(number);

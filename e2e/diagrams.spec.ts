@@ -171,6 +171,43 @@ test.describe("a HyLiMo diagram", () => {
         expect(await editorText(page)).toContain("apos(");
     });
 
+    test("underlines the mistake, and does not throw doing it", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Broken diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+
+        /**
+         * Both halves of this test are about one line of conversion.
+         *
+         * Before a source can be laid out at all, the server reports "no diagram returned" over a
+         * range that ends at line 2147483647 — the LSP way of saying "to the end of the file", which
+         * a client is supposed to clamp. `@codemirror/lsp-client` asks CodeMirror for line
+         * 2147483648 instead, and the `RangeError` takes the whole notification down with it: no
+         * diagnostic is ever applied, and one exception is thrown per keystroke on a document that
+         * does not parse yet — which is every document, while it is being written.
+         *
+         * So the underline is the assertion and the silence is the assertion. The picture goes on
+         * drawing either way, which is why nothing else here notices.
+         */
+        const thrown: string[] = [];
+        page.on("pageerror", (error) => thrown.push(error.message));
+
+        await open(page, title);
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        // `clazz` is not a function, and the server says so about the call rather than about the file.
+        await page.keyboard.insertText('classDiagram {\n    Person = clazz("Person")\n}\n');
+
+        const underlined = view(page).locator(".cm-lintRange-error").first();
+        await expect(underlined).toBeVisible({ timeout: 30_000 });
+        await expect(underlined).toHaveText('clazz("Person")');
+        expect(thrown, "converting a diagnostic must not throw").toEqual([]);
+    });
+
     test("is live where it is embedded, with its source behind a button", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

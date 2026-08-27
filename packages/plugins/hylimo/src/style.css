@@ -66,6 +66,24 @@
 }
 
 /*
+ * **No toolbox on a page.**
+ *
+ * The toolbox is 300px of editing chrome pinned to the top right corner, which is right in a tab and
+ * wrong in a card: an embedded diagram is a few hundred pixels tall, so the panel covers a third of
+ * the picture it is offering to add things to, permanently and before anyone has asked for it. What
+ * an embed is for is *reading* a diagram that stays true — and it is still live under the pointer,
+ * because dragging an element is the canvas's, not the toolbox's. Somebody who wants to build one
+ * opens it in a tab, which is one click on the caption.
+ *
+ * Hidden rather than switched off: `toolboxEnabled` is part of the configuration the one shared
+ * language server holds, so turning it off for the diagram on this page would turn it off for the
+ * one in the tab beside it.
+ */
+.hylimo-embedded .toolbox-wrapper {
+    display: none;
+}
+
+/*
  * The toolbox's own scroller.
  *
  * One of the few scrollers in this product that is not the reka `ScrollArea`, and it cannot be: it
@@ -82,20 +100,30 @@
  * **The source editor does not scroll itself: its `ScrollArea` does** (CLAUDE.md §3).
  *
  * The same arrangement as a document's editor and for the same reason — CodeMirror's own scroller
- * draws the platform's bar, which sits at a different inset and does not fade with the pane. These
- * three declarations pin what a column with no definite height already does, so that an `h-full`
- * added above cannot quietly start the inner scroller again and leave the pane with two bars, one of
- * them invisible. See `packages/editor-document/src/style.css` for what this does and does not cost.
+ * draws the platform's bar, which sits at a different inset and does not fade with the pane.
+ * `.cm-scroller` gives up its overflow to the `ScrollArea` above, and CodeMirror goes on measuring
+ * against the nearest scrolling ancestor, so virtualisation and caret-follow are unaffected. See
+ * `packages/editor-document/src/style.css` for what this does and does not cost.
+ *
+ * **A column, not a shrink-wrap.** The editor used to be mounted content-tall on a `min-block-size:
+ * 100%` that never resolved: reka's viewport wrapper has no definite height, so the percentage fell
+ * back to `auto` and the editor ended at its last line — leaving the rest of the pane belonging to
+ * nothing, where a click puts the caret nowhere and a hairline marks where the text stopped. Filling
+ * it is a flex chain the whole way down instead: `.scroll-area-fill` stretches reka's wrapper, and
+ * these two are the rest of it. A document longer than the pane still grows past it, which is what
+ * the `ScrollArea` is for.
  */
 .hylimo-source {
-    block-size: auto;
-    min-block-size: 100%;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-block-size: 0;
     font-size: 0.85rem;
 }
 
 .hylimo-source .cm-editor {
-    height: auto;
-    min-height: 100%;
+    flex: 1 1 auto;
+    min-block-size: 0;
     background: transparent;
     color: var(--foreground);
 }

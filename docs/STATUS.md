@@ -7331,3 +7331,29 @@ principle and did not materialise here.
 Two of the five are inside `rocketchat-message` containers, which is consistent rather than
 surprising: a message is a `document@1`, and a heading in one has always produced a
 `document.section`. Run `reproject` after any future change to what a document derives.
+
+---
+
+**2026-08-27, later still: HyLiMo diagrams are installed** (ADR 0085). The plugin was built in a
+worktree while another session held this one; it is merged, built, synced, and its projection service
+holds 4318 with `HYLIMO_SERVICE_TOKEN` in `.env`. `GET /api/containers/:id/text` answers with the
+SyncScript, `source: "plugin"`.
+
+Four things only a browser could find, all fixed and all now covered by `e2e/diagrams.spec.ts` (six
+tests, and the last three would each have passed before the fix if asserted less carefully):
+
+- **Nothing drew in an embed.** Sprotty resolves `ViewerOptions.shadowRoot` with
+  `document.getElementById`, and a plugin inside a plugin is two shadow boundaries down. Answered in
+  `lib/canvas.ts`, which now patches four `document` lookups rather than three.
+- **A diagnostic threw instead of underlining.** HyLiMo reports "no diagram returned" over a range
+  ending at line 2147483647; `@codemirror/lsp-client` converts it without clamping and the
+  `RangeError` takes the whole notification with it. `clipDiagnostics` clips it.
+- **An embedded diagram had no height.** A card takes the height of what is in it, so `h-full`
+  resolved against nothing. `Root.rootBounds` is handed up as an aspect ratio.
+- **The source editor stopped at its last line**, on a `min-block-size: 100%` that never resolved
+  inside reka's viewport wrapper — the empty space below belonged to nothing and a click there put the
+  caret nowhere. It is a flex chain now, the arrangement `.scroll-area-fill` was written for.
+
+The toolbox is hidden in an embed (300px of chrome over a small card) and shown in a tab. Nothing
+about the language server, the grammar or the two-worker relay changed: those were right the first
+time.

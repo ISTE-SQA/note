@@ -187,6 +187,13 @@ onBeforeUnmount(() => {
         virtualising, and keeps the caret in view. Lines wrap, so there is nothing to scroll sideways.
     -->
     <ScrollArea class="scroll-area-fill h-full min-h-0">
-        <div ref="host" class="hylimo-source" />
+        <!--
+            The `flex-1` child `.scroll-area-fill` asks for (`@note/ui/base.css`): reka's own wrapper
+            shrink-wraps, so without one the editor is as tall as its text and the empty space under
+            the last line belongs to nothing — click it and the caret does not move.
+        -->
+        <div class="flex min-h-0 flex-1 flex-col">
+            <div ref="host" class="hylimo-source" />
+        </div>
     </ScrollArea>
 </template>

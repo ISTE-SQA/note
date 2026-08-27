@@ -3,17 +3,22 @@ import { createContainer, Toolbox, TYPES } from "@hylimo/diagram-ui";
 import type { Container } from "inversify";
 import type { Action } from "sprotty-protocol";
 import type { SModelElementImpl, SModelRootImpl, ViewerOptions } from "sprotty";
-import { overrideViewerOptions } from "sprotty";
+import { ModelViewer, overrideViewerOptions } from "sprotty";
 
 /**
  * Sprotty, in a shadow root.
  *
  * Every plugin instance in Note is mounted into its own shadow root (Note.md §2.4.1), and sprotty was
- * written for a page. It half knows about shadow DOM: `ViewerOptions.shadowRoot` names a *host*
- * element whose `shadowRoot` the model viewer looks the canvas up in, which is the one lookup that
- * had to work for anything to render at all. The other three reach for `document` unconditionally,
- * and each one fails silently and differently:
+ * written for a page. It half knows about shadow DOM — `ViewerOptions.shadowRoot` names a *host*
+ * element whose `shadowRoot` the model viewer looks the canvas up in — and the half it knows is one
+ * level deep. Four lookups reach for `document`, and each one fails silently and differently:
  *
+ * - **Nothing is drawn at all, where a diagram is embedded in a page.** The viewer resolves that host
+ *   with `document.getElementById`, and a plugin embedded in another plugin is *two* boundaries down:
+ *   its host is in the embedder's shadow root, which the document cannot see into. In a tab the same
+ *   code works, which is what makes this the expensive one — the feature looks finished and is
+ *   invisible in the place it was built for. All that reaches the console is sprotty's own
+ *   `element not in DOM`, at a log level nothing turns on.
  * - **The toolbox never appears.** `AbstractUIExtension.initialize` finds the canvas with
  *   `document.getElementById` and logs a warning nobody reads when it does not.
  * - **Dragging an element does nothing.** `ElementFinder.findElementAtPoint` uses
@@ -23,9 +28,9 @@ import { overrideViewerOptions } from "sprotty";
  *   clicked element by id through `document`, so clicking the canvas does not focus it, and undo,
  *   redo and fit-to-screen are bound to a canvas that never has the keyboard.
  *
- * All three are answered here, in the one place a container is made, rather than by a fork of
- * sprotty or a subclass per feature: two are instance methods that can be replaced, and the third is
- * a listener. Sprotty is bundled *into this plugin* — only Vue, Loro and reka-ui are shared with the
+ * All four are answered here, in the one place a container is made, rather than by a fork of sprotty
+ * or a subclass per feature: three are instance methods that can be replaced, and the fourth is a
+ * listener. Sprotty is bundled *into this plugin* — only Vue, Loro and reka-ui are shared with the
  * shell — so nothing outside these containers is affected.
  */
 
@@ -65,20 +70,19 @@ export interface ShadowCanvas {
 /**
  * A sprotty container that renders into `root`, and the id its placeholder element must have.
  *
- * The host element is given an id if it has none: `ViewerOptions.shadowRoot` is an id looked up in
- * the *document*, so the shadow root can only be reached through a host the document can name. The
- * shell leaves the host unnamed, so this claims a spare field rather than overwriting one.
+ * `ViewerOptions.shadowRoot` is an id, so this makes one up rather than naming the shell's host: it
+ * is never put on an element, and {@link patchViewer} is what answers it. Naming the host would be
+ * both a field of somebody else's element to claim and a lie in the embedded case, where the document
+ * cannot reach that host however it is named.
  */
 export function createShadowCanvas(root: ShadowRoot, options: { readonly: boolean }): ShadowCanvas {
     const index = instances++;
     const widgetId = `hylimo-canvas-${index}`;
-    const host = root.host as HTMLElement;
-    if (host.id.length === 0) {
-        host.id = `hylimo-host-${index}`;
-    }
+    const rootKey = `hylimo-root-${index}`;
 
     const container = createContainer(widgetId);
-    overrideViewerOptions(container, { shadowRoot: host.id });
+    overrideViewerOptions(container, { shadowRoot: rootKey });
+    patchViewer(container, root, rootKey);
     patchToolbox(container, root);
     patchElementFinder(container, root);
     if (options.readonly) {
@@ -119,6 +123,36 @@ function lock(container: Container): void {
     container.rebind(TYPES.IDiagramLocker).toConstantValue({
         isAllowed: (action: Action) => !blocked.has(action.kind)
     });
+}
+
+/**
+ * The canvas itself, found in the shadow root it is actually in.
+ *
+ * The lookup is `document.getElementById(options.shadowRoot)?.shadowRoot`, and the root wanted here
+ * is already in hand — so for the duration of that one synchronous call, the document is asked to
+ * answer for this canvas's key with something that has the right `shadowRoot` on it. Everything else
+ * `update` does is upstream's, unchanged, including the branches that copy classes onto the canvas
+ * and the patching after the first render.
+ *
+ * Deliberately narrower than the alternatives. Re-stating `update` here would duplicate snabbdom
+ * patching, class copying and focus restoration in a plugin, for the sake of one line in the middle
+ * of it; leaving a proxy element in `document.body` per canvas would be a lie that outlives the call
+ * and has to be cleaned up. This lasts exactly as long as `update` runs, restores in a `finally`, and
+ * delegates every id but this one.
+ */
+function patchViewer(container: Container, root: ShadowRoot, rootKey: string): void {
+    const viewer = container.get(ModelViewer);
+    const update = viewer.update.bind(viewer);
+    viewer.update = (model, cause): void => {
+        const find = document.getElementById.bind(document);
+        document.getElementById = (id: string): HTMLElement | null =>
+            id === rootKey ? ({ shadowRoot: root } as unknown as HTMLElement) : find(id);
+        try {
+            update(model, cause);
+        } finally {
+            document.getElementById = find;
+        }
+    };
 }
 
 /**

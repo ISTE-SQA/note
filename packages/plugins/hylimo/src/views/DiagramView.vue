@@ -68,6 +68,31 @@ const uri = documentUri(props.ctx.containerId);
  */
 const sourceShare = props.ctx.view.ref("sourceShare", 42);
 
+/**
+ * On a page, a diagram is as tall as the diagram.
+ *
+ * Everywhere else this view fills what it is given: a tab, a sidebar and the render service all hand
+ * it a box. An embed does not — the card is a block in a paragraph flow and takes the height of what
+ * is in it — so `h-full` there resolves against nothing, the card collapses to its caption, and a
+ * canvas with no height fits the picture into no pixels. The result is a diagram that is *drawn* and
+ * invisible, which is worse than one that fails.
+ *
+ * So the picture supplies the missing dimension, as an **aspect ratio** rather than a height:
+ * the card's width is the page's business (`contain: inline-size` on the embed), and a ratio is the
+ * one thing the diagram can say about its size that stays true at whatever width it is given. It is
+ * clamped at both ends because a ratio is not a promise about scale — a single class is a wide flat
+ * box, a long sequence diagram is a tall thin one, and neither should decide the height of the page
+ * it was quoted on.
+ */
+const isEmbed = props.ctx.mode === "embed";
+/** 16:9 until the layout engine has said otherwise: a box to draw the first render into. */
+const natural = ref({ width: 16, height: 9 });
+const embedBox = computed(() =>
+    isEmbed
+        ? { aspectRatio: `${natural.value.width} / ${natural.value.height}`, minHeight: "9rem", maxHeight: "32rem" }
+        : undefined
+);
+
 onMounted(() => void open());
 
 async function open(): Promise<void> {
@@ -249,9 +274,9 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
 </script>
 
 <template>
-    <div class="flex h-full min-h-0 flex-col" data-testid="hylimo-view">
+    <div :class="isEmbed ? 'hylimo-embedded flex flex-col' : 'flex h-full min-h-0 flex-col'" data-testid="hylimo-view">
         <p v-if="failure" class="p-6 text-[0.9rem] text-muted-foreground">{{ failure }}</p>
-        <div v-else-if="handle && server" class="flex min-h-0 flex-1">
+        <div v-else-if="handle && server" class="flex min-h-0 flex-1" :style="embedBox">
             <!--
                 Mounted always, shown when there is a reason to: the editor is what holds the document
                 open on the language server, so a collapsed pane is a collapsed pane and not an absent
@@ -289,6 +314,7 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
                     :undo="undo"
                     :redo="redo"
                     :focus-editor="focusEditor"
+                    @natural="natural = $event"
                 />
 
                 <!--
@@ -332,7 +358,11 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
                 </Button>
             </div>
         </div>
-        <div v-else class="flex h-full items-center justify-center p-6 text-[0.9rem] text-muted-foreground">
+        <div
+            v-else
+            class="flex items-center justify-center p-6 text-[0.9rem] text-muted-foreground"
+            :class="isEmbed ? 'min-h-36' : 'h-full'"
+        >
             Opening the diagram…
         </div>
     </div>

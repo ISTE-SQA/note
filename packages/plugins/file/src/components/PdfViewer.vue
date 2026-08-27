@@ -440,8 +440,14 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
             hand-styled `<button>`s tracked the theme by accident — it had its own border, its own
             hover and its own idea of a focus ring — and the one place a person meets this plugin
             beside a document is exactly where that shows.
+
+            The `p-[3px]` is the focus ring's, not the layout's. Every control in this row draws its
+            ring as a 3px *outset* box-shadow, and the row is the first child of `FileView`'s viewer
+            box, which is `overflow-auto` — so with the row flush against that edge the top 3px of the
+            ring of whichever control has focus was cut off flat, and the leftmost and rightmost
+            controls lost their side of it too. The scroller cannot clip what it has padding for.
         -->
-        <div v-if="!preview" class="flex flex-wrap items-center gap-1">
+        <div v-if="!preview" class="flex flex-wrap items-center gap-1 p-[3px]">
             <Button
                 variant="ghost"
                 size="icon-sm"

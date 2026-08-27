@@ -1,9 +1,13 @@
 import { betweenMany } from "@note/container-model";
+import { createHash } from "node:crypto";
 import {
+    codeBlockTitle,
     deriveTitle,
+    documentCodeBlocks,
     documentSections,
     findEmbeds,
     toPlainText,
+    type DocumentCodeBlock,
     type DocumentSection,
     type EmbedMode
 } from "@note/editor-model";
@@ -45,6 +49,25 @@ const contentContainer = "content";
 const untitled = "Untitled";
 /** The core type one heading of a markdown document becomes (ADR 0011). */
 const sectionType = "document.section";
+/** A fenced block of a document, whose text the document itself already carries (ADR 0084). */
+const codeType = "document.code";
+
+/**
+ * A short digest of a code block's text, kept in its row so the next settle can recognise it.
+ *
+ * This is what gives an **unnamed** block an identity worth having. A section is matched by its
+ * heading, and most code blocks have no heading to be matched by — so without this every fence would
+ * be identified by its position alone, and inserting one at the top of a page would silently hand
+ * every id below it to the wrong block, breaking every embed and link that pointed at them.
+ *
+ * A digest rather than the text: a row that carried a copy of the block would be a second store of
+ * the document's own content, to be kept in step with it forever. Sixteen hex characters is far more
+ * than enough to tell the fences of one page apart, and a collision costs an identity swap between two
+ * identical blocks — which are, by construction, the same text.
+ */
+function digestOf(code: string): string {
+    return createHash("sha256").update(code).digest("hex").slice(0, 16);
+}
 
 /** The transaction handle Drizzle hands a callback — spelled out so the recursion below can take one. */
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -326,6 +349,10 @@ export class DocumentProjection {
                     placed.set(embed.ref.containerId, embed.from);
                 }
             }
+            // Numbered across the whole document rather than per level, so a row's `index` is a
+            // locator anything can resolve with one `documentCodeBlocks` call and no idea of where in
+            // the outline it sits.
+            const code = documentCodeBlocks(source).map((block, index) => ({ block, index }));
             await this.reconcileSectionLevel(
                 tx,
                 document,
@@ -334,6 +361,7 @@ export class DocumentProjection {
                 [],
                 { from: 0, to: source.length },
                 { placed, inside },
+                code,
                 changed
             );
         });
@@ -355,6 +383,7 @@ export class DocumentProjection {
             placed: ReadonlyMap<string, number>;
             inside: ReadonlyMap<string, { parentId: string; sortKey: string }>;
         },
+        code: readonly { block: DocumentCodeBlock; index: number }[],
         changed: ContainerChangeEvent[]
     ): Promise<void> {
         // The whole level, not only its sections: the embedded containers written under this heading
@@ -372,6 +401,7 @@ export class DocumentProjection {
             .where(and(eq(containers.parentId, parentId), isNull(containers.deletedAt)))
             .orderBy(containers.sortKey, containers.id);
         const existing = children.filter((row) => row.type === sectionType);
+        const existingCode = children.filter((row) => row.type === codeType);
 
         const paired = new Map<number, (typeof existing)[number]>();
         const taken = new Set<string>();
@@ -399,6 +429,59 @@ export class DocumentProjection {
             }
         }
 
+        /*
+         * The fenced blocks written *directly* under this level, paired with the rows that already
+         * stand for them — three passes, most telling first (ADR 0084).
+         *
+         * 1. **By name**, when the fence gave one, so a named block that moved keeps its id.
+         * 2. **By digest**, so an unnamed block that moved keeps its id — which is the common case,
+         *    and the one sections have no answer for.
+         * 3. **By position** among what is left, so a block that was *edited* keeps its id.
+         *
+         * A block edited and moved in one settle matches none of them and becomes a new row, the same
+         * accepted loss ADR 0011 records for a heading renamed and moved at once.
+         */
+        const mineCode = code
+            .filter(({ block }) => block.from >= range.from && block.from < range.to)
+            .filter(({ block }) => !wanted.some((section) => block.from >= section.from && block.from < section.to));
+
+        const pairedCode = new Map<number, (typeof existingCode)[number]>();
+        const takenCode = new Set<string>();
+        const digests = new Map(
+            existingCode.map((row) => [row.id, (row.config as { hash?: string } | null)?.hash ?? ""])
+        );
+        for (const [slot, { block }] of mineCode.entries()) {
+            const match = existingCode.find(
+                (row) => !takenCode.has(row.id) && block.name !== "" && row.title === block.name
+            );
+            if (match) {
+                pairedCode.set(slot, match);
+                takenCode.add(match.id);
+            }
+        }
+        for (const [slot, { block }] of mineCode.entries()) {
+            if (pairedCode.has(slot)) {
+                continue;
+            }
+            const hash = digestOf(block.code);
+            const match = existingCode.find((row) => !takenCode.has(row.id) && digests.get(row.id) === hash);
+            if (match) {
+                pairedCode.set(slot, match);
+                takenCode.add(match.id);
+            }
+        }
+        const spareCode = existingCode.filter((row) => !takenCode.has(row.id));
+        for (const [slot] of mineCode.entries()) {
+            if (pairedCode.has(slot)) {
+                continue;
+            }
+            const match = spareCode.shift();
+            if (match) {
+                pairedCode.set(slot, match);
+                takenCode.add(match.id);
+            }
+        }
+
         // The embeds written *directly* under this level: inside its range, but not inside one of its
         // subsections, which claims its own when it recurses.
         const mine = [...embedded.placed]
@@ -410,15 +493,18 @@ export class DocumentProjection {
         // table are siblings in the tree, so which of them comes first is decided by which of them
         // comes first on the page. Ordering sections among themselves and leaving everything else on
         // whatever key it was created with is what put a table above the heading it sits under.
-        const slots: { at: number; section?: number; embed?: string }[] = [
+        const slots: { at: number; section?: number; embed?: string; code?: number }[] = [
             ...wanted.map((section, index) => ({ at: section.from, section: index })),
-            ...mine.map(([id, at]) => ({ at, embed: id }))
+            ...mine.map(([id, at]) => ({ at, embed: id })),
+            ...mineCode.map(({ block }, slot) => ({ at: block.from, code: slot }))
         ].sort((left, right) => left.at - right.at);
 
         // A child that the text does not mention — a table whose embed was deleted, a mail
         // attachment — sorts after the things it does. The document has nothing to say about where
         // it goes, but it must not share a key with something the document placed.
-        const strays = children.filter((row) => row.type !== sectionType && !embedded.placed.has(row.id));
+        const strays = children.filter(
+            (row) => row.type !== sectionType && row.type !== codeType && !embedded.placed.has(row.id)
+        );
 
         // Keys for the whole level at once: the order is the document's, so it is rewritten wholesale
         // rather than nudged, and no two children can end up sharing a key.
@@ -426,9 +512,14 @@ export class DocumentProjection {
         const keys = total > 0 ? betweenMany(null, null, total) : [];
 
         const keyOfSection = new Map<number, string>();
+        const keyOfCode = new Map<number, string>();
         for (const [position, slot] of slots.entries()) {
             if (slot.section !== undefined) {
                 keyOfSection.set(slot.section, keys[position]!);
+                continue;
+            }
+            if (slot.code !== undefined) {
+                keyOfCode.set(slot.code, keys[position]!);
                 continue;
             }
             const current = embedded.inside.get(slot.embed!)!;
@@ -448,6 +539,61 @@ export class DocumentProjection {
             const key = keys[slots.length + index]!;
             if (row.sortKey !== key) {
                 await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, row.id));
+            }
+        }
+
+        // The fenced blocks of this level, written before the sections so that the recursion below
+        // does not read a level this one has not finished.
+        for (const [slot, { block, index }] of mineCode.entries()) {
+            const match = pairedCode.get(slot);
+            const title = codeBlockTitle(block);
+            const config = { index, hash: digestOf(block.code) };
+            const key = keyOfCode.get(slot)!;
+
+            if (match) {
+                const current = match.config as { index?: number; hash?: string } | null;
+                if (match.title !== title || current?.index !== config.index || current?.hash !== config.hash) {
+                    await tx
+                        .update(containers)
+                        .set({ title, config, sortKey: key, updatedAt: new Date() })
+                        .where(eq(containers.id, match.id));
+                    changed.push({ containerId: match.id, parentId, change: "updated" });
+                } else if (match.sortKey !== key) {
+                    await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
+                }
+                continue;
+            }
+
+            const id = uuidv7();
+            await tx.insert(containers).values({
+                id,
+                type: codeType,
+                pluginId: "note.core",
+                parentId,
+                rootId: document.rootId,
+                sortKey: key,
+                title,
+                icon: "code",
+                // The document's owner, for the reason a section takes it: the block is part of
+                // somebody's page and the ACL that governs it is the page's.
+                ownerId: document.ownerId,
+                config
+            });
+            changed.push({ containerId: id, parentId, change: "created" });
+        }
+
+        // Whatever nothing matched is a fence that is gone. Deleted outright rather than trashed, and
+        // with no subtree to walk: a code block holds characters, so it can have no children.
+        const deadCode = existingCode.filter((row) => !takenCode.has(row.id));
+        if (deadCode.length > 0) {
+            await tx.delete(containers).where(
+                inArray(
+                    containers.id,
+                    deadCode.map((row) => row.id)
+                )
+            );
+            for (const row of deadCode) {
+                changed.push({ containerId: row.id, parentId, change: "deleted" });
             }
         }
 
@@ -500,6 +646,7 @@ export class DocumentProjection {
                 childPath,
                 { from: section.from, to: section.to },
                 embedded,
+                code,
                 changed
             );
         }
@@ -544,7 +691,7 @@ export class DocumentProjection {
             SELECT child.id, child.parent_id, child.sort_key
             FROM ${containers} child
             JOIN level ON child.parent_id = level.id
-            WHERE child.deleted_at IS NULL AND child.type <> ${sectionType}
+            WHERE child.deleted_at IS NULL AND child.type NOT IN (${sectionType}, ${codeType})
         `);
         return new Map(rows.map((row) => [row.id, { parentId: row.parent_id, sortKey: row.sort_key }]));
     }

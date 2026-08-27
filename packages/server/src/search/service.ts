@@ -29,6 +29,10 @@ import type { Logger } from "../logger.js";
 const linkType = "link";
 /** A range of a document, whose words the document itself already carries (ADR 0011). */
 const sectionType = "document.section";
+/** The same, one shape down: a fenced block, whose text is in the page that holds it (ADR 0084). */
+const codeType = "document.code";
+/** Types whose words belong to a container that is indexed already. */
+const derivedTypes = [sectionType, codeType];
 
 /**
  * How long an `index` job waits before it becomes runnable. The delay *is* the debounce: BullMQ drops
@@ -393,7 +397,7 @@ export class SearchService {
             .where(eq(containers.id, containerId))
             .limit(1);
 
-        if (!row || row.deletedAt || row.type === linkType || row.type === sectionType) {
+        if (!row || row.deletedAt || row.type === linkType || derivedTypes.includes(row.type)) {
             // A container in the trash is not findable. It is not gone either, so the row comes back
             // the moment it is restored and reindexed rather than being some third state in here.
             //
@@ -405,6 +409,11 @@ export class SearchService {
             // are its document's words, so indexing it would answer every search about a page with
             // the page *and* the heading the phrase happened to fall under. The document is the
             // findable thing; the outline is how you move around inside it once you are there.
+            //
+            // A **code block** (ADR 0084) is the same argument again, and the ratio is worse: a page
+            // of examples would answer a search for a symbol once as itself and once per fence that
+            // mentions it. The document plugin's own `search` walks a page's blocks and names the one
+            // that matched, which is the answer this would only be an approximation of.
 
             await this.db.delete(searchDocuments).where(eq(searchDocuments.containerId, containerId));
             return;
@@ -529,7 +538,7 @@ export class SearchService {
               -- re-deciding not to index them, and the genuinely stale rows behind them never
               -- reached. It went unnoticed while a link was the only such type, because links are
               -- rare; sections are not, and one document with an outline starves the sweep outright.
-              and c.type not in (${linkType}, ${sectionType})
+              and c.type not in (${linkType}, ${sectionType}, ${codeType})
               and (sd.container_id is null or sd.updated_at < c.updated_at)
             -- Most recently changed first: the rename somebody is waiting to find is newer than the
             -- backlog of containers that predate the index.

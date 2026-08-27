@@ -847,3 +847,114 @@ describe("a second instance, which heard nothing", () => {
         expect(listing.text).toContain("Arrived later");
     });
 });
+
+/**
+ * Fenced code blocks as containers (ADR 0084).
+ *
+ * The same question as the sections above and a harder one: a heading has a name to be recognised by
+ * and most fences do not, so identity rests on a digest of the block's own text. Every test here is
+ * "the row is still the same row after the document changed under it", because a code block is only
+ * worth being a container if the things pointing at its id keep working.
+ */
+describe("code block derivation", () => {
+    async function blocksOf(parentId: string) {
+        return db
+            .select({ id: containers.id, title: containers.title, config: containers.config })
+            .from(containers)
+            .where(and(eq(containers.parentId, parentId), eq(containers.type, "document.code")))
+            .orderBy(containers.sortKey, containers.id);
+    }
+
+    it("makes one container per fence, titled by its language", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(601), "intro\n\n```ts\nconst one = 1;\n```\n\n```sql\nselect 1;\n```\n");
+
+        const blocks = await blocksOf(doc);
+        expect(blocks.map((row) => row.title)).toEqual(["ts", "sql"]);
+        // The index is what lets a reader find the fence again in a freshly parsed document.
+        expect(blocks.map((row) => (row.config as { index: number }).index)).toEqual([0, 1]);
+    });
+
+    it("takes the name written after the language on the fence", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(602), "```ts deploy script\nrun();\n```\n");
+        expect((await blocksOf(doc)).map((row) => row.title)).toEqual(["deploy script"]);
+    });
+
+    it("files a fence under the heading it is written below", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(603), "# One\n\n```ts\na();\n```\n\n# Two\n\n```sql\nselect 2;\n```\n");
+
+        const sections = await db
+            .select({ id: containers.id, title: containers.title })
+            .from(containers)
+            .where(and(eq(containers.parentId, doc), eq(containers.type, "document.section")))
+            .orderBy(containers.sortKey, containers.id);
+        expect(sections.map((row) => row.title)).toEqual(["One", "Two"]);
+        expect((await blocksOf(doc)).length).toBe(0);
+        expect((await blocksOf(sections[0]!.id)).map((row) => row.title)).toEqual(["ts"]);
+        expect((await blocksOf(sections[1]!.id)).map((row) => row.title)).toEqual(["sql"]);
+    });
+
+    /**
+     * The reason for the digest. A block matched by position alone would hand its id to whatever
+     * fence ended up in its slot, so inserting one at the top of a page would break every embed below
+     * it — silently, and in a way that only shows up when somebody opens the embed.
+     */
+    it("keeps a block's id when another is inserted above it", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer604 = documentPeer(604);
+        await edit(doc, peer604, "```ts\nconst kept = 1;\n```\n");
+        const before = await blocksOf(doc);
+        expect(before).toHaveLength(1);
+
+        await edit(doc, peer604, "```sql\nselect 1;\n```\n\n```ts\nconst kept = 1;\n```\n");
+        const after = await blocksOf(doc);
+        expect(after.map((row) => row.title)).toEqual(["sql", "ts"]);
+        expect(after[1]!.id).toBe(before[0]!.id);
+        // …and its locator moved with it, or the view would render the wrong fence.
+        expect((after[1]!.config as { index: number }).index).toBe(1);
+    });
+
+    it("keeps a block's id when its code is edited", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer605 = documentPeer(605);
+        await edit(doc, peer605, "```ts\nconst one = 1;\n```\n");
+        const before = await blocksOf(doc);
+
+        await edit(doc, peer605, "```ts\nconst one = 1;\nconst two = 2;\n```\n");
+        const after = await blocksOf(doc);
+        expect(after).toHaveLength(1);
+        expect(after[0]!.id).toBe(before[0]!.id);
+    });
+
+    it("keeps a named block's id when it is moved and edited at once", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer606 = documentPeer(606);
+        await edit(doc, peer606, "```ts build\nold();\n```\n\n```sql\nselect 1;\n```\n");
+        const before = await blocksOf(doc);
+        expect(before.map((row) => row.title)).toEqual(["build", "sql"]);
+
+        // Both changed: only the name can still recognise it, which is what naming a fence buys.
+        await edit(doc, peer606, "```sql\nselect 1;\n```\n\n```ts build\nnew();\n```\n");
+        const after = await blocksOf(doc);
+        expect(after.map((row) => row.title)).toEqual(["sql", "build"]);
+        expect(after[1]!.id).toBe(before[0]!.id);
+    });
+
+    it("drops the row when the fence is deleted", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer607 = documentPeer(607);
+        await edit(doc, peer607, "```ts\na();\n```\n\n```sql\nselect 1;\n```\n");
+        expect(await blocksOf(doc)).toHaveLength(2);
+
+        await edit(doc, peer607, "```sql\nselect 1;\n```\n");
+        expect((await blocksOf(doc)).map((row) => row.title)).toEqual(["sql"]);
+    });
+
+    it("leaves a document with no fences with no code blocks", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(608), "# Prose\n\nWith `inline code` in it, which is not a block.\n");
+        expect(await blocksOf(doc)).toHaveLength(0);
+    });
+});

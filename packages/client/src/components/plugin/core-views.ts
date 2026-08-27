@@ -12,8 +12,8 @@ import { defineAsyncComponent, type Component } from "vue";
  * user, which is what §2.4.3 says a plugin frontend does anyway. `workflow` left first and `chat`
  * followed it, for the same reason.
  *
- * What is left is `document.section` (ADR 0011), and it is here on a different argument that does
- * hold: the platform *derives* those rows itself, in `DocumentProjection`, with no browser. A type
+ * What is left is `document.section` (ADR 0011) and `document.code` (ADR 0084), and they are here on a
+ * different argument that does hold: the platform *derives* those rows itself, in `DocumentProjection`, with no browser. A type
  * whose containers the server creates cannot depend on a bundle being installed to be readable, or
  * uninstalling the document plugin would take a third of somebody's tree with it.
  *
@@ -22,7 +22,8 @@ import { defineAsyncComponent, type Component } from "vue";
  * putting it behind the boundary anyway would cost it the shell's own components for no benefit.
  */
 const views: Record<string, () => Component> = {
-    "document.section": () => defineAsyncComponent(() => import("@/components/section/SectionView.vue"))
+    "document.section": () => defineAsyncComponent(() => import("@/components/section/SectionView.vue")),
+    "document.code": () => defineAsyncComponent(() => import("@/components/section/CodeView.vue"))
 };
 
 const cache = new Map<string, Component>();

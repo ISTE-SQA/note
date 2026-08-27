@@ -4,6 +4,7 @@
  */
 
 export * from "./ast.js";
+export * from "./code.js";
 export * from "./dialect.js";
 export * from "./embeds.js";
 export * from "./format.js";

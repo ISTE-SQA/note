@@ -187,6 +187,40 @@ const builtIn: ContainerTypeDescriptor[] = [
         capabilities: []
     },
     {
+        type: "document.code",
+        pluginId: "note.core",
+        label: "Code block",
+        icon: "code",
+        /**
+         * Never placed by a person, exactly as a section is not (ADR 0084). A code block exists
+         * because a fence was typed and stops existing when it is deleted, so there is nothing here
+         * for a "New…" menu, a paste or the agent to do — `DocumentProjection` is the only writer.
+         */
+        creatableIn: [],
+        /**
+         * Nothing. A fence holds characters: a container inside one would have to be written as an
+         * embed, and an `!embed[…]` between two backticks is text *about* an embed — which is the
+         * same rule `findEmbeds` follows when it refuses to mirror one.
+         */
+        contains: [],
+        offered: false,
+        /** "The deploy script" is a thing people point at, which is the whole reason for this type. */
+        referencable: true,
+        /**
+         * A block's content is its document's. A copy would be a row naming a range of somebody else's
+         * text, which is a link with the word "copy" on it — the same answer a section gives.
+         */
+        copyable: false,
+        requiresConfiguration: false,
+        secrets: [],
+        /** It has something to show — the fence's contents — so clicking one opens it. */
+        structural: false,
+        searchCapture: false,
+        textSummarisesChildren: false,
+        actions: [],
+        capabilities: []
+    },
+    {
         /**
          * A workflow (Note.md §8.2, ADR 0037) — core for the same reason the chat is.
          *

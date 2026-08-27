@@ -179,22 +179,53 @@ the page boundary the same line by construction, rather than two rules that can 
 
 ### Code blocks, and how many rows a tree can stand
 
-Sections are reconciled **eagerly**: a heading is an outline node, and a page with eight headings
-wants eight rows. A fenced code block is not, and a page with twenty snippets does not want twenty
-rows in the sidebar.
+**Lazily**, said the first draft of this ADR: a heading is an outline node and a page with eight
+headings wants eight rows, while a page with twenty snippets does not want twenty. So a fence would
+earn a row only when something asked for one — a link, an embed, a name.
 
-So a code block gets its identity **lazily** — when something asks for one, by linking to it, embedding
-it, or naming it — and until then it is markdown, as it is now. The reconciler is otherwise the
-section reconciler: the same two-pass match (by name, then by position), the same `config.path`
-locator into a freshly parsed outline, the same accepted loss when a block is renamed and moved in one
-settle. This ADR fixes the shape; the rows are not built here.
+Overruled, and the answer was the plain one:
+
+> the code blocks should also appear in the sidebar, and therefore be easily embeddable in other stuff
+
+Which is right on its own terms. Lazy identity has a chicken-and-egg problem this ADR would have
+shipped: the way you embed something is to drag it out of the sidebar, so a block that is not in the
+sidebar until it is embedded cannot be embedded by the gesture people use. "Name it on the fence
+first" is a worse product than twenty rows.
+
+So **every fence gets a row**, reconciled on every settle like a section. The cost is real and is
+paid where it can be seen: a page of twenty snippets is twenty rows, most of them called `ts`. The
+cure is in the writer's hands and is one word — everything after the language on the fence is the
+block's **name**, so ` ```ts deploy script ` is a row called "deploy script".
+
+### What identifies a fence between settles
+
+A section is matched by its heading and then by its position. A code block has no heading, so position
+would be all there is — and position alone is not an identity: inserting a fence at the top of a page
+would hand every id below it to the wrong block, silently, breaking every embed and link pointing at
+them. That is the failure this type cannot ship with, because being pointed at is the whole reason for
+having it.
+
+So three passes, most telling first:
+
+1. **By name**, when the fence gave one, so a named block that moved keeps its id.
+2. **By digest** of the block's own text, so an unnamed block that moved keeps its id.
+3. **By position** among what is left, so a block that was _edited_ keeps its id.
+
+A digest rather than the text: a row carrying a copy of its block would be a second store of the
+document's own content, to be kept in step with it for ever. Sixteen hex characters distinguishes the
+fences of a page, and a collision costs an identity swap between two blocks that are — by construction
+— the same text.
+
+A block edited **and** moved in one settle matches none of the three and becomes a new row. That is
+the same accepted loss ADR 0011 records for a heading renamed and moved at once, and it is smaller
+here, because the digest catches the move on its own and the position pass catches the edit on its own.
 
 ## Decision
 
 1. **A page is a container that is a place**: a `document`, a `mail-draft`, a `rocketchat-draft`, an
-   agent chat. A **block** is a container that is part of one: a `document.section`, a `table`, and in
-   time a code block. Nothing else changes about either — a block keeps its row, its id, its ACL, its
-   own CRDT where it has one, and is embedded elsewhere exactly as it is today.
+   agent chat. A **block** is a container that is part of one: a `document.section`, a `document.code`
+   and a `table`. Nothing else changes about either — a block keeps its row, its id, its ACL, its own
+   CRDT where it has one, and is embedded elsewhere exactly as it is today.
 2. `ContainerTypeImpl` gains **`partOfPage?: boolean`**, default `false`, and `table` sets it.
    `embedChrome` defaults to `partOfPage ? "none" : "card"` and stays overridable.
 3. An embed is part of the page it is on when `partOfPage` is true for its type **and** the instance
@@ -206,6 +237,11 @@ settle. This ADR fixes the shape; the rows are not built here.
    document's own manager still decides what an undo means, and the scope only decides whose turn it
    is.
 6. A table's bytes do not move, and `table@1` is unchanged.
+7. **`document.code`** is a core type, derived by `DocumentProjection` beside the sections and drawn
+   by a core view, for the reason ADR 0052 leaves standing for `document.section`: the platform
+   creates these rows with no browser, so uninstalling a plugin must not make them unreadable. It is
+   `referencable` and not `copyable` — a copy would be a row naming a range of somebody else's text —
+   holds nothing, and is excluded from the search index, because its words are its document's.
 
 ## Consequences
 
@@ -228,6 +264,8 @@ settle. This ADR fixes the shape; the rows are not built here.
   steps over one history, and undoing from the second page can take back a step made on the first.
   It is a corner of a corner, it undoes only this peer's own operations either way, and the
   alternative — a manager per page per document — is the duplication this ADR exists to remove.
+- **A code block is read-only where it is embedded**, as a section is, and for the reason given at the
+  bottom of this list. The fence's characters belong to the page above it.
 - Two things this does not fix, named so they are not re-litigated. A cell is still a `<td>`, so the
   width and dead-space rules of ADR 0076 still carry their own weight. And `dropCursor` is still per
   view, so ADR 0081's insertion line stays the editor's own drawing.

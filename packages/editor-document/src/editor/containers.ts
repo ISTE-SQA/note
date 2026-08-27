@@ -1,4 +1,4 @@
-import { encodeEmbed, type EmbedMode } from "@note/editor-model";
+import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
@@ -201,7 +201,7 @@ async function placeEmbed(
     ctx: ContainerContext,
     into: string,
     view: EditorView,
-    at: number,
+    aimedAt: number,
     containerId: string,
     requested: EmbedMode,
     insertLine?: number | null
@@ -219,11 +219,18 @@ async function placeEmbed(
         const from = insertionPosFor(view.state, insertLine);
         const landing = view.state.doc.lineAt(from);
         const atEnd = from === view.state.doc.length;
-        // **An empty line is a line the embed can have.** Landing on one used to write the embed *and*
-        // a newline, so an empty table cell went from one blank line to an embed with a blank line
-        // under it — a cell half again as tall as it needs to be, for nothing (reported 2026-08-27).
-        // Filling it is what "put it here" means when "here" is already empty.
-        if (landing.text.trim() === "") {
+        // **An empty editor is a line the embed can have.** Landing in one used to write the embed
+        // *and* a newline, so an empty table cell went from one blank line to an embed with a blank
+        // line under it — a cell half again as tall as it needs to be, for nothing (reported
+        // 2026-08-27). Filling it is what "put it here" means when there is nothing here.
+        //
+        // **The whole editor, not merely an empty line**, and the difference is not a nicety. Every
+        // page ends in a blank line, because that is where the caret waits; a drop aimed at the middle
+        // of a short document lands on it. Consuming that line leaves a page whose last block is an
+        // embed with nowhere to type after it — and the next drop, aimed at the same middle, lands on
+        // the *card* and splices its `!embed[…]` in half, which reads as the first embed vanishing.
+        // Both showed up in `e2e/documents.spec.ts` and neither is what the report was about.
+        if (view.state.doc.length === 0) {
             const text = encodeEmbed({ containerId, mode });
             view.dispatch({
                 changes: { from: landing.from, to: landing.to, insert: text },
@@ -232,11 +239,17 @@ async function placeEmbed(
             });
             return;
         }
-        // At the end of a document whose last line has something on it, the embed needs a line of its
-        // own to go on; before a line that has something on it, it takes the line and pushes that one
-        // down. Neither wants a trailing newline: the blank line it leaves is the same one this is
-        // about, one block further on.
-        const text = atEnd ? `\n${encodeEmbed({ containerId, mode })}` : `${encodeEmbed({ containerId, mode })}\n`;
+        // Before a line that has something on it, the embed takes the line and pushes that one down —
+        // no trailing newline, because the blank line it leaves is the one it pushed.
+        //
+        // **At the end there is nothing to push**, and that is not a symmetry this can keep. A block
+        // dropped under the last paragraph of a page used to arrive as the new last line, so there was
+        // nowhere left to type: clicking below the card put the caret *on the card's own line*, and
+        // the next thing typed went inside `!embed[…]`. A reference dropped there spliced the markup
+        // in half and the first embed appeared to vanish. Both are in `e2e/documents.spec.ts`, and
+        // both are the same missing line.
+        const embed = encodeEmbed({ containerId, mode });
+        const text = atEnd ? `\n${embed}\n` : `${embed}\n`;
         view.dispatch({
             changes: { from, insert: text },
             selection: { anchor: from + text.length },
@@ -244,8 +257,26 @@ async function placeEmbed(
         });
         return;
     }
+    /*
+     * The pointerless path — the slash menu, `appendEmbedToEditor` — and every **reference**, which is
+     * a word and belongs exactly where it was aimed.
+     *
+     * Unless where it was aimed is inside another embed. A block embed is one line of source drawn as
+     * a card the height of a page, so a pointer anywhere on that card resolves to a position *inside*
+     * `!embed[…]{mode=embed}`. Writing there does not put a badge on the card: it appends to the line,
+     * the line stops being a lone embed, and the card silently becomes an inline reference — which
+     * reads as the first embed vanishing the moment a second thing is dropped near it. Measured on
+     * 2026-08-27 as a document going from one block and no lines to no blocks and one line of `" "`.
+     *
+     * A card is not a place inside a sentence, so the word goes on the line after it — which is what
+     * the newline is for, and why it is not the `mode === "embed"` prefix below. That one is about a
+     * *paragraph* being cut in half, and this is about markup being cut in half.
+     */
+    const aimed = view.state.doc.lineAt(aimedAt);
+    const onACard = decodeEmbed(aimed.text) !== null;
+    const at = onACard ? aimed.to : aimedAt;
     const line = view.state.doc.lineAt(at);
-    const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
+    const prefix = onACard || (mode === "embed" && line.text.slice(0, at - line.from).trim() !== "") ? "\n" : "";
     const suffix = mode === "embed" ? "\n" : " ";
     const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
     view.dispatch({
@@ -544,10 +575,19 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         const insertLine = event.shiftKey ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
         showBlockDropLine(view, null);
 
-        void placeEmbed(ctx, into, view, at, containerId, requested, insertLine);
-        // The page (or cell) this came from lets it go, if it is on this page. A drag from anywhere
-        // else hears nothing and keeps what it had (ADR 0082).
-        announceBlockTaken(drag, view.contentDOM);
+        // **Inserted first, and only then announced.** The source is told to let go of the block by
+        // an event on `document` (ADR 0082), and it obeys synchronously — while this insert is still
+        // waiting on the platform to say whether the container may be embedded here. Announcing first
+        // meant the source deleted its line, the page it was on re-rendered, and a table on that page
+        // rebuilt its cells: the very view this was about to write into was destroyed, so the
+        // dispatch went nowhere. The card left the page and never arrived in the cell.
+        //
+        // Measured on 2026-08-27 as `e2e/documents.spec.ts` → "drops a card from the page into a cell
+        // of the table below it": the cell stayed empty and the page lost the card. Nothing announces
+        // until the block is somewhere.
+        void placeEmbed(ctx, into, view, at, containerId, requested, insertLine).then(() => {
+            announceBlockTaken(drag, view.contentDOM);
+        });
         return true;
     };
 

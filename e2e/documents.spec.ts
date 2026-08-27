@@ -667,13 +667,20 @@ test.describe("the document editor", () => {
         const cell = shown(page).locator('td[data-cell="1-1"]').first();
         await expect(cell).toBeVisible({ timeout: 20_000 });
 
+        // A word in the cell before the card goes in. A container dropped into an **empty** editor
+        // fills it and leaves no line behind (ADR 0084), which is what an empty cell asked for — so a
+        // cell that is only a card has no `.cm-line` to put a caret on, and this test needs one. A
+        // cell with something already written in it is the ordinary case anyway.
+        await cell.locator(".cm-content").first().click();
+        await page.keyboard.type("note");
+
         const box = (await cell.boundingBox())!;
         await dragRowToPoint(page, target, box.x + box.width / 2, box.y + 8);
         await expect(cell.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
 
         const rings = shown(page).locator(".cm-note-embed-block.cm-note-embed-selected");
-        // The card's own line is replaced by a block widget, so the one `.cm-line` left in the cell is
-        // the empty line under it — and an arrow key from there onto a block embed selects it (§7.1).
+        // The card's own line is replaced by a block widget, so the `.cm-line` left in the cell is the
+        // word under it — and an arrow key from there onto a block embed selects it (§7.1).
         await cell.locator(".cm-line").last().click();
         await page.keyboard.press("ArrowUp");
         await expect(rings).toHaveCount(1, { timeout: 10_000 });
@@ -690,14 +697,18 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * A **rendered** document embedded in a narrow box fills it.
+     * A document embedded in a narrow box fills it.
      *
-     * `.note-markdown` is centred with `margin-inline: auto`, and an auto cross margin on a flex item
-     * turns off the stretch it would otherwise get — so the box is sized to its content, and its
-     * content excludes the one thing that needs the room, because a card carries `contain: inline-size`
-     * and contributes no width at all. In a pane that is invisible. In a cell the box collapsed to the
-     * longest line of prose: 132px inside the 238px it had been given, with every word in the card
-     * inside it broken one letter to a line.
+     * The bug this was written for: `.note-markdown` is centred with `margin-inline: auto`, and an
+     * auto cross margin on a flex item turns off the stretch it would otherwise get — so the box was
+     * sized to its content, and its content excluded the one thing that needed the room, because a
+     * card carries `contain: inline-size` and contributes no width at all. In a pane that is
+     * invisible. In a cell the box collapsed to the longest line of prose: 132px inside the 238px it
+     * had been given, with every word in the card inside it broken one letter to a line.
+     *
+     * An embedded document is an **editor** now rather than a rendering (ADR 0083), so the element
+     * measured is the editor's host. The question is the same one and it is still worth asking of
+     * whatever is drawn in there: a page embedded in a cell takes the width the cell gives it.
      *
      * Measured against the parent rather than against a number, because the number is whatever the
      * column happened to give it.
@@ -720,7 +731,7 @@ test.describe("the document editor", () => {
         const box = (await cell.boundingBox())!;
         await dragRowToPoint(page, inner, box.x + box.width / 2, box.y + 8);
 
-        const rendered = cell.locator(".note-markdown").first();
+        const rendered = cell.locator(".cm-note-host, .note-markdown").first();
         await expect(rendered).toBeVisible({ timeout: 20_000 });
         const fills = await rendered.evaluate((element) => {
             const parent = element.parentElement!;

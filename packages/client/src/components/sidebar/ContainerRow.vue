@@ -74,7 +74,7 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import { configureExisting, creatableTypes, createInto } from "./create";
-import { containerIconName, resolveIcon } from "./icons";
+import { containerIcon, resolveIcon } from "./icons";
 import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
 import {
     activeDrag,
@@ -134,9 +134,8 @@ const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
 const isSelected = computed(() => selectedContainerId.value === props.container.id);
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
-/** Which glyph this row shows — {@link containerIconName}, for the container the row stands for. */
-const iconName = computed(() => containerIconName(subject.value));
-const icon = computed(() => resolveIcon(iconName.value));
+/** Which glyph this row shows — {@link containerIcon}, for the container the row stands for. */
+const icon = computed(() => containerIcon(subject.value));
 
 /** The row's colour, on the glyph rather than the row: hover, selection and the drop line own the background. */
 const tint = computed(() => (subject.value.color ? { color: `var(--note-label-${subject.value.color})` } : undefined));

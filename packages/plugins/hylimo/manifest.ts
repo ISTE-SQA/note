@@ -56,6 +56,20 @@ export const manifest = {
             type: "hylimo",
             name: "Diagram",
             icon: "shapes",
+            /**
+             * HyLiMo's own mark, in one weight.
+             *
+             * Their logo is a hexagon with a hexagonal ring inside it and a gecko in the middle, and
+             * the two hexagons are the part of it that survives being drawn in a single stroke at
+             * sixteen pixels. The gecko does not: it was tried, and at the size a sidebar row draws
+             * an icon it is a diagonal squiggle. Lucide's `hexagon` is the plain outline and reads as
+             * a shape rather than as a mark; the ring is what makes this one theirs.
+             *
+             * Drawn on lucide's grid — 24×24, stroke 2, round joins — because it stands in a column
+             * with lucide icons above and below it and a different weight would be visible before the
+             * drawing was. `shapes` above stays as the name for anything that can only carry one.
+             */
+            iconPaths: ["M8.4 3.6h7.2l3.6 8.4-3.6 8.4H8.4L4.8 12z", "M10.3 8.1h3.4l1.7 3.9-1.7 3.9h-3.4L8.6 12z"],
             // A diagram is a thing you make, so it is placed by hand: loose in a directory, or on
             // the page it illustrates, the way a drawing or a table is.
             creatableIn: ["directory", "document"],

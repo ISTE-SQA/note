@@ -132,6 +132,20 @@ export const containerTypeManifestSchema = z.object({
     /** Lucide icon name. */
     icon: z.string().min(1).max(120).default("box"),
     /**
+     * A glyph of the plugin's own, for a type that no lucide icon describes.
+     *
+     * The `d` attributes of an icon drawn on lucide's grid — 24×24, stroked in `currentColor` at
+     * width 2 with round caps and joins — which the shell renders as an `<svg>` with those attributes
+     * and nothing else. It stands in for {@link icon} wherever a container of this type is drawn; the
+     * lucide name stays required and is the fallback for anything that can only render a name.
+     *
+     * **Path data rather than markup**, and that is the whole security argument: a manifest is
+     * supplied by a plugin and rendered in the shell's own DOM, so it may not contain elements. A
+     * list of strings that end up in a `d` attribute cannot carry a script, a style or a foreign
+     * object however it is written.
+     */
+    iconPaths: z.array(z.string().min(1).max(2000)).max(12).optional(),
+    /**
      * Parent types a container of this type may live under — where it may be **created**, and equally
      * where it may be **moved**. `"*"` means anywhere the user may edit; an empty list means the type
      * is never placed by hand and is only created by its own plugin.

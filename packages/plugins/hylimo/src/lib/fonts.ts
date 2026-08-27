@@ -34,9 +34,20 @@ import { convertFontsToCssStyle, type FontData } from "@hylimo/diagram-common";
  * the one thing about `@font-face` in constructed sheets that used to be broken and no longer is.
  */
 
+/**
+ * The two pictures a canvas has fonts for at once.
+ *
+ * `model` is the diagram. `preview` is the little rendering the toolbox shows beside an entry while
+ * the pointer is on it, which is a **separately laid-out diagram** with a subset of its own — hover
+ * "Enum" and the preview says «enumeration» in a font nothing has declared. They are kept apart
+ * rather than merged into one list because the preview changes on every hover and the diagram's must
+ * survive that; keeping both in one sheet is what stops a hover un-declaring the diagram's own type.
+ */
+export type FontSlot = "model" | "preview";
+
 export interface FontSheet {
-    /** Declares exactly these fonts, replacing whatever this sheet held before. */
-    use(fonts: readonly FontData[]): void;
+    /** Declares these fonts for one slot, leaving the other slot's alone. */
+    use(slot: FontSlot, fonts: readonly FontData[]): void;
     /** Removes the sheet from the document. */
     dispose(): void;
 }
@@ -44,17 +55,28 @@ export interface FontSheet {
 export function documentFonts(): FontSheet {
     const sheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    const slots = new Map<FontSlot, readonly FontData[]>();
     /** The families currently declared, so an unchanged model does not re-parse a megabyte of base64. */
     let declared = "";
 
     return {
-        use(fonts: readonly FontData[]): void {
-            const key = fonts.map((font) => font.fontFamily).join(" ");
+        use(slot: FontSlot, fonts: readonly FontData[]): void {
+            slots.set(slot, fonts);
+            // Keyed by family, which is a hash of the subset: the diagram and its preview usually
+            // share most of their faces, and declaring one twice is a face the browser has to parse
+            // twice for no gain.
+            const all = new Map<string, FontData>();
+            for (const list of slots.values()) {
+                for (const font of list) {
+                    all.set(font.fontFamily, font);
+                }
+            }
+            const key = [...all.keys()].join(" ");
             if (key === declared) {
                 return;
             }
             declared = key;
-            sheet.replaceSync(convertFontsToCssStyle([...fonts]));
+            sheet.replaceSync(convertFontsToCssStyle([...all.values()]));
         },
         dispose(): void {
             document.adoptedStyleSheets = document.adoptedStyleSheets.filter((adopted) => adopted !== sheet);

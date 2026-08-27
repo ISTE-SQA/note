@@ -105,6 +105,13 @@ export interface ContainerTypeDescriptor {
     label: string;
     /** Lucide icon name. */
     icon: string;
+    /**
+     * A glyph the plugin ships instead of naming one, as path data on lucide's grid.
+     *
+     * Null for almost every type. Where it is present it wins over {@link icon}, which stays the
+     * fallback for anything that can only carry a name — the icon picker's tiles, a user's override.
+     */
+    iconPaths: string[] | null;
     requiresConfiguration: boolean;
     /** JSON Schema for the questions asked before one is created (ADR 0010); null when there are none. */
     configSchema: Record<string, unknown> | null;

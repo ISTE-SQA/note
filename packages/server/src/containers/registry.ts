@@ -22,6 +22,8 @@ export interface ContainerTypeDescriptor {
     label: string;
     /** Default lucide icon name. */
     icon: string;
+    /** The plugin's own glyph, as lucide-grid path data, if it ships one. See the manifest schema. */
+    iconPaths?: string[];
     /**
      * Parent types a container of this type may live under — created *or* moved. `"*"` means anywhere
      * the user has edit permission; an empty list means it is never placed through the UI (only by
@@ -340,6 +342,7 @@ export class ContainerTypeRegistry {
                     pluginId: row.id,
                     label: declared.name,
                     icon: declared.icon,
+                    iconPaths: declared.iconPaths,
                     creatableIn: declared.creatableIn,
                     contains: declared.contains,
                     // Declared when the two answers differ — a mail message may be placed in a thread

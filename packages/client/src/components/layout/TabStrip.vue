@@ -2,7 +2,7 @@
 import DropLine from "@/components/DropLine.vue";
 import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, leftElement, springLoaded } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
-import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
 import { activateTab, closeTab, draggingTabId, moveTab, openBlankTab, openInLayout, promoteTab } from "@/state/layout";
@@ -114,7 +114,10 @@ function iconOf(tab: LayoutTab) {
         const label = pluginViewLabel(tab.kind);
         return label?.icon ? resolveIcon(label.icon) : Compass;
     }
-    return resolveIcon(containersById.get(tab.containerId)?.icon);
+    const container = containersById.get(tab.containerId);
+    // Through `containerIcon`, so a tab wears the same glyph as the row that opened it — including a
+    // type's own drawing and this user's override for the type, neither of which a bare `icon` has.
+    return container ? containerIcon(container) : resolveIcon(null);
 }
 
 /**

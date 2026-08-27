@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import { vTooltip } from "@/state/tooltip";
-import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { openContainer } from "@/components/search/navigate";
 import { describeType } from "@/state/container-types";
 import { containersById, ensureContainer, homeContainer, loadAncestors } from "@/state/containers";
@@ -56,7 +56,9 @@ const state = ref<"loading" | "ready" | "denied">("loading");
 const path = ref<Container[]>([]);
 
 const container = computed(() => containersById.get(props.containerId));
-const icon = computed(() => resolveIcon(container.value?.icon ?? describeType(container.value?.type)?.icon));
+const icon = computed(() =>
+    container.value ? containerIcon(container.value) : resolveIcon(describeType(container.value)?.icon)
+);
 const typeLabel = computed(() => describeType(container.value?.type)?.label ?? container.value?.type);
 
 /**

@@ -157,6 +157,24 @@ punctuation. So the projection comes from this plugin's service instead (ADR 003
 messages are all in the text, structured, and search matching `getItems` is search matching what
 somebody wrote.
 
+**A container type may now ship its own glyph, and this is the first one to.** Lucide has sixteen
+hundred icons and none of them is somebody else's product, so a type whose identity _is_ a mark could
+only pick the nearest generic shape — `shapes`, here, which is also what a drawing might pick. A
+manifest may instead carry `iconPaths`: the `d` attributes of an icon drawn on lucide's own grid,
+which the shell renders with lucide's own attributes so that it sits in a sidebar column at the same
+weight as everything around it. **Path data and not markup** is the whole of the security argument:
+what a plugin supplies ends up inside a `d` attribute of an element the shell creates, so there is
+nothing for a script or a `<style>` to arrive in, and no foreign markup is ever parsed.
+
+Two things about _when_ it applies were not obvious. A container is stamped with its type's icon name
+when it is created, so "this container has an icon" is not "somebody chose an icon for this
+container" — read as a choice, the drawing would never appear on anything. And the four places that
+resolved a container's glyph by hand now all go through `containerIcon`, which is what the comment on
+that function had always claimed: a container has one glyph wherever it is drawn.
+
+HyLiMo's own mark is a hexagon with a hexagonal ring inside it and a gecko in the middle. The two
+hexagons survive being drawn in one stroke at sixteen pixels; the gecko was tried and does not.
+
 **Undo granularity is the CRDT's merge interval.** HyLiMo's own editors suppress Monaco's undo stops
 for the length of a drag; Loro's undo manager merges consecutive commits from this peer instead, and a
 drag's edits are one animation frame apart, so a drag is one step without being told to. What the

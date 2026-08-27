@@ -55,15 +55,23 @@ const emit = defineEmits<{
  * the model arrives and both `setModel` and `updateModel` carry it in the same field.
  */
 function measure(action: Action): void {
-    const root = (action as { newRoot?: { rootBounds?: Bounds; fonts?: FontData[] } }).newRoot;
-    const size = root?.rootBounds?.size;
+    const message = action as {
+        newRoot?: { rootBounds?: Bounds; fonts?: FontData[] };
+        root?: { fonts?: FontData[] };
+    };
+    const size = message.newRoot?.rootBounds?.size;
     if (size !== undefined && size.width > 0 && size.height > 0) {
         emit("natural", { width: size.width, height: size.height });
     }
-    if (root?.fonts !== undefined) {
-        // The model carries the subsetted fonts, and they have to be declared in the document rather
-        // than in the SVG that names them. See `lib/fonts.ts`.
-        fonts.use(root.fonts);
+    // The model carries the subsetted fonts, and they have to be declared in the document rather than
+    // in the SVG that names them (`lib/fonts.ts`). `newRoot` is the diagram — `setModel` and
+    // `updateModel` both use that field — and `root` is the toolbox's preview, which is a second
+    // diagram laid out on its own and therefore has a subset of its own.
+    if (message.newRoot?.fonts !== undefined) {
+        fonts.use("model", message.newRoot.fonts);
+    }
+    if (message.root?.fonts !== undefined) {
+        fonts.use("preview", message.root.fonts);
     }
 }
 

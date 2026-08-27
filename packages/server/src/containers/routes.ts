@@ -726,6 +726,8 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         pluginId: z.string(),
         label: z.string(),
         icon: z.string(),
+        /** A glyph the plugin ships, as lucide-grid path data. Null for the types that use a name. */
+        iconPaths: z.array(z.string()).nullable(),
         requiresConfiguration: z.boolean(),
         /** The questions to ask before creating one, and which of the answers are credentials. */
         configSchema: z.record(z.string(), z.unknown()).nullable(),
@@ -764,6 +766,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 pluginId: descriptor.pluginId,
                 label: descriptor.label,
                 icon: descriptor.icon,
+                iconPaths: descriptor.iconPaths ?? null,
                 requiresConfiguration: descriptor.requiresConfiguration,
                 configSchema: descriptor.configSchema ?? null,
                 secrets: descriptor.secrets,

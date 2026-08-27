@@ -2,7 +2,7 @@ import { logger } from "@/lib/logger";
 import { userSettings } from "@/state/auth";
 import { describeType } from "@/state/container-types";
 import { File as FileIcon } from "@lucide/vue";
-import { shallowRef, type Component } from "vue";
+import { h, shallowRef, type Component } from "vue";
 
 /**
  * Container icons arrive from the server as lucide *names* (`folder`, `house`), because the plugin
@@ -90,6 +90,59 @@ export function iconNames(): string[] {
     );
 }
 
+/**
+ * A glyph a plugin ships with its container type, drawn here rather than named.
+ *
+ * Lucide has sixteen hundred icons and no icon for somebody else's product, so a type whose identity
+ * *is* a mark — a HyLiMo diagram, and whatever comes next — could only pick the nearest generic
+ * shape. The manifest may instead carry the `d` attributes of an icon drawn on lucide's own grid, and
+ * this renders them with lucide's own attributes so that the result sits in a row at the same weight
+ * as every icon beside it.
+ *
+ * **Paths and not markup**, which is the whole of the security story: what a plugin supplies ends up
+ * inside a `d` attribute of an element this function creates. There is no parsing of foreign markup
+ * anywhere in the chain, so there is nothing for a script, a `<style>` or a `<foreignObject>` to
+ * arrive in. The rest of the SVG is ours.
+ *
+ * Cached by the joined path data, because a `render` function is compared by identity: a fresh
+ * component per call would make every row a different component and remount every icon in the tree
+ * on every listing.
+ */
+const drawn = new Map<string, Component>();
+
+export function drawIcon(paths: readonly string[]): Component {
+    const key = paths.join("|");
+    const existing = drawn.get(key);
+    if (existing) {
+        return existing;
+    }
+    const component: Component = {
+        name: "PluginIcon",
+        render() {
+            return h(
+                "svg",
+                {
+                    xmlns: "http://www.w3.org/2000/svg",
+                    width: 24,
+                    height: 24,
+                    viewBox: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": 2,
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                    // The same class lucide puts on its own, which the sidebar's `:not([class*='text-'])`
+                    // rule and the export view's stroke rules are both written against.
+                    class: "lucide"
+                },
+                paths.map((d) => h("path", { d }))
+            );
+        }
+    };
+    drawn.set(key, component);
+    return component;
+}
+
 export function resolveIcon(name: string | null | undefined): Component {
     if (!name) {
         return fallbackIcon;
@@ -125,8 +178,25 @@ export function containerIconName(container: IconSubject): string | null {
     );
 }
 
-/** {@link containerIconName}, resolved. Starts the icon set loading, so a caller needs nothing else. */
+/**
+ * {@link containerIconName}, resolved. Starts the icon set loading, so a caller needs nothing else.
+ *
+ * A type's own glyph is used only when nothing more specific has been asked for: an icon put on the
+ * container, or this user's override for the type, both name a lucide icon and both mean somebody
+ * chose it. The plugin's drawing is the default, which is exactly where a manifest's opinion belongs.
+ */
 export function containerIcon(container: IconSubject): Component {
     ensureIcons();
+    const type = describeType(container.type);
+    const paths = type?.iconPaths;
+    // "Nobody has chosen anything else." A container is *stamped* with its type's icon when it is
+    // created (`icon: request.icon ?? descriptor.icon` on the server), so an icon equal to the type's
+    // default is not a choice — it is the default, written down. Treating it as one would mean the
+    // type's own drawing never appeared on a single container, which is every container.
+    const own = container.icon;
+    const overridden = userSettings.value.typeIcons?.[container.type];
+    if (paths && paths.length > 0 && !overridden && (!own || own === type?.icon)) {
+        return drawIcon(paths);
+    }
     return resolveIcon(containerIconName(container));
 }

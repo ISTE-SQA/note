@@ -31,6 +31,7 @@ function registry(): ContainerTypeDescriptor[] {
     const base = {
         pluginId: "test",
         icon: "file",
+        iconPaths: null,
         requiresConfiguration: false,
         configSchema: null,
         secrets: [],

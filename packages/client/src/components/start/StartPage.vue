@@ -8,10 +8,10 @@ import PluginHitRow from "@/components/search/PluginHitRow.vue";
 import { rowContextFor } from "@/components/search/rows";
 import { fromIndex } from "@/state/container-search";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { containerIcon, ensureIcons } from "@/components/sidebar/icons";
 import { containersById, ensureContainer } from "@/state/containers";
 import { recentContainers } from "@/state/recents";
-import { createSearchController, describeContainerType, ensureContainerTypes } from "@/state/search";
+import { createSearchController, ensureContainerTypes } from "@/state/search";
 import { consumeSeed, seedFor } from "@/state/start";
 import { paneViewKey, tabViewKey, viewScope } from "@/state/view-state";
 import { useIntersectionObserver } from "@vueuse/core";
@@ -200,7 +200,7 @@ const suggestions = computed(() =>
 );
 
 function iconOf(container: { icon: string | null; type: string }): Component {
-    return resolveIcon(container.icon ?? describeContainerType(container.type)?.icon);
+    return containerIcon(container);
 }
 
 /** Where it lives, so two things called "Notes" can be told apart. */

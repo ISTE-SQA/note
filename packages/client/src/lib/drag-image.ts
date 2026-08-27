@@ -1,4 +1,4 @@
-import { resolveIcon } from "@/components/sidebar/icons";
+import { containerIcon, resolveIcon } from "@/components/sidebar/icons";
 import { containersById } from "@/state/containers";
 import type { ContainerDrag } from "@note/protocol";
 import { createApp, h } from "vue";
@@ -39,7 +39,9 @@ export function applyDragImage(event: DragEvent, drag: ContainerDrag, label: str
 
     const app = createApp({
         render: () => [
-            h(resolveIcon(container?.icon ?? null), { class: "size-4 shrink-0 text-muted-foreground" }),
+            h(container ? containerIcon(container) : resolveIcon(null), {
+                class: "size-4 shrink-0 text-muted-foreground"
+            }),
             h("span", { class: "truncate" }, title)
         ]
     });

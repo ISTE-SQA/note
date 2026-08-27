@@ -100,7 +100,7 @@ variable "registry_insecure" {
 }
 
 variable "registry_storage_size" {
-  description = "PVC size for the registry's blob store. Twelve images with shared layers, plus every previous revision until you garbage-collect."
+  description = "PVC size for the registry's blob store. Twelve images, about 1.2 GB compressed with their layers shared, plus every previous revision until you garbage-collect."
   type        = string
   default     = "20Gi"
 }

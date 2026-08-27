@@ -53,11 +53,51 @@ wired correctly and answering the wrong question. The renderer calls the server 
 Service, never through the gateway, so the route that matches the prefix now names no backend at all:
 404 by the spec, 503 from Traefik, and nothing implementation-specific left in the file.
 
-Not done and not attempted: an actual `tofu apply` of the whole thing. The box still has no room for
-the registry plus twelve images, so the bootstrap Jobs and the instance itself remain unverified — as
-the 2026-08-19 note below already said. What is now verified is that the images build, that all
-fourteen bundles reach the origin, and that the Gateway, its three routes and the routing precedence
-behave as written on a real cluster.
+Not done and not attempted: an actual `tofu apply` of the whole thing, so the bootstrap Jobs and the
+instance itself remain unverified — as the 2026-08-19 note below already said. What is now verified
+is that the images build, that all fourteen bundles reach the origin, and that the Gateway, its three
+routes and the routing precedence behave as written on a real cluster.
+
+**All twelve images are 2.97 GB on disk, not the 5-something a sum of their sizes suggests**, and
+saying so corrects a claim made earlier in this session. `docker system df -v`, deduplicated:
+
+|                  | SIZE    | SHARED | UNIQUE    |
+| ---------------- | ------- | ------ | --------- |
+| `render`         | 1.82 GB | 328 MB | 1.49 GB   |
+| `server`         | 563 MB  | 328 MB | 235 MB    |
+| `plugin-origin`  | 256 MB  | 82 MB  | 174 MB    |
+| a plugin backend | 405 MB  | 328 MB | **77 MB** |
+| `client`         | 108 MB  | 82 MB  | 27 MB     |
+
+The eight backends cost 77 MB each on top of a Node base that nine images share — the count was never
+the problem. Three things were, and all three are fixed:
+
+- **The renderer was 3.57 GB and shared not one layer**, because it was `FROM
+mcr.microsoft.com/playwright`: an Ubuntu of its own plus 1.3 GB of browsers, of which Firefox
+  (302 MB) and WebKit (293 MB) are ones `renderer.ts` cannot launch — it imports `chromium` and
+  nothing else. It is now the shared Node base with `npx playwright install --with-deps chromium` on
+  top: **1.82 GB, 1.49 GB unique, 512 MB compressed** — smaller than gotenberg's 700 MB, which bundles
+  LibreOffice as well. Verified by rendering a PDF and a PNG in it, with Latin, Greek, Cyrillic, CJK,
+  emoji and maths all drawing (51 fonts; `--with-deps` brings its own set).
+- **`@electric-sql/pglite` was in the API server**, 26 MB of an embedded Postgres it never opens. Self-
+  inflicted earlier today: adding `packages/desktop/package.json` to the manifests stage so `tsc -b`
+  could build the desktop project made PGlite a production dependency workspace-wide, which is the
+  exact trap the Dockerfile's own comment describes. The runtime dep stages drop `packages/desktop`
+  now; the build stage still has it.
+- **Both libc flavours of every native package were installed**, and this is a Debian image. 29 MB of
+  it is `@napi-rs/canvas-linux-x64-musl`. Dropped in the deps stages — _not_ the runtime ones, because
+  a `RUN rm` after a `COPY` writes a whiteout and the image does not shrink, which is how the first
+  attempt failed.
+
+Server: 642 → 563 MB. All twelve: 5.14 → 2.97 GB.
+
+**What `@napi-rs/canvas` is not: removable.** Deleting the whole package saves 62 MB and looks safe
+from `extract.ts`, which asks pdfjs for text with `disableFontFace` and `useSystemFonts: false` and
+never renders a page. pdfjs's legacy build takes `DOMMatrix` from canvas at _module load_, so the
+import throws and every PDF in the instance silently stops being indexed. Only the musl half goes.
+
+**The disk this box actually runs out of is the build cache**, not the images: 7.5 GB against 2.97 GB.
+`docker builder prune` is the first move, not `enable_render_service = false`.
 
 **2026-08-26: a text drag is a move, and the box around an editor is the editor's** (ADR 0079).
 The third round of the same report: "it shows the cursor but not the blue line", "moving it inside a
@@ -7446,12 +7486,12 @@ things, and only one of them was in the parts a unit test can reach. Worth readi
 a shadow root does to a library that was written for a page:
 
 - **`@font-face` in a shadow tree is ignored** — the CSS Fonts spec collects faces from the
-  *document's* font source. HyLiMo renders its subsetted fonts as a `<style>` inside the SVG, so every
+  _document's_ font source. HyLiMo renders its subsetted fonts as a `<style>` inside the SVG, so every
   diagram drew in the browser's default sans while `getComputedStyle` reported the right family.
   `lib/fonts.ts` puts them in the document, one constructed sheet per canvas, two slots (the diagram
   and the toolbox's element preview, which is a separate layout with a subset of its own).
 - **A class name shared with the library** — this plugin put `hylimo` on the canvas wrapper and
-  declared the `sprotty` container query on it; the toolbox puts `hylimo` on *itself*, so it became a
+  declared the `sprotty` container query on it; the toolbox puts `hylimo` on _itself_, so it became a
   size container and answered `60cqw` against its own 300px. Every tool button was half size.
 - **CodeMirror's base theme beats a plugin stylesheet** in a shadow root, because adopted sheets are
   ordered before the root's own `<style>` elements. The selection, the completion menu, the lint
@@ -7460,6 +7500,6 @@ a shadow root does to a library that was written for a page:
 
 Also new, and platform-wide: **a container type may ship its own glyph** (`iconPaths` in the manifest,
 ADR 0085). Path data on lucide's grid, rendered by the shell; no markup crosses. Note that a container
-is *stamped* with its type's icon name at creation, so `container.icon` is not evidence that anybody
+is _stamped_ with its type's icon name at creation, so `container.icon` is not evidence that anybody
 chose one — `containerIcon` compares it with the type's default, and every place that used to resolve
 a glyph by hand now goes through that one function.

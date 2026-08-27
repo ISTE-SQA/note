@@ -95,7 +95,7 @@ resource "kubernetes_deployment" "registry" {
           }
           env {
             # Without this, deleting a manifest is impossible and the only way to reclaim space is to
-            # delete the volume. Twelve images per revision fills 20Gi faster than it sounds.
+            # delete the volume. Twelve images a revision, ~1.2Gi compressed, fills 20Gi faster than it sounds.
             name  = "REGISTRY_STORAGE_DELETE_ENABLED"
             value = "true"
           }

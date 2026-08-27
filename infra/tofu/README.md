@@ -26,6 +26,22 @@ answer for their types — turn one off and the agent and the search index see a
 as its title and nothing more (ADR 0036). `chat`, `workflow`, `directory`, `document`, `file` and
 `probe` are frontend-only: they draw a type the platform itself owns, or one that needs no server.
 
+### What they cost
+
+Measured, deduplicated, with `docker system df -v` — the twelve are 2.97 GB on disk together, against
+a 6.1 GB sum of their individual sizes. The sharing is the reason: the API server, the eight plugin
+backends and the renderer are all the same 328 MB Node base, the shell and the plugin origin the same
+82 MB nginx one, so the marginal cost of a plugin backend is about 77 MB, not 405.
+
+|                            | on disk | in the registry |
+| -------------------------- | ------- | --------------- |
+| `render`                   | 1.49 GB | 512 MB          |
+| the other eleven, together | 1.49 GB | ~700 MB         |
+
+The renderer is half of it on its own, and that is after being moved off Playwright's image (below).
+It is `enable_render_service = false` if an instance does not export, and that halves the deployment's
+image footprint.
+
 Twelve images, one per deployable. The eight plugin backends come from a single parameterised
 Dockerfile stage (`--build-arg PLUGIN=<name>`), and each installs its dependencies with
 `npm ci --omit=dev --workspace=@note/plugin-<name>`. That is what makes the spec's claim about a
@@ -238,6 +254,11 @@ its own, and the two drifted the moment a backend was added.
   `namespace` therefore rebuilds the plugin images.
 - **rustfs answers 403 to an unauthenticated request**, so an httpGet probe reads a healthy server as
   a failure. Both probes ask whether the port answers at all.
+- **A `RUN rm` cannot shrink an image.** Deleting what an earlier `COPY` brought in writes a whiteout
+  and leaves the bytes in the layer underneath — measured, the server did not lose a byte until the
+  same `rm` moved up into the stage that builds the tree.
+- **The build cache is bigger than every image put together**: 7.5 GB against 2.97 GB, and it is what
+  a machine with no room actually runs out of. `docker builder prune` before blaming the images.
 - **The Postgres collation is ICU**, matching `infra/docker-compose.yaml`. Full-text search behaviour
   follows the collation, so a database initialised with the libc provider would sort and match
   differently from every database the tests ran against.

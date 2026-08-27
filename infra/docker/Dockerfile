@@ -12,11 +12,12 @@
 # mount there is a parse error rather than a slower build.
 #
 # Debian rather than Alpine throughout, for one reason: `@node-rs/argon2` resolves a prebuilt native
-# binding per libc, and the render service's base image (Playwright's) is Debian. A musl builder
-# feeding a glibc runtime is the kind of mistake that only shows up at the first login attempt.
+# binding per libc. A musl builder feeding a glibc runtime is the kind of mistake that only shows up
+# at the first login attempt. It is also the distribution Playwright supports for Chromium, which
+# matters now that the renderer installs its browser onto this base rather than starting from
+# Playwright's own image.
 
 ARG NODE_IMAGE=node:24-bookworm-slim
-ARG PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.62.1-noble
 
 
 # ---------------------------------------------------------------------------------------------
@@ -161,16 +162,49 @@ RUN set -eu; \
 # `dependencies` regrows every image here, including images for plugins that never import it. The
 # symptom is image size and nothing else.
 # ---------------------------------------------------------------------------------------------
-FROM manifests AS server-deps
-RUN npm ci --omit=dev --workspace=@note/server --no-audit --no-fund
 
-FROM manifests AS render-deps
-RUN npm ci --omit=dev --workspace=@note/render-service --no-audit --no-fund
+# `packages/desktop` is removed before each install, and this is the concrete case the paragraph
+# above describes rather than a hypothetical one. Electron's `@electric-sql/pglite` is a *production*
+# dependency of the desktop app, npm computes `dev` once over the whole workspace, and `--omit=dev`
+# therefore keeps it — so the API server's image gained 26 MB of an embedded Postgres it will never
+# open, on the day `packages/desktop/package.json` was added to the manifests stage so that
+# `tsc -b` could build the desktop project.
+#
+# It is removed here rather than left out of `manifests` because the two stages need different
+# things: the *build* needs the manifest (the project is in `tsconfig.build.json`), and the runtime
+# trees need it gone. npm treats an absent workspace directory as a workspace that does not exist,
+# which is a trap everywhere else in this file and is exactly the behaviour wanted here.
+#
+# A native package ships one prebuilt binding per platform *and per libc*, and both `linux-x64-gnu`
+# and `linux-x64-musl` match this machine, so npm installs both and the runtime loads one. Every
+# image here is Debian, so the musl half is dead weight in all of them — 29 MB of it in
+# `@napi-rs/canvas` alone, which is the largest single thing in the server image after pdfjs.
+#
+# Dropped here rather than in the runtime stages, which is the whole point: a `RUN rm` after the
+# `COPY --from=*-deps` writes a whiteout and the bytes stay in the layer underneath. Measured — the
+# image did not lose a byte until this moved up here.
+#
+# Only the musl copies. Deleting the whole of `@napi-rs/canvas` looks safe from `extract.ts`, which
+# asks pdfjs for text with `disableFontFace` and `useSystemFonts: false` and never renders a page.
+# It is not: pdfjs's legacy build takes `DOMMatrix` and `ImageData` from canvas at *module load*, so
+# the import throws `ReferenceError: DOMMatrix is not defined` and every PDF in the instance silently
+# stops being indexed.
+FROM manifests AS pruned
+RUN rm -rf packages/desktop
 
-FROM manifests AS plugin-deps
+FROM pruned AS server-deps
+RUN npm ci --omit=dev --workspace=@note/server --no-audit --no-fund \
+    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} +
+
+FROM pruned AS render-deps
+RUN npm ci --omit=dev --workspace=@note/render-service --no-audit --no-fund \
+    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} +
+
+FROM pruned AS plugin-deps
 # Which plugin this image is for. Every plugin directory `<name>` is the package `@note/plugin-<name>`.
 ARG PLUGIN
-RUN npm ci --omit=dev --workspace=@note/plugin-${PLUGIN} --no-audit --no-fund
+RUN npm ci --omit=dev --workspace=@note/plugin-${PLUGIN} --no-audit --no-fund \
+    && find node_modules -maxdepth 3 -type d -name '*-linux-*-musl' -prune -exec rm -rf {} +
 
 
 # ---------------------------------------------------------------------------------------------
@@ -199,6 +233,7 @@ COPY --from=build /app/packages/server/dist                  packages/server/dis
 
 # Drizzle needs the migration SQL at runtime, not only at generate time.
 COPY --from=build /app/packages/server/drizzle               packages/server/drizzle/
+
 
 # The cluster-side bootstrap: the plugin sync and the service-token issuing run from here.
 COPY infra/docker/bootstrap/ bootstrap/
@@ -252,10 +287,29 @@ CMD ["sh", "-c", "exec tsx packages/plugins/$PLUGIN/service/main.ts"]
 
 
 # ---------------------------------------------------------------------------------------------
-# render — Playwright's own image, because a browser's shared libraries are not worth assembling
-# by hand and the version has to match the `playwright` package exactly.
+# render — the same Node base as everything else, with Chromium installed onto it by Playwright.
+#
+# It used to be `FROM mcr.microsoft.com/playwright`, on the argument that a browser's shared
+# libraries are not worth assembling by hand and the version has to match the `playwright` package
+# exactly. The second half of that is still true and is what this does — `playwright install` is run
+# *by the installed package*, so the build it fetches is by construction the one the package drives,
+# which pinning an image tag only approximates. The first half was paid for in full and measured:
+#
+#     /ms-playwright   1.3 GB   chromium 390M · headless shell 262M · firefox 302M · webkit 293M
+#
+# Firefox and WebKit are 595 MB of browsers this service cannot launch — `renderer.ts` imports
+# `chromium` and nothing else — and Playwright's image also carries an Ubuntu of its own with the
+# system libraries for all three. That made the renderer 2.6 GB, sharing not one layer with the
+# eleven other images, which is most of the deployment's disk on its own.
+#
+# On the shared Node base, with only Chromium and only Chromium's libraries, the same service is a
+# fraction of that and the layers underneath it are the ones the API server and the eight plugin
+# backends already pull.
+#
+# `--with-deps` is what makes this safe to do by hand: it is Playwright's own list of apt packages
+# for this distribution, not a list maintained here.
 # ---------------------------------------------------------------------------------------------
-FROM ${PLAYWRIGHT_IMAGE} AS render
+FROM ${NODE_IMAGE} AS render
 WORKDIR /app
 ENV NODE_ENV=production
 
@@ -267,6 +321,15 @@ COPY --from=build /app/packages/editor-model/package.json   packages/editor-mode
 COPY --from=build /app/packages/editor-model/dist           packages/editor-model/dist/
 COPY --from=build /app/packages/render-service/package.json packages/render-service/
 COPY --from=build /app/packages/render-service/dist         packages/render-service/dist/
+
+# Out of $HOME and into a path of its own, because the process that installs the browser is root and
+# the process that launches it is not. Playwright's own image uses this location for the same reason.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+RUN npx playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* /root/.npm \
+    && useradd --create-home --user-group pwuser \
+    && chown -R pwuser:pwuser /ms-playwright
 
 USER pwuser
 CMD ["node", "packages/render-service/dist/index.js"]

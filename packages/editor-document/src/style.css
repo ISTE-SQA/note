@@ -348,9 +348,29 @@
     line-height: 0;
 }
 
-/* Deep enough for the copy button to stand in it whole; see `.cm-note-code-copy`. */
+/*
+ * Deep enough for the **language label**, and nothing more.
+ *
+ * It used to be `2.1rem`, sized so the copy button could stand in the strip whole — so every code
+ * block in every document carried 33.6px of empty grey above its first line to hold a button that is
+ * only there while the pointer is. The button floats over the code now, the way the *rendered* code
+ * block's has always done (`.note-code-copy`), and the strip is back to the one line of small caps it
+ * actually has to show: 21.6px, of which the label is 15.7.
+ */
 .cm-note-host .cm-line.cm-note-codeblock-open.cm-note-fence-hidden {
-    padding-top: 2.1rem;
+    padding-top: 1.35rem;
+}
+
+/*
+ * The opening fence paints above the lines below it, which is what "on top" costs.
+ *
+ * Every `.cm-note-codeblock` line is `z-index: 0` — a stacking context, so its `::before` band can sit
+ * behind its own text — and among equals the later sibling wins. The copy button is a child of the
+ * opening fence and is taller than the strip that fence occupies, so without this the part of it that
+ * hangs over the first line of code is painted *under* that line, and the pointer never reaches it.
+ */
+.cm-note-host .cm-line.cm-note-codeblock-open {
+    z-index: 1;
 }
 
 .cm-note-host .cm-line.cm-note-codeblock-close.cm-note-fence-hidden {

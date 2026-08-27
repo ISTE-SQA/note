@@ -7313,3 +7313,21 @@ over the first line now, which is what the rendered code block always did.
 
 Still not done from ADR 0084, and still the thing worth doing next: **moving the table into the
 document editor's bundle**.
+
+---
+
+**2026-08-27, backfill.** A projection runs on settle, so a rule change reaches only the documents
+somebody happens to edit afterwards. `npm run -w @note/server reproject` re-derives the lot through
+`DocumentProjection.project` itself — there is no job to enqueue, unlike `reindex` — forgetting each
+document as it goes, because nothing evicts what `CrdtService` loads in a process that never starts
+its timer.
+
+Run against the dev instance after ADR 0084: **6247 documents, no failures, 807 sections unchanged**
+(the reconcile is idempotent), **5 code blocks derived**. Verified by parsing every document that
+contains a fence and comparing the count to its rows — 5 documents, 0 disagreements. The instance
+simply has very little fenced code in it; the "twenty rows per page" worry the ADR weighs is real in
+principle and did not materialise here.
+
+Two of the five are inside `rocketchat-message` containers, which is consistent rather than
+surprising: a message is a `document@1`, and a heading in one has always produced a
+`document.section`. Run `reproject` after any future change to what a document derives.

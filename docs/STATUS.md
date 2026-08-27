@@ -7256,3 +7256,40 @@ Covered by `e2e/shell.spec.ts` → "pages the centre by scrolling, and clears it
 deletes this account's notifications first, for the same reason `globalSetup` deletes fixtures at the
 start of a run), plus the store's `clearing` block in `packages/client/test/notifications.test.ts` and
 one integration test in `shell.integration.test.ts`.
+
+---
+
+**2026-08-27: a block of a page belongs to the page** (ADR 0084). The user's proposal was to move a
+table's bytes into the page's `LoroDoc` — "there were lots of issues with tables by now all from them
+being a completely separate embedded thing" — and to give sections, tables and code blocks the same
+treatment without making embedding worse.
+
+The bytes did not move, and the ADR shows the arithmetic: of the seven table reports since ADR 0072,
+one is caused by the separate document and six by the separate _bundle_. The uniform thing is the
+treatment, not the storage.
+
+What is here now:
+
+- **`ContainerTypeImpl.partOfPage`**, and `table` sets it. It is half the answer — the type says what
+  this kind of thing can be, where the instance is filed says whether this one is — and the shell puts
+  the halves together in `isAPage`, marking every view that is a page in its own right with
+  `data-note-page`. `embedChrome` defaults to `partOfPage ? "none" : "card"`, so the flag the two
+  comments were smuggling this through is now derived rather than duplicated.
+- **One `UndoManager` per document**, not per editor. A table's cells were a dozen managers over one
+  document, each recording the others' operations.
+- **One order of undo steps per page**, in `editor/undo-scope.ts`, bounded by `data-note-page`. Both
+  registries are keyed on `globalThis` rather than replicated by a DOM event the way ADRs 0077/0079/
+  0082 do it: those carry a claim about the present, and a stack is a history no late joiner can catch
+  up on.
+- **`SETUP_ORIGIN`**, excluded from undo. Making a cell's text and filling an empty grid is what
+  mounting costs; mounting a 3×3 table used to put 29 steps on the page's stack before anyone typed.
+  Only visible in a browser — no test that builds a document by hand performs those writes.
+
+Not done, and named in the ADR as the next thing worth doing: **moving the table into the document
+editor's bundle**. That is what deletes the shadow boundary ADR 0078 is about and turns 0077, 0079 and
+0082 back into module state. Also not built: identity for code blocks, which the ADR specifies as
+_lazy_ — a heading is an outline node and wants a row eagerly, twenty snippets do not.
+
+`Ctrl-Shift-Z` is **not** broken. It was recorded as a defect in ADR 0083 and it was the probe:
+Playwright's `Control+Shift+z` sends a lowercase `key`, which CodeMirror's character-key lookup
+resolves to plain `Ctrl-z`. Write `Control+Shift+Z`.

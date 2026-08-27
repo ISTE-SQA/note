@@ -66,7 +66,17 @@ export const manifest = {
              * gives a hexagon of half-width 64 about (64, 64), a rind of radius 35.74 about
              * (63.32, 64.46), and a cut edge at 24° whose perpendicular distance from that centre is
              * 20.99 — a little more than a half, which is why the lime looks like it does. All of it
-             * is here scaled by one factor.
+             * is here scaled by one factor, and that factor is the largest the grid allows.
+             *
+             * Lucide draws on a 24x24 canvas whose live area is the 20x20 square from 2 to 22. That
+             * is measured rather than assumed: of the 1760 icons in the set, 833 stop at exactly
+             * x = 2 and 849 at exactly x = 22, and the median icon is 19 units across. A two-unit
+             * stroke then puts the ink at 1..23, which is the canvas's one unit of padding. So the
+             * hexagon is scaled until its widest point lands on 2 and 22 — its widest point being
+             * the middle of a rounded corner, at `a - corner / 4`, and not the vertex the corner
+             * replaces. Width binds before height does, because a flat-topped hexagon is only
+             * `cos 30` as tall as it is wide: the drawing is 20 x 18.7, and it cannot be bigger
+             * without leaving the grid or bending the hexagon out of true.
              *
              * The one thing a traced outline must have done to it: every line in a logo is the edge
              * of a *filled* shape, and every line in a lucide icon is the centre of a stroke two
@@ -81,13 +91,13 @@ export const manifest = {
              */
             iconPaths: [
                 // The hexagon, flat-topped and regular, with the logo's rounded corners.
-                "M20.55 14.6 18.52 18.1Q17.02 20.7 14.02 20.7H9.98Q6.98 20.7 5.48 18.1L3.45 14.6Q1.95 12 3.45 9.4L5.48 5.9Q6.98 3.3 9.98 3.3h4.04Q17.02 3.3 18.52 5.9l2.03 3.5Q22.05 12 20.55 14.6Z",
+                "M21.2 14.77 19 18.58Q17.4 21.35 14.2 21.35H9.8Q6.6 21.35 5 18.58L2.8 14.77Q1.2 12 2.8 9.23L5 5.42Q6.6 2.65 9.8 2.65H14.2Q17.4 2.65 19 5.42L21.2 9.23Q22.8 12 21.2 14.77Z",
                 // The lime: its rind, closed by the cut edge.
-                "M8.84 7.8A5.25 5.25 0 1 0 17.1 11.48Z",
+                "M8.61 7.44A5.68 5.68 0 1 0 17.51 11.4Z",
                 // Three segment lines, fanning from the middle of the cut edge as they do in the logo.
-                "M11.75 10.1 8.96 11.18",
-                "M12.44 10.83 10.64 14.87",
-                "M13.43 10.85 14.51 13.64"
+                "M11.85 9.88 8.52 11.16",
+                "M12.53 10.61 10.46 15.26",
+                "M13.53 10.63 14.8 13.96"
             ],
             // A diagram is a thing you make, so it is placed by hand: loose in a directory, or on
             // the page it illustrates, the way a drawing or a table is.

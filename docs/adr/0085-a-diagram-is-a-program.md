@@ -177,7 +177,13 @@ rather than approximated: every path in their `hylimo.svg` was sampled with `get
 least-squares circles fitted to the lime's rind and pith, which in the logo's own 128px viewport gives
 a hexagon of half-width 64 about (64, 64), a rind of radius 35.74 about (63.32, 64.46) and a cut edge
 at 24° whose perpendicular distance from that centre is 20.99 — a little more than a half, which is
-why the lime looks the way it does. One scale factor carries all of it onto the 24-unit grid.
+why the lime looks the way it does. One scale factor carries all of it onto the 24-unit grid, and
+that factor is the largest the grid allows: lucide's live area is the 20×20 square from 2 to 22 —
+measured, not assumed, since 833 of the 1760 icons stop at exactly x = 2 and 849 at exactly x = 22 —
+so the hexagon grows until its widest point lands on both. Its widest point is the middle of a
+rounded corner and not the vertex that corner replaces, and width binds before height does, a
+flat-topped hexagon being only `cos 30°` as tall as it is wide: the drawing is 20 × 18.7, which is
+as big as it gets without leaving the grid or bending the hexagon out of true.
 
 The one thing a trace must have done to it is the **inset**: every line in a logo is the edge of a
 filled shape and every line in a lucide icon is the centre of a two-unit stroke, so each outline moves

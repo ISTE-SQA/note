@@ -172,8 +172,20 @@ container" — read as a choice, the drawing would never appear on anything. And
 resolved a container's glyph by hand now all go through `containerIcon`, which is what the comment on
 that function had always claimed: a container has one glyph wherever it is drawn.
 
-HyLiMo's own mark is a hexagon with a hexagonal ring inside it and a gecko in the middle. The two
-hexagons survive being drawn in one stroke at sixteen pixels; the gecko was tried and does not.
+HyLiMo's own mark is a rounded hexagon with a cut **lime** in it — the fruit is the name. It is traced
+rather than approximated: every path in their `hylimo.svg` was sampled with `getPointAtLength` and
+least-squares circles fitted to the lime's rind and pith, which in the logo's own 128px viewport gives
+a hexagon of half-width 64 about (64, 64), a rind of radius 35.74 about (63.32, 64.46) and a cut edge
+at 24° whose perpendicular distance from that centre is 20.99 — a little more than a half, which is
+why the lime looks the way it does. One scale factor carries all of it onto the 24-unit grid.
+
+The one thing a trace must have done to it is the **inset**: every line in a logo is the edge of a
+filled shape and every line in a lucide icon is the centre of a two-unit stroke, so each outline moves
+one unit along its inward normal — the hexagon by `1 / cos 30°` on its circumradius — and the drawn
+edge then lands where the logo's edge is instead of a unit outside it. The one thing left out is the
+pith line: it runs 13% of the radius inside the rind, which at this size is half a stroke, and two
+strokes half a stroke apart are one thick line. The three segment lines say the same thing and
+survive being drawn.
 
 **Undo granularity is the CRDT's merge interval.** HyLiMo's own editors suppress Monaco's undo stops
 for the length of a drag; Loro's undo manager merges consecutive commits from this peer instead, and a

@@ -185,6 +185,22 @@ export function containerIconName(container: IconSubject): string | null {
  * container, or this user's override for the type, both name a lucide icon and both mean somebody
  * chose it. The plugin's drawing is the default, which is exactly where a manifest's opinion belongs.
  */
+/**
+ * A **type's** glyph — for a menu offering to make one, rather than for a container that is one.
+ *
+ * The "New…" menu, the search filters and the tree's own create menu all draw a type, and all three
+ * drew it by name. A type that ships a drawing has to be drawn everywhere it appears or the sidebar
+ * row and the menu item that made it disagree about what it is.
+ */
+export function typeIcon(type: { type: string; icon: string; iconPaths?: string[] | null }): Component {
+    ensureIcons();
+    const override = userSettings.value.typeIcons?.[type.type];
+    if (!override && type.iconPaths && type.iconPaths.length > 0) {
+        return drawIcon(type.iconPaths);
+    }
+    return resolveIcon(override ?? type.icon);
+}
+
 export function containerIcon(container: IconSubject): Component {
     ensureIcons();
     const type = describeType(container.type);

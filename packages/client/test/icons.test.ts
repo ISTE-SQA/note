@@ -101,6 +101,18 @@ describe("a container type's own glyph", () => {
         expect(icons.drawIcon(paths)).toBe(icons.drawIcon([...paths]));
     });
 
+    it("is drawn in a menu that offers the type, not only on the containers already made", async () => {
+        const icons = await load([descriptor()]);
+        // The "New…" menu, the tree's create menu and the search filters all draw a *type*.
+        expect((icons.typeIcon(descriptor()) as { name?: string }).name).toBe("PluginIcon");
+    });
+
+    it("gives way in a menu too, when this user has overridden the type", async () => {
+        const icons = await load([descriptor()]);
+        typeIcons.value = { hylimo: "sparkles" };
+        expect((icons.typeIcon(descriptor()) as { name?: string }).name).not.toBe("PluginIcon");
+    });
+
     it("is not used by a type that ships none", async () => {
         const icons = await load([descriptor({ type: "document", iconPaths: null })]);
         expect((icons.containerIcon({ type: "document", icon: "file-text" }) as { name?: string }).name).not.toBe(

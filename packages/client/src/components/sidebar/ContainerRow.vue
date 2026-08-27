@@ -74,7 +74,7 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import { configureExisting, creatableTypes, createInto } from "./create";
-import { containerIcon, resolveIcon } from "./icons";
+import { containerIcon, resolveIcon, typeIcon } from "./icons";
 import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
 import {
     activeDrag,
@@ -957,7 +957,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                             :key="descriptor.type"
                             @select="createChild(descriptor)"
                         >
-                            <component :is="resolveIcon(descriptor.icon)" class="size-4 text-muted-foreground" />
+                            <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
                             {{ descriptor.label }}
                         </ContextMenuItem>
                         <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">

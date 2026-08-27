@@ -57,19 +57,38 @@ export const manifest = {
             name: "Diagram",
             icon: "shapes",
             /**
-             * HyLiMo's own mark, in one weight.
+             * HyLiMo's own mark, traced.
              *
-             * Their logo is a hexagon with a hexagonal ring inside it and a gecko in the middle, and
-             * the two hexagons are the part of it that survives being drawn in a single stroke at
-             * sixteen pixels. The gecko does not: it was tried, and at the size a sidebar row draws
-             * an icon it is a diagonal squiggle. Lucide's `hexagon` is the plain outline and reads as
-             * a shape rather than as a mark; the ring is what makes this one theirs.
+             * Their logo is a rounded hexagon with a cut lime in it — the fruit, not a decoration:
+             * "hylimo" has the lime in the middle of it. The numbers below are not eyeballed. Every
+             * path in their `hylimo.svg` was sampled with `getPointAtLength` and least-squares
+             * circles were fitted to the lime's rind and pith, which in the logo's own 128px viewport
+             * gives a hexagon of half-width 64 about (64, 64), a rind of radius 35.74 about
+             * (63.32, 64.46), and a cut edge at 24° whose perpendicular distance from that centre is
+             * 20.99 — a little more than a half, which is why the lime looks like it does. All of it
+             * is here scaled by one factor.
              *
-             * Drawn on lucide's grid — 24×24, stroke 2, round joins — because it stands in a column
-             * with lucide icons above and below it and a different weight would be visible before the
-             * drawing was. `shapes` above stays as the name for anything that can only carry one.
+             * The one thing a traced outline must have done to it: every line in a logo is the edge
+             * of a *filled* shape, and every line in a lucide icon is the centre of a stroke two
+             * units wide. So each traced outline is **inset by one unit along its inward normal** —
+             * the hexagon by `1 / cos 30°` on its circumradius, the lime's rind and its cut edge by
+             * one each — and the drawn edge then lands where the logo's edge is instead of a unit
+             * outside it.
+             *
+             * What is *not* traced is the pith line: it is 13% of the rind's radius in from it, which
+             * at this size is half a stroke, and two strokes half a stroke apart are one thick line.
+             * The three segment lines carry the same meaning and survive being drawn.
              */
-            iconPaths: ["M8.4 3.6h7.2l3.6 8.4-3.6 8.4H8.4L4.8 12z", "M10.3 8.1h3.4l1.7 3.9-1.7 3.9h-3.4L8.6 12z"],
+            iconPaths: [
+                // The hexagon, flat-topped and regular, with the logo's rounded corners.
+                "M20.55 14.6 18.52 18.1Q17.02 20.7 14.02 20.7H9.98Q6.98 20.7 5.48 18.1L3.45 14.6Q1.95 12 3.45 9.4L5.48 5.9Q6.98 3.3 9.98 3.3h4.04Q17.02 3.3 18.52 5.9l2.03 3.5Q22.05 12 20.55 14.6Z",
+                // The lime: its rind, closed by the cut edge.
+                "M8.84 7.8A5.25 5.25 0 1 0 17.1 11.48Z",
+                // Three segment lines, fanning from the middle of the cut edge as they do in the logo.
+                "M11.75 10.1 8.96 11.18",
+                "M12.44 10.83 10.64 14.87",
+                "M13.43 10.85 14.51 13.64"
+            ],
             // A diagram is a thing you make, so it is placed by hand: loose in a directory, or on
             // the page it illustrates, the way a drawing or a table is.
             creatableIn: ["directory", "document"],

@@ -30,7 +30,7 @@ import ContainerRow from "./ContainerRow.vue";
 import FavouriteRows from "./FavouriteRows.vue";
 import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
-import { ensureIcons, resolveIcon } from "./icons";
+import { ensureIcons, typeIcon } from "./icons";
 import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
@@ -305,7 +305,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                                 :key="descriptor.type"
                                 @select="createAtTopLevel(descriptor)"
                             >
-                                <component :is="resolveIcon(descriptor.icon)" class="size-4 text-muted-foreground" />
+                                <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
                                 {{ descriptor.label }}
                             </ContextMenuItem>
                             <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ContainerQuickPick from "@/components/ContainerQuickPick.vue";
 import FilterBadge from "@/components/search/FilterBadge.vue";
-import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { ensureIcons, typeIcon } from "@/components/sidebar/icons";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
@@ -175,7 +175,7 @@ function chooseSubtree(id: string): void {
                         :data-testid="`search-type-${descriptor.type}`"
                         @click="toggleType(descriptor.type)"
                     >
-                        <component :is="resolveIcon(descriptor.icon)" class="size-4 shrink-0 text-muted-foreground" />
+                        <component :is="typeIcon(descriptor)" class="size-4 shrink-0 text-muted-foreground" />
                         <span class="flex-1 truncate">{{ descriptor.label }}</span>
                         <Check v-if="active.has(descriptor.type)" class="size-4 shrink-0 text-brand" />
                     </button>

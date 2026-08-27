@@ -1,0 +1,137 @@
+# ADR 0085 — A diagram is a program, and one language server draws every one of them
+
+- **Status:** accepted
+- **Date:** 2026-08-27
+- **Follows:** [ADR 0036](0036-a-containers-text-is-its-plugins-answer.md) — why a layout the platform does
+  not own is projected by the plugin's service and not by a browser
+- **Follows:** [ADR 0026](0026-a-shared-ui-library-crosses-into-plugins.md) — the shadow root every plugin
+  instance is mounted in, which is what most of the work below is against
+
+## Context
+
+[HyLiMo](https://hylimo.github.io) is a hybrid live modelling tool: a UML diagram is a program in a
+language called SyncScript, and the picture is what running it produces. The two are edited from
+either end — drag a box and the line that placed it is rewritten; edit the line and the box moves —
+so there is no model file beside the source, no export step, and nothing that can drift.
+
+It is published as an npm alpha (`@hylimo/*@3.0.0-alpha.2`), and it is a _toolkit_ rather than a
+component: a language server that parses, interprets, lays out and answers LSP requests; a sprotty
+canvas that renders the layout and turns gestures into edit protocol messages; and a Monarch grammar
+for whoever is doing the highlighting. It has one reference host, the HyLiMo website, and that host
+is built on Monaco and VS Code's web API — about 30 MB of editor infrastructure this product has no
+other use for, next to a CodeMirror that already edits every document, every table cell and every
+chat message in it.
+
+Three questions had to be answered to put it in Note, and each of them had an obvious wrong answer.
+
+## Decisions
+
+### 1. The editor is CodeMirror, with HyLiMo's own grammar interpreted rather than ported
+
+**Chosen:** `@codemirror/lsp-client` for the language-server half, and a small Monarch interpreter
+(`plugins/hylimo/src/lib/monarch.ts`) that runs the published `monarchTokenProvider` as a CodeMirror
+`StreamParser`.
+
+Monaco was the alternative and it is what the website uses, so it would have worked. It was rejected
+on what it costs to keep: a second editor in the page, with its own keymap, its own theme, its own
+idea of a scrollbar and its own copy of the CRDT binding problem — for one container type, in a
+product whose entire text-editing story is CodeMirror. `@codemirror/lsp-client` is new (it did not
+exist when HyLiMo's website was written) and it does the LSP half properly.
+
+Transcribing the grammar was the other obvious move and is the worse one. SyncScript has **no
+keywords**: every token is decided structurally, from position — an identifier is a _function_ if a
+`(` or a `{` follows it on the same line, a _property_ if a `.` precedes it, an _operator_ if it
+follows a complete expression, and a variable otherwise. Three identifier shapes (symbolic,
+alphanumeric, backticked) are spelled out as one regex that appears five times with small deliberate
+differences. A hand port would be a second grammar to keep equal to the first, and the ways it could
+quietly stop being equal are exactly the ways nobody notices. So the grammar stays upstream's and
+what was ported is the engine — a subset of Monarch: regex rules, `next`/`switchTo`, `@rematch`,
+`@pop`, `include`, and both rule shorthands. A version bump brings grammar fixes with it.
+
+The one place the two models genuinely differ is the newline. Monarch is written with `includeLF`, so
+`\n` is a character the rules match and one of them uses it to decide that an expression has ended;
+CodeMirror hands a parser one line at a time with no newline in it. The transition is therefore
+applied at the _start_ of each line, by matching the rules against a synthetic `"\n"` and keeping only
+the state change. That is a translation rather than a special case: the states where a newline changes
+nothing — inside a block comment, inside an unterminated string — are the ones whose rules say so, and
+they still say so.
+
+### 2. Two language servers, one per page, started by the first diagram that needs one
+
+**Chosen:** exactly what HyLiMo's own design asks for — a _primary_ server holding the documents and
+answering the editor, and a _secondary_ doing nothing but layout — shared by every diagram in the
+page, and constructed lazily.
+
+The two never address each other. Every `remote/*` message is relayed by the page
+(`lib/language-server.ts`), which is also what lets one client serve both. The split is why a diagram
+stays interactive while another is being laid out: layouting is a synchronous interpreter run with a
+step budget in the millions, and a primary doing it itself would stop answering keystrokes for the
+duration.
+
+Sharing is the part that had to be decided rather than inherited. A document with four diagrams
+embedded in it would otherwise hold eight workers, each with its own interpreter and its own font
+tables, to draw four pictures. The server keys documents, diagrams and clients by URI, so sharing
+costs nothing but the routing — and each _mounted view_ gets its own URI, so the same diagram open in
+a tab and embedded in the page beside it renders twice, live, instead of the second one being refused.
+
+Lazily, because the overwhelmingly common page has no diagram on it: this plugin is mounted for a
+directory listing that happens to contain one. `acquireLanguageServer` counts leases and the last one
+released takes the workers down after a minute — long enough that switching tabs, which unmounts one
+view and mounts another in the same frame, does not pay for a second startup.
+
+### 3. The diagram is the embed, not a picture of it
+
+**Chosen:** one view, in every render mode, with the source pane collapsed outside a tab.
+
+A drawing embedded in a page is a static picture (`plugin-excalidraw`), because a canvas takes the
+wheel and a page with one in it stops scrolling. A HyLiMo diagram is not that shape: it does not pan
+on a wheel it was not given, it has a definite size, and what makes it worth having on a page is that
+it is live. The editor is still mounted when it is not shown — the language server's idea of an open
+document _is_ the CodeMirror instance, because `client.plugin(uri)` is what sends `didOpen`, what
+syncs every change, and what a graphical edit is applied through — so a collapsed source pane is a
+collapsed pane and not an absent editor.
+
+## Consequences
+
+**Four things reach for `document` inside sprotty and had to be answered** (`lib/canvas.ts`). Sprotty
+half knows about shadow DOM: `ViewerOptions.shadowRoot` is the one lookup that had to work for
+anything to render. The other three fail silently and differently — the toolbox never appears
+(`AbstractUIExtension.initialize`), dragging an element does nothing (`document.elementFromPoint`
+answers with the shadow _host_ by specification), and clicking the canvas does not focus it, so every
+keyboard shortcut in the diagram is dead. Two are instance methods that are replaced; the third is a
+listener. Sprotty is bundled into this plugin, so nothing outside these containers is touched.
+
+**The server had to be told to declare a capability it already implements.** HyLiMo's `LanguageServer`
+advertises formatting and completion and syncs documents through `TextDocuments`, which handles
+incremental changes — but never says so, because the clients it was written for send changes
+regardless. `@codemirror/lsp-client` is stricter and correctly so: with no `textDocumentSync` in the
+initialize result it sends no `didChange` at all, which is a diagram that renders the text as it was
+when the tab opened and then never moves. The worker subclasses the server and declares
+`TextDocumentSyncKind.Incremental`; patching the message in the relay would have been the same lie
+told somewhere it could not be read.
+
+**Changes are synced on every keystroke, not on the client's 500 ms debounce.** The server holds its
+own copy of the text and computes graphical edits against it, so a debounced client hands it a
+document it has not seen the last keystroke of — and the edit it sends back names offsets that have
+moved.
+
+**Completion documentation is sanitized** (`lib/sanitize.ts`). In most LSP deployments the server is a
+compiler you installed; here the documentation a completion carries is read out of the document being
+edited, which in a product where documents are shared makes it somebody else's Markdown. Trusting it
+would mean trusting every collaborator with script execution in the shell's origin.
+
+**`hylimo@1` is its own schema, not `document@1`.** It is also one text container with one string in
+it, but `document@1` means _markdown_ and the platform acts on that meaning — deriving a title from
+the first heading, splitting the text into `document.section` containers, reading embed syntax out of
+it. Over SyncScript, where `#` is an ordinary operator character, that would invent sections from
+punctuation. So the projection comes from this plugin's service instead (ADR 0036), and it is the
+**source**: a HyLiMo diagram _is_ its program, so the classes, the operations and the order of the
+messages are all in the text, structured, and search matching `getItems` is search matching what
+somebody wrote.
+
+**Undo granularity is the CRDT's merge interval.** HyLiMo's own editors suppress Monaco's undo stops
+for the length of a drag; Loro's undo manager merges consecutive commits from this peer instead, and a
+drag's edits are one animation frame apart, so a drag is one step without being told to. What the
+interval cannot separate is a drag from typing immediately before it: the two merge, and one Ctrl-Z
+takes back both. That is the known cost, and a smaller one than a second undo stack that could
+disagree with the CRDT's about whose edit was whose.

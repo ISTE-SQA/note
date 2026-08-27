@@ -1,0 +1,199 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    createContainer,
+    resetLayout,
+    testsRoot,
+    testsRootId
+} from "./fixtures.js";
+
+/**
+ * HyLiMo diagrams, in a real browser (ADR 0085).
+ *
+ * Everything in this feature that can be checked without one already is: the Monarch engine against
+ * HyLiMo's own grammar, the relay between the two language servers against a pair of fake workers,
+ * the lease that keeps them off a page with no diagram on it, and every starter rendered through the
+ * real layout engine. What none of that can answer is whether the pieces meet — whether two module
+ * workers actually start under this product's CSP, whether sprotty draws anything inside a shadow
+ * root, and whether a box dragged in the picture rewrites the line of code that placed it.
+ *
+ * That last one is the whole feature. A diagram that renders and cannot be edited graphically is a
+ * picture of a program, which is what every other diagram-as-code tool already is.
+ */
+
+const source = [
+    "classDiagram {",
+    '    Zebrafish = class("Zebrafish") {',
+    "        public {",
+    "            stripes : Int",
+    "        }",
+    "    } layout {",
+    "        pos = apos(0, 0)",
+    "    }",
+    "}",
+    ""
+].join("\n");
+
+async function signIn(page: Page): Promise<void> {
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(adminEmail);
+    await page.getByLabel("Password").fill(adminPassword);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByTestId("side-rail")).toBeVisible();
+}
+
+/**
+ * Opens a container by **clicking its row**: the shell restores its last view group on boot and
+ * navigates to whatever tab was active, so an address bar navigation is replaced a moment later.
+ */
+async function open(page: Page, title: string): Promise<void> {
+    await expect(page.getByTestId("container-tree")).toBeVisible();
+    await page.getByRole("treeitem", { name: testsRoot, exact: true }).first().click();
+    await page.getByText(title, { exact: true }).first().click();
+}
+
+/** The diagram's own view, whichever shadow root it landed in. */
+function view(page: Page) {
+    return page.getByTestId("hylimo-view").first();
+}
+
+/** The SVG the layout engine produced — present only once a language server has rendered. */
+function canvas(page: Page) {
+    return view(page).locator("svg.hylimo").first();
+}
+
+/** The editor's text, read out of CodeMirror rather than out of the CRDT. */
+async function editorText(page: Page): Promise<string> {
+    // CodeMirror renders leading indentation as non-breaking spaces, which no assertion here
+    // means; `innerText` hands them over as U+00A0 and a comparison against a typed string fails.
+    return (await view(page).locator(".cm-content").first().innerText()).replace(/\u00a0/g, " ");
+}
+
+test.describe("a HyLiMo diagram", () => {
+    test.beforeEach(async ({ page }) => {
+        await signIn(page);
+    });
+
+    test("does not start a language server on a page with no diagram on it", async ({ page }) => {
+        // The claim ADR 0085 makes about the common case, checked from the browser's own resource
+        // log: the worker chunk is fetched when `new Worker` runs and at no other time, so its
+        // absence here is the absence of two interpreters nobody asked for.
+        await expect(page.getByTestId("container-tree")).toBeVisible();
+        const fetched = await page.evaluate(() =>
+            performance.getEntriesByType("resource").some((entry) => entry.name.includes("server-worker"))
+        );
+        expect(fetched, "no diagram is open, so nothing should have started one").toBe(false);
+    });
+
+    test("renders its source, highlights it, and draws the picture", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Zebrafish diagram ${testInfo.workerIndex}`;
+        const id = await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await expect(view(page)).toBeVisible();
+
+        // Empty: the pane offers the shapes rather than a blank canvas.
+        await expect(view(page).getByRole("button", { name: "Class diagram" })).toBeVisible();
+        await view(page).getByRole("button", { name: "Class diagram" }).click();
+
+        // The picture is the language server's answer, so this is also the assertion that two module
+        // workers started, registered with each other and laid a diagram out.
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+        await expect(canvas(page).locator("text").first()).toBeVisible();
+
+        // The grammar, running: `class` is called, so it is a function, and the string beside it is a
+        // string. Both are decided structurally — SyncScript has no keywords to match on.
+        await expect(view(page).locator(".cm-hyl-function").first()).toBeVisible();
+        await expect(view(page).locator(".cm-hyl-string").first()).toBeVisible();
+
+        expect(await editorText(page)).toContain("classDiagram");
+        expect(id).toBeTruthy();
+    });
+
+    test("redraws as the source is typed", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Typing diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.insertText(source);
+
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+        await expect(canvas(page).getByText("Zebrafish", { exact: true })).toBeVisible({ timeout: 30_000 });
+    });
+
+    test("rewrites the source when an element is dragged in the picture", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Dragged diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.insertText(source);
+        await expect(canvas(page).getByText("Zebrafish", { exact: true })).toBeVisible({ timeout: 30_000 });
+        expect(await editorText(page)).toContain("apos(0, 0)");
+
+        const element = canvas(page).getByText("Zebrafish", { exact: true });
+        const box = await element.boundingBox();
+        expect(box, "the class has to be on screen to be dragged").toBeTruthy();
+
+        // Sprotty tracks pointer events rather than HTML5 drag-and-drop, and it reads the canvas
+        // bounds on the press — a `down` and a `move` in the same frame leave it with nothing in
+        // flight. The same shape as the workflow canvas's wire helper, for the same reason.
+        await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(60);
+        await page.mouse.move(box!.x + box!.width / 2 + 60, box!.y + box!.height / 2 + 40, { steps: 12 });
+        await page.waitForTimeout(60);
+        await page.mouse.up();
+
+        // The numbers depend on the zoom the canvas settled at, so what is asserted is that the
+        // *source* moved — the server worked out a new position and the client wrote it into the
+        // text, which is the whole of hybrid live modelling.
+        await expect.poll(async () => await editorText(page), { timeout: 15_000 }).not.toContain("apos(0, 0)");
+        expect(await editorText(page)).toContain("apos(");
+    });
+
+    test("is live where it is embedded, with its source behind a button", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Embedded diagram ${testInfo.workerIndex}`;
+        const diagramId = await createContainer(admin, parent, "hylimo", title);
+        const pageTitle = `Diagram host ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "document", pageTitle);
+
+        await page.reload();
+        await open(page, pageTitle);
+        const editor = page.locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.insertText(`!embed[${diagramId}]\n`);
+
+        // An embed is the diagram itself, not a picture of one: it draws, and the source is a drawer
+        // rather than a pane. The editor behind it is mounted all the same — it is what holds the
+        // document open on the language server — which is why the toggle reveals rather than starts.
+        await expect(view(page)).toBeVisible({ timeout: 30_000 });
+        await expect(view(page).getByTestId("hylimo-source-toggle")).toBeVisible();
+        await expect(view(page).getByTestId("hylimo-source-pane")).toBeHidden();
+        await view(page).getByTestId("hylimo-source-toggle").click();
+        await expect(view(page).getByTestId("hylimo-source-pane")).toBeVisible();
+    });
+});

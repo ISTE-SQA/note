@@ -1,0 +1,160 @@
+import { RemoteRedoAction, RemoteUndoAction, TransactionalAction } from "@hylimo/diagram-protocol";
+import { createContainer, Toolbox, TYPES } from "@hylimo/diagram-ui";
+import type { Container } from "inversify";
+import type { Action } from "sprotty-protocol";
+import type { SModelElementImpl, SModelRootImpl, ViewerOptions } from "sprotty";
+import { overrideViewerOptions } from "sprotty";
+
+/**
+ * Sprotty, in a shadow root.
+ *
+ * Every plugin instance in Note is mounted into its own shadow root (Note.md §2.4.1), and sprotty was
+ * written for a page. It half knows about shadow DOM: `ViewerOptions.shadowRoot` names a *host*
+ * element whose `shadowRoot` the model viewer looks the canvas up in, which is the one lookup that
+ * had to work for anything to render at all. The other three reach for `document` unconditionally,
+ * and each one fails silently and differently:
+ *
+ * - **The toolbox never appears.** `AbstractUIExtension.initialize` finds the canvas with
+ *   `document.getElementById` and logs a warning nobody reads when it does not.
+ * - **Dragging an element does nothing.** `ElementFinder.findElementAtPoint` uses
+ *   `document.elementFromPoint`, which by specification answers with the shadow *host* — so the walk
+ *   up from it never reaches a model element, and every pointer-captured move is a silent no-op.
+ * - **Keyboard shortcuts are dead until something else takes focus.** `MouseTool` focuses the
+ *   clicked element by id through `document`, so clicking the canvas does not focus it, and undo,
+ *   redo and fit-to-screen are bound to a canvas that never has the keyboard.
+ *
+ * All three are answered here, in the one place a container is made, rather than by a fork of
+ * sprotty or a subclass per feature: two are instance methods that can be replaced, and the third is
+ * a listener. Sprotty is bundled *into this plugin* — only Vue, Loro and reka-ui are shared with the
+ * shell — so nothing outside these containers is affected.
+ */
+
+/** The parts of sprotty's UI extension base class this file has to stand in for. */
+interface UiExtensionInternals {
+    initialize(): boolean;
+    id(): string;
+    containerClass(): string;
+    initializeContents(container: HTMLElement): void;
+    containerElement: HTMLElement | undefined;
+    options: ViewerOptions;
+}
+
+/**
+ * `ElementFinder`, which `@hylimo/diagram-ui` binds but does not export.
+ *
+ * Reached through its DI symbol and described here rather than imported, which is the more robust of
+ * the two anyway: this is the shape the patch depends on, so a change to it is a type error here
+ * rather than a behaviour change nobody notices.
+ */
+interface ElementFinderLike {
+    findElementByDOMElement(model: SModelRootImpl, element: Element): SModelElementImpl | undefined;
+    findElementAtPoint(model: SModelRootImpl, clientX: number, clientY: number): SModelElementImpl | undefined;
+}
+
+let instances = 0;
+
+export interface ShadowCanvas {
+    /** The inversify container. Bind the model source into it, then resolve the action dispatcher. */
+    readonly container: Container;
+    /** The id the placeholder element in the template must carry. */
+    readonly widgetId: string;
+    /** Wires up focus-on-click. Call with the element the canvas is drawn inside. */
+    attach(wrapper: HTMLElement): () => void;
+}
+
+/**
+ * A sprotty container that renders into `root`, and the id its placeholder element must have.
+ *
+ * The host element is given an id if it has none: `ViewerOptions.shadowRoot` is an id looked up in
+ * the *document*, so the shadow root can only be reached through a host the document can name. The
+ * shell leaves the host unnamed, so this claims a spare field rather than overwriting one.
+ */
+export function createShadowCanvas(root: ShadowRoot, options: { readonly: boolean }): ShadowCanvas {
+    const index = instances++;
+    const widgetId = `hylimo-canvas-${index}`;
+    const host = root.host as HTMLElement;
+    if (host.id.length === 0) {
+        host.id = `hylimo-host-${index}`;
+    }
+
+    const container = createContainer(widgetId);
+    overrideViewerOptions(container, { shadowRoot: host.id });
+    patchToolbox(container, root);
+    patchElementFinder(container, root);
+    if (options.readonly) {
+        lock(container);
+    }
+
+    return {
+        container,
+        widgetId,
+        attach(wrapper: HTMLElement): () => void {
+            /**
+             * `pointerdown` rather than `click`, so a drag that ends outside the canvas has still
+             * focused it — which is most drags, and every one that ends on the toolbox.
+             */
+            const focus = (): void => {
+                root.getElementById(widgetId)?.querySelector<SVGSVGElement>("svg")?.focus();
+            };
+            wrapper.addEventListener("pointerdown", focus);
+            return () => wrapper.removeEventListener("pointerdown", focus);
+        }
+    };
+}
+
+/**
+ * A canvas somebody may look at and not change.
+ *
+ * Sprotty has the seam for this — every action goes through `IDiagramLocker` — and using it is much
+ * better than the two alternatives. Not mounting the canvas would hide a diagram from the people
+ * most likely to be reading one; letting it dispatch and having the *platform* refuse the write
+ * would be a box that moves under the pointer and springs back a second later, having taught the
+ * person nothing except that the product is broken.
+ *
+ * Three kinds are blocked and everything else is allowed, deliberately: panning, zooming, selecting
+ * and opening the toolbox are all things a reader wants and none of them write.
+ */
+function lock(container: Container): void {
+    const blocked = new Set<string>([TransactionalAction.KIND, RemoteUndoAction.KIND, RemoteRedoAction.KIND]);
+    container.rebind(TYPES.IDiagramLocker).toConstantValue({
+        isAllowed: (action: Action) => !blocked.has(action.kind)
+    });
+}
+
+/**
+ * The toolbox, mounted into the shadow root instead of the document.
+ *
+ * A faithful re-statement of `AbstractUIExtension.initialize` with its two lookups moved. It stays
+ * *lazy* — sprotty calls it on the first `show` — because that is the only moment at which the
+ * element it inserts into exists: the viewer replaces the placeholder from the template with one of
+ * its own the first time it renders, so anything inserted before that is thrown away with it.
+ */
+function patchToolbox(container: Container, root: ShadowRoot): void {
+    const toolbox = container.get(Toolbox) as unknown as UiExtensionInternals;
+    toolbox.initialize = (): boolean => {
+        const baseDiv = root.getElementById(toolbox.options.baseDiv);
+        if (baseDiv === null) {
+            return false;
+        }
+        const id = `${baseDiv.id}_${toolbox.id()}`;
+        let element = root.getElementById(id) as HTMLElement | null;
+        if (element === null) {
+            element = document.createElement("div");
+            element.id = id;
+            element.classList.add(toolbox.containerClass());
+        }
+        toolbox.containerElement = element;
+        toolbox.initializeContents(element);
+        baseDiv.insertBefore(element, baseDiv.firstChild);
+        return true;
+    };
+}
+
+/** Hit-testing through the shadow root, the only tree that can see the canvas's own elements. */
+function patchElementFinder(container: Container, root: ShadowRoot): void {
+    const finder = container.get<ElementFinderLike>(TYPES.ElementFinder);
+    finder.findElementAtPoint = (model, clientX, clientY) => {
+        const element = root.elementFromPoint(clientX, clientY);
+        return element !== null ? finder.findElementByDOMElement(model, element) : undefined;
+    };
+}

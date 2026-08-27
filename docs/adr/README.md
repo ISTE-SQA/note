@@ -123,3 +123,4 @@ Nothing outstanding.
 | [0082](0082-a-block-moves-within-one-page.md)                              | A block moves within one page, and a cell says where                                | accepted   |
 | [0083](0083-an-embedded-document-is-a-document.md)                         | An embedded document is a document, and can be typed in                             | accepted   |
 | [0084](0084-a-block-of-a-page-belongs-to-the-page.md)                      | A block of a page belongs to the page                                               | accepted   |
+| [0085](0085-a-diagram-is-a-program.md)                                     | A diagram is a program, and one language server draws every one of them             | accepted   |

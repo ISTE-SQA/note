@@ -1,0 +1,339 @@
+<script setup lang="ts">
+import type { EditorConfig } from "@hylimo/diagram-protocol";
+import { PublishDocumentRevealNotification, UpdateEditorConfigNotification } from "@hylimo/diagram-protocol";
+import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
+import { permissionAtLeast } from "@note/protocol";
+import { Button } from "@note/ui/button";
+import type { EditorView } from "@codemirror/view";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import DiagramCanvas from "../components/DiagramCanvas.vue";
+import SourceEditor from "../components/SourceEditor.vue";
+import { defaultEditorConfig, defaultSharedSettings } from "../lib/defaults.js";
+import { acquireLanguageServer, documentUri, type HylimoLanguageServer } from "../lib/language-server.js";
+import { starters } from "../lib/source.js";
+import { diagramConfig } from "../lib/theme.js";
+
+/**
+ * A HyLiMo diagram: the source and the picture, side by side, both live.
+ *
+ * This component owns the lifetimes and almost none of the behaviour. It opens the CRDT document,
+ * takes a lease on the page's shared language server — which starts the two workers if this is the
+ * first diagram anybody has opened — keeps the server's idea of the theme equal to the shell's, and
+ * puts an editor and a canvas next to each other. The work is in the three modules underneath:
+ * `lib/language-server.ts` relays, `lib/canvas.ts` puts sprotty in a shadow root, and
+ * `lib/monarch.ts` colours the text.
+ *
+ * ### Why the editor exists even when it is not shown
+ *
+ * The language server's idea of an open document *is* the CodeMirror editor: `client.plugin(uri)` is
+ * what sends `textDocument/didOpen`, what syncs every change, and what a `workspace/applyEdit` from
+ * a graphical edit is applied through. An embedded diagram with no editor would be a picture of a
+ * document the server had never been told about — so outside a tab the editor is mounted and
+ * collapsed rather than absent, and the toggle that shows it opens a pane rather than starting an
+ * editor. It is also what makes dragging a box work in an embed, which is the right answer for a
+ * diagram on a page: what is on the page is the diagram, not a screenshot of it.
+ */
+
+const props = defineProps<{ ctx: ContainerContext }>();
+
+const server = shallowRef<HylimoLanguageServer>();
+const handle = shallowRef<DocumentHandle>();
+const failure = ref<string>();
+const empty = ref(false);
+const showSource = ref(props.ctx.mode === "full");
+const editorRef = useTemplateRef<InstanceType<typeof SourceEditor>>("editor");
+const splitter = useTemplateRef<HTMLDivElement>("splitter");
+
+let release: (() => void) | undefined;
+let editorView: EditorView | undefined;
+const disposers: (() => void)[] = [];
+
+const editable = computed(() => permissionAtLeast(props.ctx.permission.value, "edit"));
+
+/**
+ * This view's document URI, unique per **mounted view** rather than per container.
+ *
+ * A diagram can be in a tab and embedded in the page beside it at the same moment. One URI for both
+ * would be one document on the server with two canvases claiming the same client id, and the second
+ * open would be refused. Two URIs is two renders of the same text — a little more work for the
+ * layouting server, and the only arrangement in which both pictures are actually live.
+ */
+const uri = documentUri(props.ctx.containerId);
+
+/**
+ * How much of the width the source gets, remembered by the *view* rather than by this component.
+ *
+ * Splitting a pane rebuilds every instance in it (ADR 0013), and a split you had dragged to a width
+ * that suits your diagram should not come back at the default.
+ */
+const sourceShare = props.ctx.view.ref("sourceShare", 42);
+
+onMounted(() => void open());
+
+async function open(): Promise<void> {
+    try {
+        const lease = acquireLanguageServer();
+        release = () => lease.release();
+        server.value = lease.server;
+        /**
+         * A worker that never answers is a blank canvas with nothing said about it — and the reasons
+         * it happens are all environmental (a chunk the asset proxy would not serve, a policy that
+         * refused the worker), so the message is worth showing rather than logging.
+         */
+        void lease.server.ready.catch((error: unknown) => {
+            failure.value = `The diagram language server did not start: ${
+                error instanceof Error ? error.message : String(error)
+            }`;
+        });
+        const opened = await props.ctx.document(props.ctx.containerId);
+        await opened.ready;
+        handle.value = opened;
+        configure(lease.server);
+        listen(lease.server);
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+        props.ctx.log.error("could not open the diagram", { error: String(error) });
+    }
+}
+
+/**
+ * The server's configuration: the theme, plus this person's editor settings.
+ *
+ * Pushed on every change rather than once, because the theme is a runtime property of the shell —
+ * the pane can go from light to dark without this component being rebuilt, and a diagram that kept
+ * its old colours would be the only black-on-white rectangle on a dark screen. It is a *shared*
+ * server, so the last diagram to speak sets the colours for all of them; that is correct, because
+ * every one of them is in the same page and the same theme.
+ */
+function configure(current: HylimoLanguageServer): void {
+    const push = (): void => {
+        current.configure({
+            diagramConfig: diagramConfig(props.ctx.root, props.ctx.platform.theme.value),
+            settings: defaultSharedSettings,
+            editorConfig: editorConfig()
+        });
+    };
+    push();
+    disposers.push(watch(() => props.ctx.platform.theme.value, push));
+    disposers.push(watch(() => props.ctx.settings.userValues.value, push, { deep: true }));
+}
+
+function editorConfig(): EditorConfig {
+    const stored = props.ctx.settings.userValues.value;
+    return {
+        toolboxEnabled: (stored.toolboxEnabled as boolean | undefined) ?? defaultEditorConfig.toolboxEnabled,
+        snappingEnabled: (stored.snappingEnabled as boolean | undefined) ?? defaultEditorConfig.snappingEnabled,
+        gridEnabled: (stored.gridEnabled as boolean | undefined) ?? defaultEditorConfig.gridEnabled
+    };
+}
+
+function listen(current: HylimoLanguageServer): void {
+    /**
+     * The toolbox's own buttons write back through the language server, which is the only thing that
+     * knows they were pressed: sprotty sends it an `updateEditorConfig` action and it tells every
+     * client. Storing that is what makes a toolbox somebody closed stay closed in the next diagram.
+     */
+    disposers.push(
+        current.on(UpdateEditorConfigNotification.type, (config) => {
+            void props.ctx.settings
+                .setUser({ ...props.ctx.settings.userValues.value, ...config })
+                .catch((error: unknown) => {
+                    // Not worth a message in the pane: the toolbox is open or closed either way, and
+                    // the only thing lost is that it will not be next time.
+                    props.ctx.log.warn("could not store the diagram editor settings", { error: String(error) });
+                });
+        })
+    );
+
+    /**
+     * "Show me where this element is written" — a navigation from the picture into the text, which
+     * the server answers with a range. It opens the source pane if it was closed, because a reveal
+     * that scrolled a hidden editor would be a click that did nothing.
+     */
+    disposers.push(
+        current.on(PublishDocumentRevealNotification.type, (message) => {
+            if (message.uri !== uri || editorView === undefined) {
+                return;
+            }
+            showSource.value = true;
+            const view = editorView;
+            const doc = view.state.doc;
+            const at = (line: number, character: number): number => {
+                const found = doc.line(Math.min(Math.max(line + 1, 1), doc.lines));
+                return Math.min(found.from + character, found.to);
+            };
+            view.dispatch({
+                selection: {
+                    anchor: at(message.range.start.line, message.range.start.character),
+                    head: at(message.range.end.line, message.range.end.character)
+                },
+                scrollIntoView: true
+            });
+            view.focus();
+        })
+    );
+}
+
+function onEditorReady(view: EditorView): void {
+    editorView = view;
+}
+
+/** Puts one of the starters in the document, as an ordinary edit anybody could have typed. */
+function start(source: string): void {
+    const view = editorView;
+    if (view === undefined) {
+        return;
+    }
+    showSource.value = true;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+    view.focus();
+}
+
+/**
+ * The divider, by hand.
+ *
+ * Deliberately not reka's `SplitterGroup`: a `SplitterPanel` reports its size and order to the group
+ * **once, when it mounts**, and the group keeps that snapshot — which is why the shell's own pane
+ * tree stopped using it (`client/src/components/layout/LayoutNode.vue`). A source pane that can be
+ * collapsed and reopened is the same problem in miniature: hiding the panel would leave the group
+ * still holding its share, so the picture would keep a strip of empty pane beside it. Two flex
+ * children and a pointer capture do what is needed and can be told to change.
+ */
+function onSplitterDown(event: PointerEvent): void {
+    const bar = splitter.value;
+    const group = bar?.parentElement;
+    if (bar === undefined || bar === null || group === null || group === undefined) {
+        return;
+    }
+    bar.setPointerCapture(event.pointerId);
+    const box = group.getBoundingClientRect();
+    const move = (moved: PointerEvent): void => {
+        const share = ((moved.clientX - box.left) / box.width) * 100;
+        sourceShare.value = Math.min(Math.max(share, 12), 88);
+    };
+    const up = (): void => {
+        bar.removeEventListener("pointermove", move);
+        bar.removeEventListener("pointerup", up);
+        editorRef.value?.remeasure();
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", up);
+}
+
+watch(showSource, (shown) => {
+    if (shown) {
+        // The pane had no box while it was collapsed, so CodeMirror measured nothing of it. See
+        // `SourceEditor.vue`.
+        void Promise.resolve().then(() => editorRef.value?.remeasure());
+    }
+});
+
+onBeforeUnmount(() => {
+    for (const dispose of disposers.splice(0)) {
+        dispose();
+    }
+    release?.();
+    release = undefined;
+});
+
+/** Handed to the canvas so a Ctrl-Z over the picture reaches the one undo stack there is. */
+const undo = (): boolean => editorRef.value?.undo() ?? false;
+const redo = (): boolean => editorRef.value?.redo() ?? false;
+const focusEditor = (): void => {
+    showSource.value = true;
+    editorRef.value?.focus();
+};
+
+/** The empty state offers the shapes rather than a blank page. See `lib/source.ts`. */
+const offers = computed(() => (empty.value && editable.value ? starters : []));
+</script>
+
+<template>
+    <div class="flex h-full min-h-0 flex-col" data-testid="hylimo-view">
+        <p v-if="failure" class="p-6 text-[0.9rem] text-muted-foreground">{{ failure }}</p>
+        <div v-else-if="handle && server" class="flex min-h-0 flex-1">
+            <!--
+                Mounted always, shown when there is a reason to: the editor is what holds the document
+                open on the language server, so a collapsed pane is a collapsed pane and not an absent
+                editor. `v-show` rather than `v-if` for exactly that reason.
+            -->
+            <div
+                v-show="showSource"
+                class="min-w-0"
+                :style="{ flex: `0 0 ${sourceShare}%` }"
+                data-testid="hylimo-source-pane"
+            >
+                <SourceEditor
+                    ref="editor"
+                    :server="server"
+                    :handle="handle"
+                    :uri="uri"
+                    :editable="editable"
+                    @ready="onEditorReady"
+                    @empty="empty = $event"
+                />
+            </div>
+            <div
+                v-show="showSource"
+                ref="splitter"
+                class="w-px shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/40"
+                @pointerdown="onSplitterDown"
+            />
+
+            <div class="relative min-w-0 flex-1">
+                <DiagramCanvas
+                    :server="server"
+                    :root="ctx.root"
+                    :uri="uri"
+                    :editable="editable"
+                    :undo="undo"
+                    :redo="redo"
+                    :focus-editor="focusEditor"
+                />
+
+                <!--
+                    An empty diagram is a legal program that draws nothing, so the pane would be blank
+                    with no error and no hint. The offers put real SyncScript in the document — an
+                    ordinary edit, undoable, and the same one a person could have typed.
+                -->
+                <div
+                    v-if="offers.length > 0"
+                    class="pointer-events-none absolute inset-0 flex items-center justify-center p-6"
+                >
+                    <div class="pointer-events-auto max-w-sm rounded-lg border bg-card p-4 text-card-foreground">
+                        <p class="text-sm font-medium">Start this diagram</p>
+                        <p class="mt-1 text-[0.8rem] text-muted-foreground">
+                            A diagram is a program. Pick a shape to start from, or write your own.
+                        </p>
+                        <div class="mt-3 flex flex-wrap gap-2">
+                            <Button
+                                v-for="starter in offers"
+                                :key="starter.id"
+                                variant="outline"
+                                size="sm"
+                                @click="start(starter.source)"
+                            >
+                                {{ starter.label }}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Outside a tab the source is a drawer rather than a pane; this opens it. -->
+                <Button
+                    v-if="ctx.mode !== 'full'"
+                    variant="ghost"
+                    size="sm"
+                    class="absolute right-2 bottom-2"
+                    data-testid="hylimo-source-toggle"
+                    @click="showSource = !showSource"
+                >
+                    {{ showSource ? "Hide source" : "Source" }}
+                </Button>
+            </div>
+        </div>
+        <div v-else class="flex h-full items-center justify-center p-6 text-[0.9rem] text-muted-foreground">
+            Opening the diagram…
+        </div>
+    </div>
+</template>

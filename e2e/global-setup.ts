@@ -24,9 +24,10 @@ const memoryDocument = "Memory";
  * Every first-party plugin the suite depends on, in no particular order: none of them depends on
  * another. `chat` and `workflow` are here because the agent and the canvas are plugins now (ADR 0052)
  * — without them those containers open as unknown types and the agent's button is not drawn at all.
- * `table` because a chat imports a markdown table into one (ADR 0051).
+ * `table` because a chat imports a markdown table into one (ADR 0051), and `hylimo` because
+ * `diagrams.spec.ts` opens one (ADR 0085).
  */
-const firstParty = ["chat", "directory", "document", "file", "probe", "table", "workflow"];
+const firstParty = ["chat", "directory", "document", "file", "hylimo", "probe", "table", "workflow"];
 
 /**
  * Three things, before the run starts: make sure every worker has an account of its own, throw away

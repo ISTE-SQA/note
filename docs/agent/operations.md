@@ -383,6 +383,29 @@ Content is `table@1`; a cell is a text container of its own.
 | `table.setCells` (capability)  | 🔵    | Replaces the table's contents with a rectangle of strings, first row the header unless `headerRow` is false. Called **on the table**, so make it first. Writes nothing outside it.            |
 | `table.fromCells` (capability) | —     | **Browser-only** (`browserOnly` in the manifest), because it is what a person's paste calls and it _creates_ a container. Not in the assistant's list at all; asking for it by name says why. |
 
+### `hylimo` — a diagram that is a program
+
+Content is `hylimo@1`: one text container called `source`, holding SyncScript (ADR 0085).
+
+- **Text:** **the source**, from the HyLiMo plugin's own service — and the choice is the opposite of
+  the drawing's above, for a reason that is a property of the two formats rather than a preference. A
+  drawing is geometry with words scattered on it, so the words are the only part worth reading. A
+  HyLiMo diagram _is_ its program: the classes, their operations, the direction of every connection
+  and the order of every message are all in the text, structured, in a language a model reads better
+  than it would read a bag of labels scraped off a canvas. Searching for `getItems` in a sequence
+  diagram matches what somebody wrote. Without `HYLIMO_SERVICE_TOKEN` set there is nobody to ask and
+  the answer is the title.
+- **Assistant may create:** yes, and fill — `create_container` for the diagram, `hylimo.setSource`
+  for what is in it. Filling is offered here and not for a drawing because SyncScript is a language
+  with a specification and a syntax the assistant can be right or wrong about, where a scene is
+  coordinates it has no way to mean anything by.
+
+| Operation                       | Class | What it does                                                                                                                                                                                                                   |
+| ------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `create_container`              | 🔵    | Title only. The diagram exists and is empty; a person opening one is offered a starting shape, and the assistant fills it with the capability below.                                                                           |
+| `hylimo.setSource` (capability) | 🔵    | Replaces the diagram's whole source. Called **on the diagram**, so make it first. Writes nothing outside it, and does not check the syntax — a diagram that does not parse shows its error in the pane, where it can be fixed. |
+| `edit_container`                | —     | Not offered: a diagram's content is not markdown, so there is nothing for the platform's own content editor to write.                                                                                                          |
+
 ---
 
 ## 5. Mail

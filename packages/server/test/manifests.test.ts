@@ -6,6 +6,7 @@ import { manifest as directory } from "../../plugins/directory/manifest.js";
 import { manifest as document } from "../../plugins/document/manifest.js";
 import { manifest as excalidraw } from "../../plugins/excalidraw/manifest.js";
 import { manifest as file } from "../../plugins/file/manifest.js";
+import { manifest as hylimo } from "../../plugins/hylimo/manifest.js";
 import { manifest as literature } from "../../plugins/literature/manifest.js";
 import { manifest as mail } from "../../plugins/mail/manifest.js";
 import { manifest as mediawiki } from "../../plugins/mediawiki/manifest.js";
@@ -35,6 +36,7 @@ const manifests = {
     document,
     excalidraw,
     file,
+    hylimo,
     literature,
     mail,
     mediawiki,
@@ -135,6 +137,7 @@ describe("the first-party manifests", () => {
             "calendar:calendar.createEvent": "write",
             "calendar:calendar.readInvitation": "read",
             "file:file.create": "write",
+            "hylimo:hylimo.setSource": "write",
             "literature:literature.fetchPdf": "confirm",
             "literature:literature.fromBibtex": "write",
             "mail:contacts.search": "read",

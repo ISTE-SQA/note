@@ -52,6 +52,7 @@ const firstParty = [
     "document",
     "excalidraw",
     "file",
+    "hylimo",
     "literature",
     "mail",
     "mediawiki",

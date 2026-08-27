@@ -1,0 +1,192 @@
+<script setup lang="ts">
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
+import { lintKeymap } from "@codemirror/lint";
+import { formatKeymap } from "@codemirror/lsp-client";
+import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
+import { EditorState, type Extension } from "@codemirror/state";
+import {
+    EditorView,
+    drawSelection,
+    highlightActiveLine,
+    highlightActiveLineGutter,
+    highlightSpecialChars,
+    keymap,
+    lineNumbers,
+    rectangularSelection
+} from "@codemirror/view";
+import { loroCollabWith, type LoroCollab } from "@note/editor-document/collab";
+import { ScrollArea } from "@note/ui/scroll-area";
+import type { DocumentHandle } from "@note/plugin-api";
+import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
+import type { HylimoLanguageServer } from "../lib/language-server.js";
+import { sourceText } from "../lib/source.js";
+import { syncScript } from "../lib/syncscript.js";
+
+/**
+ * The diagram's source: a code editor over the CRDT, with the language server behind it.
+ *
+ * Not `editorSetup` from `@note/editor-document` — that is the *document* editor, and most of what
+ * it adds is prose: live preview, a slash menu, a formatting bar, embeds. This is code, so it gets
+ * the things a code editor has and a document does not (line numbers, bracket matching, indentation,
+ * an active-line highlight) and none of the things a document has and code does not.
+ *
+ * What is shared is the part that must be: the CRDT binding. `loroCollab` is the same binding a Note
+ * document uses, which is what makes two people editing one diagram behave exactly like two people
+ * editing one page — including Ctrl-Z taking back your own last change and not theirs.
+ */
+
+const props = defineProps<{
+    server: HylimoLanguageServer;
+    handle: DocumentHandle;
+    /** This editor's document URI on the language server. Unique per mounted view. */
+    uri: string;
+    editable: boolean;
+}>();
+
+const emit = defineEmits<{
+    ready: [view: EditorView];
+    /**
+     * Whether the document has anything in it, reported from the *editor* rather than from the CRDT.
+     *
+     * Both a local edit and a remote one arrive as a CodeMirror transaction — `loroCollab` dispatches
+     * the remote ones into the view — so this is the one place that sees every change. Watching the
+     * Loro document instead would miss the case that matters most: the person who just clicked a
+     * starter, whose own edit is local and fires no remote update.
+     */
+    empty: [value: boolean];
+}>();
+
+const host = useTemplateRef<HTMLDivElement>("host");
+let view: EditorView | undefined;
+/**
+ * The CRDT binding, kept because the canvas needs its two commands.
+ *
+ * Ctrl-Z pressed with the *picture* focused does not reach this editor: sprotty sends the language
+ * server a `remoteUndo`, which comes back as a call on the diagram's server proxy. What has to
+ * happen then is this editor's undo — there is only one document and only one undo stack — so the
+ * commands are handed up through {@link defineExpose}.
+ */
+let collab: LoroCollab | undefined;
+
+/**
+ * Every local change, pushed to the server at once.
+ *
+ * `serverDiagnostics` already schedules a sync half a second after a change, which is right for
+ * diagnostics and wrong for everything else here. The server holds its own copy of the text and
+ * computes **graphical edits against it**: drag a box a moment after typing, and a debounced client
+ * hands the server a document it has not seen the last keystroke of, so the edit it sends back names
+ * offsets that have moved. Syncing on every change is also what HyLiMo's own editors do — the
+ * picture is meant to follow the text as it is typed, which is the whole of "live" in live modelling.
+ */
+function syncEagerly(): Extension {
+    return EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+            props.server.client.sync();
+            emit("empty", update.state.doc.toString().trim().length === 0);
+        }
+    });
+}
+
+/**
+ * The CRDT binding, installed whether or not this person may write.
+ *
+ * It is two halves and only one of them is about writing. The sync half is what makes a *reader* see
+ * the diagram change while somebody else edits it — the same live document everybody else in this
+ * product gets — and leaving it out for a viewer would freeze the source at whatever it said when
+ * the tab opened while the picture beside it went on redrawing. Nothing local can reach it either
+ * way: the editor is read-only, and a canvas somebody may not write is locked (`lib/canvas.ts`), so
+ * there are no local operations for the undo half to have an opinion about.
+ */
+function editing(): Extension {
+    collab = loroCollabWith(props.handle.doc, sourceText);
+    return collab.extension;
+}
+
+onMounted(() => {
+    const state = EditorState.create({
+        doc: sourceText(props.handle.doc).toString(),
+        extensions: [
+            lineNumbers(),
+            highlightActiveLineGutter(),
+            highlightActiveLine(),
+            highlightSpecialChars(),
+            drawSelection(),
+            rectangularSelection(),
+            highlightSelectionMatches(),
+            bracketMatching(),
+            closeBrackets(),
+            indentOnInput(),
+            indentUnit.of("    "),
+            EditorView.lineWrapping,
+            syncScript(),
+            autocompletion(),
+            // `plugin` is what opens the document on the server: it sends `textDocument/didOpen` and
+            // carries the completion source, the diagnostics and the formatting command with it.
+            props.server.client.plugin(props.uri, "syncscript"),
+            syncEagerly(),
+            /**
+             * CodeMirror's own history is off, and `loroCollab` supplies its own Ctrl-Z. The CRDT's
+             * undo stack knows whose operation each entry was; a linear one would take back a
+             * colleague's paragraph because it happened last.
+             */
+            editing(),
+            keymap.of([
+                ...closeBracketsKeymap,
+                ...defaultKeymap,
+                ...searchKeymap,
+                ...completionKeymap,
+                ...lintKeymap,
+                ...formatKeymap,
+                indentWithTab
+            ]),
+            EditorState.readOnly.of(!props.editable),
+            EditorView.editable.of(props.editable)
+        ]
+    });
+    view = new EditorView({ state, parent: host.value! });
+    emit("ready", view);
+    emit("empty", state.doc.toString().trim().length === 0);
+});
+
+defineExpose({
+    focus(): void {
+        view?.focus();
+    },
+    /**
+     * A pane that was hidden and is now shown has to be measured again.
+     *
+     * The source pane is mounted even when it is not on screen — the language server's idea of an
+     * open document is this editor, so a collapsed pane still holds one — and CodeMirror measures
+     * zero for everything while its container has no box. Without this, revealing it draws one line
+     * of text in the top left corner until something else happens to make it re-measure.
+     */
+    remeasure(): void {
+        view?.requestMeasure();
+    },
+    undo(): boolean {
+        return view !== undefined && collab !== undefined ? collab.undo(view) : false;
+    },
+    redo(): boolean {
+        return view !== undefined && collab !== undefined ? collab.redo(view) : false;
+    }
+});
+
+onBeforeUnmount(() => {
+    view?.destroy();
+    view = undefined;
+});
+</script>
+
+<template>
+    <!--
+        One scroller, and it is the product's own (CLAUDE.md §3). The editor is mounted content-tall
+        with its own scroller turned off (`.hylimo-source` in `style.css`), so what scrolls is this
+        `ScrollArea` — CodeMirror measures its viewport against the nearest scrolling ancestor, keeps
+        virtualising, and keeps the caret in view. Lines wrap, so there is nothing to scroll sideways.
+    -->
+    <ScrollArea class="scroll-area-fill h-full min-h-0">
+        <div ref="host" class="hylimo-source" />
+    </ScrollArea>
+</template>

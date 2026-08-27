@@ -12,7 +12,7 @@
     ],
     "scripts": {
         "build": "tsc -b tsconfig.build.json && npm run build:plugins && npm run -w @note/client build",
-        "build:plugins": "npm run -w @note/plugin-calendar build && npm run -w @note/plugin-chat build && npm run -w @note/plugin-directory build && npm run -w @note/plugin-document build && npm run -w @note/plugin-excalidraw build && npm run -w @note/plugin-file build && npm run -w @note/plugin-literature build && npm run -w @note/plugin-mail build && npm run -w @note/plugin-mediawiki build && npm run -w @note/plugin-probe build && npm run -w @note/plugin-rocketchat build && npm run -w @note/plugin-table build && npm run -w @note/plugin-workflow build",
+        "build:plugins": "npm run -w @note/plugin-calendar build && npm run -w @note/plugin-chat build && npm run -w @note/plugin-directory build && npm run -w @note/plugin-document build && npm run -w @note/plugin-excalidraw build && npm run -w @note/plugin-file build && npm run -w @note/plugin-hylimo build && npm run -w @note/plugin-literature build && npm run -w @note/plugin-mail build && npm run -w @note/plugin-mediawiki build && npm run -w @note/plugin-probe build && npm run -w @note/plugin-rocketchat build && npm run -w @note/plugin-table build && npm run -w @note/plugin-workflow build",
         "watch": "tsc -b tsconfig.build.json --watch",
         "dev": "node scripts/dev.mjs",
         "dev:server": "npm run -w @note/server dev",
@@ -39,7 +39,7 @@
         "test:e2e": "playwright test",
         "test:desktop": "playwright test --config playwright.desktop.config.ts",
         "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e",
-        "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-chat typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck && npm run -w @note/plugin-workflow typecheck",
+        "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-chat typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-hylimo typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck && npm run -w @note/plugin-workflow typecheck",
         "tunnel:build": "node packages/desktop/scripts/tunnel.mjs",
         "test:tunnel": "node scripts/test-tunnel.mjs"
     },

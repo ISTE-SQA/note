@@ -27,6 +27,7 @@ const processes = [
     { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
     { name: "drawing", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-excalidraw", "dev"] },
     { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"] },
+    { name: "hylimo", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-hylimo", "dev"] },
     { name: "literature", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-literature", "dev"] },
     { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] },
     { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"] },
@@ -92,6 +93,16 @@ const processes = [
         color: "[34m",
         command: "npm",
         args: ["run", "-w", "@note/plugin-excalidraw", "service"],
+        optional: true
+    },
+    // The fourth of them, and the one whose absence is least visible: a diagram's text projection is
+    // its SyncScript source, so without this the assistant and the search index see a title where
+    // there is a program.
+    {
+        name: "hylimo-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-hylimo", "service"],
         optional: true
     }
 ];

@@ -16,6 +16,10 @@
             "types": "./src/prose/index.ts",
             "import": "./src/prose/index.ts"
         },
+        "./collab": {
+            "types": "./src/editor/crdt.ts",
+            "import": "./src/editor/crdt.ts"
+        },
         "./style.css": "./src/style.css"
     },
     "files": [

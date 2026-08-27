@@ -1,0 +1,192 @@
+@import "@note/ui/plugin.css";
+@source "./";
+
+/*
+ * HyLiMo's own stylesheets, adopted into this plugin's shadow root.
+ *
+ * They are imported rather than restated: `hylimo.css` styles the SVG the layout engine produces —
+ * selection outlines, line points, bezier handles, the grid — and `toolbox.css` styles a panel
+ * sprotty inserts into the canvas itself. Neither is DOM any template here writes, so neither could
+ * be a `<style scoped>` even if we wanted it to be (CLAUDE.md §3).
+ *
+ * They are written against a dozen custom properties, which is the seam this file exists for: HyLiMo
+ * expects a host to say what its colours are, and the answers below are the shell's own tokens. That
+ * is what makes a diagram look like part of this product in both themes without a fork.
+ */
+@import "@hylimo/diagram-ui/css/hylimo.css";
+@import "@hylimo/diagram-ui/css/toolbox.css";
+
+/*
+ * The palette, in one place, in the shell's terms.
+ *
+ * `--foreground`, `--muted-foreground`, `--primary` and the rest cross into a shadow root by
+ * inheritance, so reading them here is all it takes and a theme change is picked up with no
+ * JavaScript. The two colours that are *not* here are the diagram's own primary and background:
+ * those are sent to the language server and end up inside the SVG (`lib/theme.ts`), because they
+ * have to survive an export to PDF, where there is no stylesheet at all.
+ */
+.hylimo {
+    --diagram-background: var(--background);
+    --diagram-grid: color-mix(in oklch, var(--muted-foreground) 40%, transparent);
+    --diagram-layout-color: var(--muted-foreground);
+    --diagram-layout-color-selected: var(--primary);
+    --diagram-layout-color-snap: var(--ring);
+
+    --toolbox-background: var(--popover);
+    --toolbox-primary: var(--primary);
+    --toolbox-box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35);
+    --toolbox-background-1: var(--muted);
+    --toolbox-background-2: var(--accent);
+    --toolbox-background-3: var(--border);
+    --toolbox-error-background: color-mix(in oklch, var(--destructive) 15%, transparent);
+    --toolbox-error-color: var(--destructive);
+
+    color: var(--popover-foreground);
+
+    /*
+     * The toolbox sizes itself with container queries against a container named `sprotty`, and hides
+     * itself entirely in a box too small to hold it — which is exactly the behaviour an embedded
+     * diagram in a narrow column wants. Nothing declares the container but the host, so this is it.
+     */
+    container-type: size;
+    container-name: sprotty;
+}
+
+/* The canvas sprotty renders, and the SVG inside it, fill the pane. */
+.hylimo .sprotty {
+    inline-size: 100%;
+    block-size: 100%;
+}
+
+.hylimo .sprotty > svg {
+    inline-size: 100%;
+    block-size: 100%;
+    border: none;
+    outline: none;
+}
+
+/*
+ * The toolbox's own scroller.
+ *
+ * One of the few scrollers in this product that is not the reka `ScrollArea`, and it cannot be: it
+ * is inside a panel `@hylimo/diagram-ui` renders with snabbdom, which no Vue component reaches. Its
+ * stylesheet already draws a bar; these are the four values it leaves to the host, answered so that
+ * it looks like the bar in `@note/ui/base.css` rather than the platform's.
+ */
+.hylimo .toolbox {
+    --scroll-area-thumb-background: color-mix(in oklch, var(--muted-foreground) 30%, transparent);
+    --scroll-area-thumb-background-hover: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
+}
+
+/*
+ * **The source editor does not scroll itself: its `ScrollArea` does** (CLAUDE.md §3).
+ *
+ * The same arrangement as a document's editor and for the same reason — CodeMirror's own scroller
+ * draws the platform's bar, which sits at a different inset and does not fade with the pane. These
+ * three declarations pin what a column with no definite height already does, so that an `h-full`
+ * added above cannot quietly start the inner scroller again and leave the pane with two bars, one of
+ * them invisible. See `packages/editor-document/src/style.css` for what this does and does not cost.
+ */
+.hylimo-source {
+    block-size: auto;
+    min-block-size: 100%;
+    font-size: 0.85rem;
+}
+
+.hylimo-source .cm-editor {
+    height: auto;
+    min-height: 100%;
+    background: transparent;
+    color: var(--foreground);
+}
+
+.hylimo-source .cm-scroller {
+    overflow: visible;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    line-height: 1.6;
+}
+
+.hylimo-source .cm-gutters {
+    background: transparent;
+    border: none;
+    color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
+}
+
+.hylimo-source .cm-activeLine,
+.hylimo-source .cm-activeLineGutter {
+    background: color-mix(in oklch, var(--muted) 45%, transparent);
+}
+
+.hylimo-source .cm-content {
+    padding-block: 0.75rem;
+    caret-color: var(--foreground);
+}
+
+.hylimo-source .cm-cursor {
+    border-left-color: var(--foreground);
+}
+
+.hylimo-source .cm-selectionBackground,
+.hylimo-source.cm-focused .cm-selectionBackground,
+.hylimo-source .cm-content ::selection {
+    background: var(--accent);
+}
+
+/*
+ * SyncScript, in the same colours a fenced code block wears elsewhere in the product.
+ *
+ * The values are the shell's `--cm-note-*` tokens (`client/src/index.css`), which are defined for
+ * both themes — so a diagram's source and a snippet in the page next to it match, and neither has to
+ * be told which theme is on. The mapping from HyLiMo's token names to these classes is in
+ * `lib/syncscript.ts`, and the notable absence is a keyword colour: SyncScript has no keywords, so
+ * what carries the structure is the function/property/variable distinction instead.
+ */
+.cm-hyl-function {
+    color: var(--cm-note-function, oklch(58% 0.15 265));
+}
+
+.cm-hyl-property {
+    color: var(--cm-note-type, oklch(58% 0.13 210));
+}
+
+.cm-hyl-variable {
+    color: var(--cm-note-variable, oklch(55% 0.08 320));
+}
+
+.cm-hyl-number {
+    color: var(--cm-note-number, oklch(58% 0.15 45));
+}
+
+.cm-hyl-string {
+    color: var(--cm-note-string, oklch(55% 0.14 150));
+}
+
+.cm-hyl-escape {
+    color: var(--cm-note-keyword, oklch(58% 0.19 305));
+}
+
+.cm-hyl-comment {
+    color: var(--cm-note-comment, oklch(60% 0.03 260));
+    font-style: italic;
+}
+
+.cm-hyl-operator {
+    color: var(--cm-note-keyword, oklch(58% 0.19 305));
+}
+
+.cm-hyl-punctuation {
+    color: var(--muted-foreground, inherit);
+}
+
+/*
+ * The default token, which in this grammar is not "ordinary text".
+ *
+ * SyncScript's rules cover everything the lexer accepts, so the default is only ever reached by a
+ * character that could not be tokenized at all. Monaco's own HyLiMo theme paints it bright red for
+ * that reason; here it is the destructive colour and a wavy underline, which is what this product
+ * already says about text that is wrong.
+ */
+.cm-hyl-invalid {
+    color: var(--cm-note-invalid, var(--destructive, oklch(58% 0.22 27)));
+    text-decoration: underline wavy;
+}

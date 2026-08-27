@@ -160,22 +160,32 @@ export interface LoroUndoOptions {
  * Returns the binding and its keymap at `Prec.high`, so it wins over the default keymap's
  * `historyKeymap` if both are ever installed.
  */
-function loroUndo(doc: LoroDoc, text: (doc: LoroDoc) => LoroText, options: LoroUndoOptions = {}): Extension {
+function loroUndo(
+    doc: LoroDoc,
+    text: (doc: LoroDoc) => LoroText,
+    options: LoroUndoOptions = {}
+): { extension: Extension; undo: Command; redo: Command } {
     const plugin = ViewPlugin.define((view) => new UndoBinding(view, doc, text, options));
     const step =
         (action: "undo" | "redo"): Command =>
         (view) =>
             view.plugin(plugin)?.step(action) ?? false;
-    return [
-        plugin,
-        Prec.high(
-            keymap.of([
-                { key: "Mod-z", run: step("undo"), preventDefault: true },
-                { key: "Mod-y", mac: "Mod-Shift-z", run: step("redo"), preventDefault: true },
-                { key: "Mod-Shift-z", run: step("redo"), preventDefault: true }
-            ])
-        )
-    ];
+    const undo = step("undo");
+    const redo = step("redo");
+    return {
+        extension: [
+            plugin,
+            Prec.high(
+                keymap.of([
+                    { key: "Mod-z", run: undo, preventDefault: true },
+                    { key: "Mod-y", mac: "Mod-Shift-z", run: redo, preventDefault: true },
+                    { key: "Mod-Shift-z", run: redo, preventDefault: true }
+                ])
+            )
+        ],
+        undo,
+        redo
+    };
 }
 
 /**
@@ -365,5 +375,35 @@ function changesOf(event: LoroEventBatch, text: LoroText): ChangeSpec[] {
  * appear, and this is that order, kept in one place where it can be explained.
  */
 export function loroCollab(doc: LoroDoc, text: (doc: LoroDoc) => LoroText, options: LoroUndoOptions = {}): Extension {
-    return [loroUndo(doc, text, options), loroSync(doc, text)];
+    return loroCollabWith(doc, text, options).extension;
+}
+
+/** The binding, and the two commands its keymap runs. See {@link loroCollabWith}. */
+export interface LoroCollab {
+    extension: Extension;
+    undo: Command;
+    redo: Command;
+}
+
+/**
+ * The same binding, with its undo and redo reachable by something other than a key.
+ *
+ * For a surface where **the keyboard is not the only way to undo**. The HyLiMo plugin is the case
+ * that asked for it: a diagram's canvas is a second editor onto the same text, and Ctrl-Z pressed
+ * over the picture arrives as a message from the language server rather than as a key in the code
+ * editor — so it needs the command, not the binding. Handing back the command rather than exposing
+ * the undo manager keeps the ordering guarantee above intact: whatever calls this still gets one
+ * extension, in one order, and cannot take half of it.
+ */
+export function loroCollabWith(
+    doc: LoroDoc,
+    text: (doc: LoroDoc) => LoroText,
+    options: LoroUndoOptions = {}
+): LoroCollab {
+    const undoBinding = loroUndo(doc, text, options);
+    return {
+        extension: [undoBinding.extension, loroSync(doc, text)],
+        undo: undoBinding.undo,
+        redo: undoBinding.redo
+    };
 }

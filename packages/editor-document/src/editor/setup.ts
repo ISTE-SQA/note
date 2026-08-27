@@ -72,8 +72,12 @@ export interface EditorSetupOptions {
  * The colour is the shell's `--accent`: the tone a selected sidebar row and the active tab already
  * wear. A selection in a document says the same thing they do, and its text stays legible because
  * that pair of tokens is designed to be read together.
+ *
+ * Exported because it is a decision about **the product**, not about this editor: the diagram
+ * plugin's code editor is a different setup entirely and a selection that differed there would be
+ * the same act of selecting text drawn in two colours in one window.
  */
-const selectionTheme = EditorView.theme({
+export const selectionTheme = EditorView.theme({
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
         background: "var(--accent, #d4d4d8)"
     },

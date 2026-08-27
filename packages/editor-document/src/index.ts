@@ -20,7 +20,7 @@ export { renderBlocks, type RenderOptions } from "./render/nodes.js";
 export { askForImagePreview, previewEventName, type PreviewEventDetail, type PreviewImage } from "./preview.js";
 export { highlightsSettled } from "./render/CodeBlock.vue";
 
-export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
+export { editorSetup, selectionTheme, type EditorSetupOptions } from "./editor/setup.js";
 export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
 /**

@@ -215,15 +215,28 @@ function start(source: string): void {
 }
 
 /**
- * The divider, by hand.
+ * The divider between the source and the picture.
  *
- * Deliberately not reka's `SplitterGroup`: a `SplitterPanel` reports its size and order to the group
- * **once, when it mounts**, and the group keeps that snapshot — which is why the shell's own pane
- * tree stopped using it (`client/src/components/layout/LayoutNode.vue`). A source pane that can be
+ * `.note-resizer` from `@note/ui/base.css` and nothing of its own: one class is the whole appearance,
+ * including the hit area that reaches four pixels either side, the brand-coloured line under the
+ * pointer, and the `prefers-reduced-motion` answer. It is the same divider as the shell's panes, the
+ * chat's room list and the table's column edges — a plugin that drew its own would be the one line in
+ * the product that behaves differently.
+ *
+ * What is *not* reka's `SplitterGroup`: a `SplitterPanel` reports its size and order to the group
+ * once, when it mounts, and the group keeps that snapshot — which is why the shell's own pane tree
+ * stopped using it (`client/src/components/layout/LayoutNode.vue`). A source pane that can be
  * collapsed and reopened is the same problem in miniature: hiding the panel would leave the group
- * still holding its share, so the picture would keep a strip of empty pane beside it. Two flex
- * children and a pointer capture do what is needed and can be told to change.
+ * still holding its share, so the picture would keep a strip of empty pane beside it.
  */
+const dragging = ref(false);
+/** How much one press of an arrow key moves the divider, in percent of the pane. */
+const STEP = 2;
+
+function clampShare(share: number): number {
+    return Math.min(Math.max(share, 12), 88);
+}
+
 function onSplitterDown(event: PointerEvent): void {
     const bar = splitter.value;
     const group = bar?.parentElement;
@@ -231,18 +244,28 @@ function onSplitterDown(event: PointerEvent): void {
         return;
     }
     bar.setPointerCapture(event.pointerId);
+    dragging.value = true;
     const box = group.getBoundingClientRect();
     const move = (moved: PointerEvent): void => {
-        const share = ((moved.clientX - box.left) / box.width) * 100;
-        sourceShare.value = Math.min(Math.max(share, 12), 88);
+        sourceShare.value = clampShare(((moved.clientX - box.left) / box.width) * 100);
     };
-    const up = (): void => {
+    const stop = (): void => {
+        dragging.value = false;
         bar.removeEventListener("pointermove", move);
-        bar.removeEventListener("pointerup", up);
+        bar.removeEventListener("pointerup", stop);
+        bar.removeEventListener("pointercancel", stop);
         editorRef.value?.remeasure();
     };
     bar.addEventListener("pointermove", move);
-    bar.addEventListener("pointerup", up);
+    bar.addEventListener("pointerup", stop);
+    bar.addEventListener("pointercancel", stop);
+    event.preventDefault();
+}
+
+/** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
+function nudge(by: number): void {
+    sourceShare.value = clampShare(sourceShare.value + by);
+    void Promise.resolve().then(() => editorRef.value?.remeasure());
 }
 
 watch(showSource, (shown) => {
@@ -271,6 +294,18 @@ const focusEditor = (): void => {
 
 /** The empty state offers the shapes rather than a blank page. See `lib/source.ts`. */
 const offers = computed(() => (empty.value && editable.value ? starters : []));
+
+/**
+ * While the shapes are on offer, the editor is not shown — and it is still mounted.
+ *
+ * An empty document has nothing to look at in either half, and an empty *code pane* beside a card
+ * asking which diagram you want is two half-answers to the same question. It reads worst in the case
+ * that produced it: select all, delete, and a diagram becomes a blank editor with a menu floating
+ * over the blank canvas next to it. Hidden rather than unmounted, because this editor is what holds
+ * the document open on the language server (see above) — and because clicking a shape has to put the
+ * text somewhere.
+ */
+const starting = computed(() => offers.value.length > 0);
 </script>
 
 <template>
@@ -283,7 +318,7 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
                 editor. `v-show` rather than `v-if` for exactly that reason.
             -->
             <div
-                v-show="showSource"
+                v-show="showSource && !starting"
                 class="min-w-0"
                 :style="{ flex: `0 0 ${sourceShare}%` }"
                 data-testid="hylimo-source-pane"
@@ -299,14 +334,32 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
                 />
             </div>
             <div
-                v-show="showSource"
+                v-show="showSource && !starting"
                 ref="splitter"
-                class="w-px shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/40"
+                class="note-resizer"
+                :data-dragging="dragging || undefined"
+                role="separator"
+                aria-orientation="vertical"
+                :aria-valuenow="Math.round(sourceShare)"
+                aria-label="Resize the source pane"
+                tabindex="0"
                 @pointerdown="onSplitterDown"
+                @keydown.left.prevent="nudge(-STEP)"
+                @keydown.right.prevent="nudge(STEP)"
             />
 
             <div class="relative min-w-0 flex-1">
+                <!--
+                    Hidden while the document is empty, because the picture outlives the program.
+
+                    A source that draws nothing is an *error* to the language server — "no diagram
+                    returned" — not an empty diagram, so sprotty is never handed a new model and goes
+                    on showing the last one it was given. Select all, delete, and the class you just
+                    removed is still on the canvas behind the card offering to start a new diagram.
+                    `v-show`, so the canvas keeps its box, its observers and its place on the server.
+                -->
                 <DiagramCanvas
+                    v-show="!empty"
                     :server="server"
                     :root="ctx.root"
                     :uri="uri"
@@ -322,14 +375,11 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
                     with no error and no hint. The offers put real SyncScript in the document — an
                     ordinary edit, undoable, and the same one a person could have typed.
                 -->
-                <div
-                    v-if="offers.length > 0"
-                    class="pointer-events-none absolute inset-0 flex items-center justify-center p-6"
-                >
-                    <div class="pointer-events-auto max-w-sm rounded-lg border bg-card p-4 text-card-foreground">
+                <div v-if="starting" class="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+                    <div class="pointer-events-auto max-w-md rounded-lg border bg-card p-4 text-card-foreground">
                         <p class="text-sm font-medium">Start this diagram</p>
                         <p class="mt-1 text-[0.8rem] text-muted-foreground">
-                            A diagram is a program. Pick a shape to start from, or write your own.
+                            A diagram is a program. Pick a shape to start from — or start empty, and write your own.
                         </p>
                         <div class="mt-3 flex flex-wrap gap-2">
                             <Button
@@ -347,7 +397,7 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
 
                 <!-- Outside a tab the source is a drawer rather than a pane; this opens it. -->
                 <Button
-                    v-if="ctx.mode !== 'full'"
+                    v-if="ctx.mode !== 'full' && !starting"
                     variant="ghost"
                     size="sm"
                     class="absolute right-2 bottom-2"

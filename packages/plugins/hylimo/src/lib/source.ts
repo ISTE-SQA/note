@@ -104,6 +104,67 @@ export const starters: readonly { id: string; label: string; source: string }[] 
         ].join("\n")
     },
     {
+        id: "usecase",
+        label: "Use case diagram",
+        source: [
+            "useCaseDiagram {",
+            '    actor("Customer") layout {',
+            "        pos = apos(0, 150)",
+            "    }",
+            "",
+            '    subject("Online shop") {',
+            '        useCase("Browse catalogue")',
+            '        useCase("Check out") layout {',
+            "            pos = apos(0, 250)",
+            "        }",
+            "    } layout {",
+            "        pos = apos(400, 0)",
+            "    }",
+            "",
+            "    // Elements are referred to by name, in backticks where the name has a space in it.",
+            "    Customer -- `Browse catalogue`",
+            "    Customer -- `Check out`",
+            "}",
+            ""
+        ].join("\n")
+    },
+    {
+        id: "activity",
+        label: "Activity diagram",
+        source: [
+            "activityDiagram {",
+            '    begin = start("Order received")',
+            '    check = action("Check stock")',
+            '    finish = end("Done")',
+            "",
+            "    begin --> check",
+            "    check --> finish",
+            "}",
+            ""
+        ].join("\n")
+    },
+    {
+        id: "deployment",
+        label: "Deployment diagram",
+        source: [
+            "deploymentDiagram {",
+            '    app = device("appHost", "ApplicationHost") {',
+            '        executionEnvironment("JVM") {',
+            '            artifact("shop.war")',
+            "        }",
+            "    }",
+            '    db = device("dbHost", "DatabaseHost") {',
+            '        artifact("schema.sql")',
+            "    } layout {",
+            "        pos = apos(400, 0)",
+            "    }",
+            "",
+            "    app --> db",
+            "}",
+            ""
+        ].join("\n")
+    },
+    {
         id: "blank",
         label: "Empty diagram",
         source: ["umlDiagram {", "    // Add elements here, or drag them out of the toolbox.", "}", ""].join("\n")

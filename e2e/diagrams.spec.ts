@@ -54,6 +54,17 @@ async function open(page: Page, title: string): Promise<void> {
     await page.getByText(title, { exact: true }).first().click();
 }
 
+/**
+ * Picks one of the shapes an empty diagram offers.
+ *
+ * Every test that types has to do this first: a diagram with nothing in it shows the shapes and *not*
+ * the source pane, because an empty editor beside a menu asking which diagram you want is two half
+ * answers to the same question.
+ */
+async function start(page: Page, shape: string): Promise<void> {
+    await view(page).getByRole("button", { name: shape }).click();
+}
+
 /** The diagram's own view, whichever shadow root it landed in. */
 function view(page: Page) {
     return page.getByTestId("hylimo-view").first();
@@ -125,9 +136,13 @@ test.describe("a HyLiMo diagram", () => {
         await page.reload();
         await open(page, title);
 
+        // The source pane is not shown while the shapes are on offer — an empty document has nothing
+        // to look at in either half — so a test that types starts from the blank one.
+        await start(page, "Empty diagram");
         const editor = view(page).locator(".cm-content").first();
         await expect(editor).toBeVisible();
         await editor.click();
+        await page.keyboard.press("Control+a");
         await page.keyboard.insertText(source);
 
         await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
@@ -143,9 +158,11 @@ test.describe("a HyLiMo diagram", () => {
         await page.reload();
         await open(page, title);
 
+        await start(page, "Empty diagram");
         const editor = view(page).locator(".cm-content").first();
         await expect(editor).toBeVisible();
         await editor.click();
+        await page.keyboard.press("Control+a");
         await page.keyboard.insertText(source);
         await expect(canvas(page).getByText("Zebrafish", { exact: true })).toBeVisible({ timeout: 30_000 });
         expect(await editorText(page)).toContain("apos(0, 0)");
@@ -196,9 +213,11 @@ test.describe("a HyLiMo diagram", () => {
         page.on("pageerror", (error) => thrown.push(error.message));
 
         await open(page, title);
+        await start(page, "Empty diagram");
         const editor = view(page).locator(".cm-content").first();
         await expect(editor).toBeVisible();
         await editor.click();
+        await page.keyboard.press("Control+a");
         // `clazz` is not a function, and the server says so about the call rather than about the file.
         await page.keyboard.insertText('classDiagram {\n    Person = clazz("Person")\n}\n');
 
@@ -206,6 +225,36 @@ test.describe("a HyLiMo diagram", () => {
         await expect(underlined).toBeVisible({ timeout: 30_000 });
         await expect(underlined).toHaveText('clazz("Person")');
         expect(thrown, "converting a diagnostic must not throw").toEqual([]);
+    });
+
+    test("takes the picture away with the text, and offers the shapes again", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Cleared diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Class diagram");
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+
+        /**
+         * A source that draws nothing is an *error* to the language server — "no diagram returned" —
+         * rather than an empty diagram, so it sends no new model and sprotty goes on showing the last
+         * one it was given. Select all, delete, and the class that is no longer written anywhere is
+         * still on the canvas, behind a card offering to start a diagram.
+         */
+        await view(page).locator(".cm-content").first().click();
+        await page.keyboard.press("Control+a");
+        await page.keyboard.press("Delete");
+
+        await expect(canvas(page)).toBeHidden();
+        await expect(view(page).getByRole("button", { name: "Class diagram" })).toBeVisible();
+        // And the picture comes back, laid out, when there is something to draw again.
+        await start(page, "Sequence diagram");
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+        await expect(canvas(page).getByText("Shop", { exact: true })).toBeVisible({ timeout: 30_000 });
     });
 
     test("is live where it is embedded, with its source behind a button", async ({ page }, testInfo) => {
@@ -217,7 +266,13 @@ test.describe("a HyLiMo diagram", () => {
         const pageTitle = `Diagram host ${testInfo.workerIndex}`;
         await createContainer(admin, parent, "document", pageTitle);
 
+        // Given something to draw first: an empty diagram offers the shapes instead of a picture, in
+        // an embed as much as in a tab, and this test is about the picture.
         await page.reload();
+        await open(page, title);
+        await start(page, "Class diagram");
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+
         await open(page, pageTitle);
         const editor = page.locator(".cm-content").first();
         await expect(editor).toBeVisible();

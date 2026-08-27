@@ -25,15 +25,24 @@
  * those are sent to the language server and end up inside the SVG (`lib/theme.ts`), because they
  * have to survive an export to PDF, where there is no stylesheet at all.
  */
-.hylimo {
+.hylimo-canvas {
     --diagram-background: var(--background);
     --diagram-grid: color-mix(in oklch, var(--muted-foreground) 40%, transparent);
     --diagram-layout-color: var(--muted-foreground);
-    --diagram-layout-color-selected: var(--primary);
-    --diagram-layout-color-snap: var(--ring);
+    /*
+     * **Selected is the brand, and snap is not.**
+     *
+     * HyLiMo's own website answers these with its brand colour and a green, and the distinction is
+     * the point: an outline round a thing you picked and a line saying "this edge lines up with that
+     * one" are two different statements, and one colour for both would make the guide look like a
+     * second selection. `--brand` is this product's blue, defined for both themes, and it is already
+     * what every focus ring in the shell is drawn in.
+     */
+    --diagram-layout-color-selected: var(--brand);
+    --diagram-layout-color-snap: var(--note-label-green);
 
     --toolbox-background: var(--popover);
-    --toolbox-primary: var(--primary);
+    --toolbox-primary: var(--brand);
     --toolbox-box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35);
     --toolbox-background-1: var(--muted);
     --toolbox-background-2: var(--accent);
@@ -44,25 +53,47 @@
     color: var(--popover-foreground);
 
     /*
-     * The toolbox sizes itself with container queries against a container named `sprotty`, and hides
-     * itself entirely in a box too small to hold it — which is exactly the behaviour an embedded
-     * diagram in a narrow column wants. Nothing declares the container but the host, so this is it.
+     * The container the toolbox measures itself against — `--toolbox-width` is `min(60cqw, 300px)`,
+     * and every button inside is a seventh of it. It has to be *this* element and nothing inside it;
+     * see the note in `DiagramCanvas.vue` for what happens when the toolbox is a container too.
      */
     container-type: size;
     container-name: sprotty;
 }
 
 /* The canvas sprotty renders, and the SVG inside it, fill the pane. */
-.hylimo .sprotty {
+.hylimo-canvas .sprotty {
     inline-size: 100%;
     block-size: 100%;
 }
 
-.hylimo .sprotty > svg {
+.hylimo-canvas .sprotty > svg {
     inline-size: 100%;
     block-size: 100%;
     border: none;
     outline: none;
+}
+
+/*
+ * Too small to be worth a toolbox — HyLiMo's own website draws the same line at the same place.
+ *
+ * `visibility: collapse` rather than `display: none` so that the panel keeps its box and comes back
+ * without a relayout when the pane is widened.
+ */
+@container sprotty (width < 350px) or (height < 350px) {
+    .hylimo.toolbox-wrapper {
+        visibility: collapse;
+    }
+}
+
+/*
+ * The toolbox's labels are prose, and one of them is `-->`.
+ *
+ * Contextual ligatures turn that into an arrow glyph in fonts that have one, which is charming in a
+ * heading and wrong in a list of things to type. Upstream's website says the same.
+ */
+.hylimo-canvas .toolbox * {
+    font-variant-ligatures: no-contextual;
 }
 
 /*
@@ -84,6 +115,42 @@
 }
 
 /*
+ * **A button in here is a button.**
+ *
+ * The UA default cursor for `<button>` is `default`, and the shell corrects that once for the whole
+ * product — `button:not([disabled]) { cursor: pointer }` in `client/src/index.css`'s base layer. That
+ * layer is the *shell's* sheet, and a plugin is mounted one shadow boundary further down than it
+ * reaches, so every button inside a plugin is back to the UA default. It shows up here first because
+ * the toolbox is a panel made entirely of buttons: seven tools and a list of elements, none of which
+ * says it can be clicked.
+ *
+ * Written for this root rather than for `@note/ui/base.css`, which every plugin adopts: that file is
+ * unlayered, so a rule there would beat Tailwind's `cursor-*` utilities in eleven plugins that have
+ * not asked for it. The general fix belongs with the general sheet and is not this plugin's to make.
+ */
+.hylimo-canvas button:not([disabled]),
+.note-plugin-root button:not([disabled]) {
+    cursor: pointer;
+}
+
+/*
+ * **One focus ring around the toolbox's search box, not two.**
+ *
+ * The box draws its own on `:focus-within` — a one-pixel inset ring in the brand colour, which is the
+ * indication upstream designed. The `<input>` inside it then draws the *browser's* on top: Tailwind's
+ * preflight resets borders and backgrounds but deliberately leaves `outline` alone, so `outline: auto`
+ * survives and renders as a second rounded rectangle a few pixels inside the first. On a dark ground
+ * that ring is light, so what should be one field reads as a box inside a box.
+ *
+ * Removed only where something else is already saying it: the ring on the wrapper is the focus
+ * indication, and it appears for exactly the same states.
+ */
+.hylimo-canvas .selectable-input input:focus,
+.hylimo-canvas .selectable-input input:focus-visible {
+    outline: none;
+}
+
+/*
  * The toolbox's own scroller.
  *
  * One of the few scrollers in this product that is not the reka `ScrollArea`, and it cannot be: it
@@ -91,7 +158,7 @@
  * stylesheet already draws a bar; these are the four values it leaves to the host, answered so that
  * it looks like the bar in `@note/ui/base.css` rather than the platform's.
  */
-.hylimo .toolbox {
+.hylimo-canvas .toolbox {
     --scroll-area-thumb-background: color-mix(in oklch, var(--muted-foreground) 30%, transparent);
     --scroll-area-thumb-background-hover: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
 }
@@ -154,11 +221,17 @@
     border-left-color: var(--foreground);
 }
 
-.hylimo-source .cm-selectionBackground,
-.hylimo-source.cm-focused .cm-selectionBackground,
-.hylimo-source .cm-content ::selection {
-    background: var(--accent);
-}
+/*
+ * The selection is **not** here, and this note is what is left of it.
+ *
+ * Three rules used to sit at this spot and none of them ever applied: `drawSelection` colours its
+ * rectangles from CodeMirror's base theme through a selector four classes deep, and a shadow root
+ * orders its adopted sheets *before* the `<style>` that base theme is injected as. So the editor
+ * wore CodeMirror's lilac while these said `--accent`, which is a rule that looks right in review
+ * and is invisible in a browser. It is `selectionTheme` from `@note/editor-document` now — the same
+ * object the document editor uses, mounted as a theme, which is the only thing that beats a base
+ * theme by construction.
+ */
 
 /*
  * SyncScript, in the same colours a fenced code block wears elsewhere in the product.

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, indentOnInput, indentUnit } from "@codemirror/language";
+import { bracketMatching, codeFolding, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
 import { formatKeymap } from "@codemirror/lsp-client";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
@@ -16,11 +16,15 @@ import {
     lineNumbers,
     rectangularSelection
 } from "@codemirror/view";
+import { indentationMarkers } from "@replit/codemirror-indentation-markers";
 import { loroCollabWith, type LoroCollab } from "@note/editor-document/collab";
+import { selectionTheme } from "@note/editor-document";
 import { ScrollArea } from "@note/ui/scroll-area";
 import type { DocumentHandle } from "@note/plugin-api";
 import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
+import { completion } from "../lib/completion.js";
+import { syncScriptFolding } from "../lib/fold.js";
 import { sourceText } from "../lib/source.js";
 import { syncScript } from "../lib/syncscript.js";
 
@@ -113,15 +117,54 @@ onMounted(() => {
             highlightActiveLine(),
             highlightSpecialChars(),
             drawSelection(),
+            /**
+             * The selection, in the colour every other editor in this product draws it.
+             *
+             * It has to be a *theme* and cannot be a rule in `style.css`: `drawSelection` paints its
+             * rectangles from CodeMirror's base theme — a lilac chosen against CodeMirror's own light
+             * theme — through a selector four classes deep, and a shadow root orders its adopted
+             * sheets before the base theme's `<style>`. Shared with the document editor rather than
+             * restated, because which colour a selection is is a decision about the product.
+             */
+            selectionTheme,
             rectangularSelection(),
             highlightSelectionMatches(),
             bracketMatching(),
             closeBrackets(),
             indentOnInput(),
             indentUnit.of("    "),
+            /**
+             * The vertical rules down each level of indentation, which is what makes a nested
+             * `layout { }` inside a `class { }` inside a `classDiagram { }` readable at a glance.
+             * CodeMirror has no such thing of its own; this is the CM6 package that does it.
+             */
+            indentationMarkers({
+                hideFirstIndent: true,
+                highlightActiveBlock: true,
+                thickness: 1,
+                // The same token in both, because the package picks between them on CodeMirror's own
+                // dark-theme flag and this editor has none: the shell's theme is a custom property
+                // that has already crossed into the shadow root by the time this is painted.
+                colors: {
+                    light: "var(--border)",
+                    dark: "var(--border)",
+                    activeLight: "var(--muted-foreground)",
+                    activeDark: "var(--muted-foreground)"
+                }
+            }),
+            /**
+             * Folding, by braces (`lib/fold.ts`).
+             *
+             * A `StreamLanguage` has no syntax tree for `foldNodeProp` to hang on, so the range comes
+             * from reading the text — which for a language whose only block is `{ }` is both cheap
+             * and exact.
+             */
+            codeFolding(),
+            foldGutter(),
+            syncScriptFolding(),
             EditorView.lineWrapping,
             syncScript(),
-            autocompletion(),
+            completion(),
             // `plugin` is what opens the document on the server: it sends `textDocument/didOpen` and
             // carries the completion source, the diagnostics and the formatting command with it.
             props.server.client.plugin(props.uri, "syncscript"),
@@ -137,6 +180,7 @@ onMounted(() => {
                 ...defaultKeymap,
                 ...searchKeymap,
                 ...completionKeymap,
+                ...foldKeymap,
                 ...lintKeymap,
                 ...formatKeymap,
                 indentWithTab

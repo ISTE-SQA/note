@@ -1,4 +1,4 @@
-import { LSPClient, serverCompletion, serverDiagnostics } from "@codemirror/lsp-client";
+import { LSPClient, serverDiagnostics } from "@codemirror/lsp-client";
 import type { Text } from "@codemirror/state";
 import type { DynamicLanguageServerConfig, RemoteMessage } from "@hylimo/diagram-protocol";
 import {
@@ -132,7 +132,9 @@ export class HylimoLanguageServer {
             // The completion documentation a HyLiMo server sends is written in the document being
             // edited, which makes it somebody else's Markdown. See `sanitize.ts`.
             sanitizeHTML: sanitizeHtml,
-            extensions: [serverCompletion(), serverDiagnostics()]
+            // Diagnostics only. Completion is registered by the editor itself, because the menu
+            // needs both a theme and one edit to what the server answers — see `lib/completion.ts`.
+            extensions: [serverDiagnostics()]
         });
         this.ready = this.client.initializing.then(() => undefined);
         // The rejection is reported through `ready`; this is only here so that a caller who does not

@@ -2,11 +2,12 @@
 import "reflect-metadata";
 import { DiagramActionNotification, DiagramCloseNotification, DiagramOpenNotification } from "@hylimo/diagram-protocol";
 import { DiagramServerProxy, ResetCanvasBoundsAction, TYPES } from "@hylimo/diagram-ui";
-import type { Bounds } from "@hylimo/diagram-common";
+import type { Bounds, FontData } from "@hylimo/diagram-common";
 import type { ActionHandlerRegistry, IActionDispatcher } from "sprotty";
 import { RequestModelAction, type Action, type ActionMessage } from "sprotty-protocol";
 import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
 import { createShadowCanvas } from "../lib/canvas.js";
+import { documentFonts } from "../lib/fonts.js";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
 
 /**
@@ -54,12 +55,19 @@ const emit = defineEmits<{
  * the model arrives and both `setModel` and `updateModel` carry it in the same field.
  */
 function measure(action: Action): void {
-    const size = (action as { newRoot?: { rootBounds?: Bounds } }).newRoot?.rootBounds?.size;
+    const root = (action as { newRoot?: { rootBounds?: Bounds; fonts?: FontData[] } }).newRoot;
+    const size = root?.rootBounds?.size;
     if (size !== undefined && size.width > 0 && size.height > 0) {
         emit("natural", { width: size.width, height: size.height });
     }
+    if (root?.fonts !== undefined) {
+        // The model carries the subsetted fonts, and they have to be declared in the document rather
+        // than in the SVG that names them. See `lib/fonts.ts`.
+        fonts.use(root.fonts);
+    }
 }
 
+const fonts = documentFonts();
 const wrapper = useTemplateRef<HTMLDivElement>("wrapper");
 const canvas = createShadowCanvas(props.root, { readonly: !props.editable });
 const dispatcher = shallowRef<IActionDispatcher>();
@@ -156,6 +164,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    fonts.dispose();
     props.server.notify(DiagramCloseNotification.type, props.uri);
     for (const dispose of disposers.splice(0)) {
         dispose();
@@ -165,11 +174,16 @@ onBeforeUnmount(() => {
 
 <template>
     <!--
-        `hylimo` is the class HyLiMo's own stylesheets are written against, and the toolbox adds it to
-        itself as well. It goes on the wrapper rather than on the canvas, because the toolbox is
-        inserted *inside* the canvas by sprotty and both have to be reached by the same sheet.
+        `hylimo-canvas` and deliberately **not** `hylimo`.
+
+        `hylimo` is HyLiMo's own class, and the toolbox puts it on itself — so a rule written for this
+        wrapper would also match the toolbox, which is inside it. That is not a style clash, it is a
+        layout one: this element declares the `sprotty` container query, and a toolbox that is *also*
+        a size container answers `60cqw` against its own 300px instead of the canvas's, so every tool
+        button came out half size and the panel that opens under them measured zero. The palette below
+        reaches the toolbox and the SVG by inheritance, which is all either of them needs.
     -->
-    <div ref="wrapper" class="hylimo relative h-full min-h-0 overflow-hidden">
+    <div ref="wrapper" class="hylimo-canvas relative h-full min-h-0 overflow-hidden">
         <div :id="canvas.widgetId" class="h-full" />
     </div>
 </template>

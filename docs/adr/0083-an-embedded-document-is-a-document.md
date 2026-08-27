@@ -48,9 +48,15 @@ stale until something remounted it.
   show the same text and the word lands once.
 - Undo and redo still work in a single editor, checked in the same run: two bursts, undo takes the
   last one, redo puts it back, a second undo empties the document.
-- **Found, not fixed:** `Ctrl+Shift+Z` does not redo — it undoes again, emptying a document that had
-  one burst left. `Ctrl+Y` redoes correctly, so the bug is in the keymap and not in the undo manager.
-  It predates this and is unrelated to it.
+- **~~Found, not fixed:~~ withdrawn 2026-08-27.** This said `Ctrl+Shift+Z` undoes instead of redoing.
+  It does not; the probe was wrong, twice, on two days. Playwright's `Control+Shift+z` sends
+  `key: "z"` — lowercase, which no keyboard produces with shift down — and CodeMirror looks a
+  character key up _without_ Shift first, so it found `Ctrl-z` and undid. `Control+Shift+Z` is the
+  chord that matches a keyboard, and it redoes. `packages/editor-document/test/crdt.test.ts` holds it
+  now, with both `key` and `keyCode`, since a hand-built event missing the latter matches nothing at
+  all. Left in place rather than deleted: an ADR records what was believed, and this is the correction.
 - **Still one stack per container.** A page, a table on it and that table's cells are three CRDT
   documents with three undo managers, so `Ctrl+Z` in one does not take back an edit made in another.
-  That is the subject of its own piece of work.
+  That is the subject of its own piece of work — [ADR 0084](0084-a-block-of-a-page-belongs-to-the-page.md),
+  which also found that the count was worse than "three": there was a manager per _editor_, so a
+  table's cells held one each over the same document.

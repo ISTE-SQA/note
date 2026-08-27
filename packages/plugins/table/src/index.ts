@@ -53,11 +53,21 @@ const table: ContainerTypeImpl = {
     },
 
     /**
-     * No card. A table embedded in a document is part of that document, not a window onto another
-     * one, and it has borders of its own — a frame around it is a second frame around the first.
-     * Editing is unaffected: the grid is mounted and live either way.
+     * A table on a page is **part of that page** (ADR 0084): made there, filed there, and a container
+     * at all only because that is how two people edit one grid without fighting over a line of text.
+     *
+     * What it buys is behaviour rather than looks. The page's undo stack reaches in here, so Ctrl-Z in
+     * the prose above takes back the word just typed in a cell — which is what a person means by it,
+     * and what a grid in its own document could not do.
+     *
+     * The card goes with it and needs no separate saying: `embedChrome` defaults to `none` for a type
+     * that declares this, because a frame around something that is part of the page is a second frame
+     * around content that has borders of its own.
+     *
+     * Only where it is filed, mind. The same table embedded on another page is a reference there, and
+     * the shell decides that per instance — this says what a table *can* be, not what each one is.
      */
-    embedChrome: "none",
+    partOfPage: true,
 
     /**
      * And no empty frame around it either: a table is as wide as its columns.

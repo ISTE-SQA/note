@@ -330,3 +330,49 @@ describe("a cell as a document", () => {
         expect(readGrid(doc).cells[cellKey(grid.rows[0]!.id, grid.columns[0]!.id)]![0]!.text).toBe(written);
     });
 });
+
+describe("the setup origin", () => {
+    /**
+     * The literal in `model.ts`'s callers has to be the one `editor-document` excludes from undo, and
+     * the two cannot share a constant: this module is loaded by the table's *service*, under node,
+     * where `@note/editor-document` is a browser package. So the binding is here.
+     */
+    it("is the one the undo manager excludes", async () => {
+        // Read as source rather than imported: `@note/editor-document` is a browser package and this
+        // suite runs under node. Reading it is also the more honest test of the thing at risk, which
+        // is two string literals in two packages drifting apart.
+        const { readFile } = await import("node:fs/promises");
+        const source = await readFile(
+            new URL("../../../editor-document/src/editor/undo-scope.ts", import.meta.url),
+            "utf8"
+        );
+        expect(source).toContain('export const SETUP_ORIGIN = "note-setup";');
+    });
+
+    it("stamps the commit that fills an empty grid, and leaves an ordinary one unmarked", () => {
+        const marked = new LoroDoc();
+        const origins: string[] = [];
+        marked.subscribe((event) => origins.push(String(event.origin)));
+        initialise(marked, { rows: 2, columns: 2 }, "note-setup");
+        marked.commit();
+        expect(origins).toContain("note-setup");
+
+        const plain = new LoroDoc();
+        const plainOrigins: string[] = [];
+        plain.subscribe((event) => plainOrigins.push(String(event.origin)));
+        initialise(plain, { rows: 2, columns: 2 });
+        plain.commit();
+        expect(plainOrigins.some((origin) => origin.startsWith("note-setup"))).toBe(false);
+    });
+
+    it("stamps the commit that makes a cell's text", () => {
+        const doc = new LoroDoc();
+        initialise(doc, { rows: 1, columns: 1 }, "note-setup");
+        const grid = readGrid(doc);
+        const origins: string[] = [];
+        doc.subscribe((event) => origins.push(String(event.origin)));
+        cellTextContainer(doc, grid.rows[0]!.id, grid.columns[0]!.id, "note-setup");
+        doc.commit();
+        expect(origins).toContain("note-setup");
+    });
+});

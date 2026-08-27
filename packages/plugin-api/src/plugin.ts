@@ -115,12 +115,37 @@ export interface ContainerTypeImpl extends ContainerSearchProvider {
      */
     render?(mode: RenderMode): Component;
     /**
-     * How a host frames this type when it is embedded. Defaults to `card`.
+     * Whether an instance of this type, embedded in a page, is **part of that page** (ADR 0084).
+     *
+     * The question this answers is the one `embedChrome` used to be asked by proxy: is this a block of
+     * the page — made here, living here, and only a container because that is how concurrent editing
+     * of a grid works — or a window onto something with a life of its own? A table is the first. An
+     * embedded document is the second, and emphatically so: it is a page itself, with its own undo,
+     * its own selection and its own drags (ADR 0083).
+     *
+     * What it decides is behaviour, not appearance. A block shares the page's **undo stack**, so
+     * Ctrl-Z in the prose takes back the last thing typed in a cell if that is what happened last.
+     *
+     * **It is half the answer.** The type says what this kind of thing *can* be; where the instance is
+     * filed says whether this one *is*. The same table embedded on a second page is a reference there,
+     * with a life of its own, and joins nothing. The shell puts the two halves together.
+     *
+     * Defaults to `false`, and that direction is the safe one: a drawing has an undo stack of its own
+     * and a citation points at an entry that lives elsewhere. A type that has said nothing should not
+     * be swept into a page's undo by being embedded in one.
+     */
+    partOfPage?: boolean;
+    /**
+     * How a host frames this type when it is embedded. Defaults to `partOfPage ? "none" : "card"`.
      *
      * A card — a border, a corner radius, a title strip — says "this is a different container", which
-     * is right for an embedded document or a file and wrong for anything that is *part of the page it
-     * is on*. A table already looks like a table; putting it in a box makes it look like a screenshot
+     * is right for an embedded document or a file and wrong for anything that is part of the page it
+     * is on. A table already looks like a table; putting it in a box makes it look like a screenshot
      * of one, and adds a second frame around content that has borders of its own.
+     *
+     * Hence the default, which is `partOfPage` reading out loud. It remains separately settable
+     * because the two really are different questions: a citation is drawn without a card *because it
+     * is prose*, and is not part of the page — it points at a bibliography entry somewhere else.
      *
      * `none` does not change how the instance behaves — it is mounted, live and editable either way.
      * It only tells the host not to draw around it.

@@ -156,7 +156,11 @@ function insertRow(doc: LoroDoc, index: number): string {
 }
 
 /** A blank grid. Called once, when a table container is created. */
-export function initialise(doc: LoroDoc, size: { rows: number; columns: number } = { rows: 3, columns: 3 }): void {
+export function initialise(
+    doc: LoroDoc,
+    size: { rows: number; columns: number } = { rows: 3, columns: 3 },
+    origin?: string
+): void {
     if (!isEmpty(doc)) {
         return;
     }
@@ -167,7 +171,7 @@ export function initialise(doc: LoroDoc, size: { rows: number; columns: number }
         insertRow(doc, index);
     }
     doc.getMap(META).set("headerRow", true);
-    doc.commit();
+    doc.commit(origin === undefined ? undefined : { origin });
 }
 
 export function addColumn(doc: LoroDoc, index?: number): string {
@@ -355,11 +359,16 @@ function textBlockAt(blocks: LoroMovableList, blockId: string | null): LoroText 
  * and had to be built nowhere.
  *
  * Created rather than returned empty, because CodeMirror binds to a container and cannot be handed
- * one later. `getOrCreateContainer` on the cell key makes the *list* safe against two people opening
+ * one later — which is why callers pass `origin`. Making a cell's text is *mounting*, not typing, and
+ * a page whose undo stack begins with one step per cell walks back through scaffolding nobody wrote
+ * before it reaches the paragraph above the table (ADR 0084). The origin this file is given is
+ * `SETUP_ORIGIN`; it is not imported, because this module is also loaded by the service under node,
+ * where `@note/editor-document` is a browser package. `test/model.test.ts` holds the two literals
+ * together. `getOrCreateContainer` on the cell key makes the *list* safe against two people opening
  * the same empty cell at once; the text block inside it is the pre-existing race the file already
  * has, and its cost is unchanged — two blocks, of which the first is shown.
  */
-export function cellTextContainer(doc: LoroDoc, rowId: string, columnId: string): LoroText {
+export function cellTextContainer(doc: LoroDoc, rowId: string, columnId: string, origin?: string): LoroText {
     const blocks = blocksOf(doc, rowId, columnId);
     const existing = textBlockAt(blocks, null);
     if (existing) {
@@ -367,7 +376,7 @@ export function cellTextContainer(doc: LoroDoc, rowId: string, columnId: string)
     }
     const block = appendBlock(blocks);
     const text = block.setContainer("text", new LoroText());
-    doc.commit();
+    doc.commit(origin === undefined ? undefined : { origin });
     return text;
 }
 

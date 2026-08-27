@@ -894,6 +894,37 @@ function containerChain(element: HTMLElement): string[] {
 }
 
 /**
+ * Whether this container, drawn in this element, is a **page**: a place with an undo stack, a
+ * selection and a set of drags of its own, rather than a block of the page above it (ADR 0084).
+ *
+ * Two questions, and they are genuinely different ones.
+ *
+ * **Can this kind of thing be part of a page?** `ContainerTypeImpl.partOfPage`. A table can — it was
+ * made on the page it is on, it lives there, and it is a container at all only because that is how
+ * concurrent editing of a grid works. An embedded document cannot: it is a page itself (ADR 0083).
+ * The default is `false`, so a type that has said nothing is a page, which is the conservative answer
+ * — a drawing has an undo stack of its own and being embedded should not take it away.
+ *
+ * **Is *this one* part of *this* page?** Where it is filed. The same table embedded on a second page
+ * is a reference there, pointing at something that lives elsewhere, and must not join that page's
+ * undo. So the container's parent has to be the container whose view this is drawn inside, which is
+ * what {@link containerChain} answers — the DOM, because that is where "the page it is on" is a fact
+ * rather than an inference.
+ *
+ * A miss on either lookup means **page**: an unknown type, a container row not fetched yet, a plugin
+ * that has not loaded. Getting this wrong in that direction gives an editor its own undo stack, which
+ * is what it had before any of this; the other direction would splice two documents' histories
+ * together on a guess.
+ */
+export function isAPage(type: string, container: { id: string; parentId: string | null }, element: Element): boolean {
+    if (containerTypeFor(type)?.impl.partOfPage !== true) {
+        return true;
+    }
+    const host = element instanceof HTMLElement ? containerChain(element).find((id) => id !== container.id) : undefined;
+    return host === undefined || host !== container.parentId;
+}
+
+/**
  * Waits until `element` is in the document, for up to half a second of frames.
  *
  * A CodeMirror widget builds its DOM *before* the editor inserts it, so an embed's host element is
@@ -938,7 +969,11 @@ async function embedShapeFor(containerId: string): Promise<EmbedShape> {
         const container = containersById.get(containerId) ?? (await ensureContainer(containerId));
         await ensurePluginsLoaded();
         const impl = containerTypeFor(container.type)?.impl;
-        return { chrome: impl?.embedChrome ?? "card", size: impl?.embedSize ?? "measure" };
+        // `partOfPage` reading out loud: a block of the page needs no card, because a card says "a
+        // different container" about something that is part of this one (ADR 0084). Still separately
+        // settable — a citation is drawn without a card because it is prose, and is not a block.
+        const chrome = impl?.embedChrome ?? (impl?.partOfPage === true ? "none" : "card");
+        return { chrome, size: impl?.embedSize ?? "measure" };
     } catch {
         // Forbidden, deleted, or a registry that will not load. `EmbeddedContainer` renders the
         // placeholder for the first two, and a placeholder wants the card — at the width of a card,

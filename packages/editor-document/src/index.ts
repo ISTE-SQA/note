@@ -30,6 +30,11 @@ export { clipboard } from "./editor/clipboard.js";
 export { endTextDrag, isTextDrag, offerTextDrag, takeTextDrag, textDrag } from "./editor/text-drag.js";
 export {
     appendEmbed,
+    announceBlockTakenFromEvent,
+    endBlockDrop,
+    offerBlockDrop,
+    placeEmbedInEditor,
+    takeBlockDrop,
     appendEmbedToEditor,
     containerCommands,
     containerDrop,
@@ -72,4 +77,10 @@ export {
     type SlashResult
 } from "./editor/slash.js";
 export { CONTENT, bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./editor/collab.js";
+/**
+ * The origin for a write that is setting a document up rather than changing it — making the text
+ * container an editor has to bind to, filling a grid that has no rows yet. Kept off the undo stack,
+ * because nobody typed it (ADR 0084).
+ */
+export { SETUP_ORIGIN } from "./editor/undo-scope.js";
 export type { EmbedRenderer } from "./editor/widgets.js";

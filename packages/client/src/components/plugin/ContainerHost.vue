@@ -12,6 +12,7 @@ import { registerContainerInstance } from "@/state/container-instances";
 import {
     containerTypeFor,
     createContainerContext,
+    isAPage,
     declaringPluginFor,
     pluginEpoch,
     pluginFailureFor,
@@ -227,6 +228,13 @@ function mountInstance(): void {
     // keyed *under* this view and released with it.
     if (props.viewKey) {
         point.dataset.noteViewKey = props.viewKey;
+    }
+    // Where one page ends and another begins (ADR 0084). Absent on a *block* — a table made here and
+    // filed here — so that the editors inside it are in the same scope as the prose around them, and
+    // present on everything else, which is every view that is a page in its own right: a tab, and an
+    // embedded document.
+    if (isAPage(active.type, container.value, host)) {
+        point.dataset.notePage = "";
     }
     applyTheme(point);
     shadow.append(point);

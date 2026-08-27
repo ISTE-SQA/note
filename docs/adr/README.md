@@ -118,3 +118,8 @@ Nothing outstanding.
 | [0077](0077-one-page-many-editors.md)                                      | One page, many editors, one selected card                                           | accepted   |
 | [0078](0078-a-drag-inside-a-card-belongs-to-the-card.md)                   | A drag that starts inside a card belongs to the card                                | accepted   |
 | [0079](0079-a-text-drag-is-a-move-between-editors.md)                      | A text drag is a move, and the box around an editor is the editor's                 | accepted   |
+| [0080](0080-an-invitation-that-was-sent-can-be-taken-back.md)              | An invitation that has been sent can be moved, and taken back                       | accepted   |
+| [0081](0081-a-block-lands-between-blocks.md)                               | A block lands between blocks, and says so before it lands                           | accepted   |
+| [0082](0082-a-block-moves-within-one-page.md)                              | A block moves within one page, and a cell says where                                | accepted   |
+| [0083](0083-an-embedded-document-is-a-document.md)                         | An embedded document is a document, and can be typed in                             | accepted   |
+| [0084](0084-a-block-of-a-page-belongs-to-the-page.md)                      | A block of a page belongs to the page                                               | accepted   |

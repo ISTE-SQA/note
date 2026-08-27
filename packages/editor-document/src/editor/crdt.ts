@@ -2,7 +2,7 @@ import { Annotation, EditorSelection, Prec, type ChangeSpec, type Extension } fr
 import type { EditorView } from "@codemirror/view";
 import { ViewPlugin, keymap, type Command, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import type { Cursor, LoroDoc, LoroEventBatch, LoroText } from "loro-crdt";
-import { UndoManager } from "loro-crdt";
+import { hubFor, pageRootOf, scopeFor, type PageScope, type UndoHub, type UndoParticipant } from "./undo-scope.js";
 
 /**
  * The binding between a CodeMirror view and a Loro text container: the CRDT *is* the document.
@@ -51,6 +51,19 @@ export const loroChanges = Annotation.define<"remote" | "undo">();
 const UNDO_ORIGIN = "undo";
 
 /**
+ * Which view is running an undo right now, if any.
+ *
+ * The undo binding puts its own changes into its own view (so the caret can travel with them), so
+ * that view's sync binding must not put them in a second time — while every *other* view bound to the
+ * same text must, because for them the undo is somebody else's edit. Loro stamps the same origin on
+ * both, so the two cases cannot be told apart by the event alone.
+ */
+let undoingIn: EditorView | undefined;
+
+/** One per binding, so a view can tell its own writes from another view's on the same document. */
+let bindings = 0;
+
+/**
  * Keeps the view and the container equal, in both directions.
  *
  * Local edits are written into the CRDT and committed on the same tick, so the document layer ships
@@ -63,6 +76,19 @@ function loroSync(doc: LoroDoc, text: (doc: LoroDoc) => LoroText): Extension {
 
 class SyncBinding implements PluginValue {
     private readonly unsubscribe: () => void;
+    /**
+     * What this binding stamps on its own commits.
+     *
+     * It used to skip **every** local edit, on the reasoning that this peer's edits are already on
+     * screen. That is true of one editor and false of two: since ADR 0083 a document can be embedded
+     * in a page and edited there while the same text is open elsewhere, and the other view is this
+     * peer too — so it skipped an edit it had never drawn and sat there stale until it was remounted.
+     *
+     * The question is not "did this peer write it" but "did *I* write it", and this is how it is
+     * asked. Everything else — another view here, a colleague, an import from the server, the agent
+     * writing through a capability — is a change to draw.
+     */
+    private readonly origin = `note-editor-${(bindings += 1)}`;
 
     constructor(
         private readonly view: EditorView,
@@ -70,9 +96,12 @@ class SyncBinding implements PluginValue {
         private readonly text: (doc: LoroDoc) => LoroText
     ) {
         this.unsubscribe = doc.subscribe((event) => {
-            // `local` is this peer, and this peer's edits are already on screen — including an undo,
-            // which the undo binding dispatches itself so that the caret can travel with the change.
-            if (event.by === "local") {
+            if (event.origin === this.origin) {
+                return;
+            }
+            // An undo this view is running: its own binding has already dispatched the changes with
+            // the caret. Another view's undo falls through and is drawn like any other remote edit.
+            if (event.origin === UNDO_ORIGIN && undoingIn === this.view) {
                 return;
             }
             if (event.by === "checkout") {
@@ -109,7 +138,7 @@ class SyncBinding implements PluginValue {
             }
             shift += insert.length - (toA - fromA);
         });
-        this.doc.commit();
+        this.doc.commit({ origin: this.origin });
     }
 
     destroy(): void {
@@ -149,14 +178,21 @@ function loroUndo(doc: LoroDoc, text: (doc: LoroDoc) => LoroText, options: LoroU
     ];
 }
 
-class UndoBinding implements PluginValue {
-    private readonly manager: UndoManager;
+/**
+ * One editor's half of undo: the caret, the diff, and the transaction that carries both.
+ *
+ * The *stack* is not here any more (ADR 0084). The manager belongs to the document and is shared with
+ * every other editor bound to it — a table's cells are a dozen editors over one document, and a
+ * manager each meant each of them recorded the others' operations. The **order** of steps belongs to
+ * the page, so that Ctrl-Z in the prose takes back the word just typed in a cell if that is what
+ * happened last. What is left in this class is everything that is genuinely a view's.
+ */
+class UndoBinding implements PluginValue, UndoParticipant {
+    private readonly hub: UndoHub;
     private readonly unsubscribe: () => void;
 
     /** The diff the running undo or redo produced, waiting to go into the view with its caret. */
     private applied: ChangeSpec[] = [];
-    /** The caret the item just popped off a stack asks to be restored to. */
-    private restore: Cursor[] = [];
     /** Where the caret was before the edit being recorded — what undoing it should go back to. */
     private before: Cursor[] = [];
     /** The same, for the item an undo or a redo is pushing onto the opposite stack. */
@@ -168,13 +204,8 @@ class UndoBinding implements PluginValue {
         private readonly text: (doc: LoroDoc) => LoroText,
         options: LoroUndoOptions
     ) {
-        this.manager = new UndoManager(doc, {
-            mergeInterval: options.mergeInterval ?? 1000,
-            onPush: (_isUndo, _range) => ({ value: null, cursors: this.handing ?? this.before }),
-            onPop: (_isUndo, item) => {
-                this.restore = item.cursors;
-            }
-        });
+        this.hub = hubFor(doc, options.mergeInterval ?? 1000);
+        this.hub.join(this);
         this.unsubscribe = doc.subscribe((event) => {
             if (event.origin !== UNDO_ORIGIN) {
                 return;
@@ -194,28 +225,61 @@ class UndoBinding implements PluginValue {
         if (update.docChanged || update.selectionSet) {
             this.before = cursorsOf(this.text(this.doc), update.startState.selection.main);
         }
+        if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(loroChanges))) {
+            // This editor is the one writing, so it is the one the shared manager should ask for a
+            // caret when the step it is about to record is pushed.
+            this.hub.editing(this);
+        }
     }
 
+    /** The page this editor is on, resolved from where it is drawn rather than from what it is bound to. */
+    scope(): PageScope | undefined {
+        return scopeFor(pageRootOf(this.view.contentDOM));
+    }
+
+    cursors(): Cursor[] {
+        return this.handing ?? this.before;
+    }
+
+    focused(): boolean {
+        return this.view.hasFocus;
+    }
+
+    /**
+     * `Ctrl-Z`: the next step **on this page**, wherever it landed.
+     *
+     * With no page — a composer, a test — this is the document's own history and behaves as it always
+     * did. On a page the scope decides whose turn it is and calls {@link runStep} on the editor that
+     * should show it, which may well be one in another plugin's bundle.
+     */
     step(action: "undo" | "redo"): boolean {
-        const manager = this.manager;
+        const scope = this.scope();
+        return scope ? scope.step(action) : this.hub.run(action, undefined);
+    }
+
+    runStep(action: "undo" | "redo"): boolean {
+        const manager = this.hub.manager;
         if (action === "undo" ? !manager.canUndo() : !manager.canRedo()) {
             return false;
         }
         this.applied = [];
-        this.restore = [];
         // What the *opposite* stack should restore: where the caret is now, read against the document
         // as it stands before the operation moves it.
         this.handing = cursorsOf(this.text(this.doc), this.view.state.selection.main);
+        // Says which view is undoing, so this view's sync binding stands back while every other view
+        // bound to the same text draws the change as the remote edit it is to them.
+        undoingIn = this.view;
         try {
             if (!(action === "undo" ? manager.undo() : manager.redo())) {
                 return false;
             }
         } finally {
             this.handing = undefined;
+            undoingIn = undefined;
         }
 
         const changes = this.applied;
-        const selection = this.selectionOf(this.restore) ?? derivedSelection(changes);
+        const selection = this.selectionOf(this.hub.takePopped()) ?? derivedSelection(changes);
         this.view.dispatch({
             changes,
             ...(selection ? { selection, scrollIntoView: true } : {}),
@@ -235,6 +299,7 @@ class UndoBinding implements PluginValue {
     }
 
     destroy(): void {
+        this.hub.leave(this);
         this.unsubscribe();
     }
 }

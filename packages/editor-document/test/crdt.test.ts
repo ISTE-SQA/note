@@ -49,6 +49,16 @@ describe("undo over a Loro document", () => {
         expect(view.state.selection.main).toMatchObject({ anchor: 7, head: 7 });
     });
 
+    it("redoes with Ctrl-Shift-Z as well as Ctrl-Y", () => {
+        const { view, doc } = open("one two three");
+        view.dispatch({ changes: { from: 7, insert: " and a half" } });
+        undo(view);
+        expect(textOf(view, doc)).toBe("one two three");
+
+        redoShifted(view);
+        expect(textOf(view, doc)).toBe("one two and a half three");
+    });
+
     it("redoes it and puts the caret after what came back", () => {
         const { view, doc } = open("one two three");
         view.dispatch({ selection: { anchor: 7 } });
@@ -124,6 +134,38 @@ function undo(view: EditorView): void {
 
 function redo(view: EditorView): void {
     press(view, "y");
+}
+
+/**
+ * The other redo, and the reason it is tested separately.
+ *
+ * `Ctrl-Shift-Z` reaches its binding the long way round, and every step of it can be got wrong by a
+ * test. A real keyboard sends `key: "Z"` — capital, because shift is down. Nothing is bound to
+ * `Ctrl-Z`, so CodeMirror falls back to `base[event.keyCode]`, the letter engraved on the key, and
+ * looks up `Shift-Ctrl-z`, which is the redo binding. Hence both `key` and `keyCode` here.
+ *
+ * Two ways to synthesise it wrongly, and this project has now hit both:
+ *
+ * - **No `keyCode`.** The fallback has nothing to look up and the press matches nothing at all.
+ * - **A lowercase `key`.** Then the *first* lookup strips Shift — CodeMirror does that for character
+ *   keys — and finds `Ctrl-z`, so `Ctrl-Shift-Z` **undoes**. Playwright's `Control+Shift+z` sends
+ *   exactly this; its `Control+Shift+Z` is the one that matches a keyboard.
+ *
+ * Both read as a broken redo binding in a browser probe, and the binding is fine. Measured
+ * 2026-08-27.
+ */
+function redoShifted(view: EditorView): void {
+    view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", {
+            key: "Z",
+            code: "KeyZ",
+            keyCode: 90,
+            ctrlKey: true,
+            shiftKey: true,
+            bubbles: true,
+            cancelable: true
+        })
+    );
 }
 
 /** The keymap is part of what is under test: nothing else reaches these commands. */

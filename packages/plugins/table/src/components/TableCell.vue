@@ -5,7 +5,7 @@ export type Step = "up" | "down" | "left" | "right" | "next" | "previous";
 
 <script setup lang="ts">
 import { cellTextContainer, type CellAlign } from "../lib/model";
-import { NoteEditor, type EmbedRenderer } from "@note/editor-document";
+import { NoteEditor, SETUP_ORIGIN, type EmbedRenderer } from "@note/editor-document";
 import type { SlashCommand } from "@note/editor-document";
 import { EditorView } from "@codemirror/view";
 import { Prec, type Extension } from "@codemirror/state";
@@ -54,7 +54,10 @@ const emit = defineEmits<{ move: [step: Step, column: number, event: KeyboardEve
  * Which text this editor is over. A function rather than a value, because the binding wants to be
  * able to re-read it, and because the container may not exist until the first time it is asked for.
  */
-const textOf = (doc: LoroDoc): LoroText => cellTextContainer(doc, props.rowId, props.columnId);
+// `SETUP_ORIGIN`, because making a cell's text is what mounting an editor over it costs, not an edit
+// somebody made: without it a three-by-three table put one undo step per cell on the page's stack
+// before anybody had typed (ADR 0084).
+const textOf = (doc: LoroDoc): LoroText => cellTextContainer(doc, props.rowId, props.columnId, SETUP_ORIGIN);
 
 /**
  * Whether a keystroke means "move on", and in which direction.

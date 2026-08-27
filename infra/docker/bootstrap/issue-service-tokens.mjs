@@ -25,16 +25,29 @@ import { SecretBox } from "../packages/server/dist/crypto/secretbox.js";
 import { createDatabase } from "../packages/server/dist/db/index.js";
 import { PluginRegistry } from "../packages/server/dist/plugins/registry.js";
 
-/** Secret key ← plugin id. The key is the plugin's short name; each Deployment mounts only its own. */
-const backends = {
-    calendar: "dev.note.calendar",
-    excalidraw: "dev.note.excalidraw",
-    literature: "dev.note.literature",
-    mail: "dev.note.mail",
-    mediawiki: "dev.note.mediawiki",
-    rocketchat: "dev.note.rocketchat",
-    table: "dev.note.table"
-};
+/**
+ * Secret key ← plugin id. The key is the plugin's short name; each Deployment mounts only its own.
+ *
+ * `PLUGIN_BACKENDS` is the same map as JSON, and the deployment passes it — built from the one list
+ * in `infra/tofu/main.tf` that also decides which Deployments exist. Without it this file was a
+ * second list of the same thing, and the failure when the two disagreed was silent in the direction
+ * that matters: a backend with no key in the Secret does not crash the job, it crash-loops its own
+ * pod hours later with "no service token", which reads as a bug in the plugin.
+ *
+ * The literal below is the fallback for running this by hand, and is kept complete for that reason.
+ */
+const backends = process.env.PLUGIN_BACKENDS
+    ? JSON.parse(process.env.PLUGIN_BACKENDS)
+    : {
+          calendar: "dev.note.calendar",
+          excalidraw: "dev.note.excalidraw",
+          hylimo: "dev.note.hylimo",
+          literature: "dev.note.literature",
+          mail: "dev.note.mail",
+          mediawiki: "dev.note.mediawiki",
+          rocketchat: "dev.note.rocketchat",
+          table: "dev.note.table"
+      };
 
 const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount";
 const namespace = process.env.POD_NAMESPACE ?? (await readFile(`${serviceAccount}/namespace`, "utf8")).trim();

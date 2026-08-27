@@ -1,10 +1,10 @@
 # ---------------------------------------------------------------------------------------------
 # The plugin origin.
 #
-# It has no Ingress, and that is the point. A plugin's assets reach the browser through the
-# platform's own proxy at `/api/plugins/:id/assets/*`, because `connect-src 'self'` (D4) is what
-# stops a plugin phoning home — serving the bundles on a hostname the browser could reach directly
-# would recreate the cross-origin path the proxy exists to remove.
+# Nothing routes to it from outside, and that is the point. A plugin's assets reach the browser
+# through the platform's own proxy at `/api/plugins/:id/assets/*`, because `connect-src 'self'` (D4)
+# is what stops a plugin phoning home — serving the bundles on a hostname the browser could reach
+# directly would recreate the cross-origin path the proxy exists to remove.
 # ---------------------------------------------------------------------------------------------
 
 resource "kubernetes_deployment" "plugin_origin" {

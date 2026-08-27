@@ -20,10 +20,10 @@ resource "kubernetes_secret" "app" {
       S3_SECRET_ACCESS_KEY = var.s3_secret_access_key
       RENDER_SERVICE_TOKEN = random_password.render_service_token.result
     },
-    # Left out entirely rather than set empty: the server's own rule is that an absent ENCRYPTION_KEY
+    # Left out entirely rather than set empty: the server's own rule is that an absent SECRETS_KEY
     # means "derive one from AUTH_SECRET", and an empty string would take the same path by accident
     # rather than by decision.
-    var.encryption_key != "" ? { ENCRYPTION_KEY = var.encryption_key } : {},
+    var.secrets_key != "" ? { SECRETS_KEY = var.secrets_key } : {},
     var.llm_api_key != "" ? { LLM_API_KEY = var.llm_api_key } : {},
     var.seed_admin_email != "" ? {
       SEED_ADMIN_EMAIL    = var.seed_admin_email
@@ -35,7 +35,7 @@ resource "kubernetes_secret" "app" {
 # Filled in by the bootstrap job, not by OpenTofu — a service token is minted by the platform and
 # shown once, so there is nothing here that could generate it (see infra/docker/bootstrap).
 #
-# `ignore_changes` is what makes that arrangement survive: without it, the next apply would see seven
+# `ignore_changes` is what makes that arrangement survive: without it, the next apply would see the
 # keys it did not put there, remove them, and take every plugin backend down.
 resource "kubernetes_secret" "plugin_service_tokens" {
   metadata {

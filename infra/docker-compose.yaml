@@ -1,6 +1,8 @@
 # Development dependencies for Note. The application itself runs on the host via `npm run dev`;
-# this file provides only the stateful services. Production compose lives in docker-compose.prod.yaml
-# (Milestone 9). Test-integration servers (dovecot, RocketChat, MediaWiki) live in docker-compose.test.yaml.
+# this file provides only the stateful services — there is no production compose, and deliberately
+# so: a deployment is `infra/tofu`, which is where the bootstrap ordering, the plugin sync and the
+# per-backend service tokens live. Test-integration servers (GreenMail, RocketChat, MediaWiki) are
+# in docker-compose.test.yaml.
 name: note-dev
 
 # Container logs are unbounded by default: the json-file driver never rotates, so one chatty

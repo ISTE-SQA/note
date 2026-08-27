@@ -2,6 +2,9 @@ package-lock.json
 node_modules
 # Tooling state, not source: agent worktrees and caches live here.
 .claude
+# OpenTofu's downloaded providers, which arrive with their own unformatted READMEs the moment
+# anyone runs `tofu init` and would otherwise fail `npm run format:check` for them.
+infra/tofu/.terraform
 packages/**/dist
 packages/**/lib
 packages/**/*.tsbuildinfo

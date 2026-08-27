@@ -1,7 +1,8 @@
-# Every deployable in this repository is built from this one file, as a stage each — eleven images:
-# the API server, the shell, the plugin origin, the export renderer, and one per plugin backend. The
-# alternative, a Dockerfile per package, would rebuild `npm ci` and `tsc -b` once per image, and this
-# is a workspace with project references where nothing can be built alone anyway.
+# Every deployable in this repository is built from this one file, as a stage each — twelve images:
+# the API server, the shell, the plugin origin, the export renderer, and one per plugin backend, of
+# which there are eight. The alternative, a Dockerfile per package, would rebuild `npm ci` and
+# `tsc -b` once per image, and this is a workspace with project references where nothing can be built
+# alone anyway.
 #
 # Runtime dependencies are still installed per deployable, with `npm ci --workspace`, so sharing the
 # build does not mean sharing the tree that ships.
@@ -26,32 +27,53 @@ WORKDIR /app
 
 # Only the manifests, so this layer survives every source edit. `package-lock.json` is committed
 # precisely so this is reproducible (CLAUDE.md §1).
+#
+# **Every** workspace, and that word is load-bearing. `npm ci` treats a workspace whose directory is
+# absent as one that does not exist: it succeeds, quietly installs a smaller tree, and leaves no
+# symlink in `node_modules/@note/`. What that produces is not a build error but an image that starts
+# and then throws on its first import — which is exactly what happened when `@note/search-sql`, a
+# runtime dependency of the server, was missing from this list. Adding a package anywhere under
+# `packages/` means adding a line here.
 COPY package.json package-lock.json ./
 COPY packages/client/package.json                 packages/client/
 COPY packages/container-model/package.json        packages/container-model/
+COPY packages/desktop/package.json                packages/desktop/
 COPY packages/editor-document/package.json        packages/editor-document/
 COPY packages/editor-model/package.json           packages/editor-model/
 COPY packages/plugin-api/package.json             packages/plugin-api/
 COPY packages/plugin-sdk-server/package.json      packages/plugin-sdk-server/
 COPY packages/protocol/package.json               packages/protocol/
 COPY packages/render-service/package.json         packages/render-service/
+COPY packages/search-sql/package.json             packages/search-sql/
 COPY packages/server/package.json                 packages/server/
 COPY packages/ui/package.json                     packages/ui/
 COPY packages/plugins/calendar/package.json       packages/plugins/calendar/
+COPY packages/plugins/chat/package.json           packages/plugins/chat/
 COPY packages/plugins/directory/package.json      packages/plugins/directory/
 COPY packages/plugins/document/package.json       packages/plugins/document/
 COPY packages/plugins/excalidraw/package.json     packages/plugins/excalidraw/
 COPY packages/plugins/file/package.json           packages/plugins/file/
+COPY packages/plugins/hylimo/package.json         packages/plugins/hylimo/
 COPY packages/plugins/literature/package.json     packages/plugins/literature/
 COPY packages/plugins/mail/package.json           packages/plugins/mail/
 COPY packages/plugins/mediawiki/package.json      packages/plugins/mediawiki/
 COPY packages/plugins/probe/package.json          packages/plugins/probe/
 COPY packages/plugins/rocketchat/package.json     packages/plugins/rocketchat/
 COPY packages/plugins/table/package.json          packages/plugins/table/
+COPY packages/plugins/workflow/package.json       packages/plugins/workflow/
 
-# PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: the render service's runtime image already carries the browsers,
-# and downloading ~400 MB of Chromium into a layer that is then discarded is pure waste.
-ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+# Two binary downloads, skipped, for the same reason in both cases: nothing in any image here runs
+# them, and each is hundreds of megabytes into a layer that is thrown away.
+#
+# PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD — the render service's runtime image is Playwright's own and
+# already carries the browsers.
+#
+# ELECTRON_SKIP_BINARY_DOWNLOAD — `@note/desktop` is here because `tsconfig.build.json` references
+# it, so `npm run build` below builds it and needs Electron's type declarations. Those ship inside
+# the npm package; the runtime it would otherwise fetch is a desktop binary, and nothing in a
+# cluster has a screen to draw on.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
 
 # ---------------------------------------------------------------------------------------------
@@ -79,13 +101,15 @@ ARG LITERATURE_SERVICE_URL=http://note-svc-literature:4314
 ARG TABLE_SERVICE_URL=http://note-svc-table:4315
 ARG DRAWING_SERVICE_URL=http://note-svc-excalidraw:4316
 ARG CALENDAR_SERVICE_URL=http://note-svc-calendar:4317
+ARG HYLIMO_SERVICE_URL=http://note-svc-hylimo:4318
 ENV MAIL_SERVICE_URL=${MAIL_SERVICE_URL} \
     ROCKETCHAT_SERVICE_URL=${ROCKETCHAT_SERVICE_URL} \
     MEDIAWIKI_SERVICE_URL=${MEDIAWIKI_SERVICE_URL} \
     LITERATURE_SERVICE_URL=${LITERATURE_SERVICE_URL} \
     TABLE_SERVICE_URL=${TABLE_SERVICE_URL} \
     DRAWING_SERVICE_URL=${DRAWING_SERVICE_URL} \
-    CALENDAR_SERVICE_URL=${CALENDAR_SERVICE_URL}
+    CALENDAR_SERVICE_URL=${CALENDAR_SERVICE_URL} \
+    HYLIMO_SERVICE_URL=${HYLIMO_SERVICE_URL}
 
 COPY tsconfig.json tsconfig.build.json ./
 COPY scripts/ scripts/
@@ -93,6 +117,28 @@ COPY packages/ packages/
 
 # The repo's own build: project references first, then every plugin bundle, then the shell.
 RUN npm run build
+
+# The plugin origin's document root, assembled here rather than by a COPY per plugin in the stage
+# that serves it.
+#
+# The reason is that the list was wrong three plugins running: `chat`, `hylimo` and `workflow` were
+# written, built, and known to `plugins:sync`, and the origin served none of them — which is not a
+# build failure but an instance where the sidebar works and every container of those types 404s.
+# A loop over what the build actually emitted cannot drift from it.
+#
+# `plugin.json` is what `PluginRegistry.install` fetches, so a bundle without one is useless to the
+# platform; failing here beats discovering it from a 404 in an install job ten minutes later.
+RUN set -eu; \
+    for dist in packages/plugins/*/dist; do \
+        name=$(basename "$(dirname "$dist")"); \
+        if [ ! -f "$dist/plugin.json" ]; then \
+            echo "plugin '$name' built no plugin.json — the origin would serve a manifest-less bundle" >&2; \
+            exit 1; \
+        fi; \
+        mkdir -p /origin/"$name"; \
+        cp -a "$dist/." /origin/"$name"/; \
+        echo "origin: $name"; \
+    done
 
 
 # ---------------------------------------------------------------------------------------------
@@ -146,6 +192,8 @@ COPY --from=build /app/packages/container-model/package.json packages/container-
 COPY --from=build /app/packages/container-model/dist         packages/container-model/dist/
 COPY --from=build /app/packages/editor-model/package.json    packages/editor-model/
 COPY --from=build /app/packages/editor-model/dist            packages/editor-model/dist/
+COPY --from=build /app/packages/search-sql/package.json      packages/search-sql/
+COPY --from=build /app/packages/search-sql/dist              packages/search-sql/dist/
 COPY --from=build /app/packages/server/package.json          packages/server/
 COPY --from=build /app/packages/server/dist                  packages/server/dist/
 
@@ -234,22 +282,17 @@ EXPOSE 8080
 
 
 # ---------------------------------------------------------------------------------------------
-# plugin-origin — the eleven plugin bundles on an origin of their own, `/<name>/` each, exactly
-# as `scripts/serve-plugins.mjs` lays them out in development. It is deliberately not reachable
-# from outside the cluster: the browser only ever sees plugin assets through the platform's proxy
-# (D4), so an Ingress here would create the cross-origin path the proxy exists to prevent.
+# plugin-origin — every plugin bundle on an origin of its own, `/<name>/` each, exactly as
+# `scripts/serve-plugins.mjs` lays them out in development. It is deliberately not reachable from
+# outside the cluster: the browser only ever sees plugin assets through the platform's proxy (D4),
+# so a route to this Service would create the cross-origin path the proxy exists to prevent.
+#
+# One COPY of the tree the build stage assembled, so that a plugin added to the repository is served
+# by the next image without anything here being edited. What still has to be edited is the
+# `firstParty` list in `packages/server/src/cli/sync-plugins.ts`: that list decides what gets
+# *installed*, this stage decides what gets *served*, and the two are different questions.
 # ---------------------------------------------------------------------------------------------
 FROM nginxinc/nginx-unprivileged:1.29-alpine AS plugin-origin
 COPY infra/docker/nginx-plugin-origin.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/packages/plugins/calendar/dist           /usr/share/nginx/html/calendar/
-COPY --from=build /app/packages/plugins/directory/dist          /usr/share/nginx/html/directory/
-COPY --from=build /app/packages/plugins/document/dist           /usr/share/nginx/html/document/
-COPY --from=build /app/packages/plugins/excalidraw/dist         /usr/share/nginx/html/excalidraw/
-COPY --from=build /app/packages/plugins/file/dist               /usr/share/nginx/html/file/
-COPY --from=build /app/packages/plugins/literature/dist         /usr/share/nginx/html/literature/
-COPY --from=build /app/packages/plugins/mail/dist               /usr/share/nginx/html/mail/
-COPY --from=build /app/packages/plugins/mediawiki/dist          /usr/share/nginx/html/mediawiki/
-COPY --from=build /app/packages/plugins/probe/dist              /usr/share/nginx/html/probe/
-COPY --from=build /app/packages/plugins/rocketchat/dist         /usr/share/nginx/html/rocketchat/
-COPY --from=build /app/packages/plugins/table/dist              /usr/share/nginx/html/table/
+COPY --from=build /origin /usr/share/nginx/html
 EXPOSE 8080

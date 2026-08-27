@@ -4,15 +4,15 @@
 # Credentials
 # ---------------------------------------------------------------------------------------------
 
-# Signs access tokens, and — unless encryption_key is set — the key sealing plugin credentials is
+# Signs access tokens, and — unless secrets_key is set — the key sealing plugin credentials is
 # derived from it. Rotating it logs everybody out and makes every sealed secret unreadable.
 #   openssl rand -base64 48
 auth_secret = ""
 
-# Optional. Leaving it empty means "derive from auth_secret", which the server supports and which
-# ties the two rotations together.
-#   openssl rand -base64 48
-# encryption_key = ""
+# SECRETS_KEY: the key the secret box seals plugin credentials with. Optional — empty means "derive
+# from auth_secret", which ties the two rotations together. Exactly 32 bytes, so 32 and not 48:
+#   openssl rand -base64 32
+# secrets_key = ""
 
 # The registry's credentials. These are variables rather than generated values because the docker
 # provider needs them at plan time, and a provider block cannot depend on a resource.
@@ -36,12 +36,25 @@ seed_admin_password = ""
 # kube_context    = ""
 # namespace       = "note"
 
-ingress_host       = "note.example.edu"
-ingress_class_name = "traefik"
+public_host        = "note.example.edu"
+gateway_class_name = "traefik"
 
-# Serve HTTPS by naming an existing TLS Secret. Without one the refresh cookie travels in clear —
-# fine on a laptop, not fine anywhere else.
-# ingress_tls_secret_name = "note-tls"
+# Serve HTTPS by naming an existing TLS Secret, in the Gateway's namespace. Without one the refresh
+# cookie travels in clear — fine on a laptop, not fine anywhere else. Setting it also adds a 301 from
+# the plain-HTTP listener.
+# tls_secret_name = "note-tls"
+
+# The Gateway's listener ports. 80/443 everywhere except k3s and k3d, whose bundled Traefik runs its
+# entryPoints on 8000/8443 and refuses a listener on any other port — the Gateway then never reaches
+# Accepted and the host does not answer. See the README.
+# gateway_http_port  = 8000
+# gateway_https_port = 8443
+
+# Attach to a Gateway somebody else owns instead of creating one. It has to allow routes from this
+# namespace and to have a listener matching public_host.
+# create_gateway    = false
+# gateway_name      = "shared"
+# gateway_namespace = "infra"
 
 # The network the renderer's callbacks may come from (ADR 0006). k3s and k3d use 10.42.0.0/16;
 # check yours with `kubectl cluster-info dump | grep -m1 cluster-cidr`.
@@ -74,6 +87,10 @@ llm_api_key = ""
 # llm_model  = "qwen-35-122B"
 # llm_models = "qwen-35-122B,ollama_chat/gpt-oss:20b"
 
+# `litellm` is the default here. `mock` answers from the canned model with no gateway at all, which
+# is the server's own default and was, until this variable existed, what a deployment silently got.
+# llm_provider = "litellm"
+
 # ---------------------------------------------------------------------------------------------
 # What runs
 # ---------------------------------------------------------------------------------------------
@@ -81,12 +98,21 @@ llm_api_key = ""
 # The renderer carries a Chromium and is by far the largest image. Off if nothing exports.
 # enable_render_service = true
 
-# Any subset of the seven.
-# enabled_plugin_services = ["calendar", "excalidraw", "literature", "mail", "mediawiki", "rocketchat", "table"]
+# Any subset of the eight. All of them by default: the four mirrors do nothing until somebody
+# configures an account, and the four projection services are what makes `GET /containers/:id/text`
+# answer for their types — turning one off leaves the agent and the search index seeing a table, a
+# drawing, a calendar or a diagram as its title alone.
+# enabled_plugin_services = ["calendar", "excalidraw", "hylimo", "literature", "mail", "mediawiki", "rocketchat", "table"]
 
-# The server refuses to reach a host that is not named here.
+# The wikis and chat servers those two backends may reach, comma-separated, a leading `.` meaning
+# "and its subdomains". **Empty allows any host.** These reach the plugin services, which are the
+# processes that make the call; setting them on the server, as this deployment used to, did nothing.
 # mediawiki_allowed_hosts  = "wiki.example.edu"
 # rocketchat_allowed_hosts = "chat.example.edu"
+
+# The largest single upload the platform accepts, in bytes. Nothing in front of the server limits a
+# request body, so this is the only limit there is. 256 MiB by default.
+# max_upload_bytes = 268435456
 
 # Keeps the literature service out of Crossref's rate-limited pool.
 # literature_contact = "you@example.edu"

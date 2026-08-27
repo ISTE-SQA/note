@@ -21,6 +21,18 @@ output "registry" {
   }
 }
 
+output "gateway" {
+  description = "The Gateway the routes are attached to, and whether this configuration owns it. `kubectl -n <namespace> get gateway <name>` shows the address it was given and whether the listeners were programmed."
+  value = {
+    name       = var.gateway_name
+    namespace  = local.gateway_namespace
+    class      = var.gateway_class_name
+    created    = var.create_gateway
+    tls_secret = var.tls_secret_name
+    listeners  = var.tls_secret_name != "" ? "http:${var.gateway_http_port}, https:${var.gateway_https_port}" : "http:${var.gateway_http_port}"
+  }
+}
+
 output "plugin_services" {
   description = "The plugin backends that are running, and the in-cluster address each manifest names."
   value = {

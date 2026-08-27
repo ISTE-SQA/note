@@ -5,7 +5,7 @@
 # rebuilt tree is genuinely rebuilt and pushed here rather than silently deploying the last image
 # that happened to carry the tag.
 #
-# Eleven images, one per deployable. The seven plugin backends are built from one parameterised
+# Twelve images, one per deployable. The eight plugin backends are built from one parameterised
 # stage (`--build-arg PLUGIN=<name>`) rather than one shared image: a plugin service's dependency
 # tree is installed with `npm ci --workspace`, so it carries imapflow and nodemailer and carries no
 # fastify, no drizzle-orm and none of the platform's compiled code. The spec's claim that a plugin
@@ -30,14 +30,16 @@ locals {
   # Only the plugin bundles care about these, but they are passed to every build so that one changed
   # Service address does not leave images built at different times disagreeing about where a backend
   # lives.
+  #
+  # Derived from `local.plugin_services` rather than written out, because the hand-written version
+  # was one name short the day HyLiMo arrived: the plugin built with its manifest pointing at
+  # `http://127.0.0.1:4318`, which in a pod is the pod itself. The RPC fails, nothing logs a
+  # misconfiguration, and the diagram simply has no text projection. The `env` key is the prefix on
+  # both sides — `<env>_SERVICE_URL` here and `<env>_SERVICE_PORT` in the Deployment — which is why
+  # this can be a `for` at all.
   plugin_build_args = {
-    MAIL_SERVICE_URL       = local.plugin_service_urls["mail"]
-    ROCKETCHAT_SERVICE_URL = local.plugin_service_urls["rocketchat"]
-    MEDIAWIKI_SERVICE_URL  = local.plugin_service_urls["mediawiki"]
-    LITERATURE_SERVICE_URL = local.plugin_service_urls["literature"]
-    TABLE_SERVICE_URL      = local.plugin_service_urls["table"]
-    DRAWING_SERVICE_URL    = local.plugin_service_urls["excalidraw"]
-    CALENDAR_SERVICE_URL   = local.plugin_service_urls["calendar"]
+    for name, spec in local.plugin_services :
+    "${spec.env}_SERVICE_URL" => local.plugin_service_urls[name]
   }
 }
 
@@ -108,8 +110,8 @@ resource "docker_image" "plugin_origin" {
   keep_locally = true
 }
 
-# The seven plugin backends. Only the enabled ones are built — an image nothing runs is ten minutes
-# of build time and a gigabyte of registry storage for nothing.
+# The plugin backends. Only the enabled ones are built — an image nothing runs is ten minutes of
+# build time and a gigabyte of registry storage for nothing.
 resource "docker_image" "plugin_service" {
   for_each = var.build_images ? local.enabled_plugin_services : {}
 

@@ -6,19 +6,27 @@ images are built on the machine running `tofu apply` and pushed straight in.
 
 ## What gets deployed
 
-| Workload             | Image           | Notes                                                 |
-| -------------------- | --------------- | ----------------------------------------------------- |
-| `note-server`        | `server`        | Fastify API and the WebSocket gateway                 |
-| `note-client`        | `client`        | the shell, static files behind nginx                  |
-| `note-plugin-origin` | `plugin-origin` | the eleven plugin bundles — **no Ingress**, see below |
-| `note-svc-*`         | `plugin-<name>` | seven plugin backends, an image each                  |
-| `note-render`        | `render`        | export renderer; carries a Chromium, optional         |
-| `note-registry`      | `registry:2`    | the registry the four images above are pushed to      |
-| `note-pg`            | CloudNativePG   | a `Cluster`, not a StatefulSet of ours                |
-| `note-redis`         | `redis:8`       | WS fan-out bus and the BullMQ queues                  |
-| `note-rustfs`        | `rustfs`        | S3-compatible object storage                          |
+| Workload             | Image           | Notes                                                  |
+| -------------------- | --------------- | ------------------------------------------------------ |
+| `note-server`        | `server`        | Fastify API and the WebSocket gateway                  |
+| `note-client`        | `client`        | the shell, static files behind nginx                   |
+| `note-plugin-origin` | `plugin-origin` | all fourteen plugin bundles — **not published**, below |
+| `note-svc-*`         | `plugin-<name>` | eight plugin backends, an image each                   |
+| `note-render`        | `render`        | export renderer; carries a Chromium, optional          |
+| `note-registry`      | `registry:2`    | the registry the four images above are pushed to       |
+| `note-pg`            | CloudNativePG   | a `Cluster`, not a StatefulSet of ours                 |
+| `note-redis`         | `redis:8`       | WS fan-out bus and the BullMQ queues                   |
+| `note-rustfs`        | `rustfs`        | S3-compatible object storage                           |
 
-Eleven images, one per deployable. The seven plugin backends come from a single parameterised
+Fourteen plugins are built and installed; eight of them have a backend that runs as a Deployment of
+its own. Four of those mirror or fetch from an external system (`mail`, `rocketchat`, `mediawiki`,
+`literature`) and do nothing until somebody configures an account; four are text-projection services
+(`table`, `excalidraw`, `calendar`, `hylimo`) and are what makes `GET /api/containers/:id/text`
+answer for their types — turn one off and the agent and the search index see a container of that type
+as its title and nothing more (ADR 0036). `chat`, `workflow`, `directory`, `document`, `file` and
+`probe` are frontend-only: they draw a type the platform itself owns, or one that needs no server.
+
+Twelve images, one per deployable. The eight plugin backends come from a single parameterised
 Dockerfile stage (`--build-arg PLUGIN=<name>`), and each installs its dependencies with
 `npm ci --omit=dev --workspace=@note/plugin-<name>`. That is what makes the spec's claim about a
 plugin service — that it holds no database credential "because there is nothing here for one to
@@ -31,18 +39,20 @@ bundle declare no runtime dependencies, which took the mail service's install fr
 and the excalidraw service's from 237 MB to 39 MB. That is a property of the repository rather than
 of this deployment, and the images inherit it.
 
-**The plugin origin deliberately has no Ingress.** Plugin assets reach the browser through the
+**The plugin origin is deliberately not published.** Plugin assets reach the browser through the
 platform's own proxy at `/api/plugins/:id/assets/*`, because `connect-src 'self'` (D4) is what stops
 a plugin phoning home. A hostname the browser could fetch bundles from directly would put back the
 cross-origin path the proxy exists to remove.
 
-**The shell and the API share one origin** for the same reason, so the Ingress routes `/api` to the
+**The shell and the API share one origin** for the same reason, so the HTTPRoute sends `/api` to the
 server and everything else to the client.
 
 ## Prerequisites
 
 - OpenTofu ≥ 1.8, Docker, and `kubectl` on the machine that applies.
 - A cluster, and a kubeconfig for it.
+- **The Gateway API CRDs and an implementation**, installed once per cluster — see
+  [Publishing it](#publishing-it) below, which is the section to read before the first apply.
 - **The CloudNativePG operator**, installed once per cluster, not by this configuration:
   ```
   kubectl apply --server-side -f \
@@ -91,6 +101,108 @@ reference the pushed **digest**, so a rollout happens exactly when the content c
 To deploy an already-pushed revision without building, set `build_images = false` and
 `image_revision = "<tag>"`.
 
+## Publishing it
+
+The shell and the API are published with the **Gateway API** — a `Gateway` and three `HTTPRoute`s in
+`gateway.tf` — rather than an Ingress. Ingress had no vocabulary for anything this deployment needs,
+so every part of it was an annotation: a read timeout for the sync socket, a body size, a
+Traefik-specific middleware reference with a namespace prefix and an `@kubernetescrd` suffix that
+nothing validates. An annotation is a string on an object of a different shape, and a wrong one is
+not an error but a rule that silently does not apply. Two of the three were wrong.
+
+What is published:
+
+| Path            | Goes to            | Why                                                        |
+| --------------- | ------------------ | ---------------------------------------------------------- |
+| `/api/internal` | nothing — refused  | the renderer calls the server in-cluster, not through here |
+| `/api`          | `note-server:8080` | REST and the WebSocket upgrade, no request timeout         |
+| `/`             | `note-client:80`   | the shell; every unknown path is a client route            |
+
+Longest prefix wins, and that is specified rather than implementation-defined: the Gateway API ranks
+matches and puts the longest path prefix first, so the order in the file decides nothing.
+
+### What the cluster needs first
+
+The CRDs are cluster-wide, like the CNPG operator. Recent k3s already ships them — check before
+installing:
+
+```
+kubectl get crd gateways.gateway.networking.k8s.io ||
+  kubectl apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/standard-install.yaml
+```
+
+CRDs are not an implementation. **k3s ships Traefik with its Gateway provider switched off**, so
+`kubectl get gatewayclass` answers "No resources found" and a `Gateway` created against it is never
+programmed. One `HelmChartConfig` fixes that, and a second setting in the same file is worth having
+for a reason of its own:
+
+```yaml
+# kubectl apply -f - <<'EOF'
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesGateway:
+        enabled: true
+    gateway:
+      enabled: false # this configuration creates its own
+    service:
+      spec:
+        # Without this, k3s's ServiceLB hands Traefik the node's own CNI address as the client's, so
+        # every request in the world arrives from 10.42.0.1. The login rate limit is keyed per
+        # address (`LOGIN_RATE_LIMIT`), which then makes it one bucket for everybody, and
+        # `TRUST_PROXY_HOPS = 1` cannot recover an address the proxy never saw.
+        externalTrafficPolicy: Local
+
+# EOF
+```
+
+Traefik takes about half a minute to redeploy; `kubectl get gatewayclass` showing `traefik` as
+`ACCEPTED=True` is the signal.
+
+### The listener ports, on k3s
+
+**`gateway_http_port = 8000` and `gateway_https_port = 8443` on k3s and k3d.** Traefik matches a
+Gateway listener to an entryPoint _by port_, and its chart runs the entryPoints on 8000 and 8443 with
+the LoadBalancer publishing 80 and 443 in front. A listener on 80 is refused:
+
+```
+$ kubectl -n note get gateway note -o yaml
+    message: 'Cannot find entryPoint for Gateway: no matching entryPoint for port 80 and protocol "HTTP"'
+    reason: PortUnavailable
+```
+
+The apply succeeds and the host does not answer, so that is the first place to look. The defaults
+here are 80 and 443, which is what every other implementation wants.
+
+### Another implementation, or somebody else's gateway
+
+`gateway_class_name` is the only knob for the first — nothing in `gateway.tf` is Traefik-specific any
+more. For the second, set `create_gateway = false` and point `gateway_name` and `gateway_namespace`
+at a Gateway that already exists; the routes attach by reference, and whether that is allowed is the
+Gateway owner's decision (`allowedRoutes`), which is the whole point of the split. The HTTP→HTTPS
+redirect is then theirs to make too, and this configuration does not add one.
+
+### Why `/api/internal` is refused rather than allowlisted
+
+It used to be a Traefik `Middleware` with `ipAllowList: { sourceRange: [pod_cidr] }`, on the argument
+that only the cluster's own pods should reach the renderer's callbacks. **On k3s that allowed
+everyone.** klipper-lb does not preserve the client address, so Traefik saw every external request as
+coming from `10.42.0.1` — inside `10.42.0.0/16`, so the allowlist matched. Pointing the same rule at
+an impossible range did return 403, which is how it was confirmed that the middleware was wired
+correctly and answering the wrong question.
+
+The render service reaches those routes on the in-cluster Service address (`API_ORIGIN` in
+`workloads.tf`), never through the gateway, so the prefix has no external caller to preserve. The
+route that matches it now names no backend at all, which the Gateway API answers with a 404 and
+Traefik with a 503 — either way a refusal that no proxy can rewrite its way past, and one that needs
+nothing from the implementation. `RENDER_SERVICE_ALLOWED_IPS` and the shared secret are unchanged and
+are what guards a caller that really is inside the cluster.
+
 ## The bootstrap, and why it is Jobs
 
 Four things have to happen to an instance before it is usable, and they run as Jobs whose names carry
@@ -98,8 +210,8 @@ the revision — so each is a fresh Job per deployment rather than a completed o
 refuse to re-run:
 
 1. **`note-migrate-*`** — Drizzle migrations, once, rather than racing replicas against each other.
-2. **`note-plugins-sync-*`** — installs the eleven first-party plugins and re-points every installed
-   one at the build just pushed. **This is not optional on a redeploy.** A plugin build content-hashes
+2. **`note-plugins-sync-*`** — installs the fourteen first-party plugins and re-points every
+   installed one at the build just pushed. **This is not optional on a redeploy.** A plugin build content-hashes
    its entry, so a rebuild without a sync leaves the registry asking for `index-<oldhash>.js`; the
    platform 404s and every container of that type breaks while the sidebar keeps working.
 3. **`note-service-tokens-*`** — issues one scoped service token per plugin backend and writes them
@@ -109,8 +221,10 @@ refuse to re-run:
 4. **`note-seed-admin-*`** — the first account, since an installation is invitation-only.
 
 The Secret in step 3 is created by OpenTofu but filled in by the job, so it carries
-`ignore_changes = [data]`. Without that, the next apply would remove seven keys it did not write and
-take every plugin backend down.
+`ignore_changes = [data]`. Without that, the next apply would remove the keys it did not write and
+take every plugin backend down. Which backends need a key is passed to the job as `PLUGIN_BACKENDS`,
+from the same map in `main.tf` that decides which Deployments exist — the job used to carry a list of
+its own, and the two drifted the moment a backend was added.
 
 ## Things that would otherwise be found the hard way
 
@@ -127,8 +241,21 @@ take every plugin backend down.
 - **The Postgres collation is ICU**, matching `infra/docker-compose.yaml`. Full-text search behaviour
   follows the collation, so a database initialised with the libc provider would sort and match
   differently from every database the tests ran against.
-- **`/api/internal/` is restricted to the pod network** at the Ingress as well as by the server's own
-  allowlist, which is what the server's comment asks for.
+- **`/api/internal/` is not published at all**, and the pod-network allowlist that used to guard it
+  never worked on k3s. See [Publishing it](#publishing-it).
+- **`ENCRYPTION_KEY` is not a variable the server reads.** `SecretBox` reads `SECRETS_KEY`; the
+  config schema declares `ENCRYPTION_KEY` and no code consults it. An instance that set it was still
+  deriving the sealing key from `AUTH_SECRET` and had no way to find out. The variable here is
+  `secrets_key`, it must be 32 bytes base64, and the old name now fails the plan by name.
+- **`LLM_PROVIDER` defaults to `mock`.** A deployment with `llm_base_url`, `llm_api_key` and
+  `llm_model` all filled in still answered every chat from the canned model until this set
+  `LLM_PROVIDER = litellm`, which `llm_provider` now does by default.
+- **`MEDIAWIKI_ALLOWED_HOSTS` and `ROCKETCHAT_ALLOWED_HOSTS` are read by the plugin services**, not
+  by the server, and they were set on the server. Empty means _any host_, so an operator who named
+  their wiki got an instance that would still reach any wiki at all.
+- **Nothing in front of the server limits a request body.** Traefik does not, so the old
+  `max_upload_size` annotation decided nothing wherever it was pointed. `max_upload_bytes` sets the
+  server's own `MAX_UPLOAD_BYTES`, which is the number that has always applied.
 
 ## Keeping logs bounded
 
@@ -159,7 +286,7 @@ The trade-off is real and worth knowing: a container that legitimately needs mor
 its limit will be evicted, so raise the limit for that workload rather than removing it everywhere.
 
 **How much the application says.** `log_level` (default `info`) reaches the server, the render
-service and all seven plugin backends. At `info` the server writes two lines per HTTP request, and
+service and every plugin backend. At `info` the server writes two lines per HTTP request, and
 on anything busy that — not the application's own events — is most of the volume. `warn` is the
 right setting for a long-running deployment.
 
@@ -186,5 +313,13 @@ k3d cluster create note-test --servers 1 \
   --registry-config registries.yaml
 ```
 
-where `registries.yaml` holds the mirror block above. Then install CNPG, point `ingress_host` at
-`note.localhost`, and apply. The shell comes up on `http://note.localhost:8088`.
+where `registries.yaml` holds the mirror block above. Then apply the `HelmChartConfig` from
+[Publishing it](#publishing-it), install CNPG, and apply with:
+
+```hcl
+public_host        = "note.localhost"
+gateway_http_port  = 8000   # k3s's Traefik entryPoint; a listener on 80 is never programmed
+```
+
+The shell comes up on `http://note.localhost:8088`. `kubectl -n note get gateway note` should show an
+address and `PROGRAMMED=True` before anything else is worth debugging.

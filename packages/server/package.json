@@ -28,6 +28,7 @@
         "@fastify/rate-limit": "^10.3.0",
         "@fastify/websocket": "^11.3.0",
         "@node-rs/argon2": "^2.0.2",
+        "@note/container-model": "^0.1.0",
         "@note/editor-model": "^0.1.0",
         "@note/protocol": "^0.1.0",
         "@note/search-sql": "^0.1.0",

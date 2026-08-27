@@ -2,7 +2,64 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-26 (last): a text drag is a move, and the box around an editor is the editor's** (ADR 0079).
+**2026-08-27 (last): the deployment catches up with the plugins, and the Ingress becomes a Gateway.**
+`infra/` had drifted far enough that the images no longer built and the cluster config no longer said
+what it meant. What was found and fixed, in the order it hurts:
+
+- **The server image could not have started.** `@note/search-sql` is a runtime dependency of
+  `@note/server` (`db/schema.ts` imports it, so everything does) and neither its `package.json` was in
+  the Dockerfile's `manifests` stage nor its `dist` in the `server` stage. `npm ci` treats a workspace
+  whose directory is absent as one that does not exist — it succeeds, installs a smaller tree, and
+  leaves no `node_modules/@note/` symlink. Not a build failure; an image that throws on first import.
+- **`chat`, `hylimo` and `workflow` were invisible to the build.** Their manifests were missing from
+  the same stage (so the build had no workspace for them) and their bundles from the `plugin-origin`
+  stage (so the origin served eleven of fourteen). `plugins:sync` has known all fourteen for a while,
+  which is the combination where the sidebar works and every container of those types 404s. The
+  origin's document root is now assembled by a loop over `packages/plugins/*/dist` in the build stage
+  and copied once — the same discovery `scripts/serve-plugins.mjs` does in development — and a bundle
+  with no `plugin.json` fails the image instead of the install job.
+- **`ENCRYPTION_KEY` is not read by anything.** `SecretBox` reads `SECRETS_KEY`; the config schema
+  declares `ENCRYPTION_KEY` and no code consults it. Every deployment that set it was still deriving
+  the sealing key from `AUTH_SECRET`. The variable is `secrets_key` now, 32 bytes base64 (the example
+  said 48, which the server would have rejected), and the old name fails the plan by name.
+- **`LLM_PROVIDER` was never set**, and its default is `mock` — so an instance with the gateway URL,
+  the key and the model all filled in answered every chat from the canned model.
+- **`MEDIAWIKI_ALLOWED_HOSTS` and `ROCKETCHAT_ALLOWED_HOSTS` were on the server**, which reads
+  neither; the plugin services do. Empty means _any host_, so naming your wiki changed nothing.
+- **`max_upload_size` was an nginx-Ingress annotation on a Traefik cluster.** Traefik does not limit
+  request bodies at all. It is `max_upload_bytes` now and sets the server's `MAX_UPLOAD_BYTES`.
+- **`hylimo` is the eighth plugin backend** — Deployment, Service, image, build argument, service
+  token. The build arguments are derived from `local.plugin_services` now rather than hand-listed,
+  and so is the token job's list, because both had already drifted from it once.
+
+**The Ingress is gone; `gateway.tf` publishes the instance with the Gateway API.** Verified against a
+throwaway k3d cluster with real backends, not only planned. Two things that cost an hour each and are
+in `infra/tofu/README.md`:
+
+- **k3s ships the Gateway API CRDs but starts Traefik with its Gateway provider off**, so
+  `kubectl get gatewayclass` says "No resources found" and a Gateway is never programmed. One
+  `HelmChartConfig` switches it on; the README has it, with `externalTrafficPolicy: Local` in the same
+  file, because without that k3s's ServiceLB hands Traefik the node's own address as every client's
+  and the per-address login rate limit becomes one bucket for everybody.
+- **Traefik matches a listener to an entryPoint by port**, and k3s runs its entryPoints on 8000/8443
+  behind a LoadBalancer publishing 80/443. A listener on 80 is refused with `PortUnavailable`, so
+  `gateway_http_port`/`gateway_https_port` exist and must be 8000/8443 there.
+
+**`/api/internal` is refused rather than allowlisted, and the old rule never worked.** It was a
+Traefik `Middleware` with `sourceRange = [pod_cidr]`; klipper-lb does not preserve the client address,
+so Traefik saw every request in the world as `10.42.0.1`, inside `10.42.0.0/16`, and let it through.
+Confirmed by pointing the same rule at an impossible range, which did return 403 — the middleware was
+wired correctly and answering the wrong question. The renderer calls the server on the in-cluster
+Service, never through the gateway, so the route that matches the prefix now names no backend at all:
+404 by the spec, 503 from Traefik, and nothing implementation-specific left in the file.
+
+Not done and not attempted: an actual `tofu apply` of the whole thing. The box still has no room for
+the registry plus twelve images, so the bootstrap Jobs and the instance itself remain unverified — as
+the 2026-08-19 note below already said. What is now verified is that the images build, that all
+fourteen bundles reach the origin, and that the Gateway, its three routes and the routing precedence
+behave as written on a real cluster.
+
+**2026-08-26: a text drag is a move, and the box around an editor is the editor's** (ADR 0079).
 The third round of the same report: "it shows the cursor but not the blue line", "moving it inside a
 table copies it there instead of moving, same for moving out of table", and "moving in empty cells is
 still very weird". Two causes. CodeMirror keeps the dragged range in `inputState.draggedContent`,

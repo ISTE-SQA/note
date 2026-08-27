@@ -81,7 +81,7 @@ resource "kubernetes_job_v1" "migrate" {
 }
 
 # ---------------------------------------------------------------------------------------------
-# 2. The plugin sync. Installs the eleven first-party plugins on a fresh instance and re-points every
+# 2. The plugin sync. Installs the first-party plugins on a fresh instance and re-points every
 #    already-installed one at the build that was just pushed. It writes to the database from a process
 #    of its own and then publishes `plugin.changed` on the Redis bus, which is how a *running* server
 #    learns to drop its container-type cache.
@@ -234,6 +234,14 @@ resource "kubernetes_job_v1" "issue_service_tokens" {
           dynamic "env" {
             for_each = merge(local.data_env, {
               TOKEN_SECRET_NAME = kubernetes_secret.plugin_service_tokens.metadata[0].name
+
+              # Which backends need a token, from the same map that decides which Deployments exist.
+              # The script carries a list of its own as a fallback for being run by hand, and the two
+              # drifted the moment a backend was added: a plugin with no key in the Secret does not
+              # fail this job, it crash-loops its own pod later with "no service token".
+              PLUGIN_BACKENDS = jsonencode({
+                for name, spec in local.enabled_plugin_services : name => spec.plugin_id
+              })
 
               # The API server is contacted with the pod's own service account credentials; this is
               # what makes that connection verify rather than merely encrypt.

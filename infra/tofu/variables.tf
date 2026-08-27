@@ -100,7 +100,7 @@ variable "registry_insecure" {
 }
 
 variable "registry_storage_size" {
-  description = "PVC size for the registry's blob store. Eleven images with shared layers, plus every previous revision until you garbage-collect."
+  description = "PVC size for the registry's blob store. Twelve images with shared layers, plus every previous revision until you garbage-collect."
   type        = string
   default     = "20Gi"
 }
@@ -137,41 +137,98 @@ variable "image_revision" {
 # The application
 # ---------------------------------------------------------------------------------------------
 
-variable "ingress_host" {
+variable "public_host" {
   description = "Hostname the shell and the API are served on. They share one origin: the client's CSP is connect-src 'self' (D4), so the API cannot live anywhere else."
   type        = string
   default     = "note.localhost"
 }
 
-variable "ingress_class_name" {
-  description = "IngressClass. k3s/k3d ship Traefik."
+variable "gateway_class_name" {
+  description = "GatewayClass the Gateway asks for. k3s/k3d ship Traefik, which is a Gateway API implementation once its Gateway provider is switched on — see the README. `envoy-gateway`, `nginx` and `cilium` are the other common answers."
   type        = string
   default     = "traefik"
 }
 
-variable "ingress_tls_secret_name" {
-  description = "Existing TLS Secret for the host. Empty serves plain HTTP, which is fine locally and not fine anywhere else — the refresh cookie is Secure-flagged over HTTPS."
+variable "create_gateway" {
+  description = "Whether to create the Gateway. False attaches the HTTPRoutes to one somebody else owns — a shared cluster gateway, usually — which then has to allow routes from this namespace and to have a listener on the hostname below."
+  type        = bool
+  default     = true
+}
+
+variable "gateway_name" {
+  description = "Name of the Gateway the routes attach to. Created here when create_gateway is true."
+  type        = string
+  default     = "note"
+}
+
+variable "gateway_namespace" {
+  description = "Namespace of that Gateway. Empty means this deployment's own namespace, which is the only possibility when it is created here."
+  type        = string
+  default     = ""
+}
+
+variable "gateway_http_port" {
+  description = <<-EOT
+    Port of the Gateway's HTTP listener.
+
+    80 is the answer everywhere except one place that matters: **k3s and k3d's bundled Traefik must
+    be given 8000 and 8443.** Traefik matches a listener to an entryPoint by port, and its chart runs
+    the entryPoints on 8000/8443 with the LoadBalancer publishing 80/443 in front of them — so a
+    listener on 80 is refused with `PortUnavailable: no matching entryPoint for port 80`, the Gateway
+    never reaches Accepted, and nothing is served. It says so in
+    `kubectl -n note get gateway note -o yaml`, which is the first place to look when an apply
+    succeeds and the host does not answer.
+  EOT
+  type        = number
+  default     = 80
+}
+
+variable "gateway_https_port" {
+  description = "Port of the Gateway's HTTPS listener; only created when tls_secret_name is set. See gateway_http_port — on k3s/k3d's Traefik this is 8443."
+  type        = number
+  default     = 443
+}
+
+variable "tls_secret_name" {
+  description = "Existing TLS Secret for the host, in the Gateway's namespace. Empty serves plain HTTP, which is fine locally and not fine anywhere else — the refresh cookie is Secure-flagged over HTTPS. Setting it also adds a 308 from the HTTP listener."
   type        = string
   default     = ""
 }
 
 variable "public_origin" {
-  description = "PUBLIC_ORIGIN for the server: the absolute origin a browser uses. Empty derives it from ingress_host and whether TLS is configured."
+  description = "PUBLIC_ORIGIN for the server: the absolute origin a browser uses. Empty derives it from public_host and whether TLS is configured."
   type        = string
   default     = ""
 }
 
 variable "auth_secret" {
-  description = "AUTH_SECRET. Signs access tokens; ENCRYPTION_KEY is derived from it when that is left empty. Rotating it invalidates every session and every sealed secret."
+  description = "AUTH_SECRET. Signs access tokens; the secret box's key is derived from it when secrets_key is left empty. Rotating it invalidates every session and, unless secrets_key is set, every sealed credential."
   type        = string
   sensitive   = true
 }
 
-variable "encryption_key" {
-  description = "ENCRYPTION_KEY for the secret box that seals plugin credentials. Empty derives one from AUTH_SECRET, which the server supports and documents the cost of."
+variable "secrets_key" {
+  description = <<-EOT
+    SECRETS_KEY: the key the secret box seals plugin credentials with (D3, ADR 0010). Exactly 32
+    bytes, base64 — `openssl rand -base64 32`. Empty derives one from AUTH_SECRET, which the server
+    supports and which ties the two rotations together: rotate AUTH_SECRET then and every stored
+    mailbox password becomes undecryptable.
+
+    This was called `encryption_key` and set `ENCRYPTION_KEY`, which the server reads nowhere. The
+    variable exists in its config schema and no code consults it, so every instance that set it was
+    still deriving from AUTH_SECRET and had no way to find out.
+  EOT
   type        = string
   sensitive   = true
   default     = ""
+
+  # Checked as base64 text rather than by decoding it: 32 random bytes are almost never valid UTF-8,
+  # and `base64decode` refuses anything that is not — so the obvious check rejects every correct key.
+  # 32 bytes is 44 base64 characters, the last of them padding.
+  validation {
+    condition     = var.secrets_key == "" || can(regex("^[A-Za-z0-9+/]{43}=$", var.secrets_key))
+    error_message = "secrets_key must be 32 bytes, base64-encoded (44 characters): openssl rand -base64 32"
+  }
 }
 
 variable "seed_admin_email" {
@@ -274,6 +331,24 @@ variable "s3_secret_access_key" {
 # The LLM gateway — external, not deployed here.
 # ---------------------------------------------------------------------------------------------
 
+variable "llm_provider" {
+  description = <<-EOT
+    LLM_PROVIDER — who answers the agent. `litellm` is every real deployment, and is the default
+    here because this configuration is one.
+
+    The server's own default is `mock`, for a laptop with no GPU and for the end-to-end suite, and
+    this deployment never set it: an instance with `llm_base_url` and `llm_api_key` carefully filled
+    in answered every chat from the canned mock model, with no error anywhere to say so.
+  EOT
+  type        = string
+  default     = "litellm"
+
+  validation {
+    condition     = contains(["mock", "litellm"], var.llm_provider)
+    error_message = "llm_provider must be \"mock\" or \"litellm\"."
+  }
+}
+
 variable "llm_base_url" {
   description = "The LiteLLM proxy the agent talks to. Reachable from the cluster; nothing in this configuration runs it."
   type        = string
@@ -310,19 +385,43 @@ variable "enable_render_service" {
 }
 
 variable "enabled_plugin_services" {
-  description = "Which plugin backends run. All seven by default; the ones that mirror an external system do nothing until a user configures an account."
+  description = <<-EOT
+    Which plugin backends run. All of them by default: the four that mirror or fetch from an external
+    system (mail, rocketchat, mediawiki, literature) do nothing at all until somebody configures an
+    account, and the four projection services (table, excalidraw, calendar, hylimo) are what makes
+    `GET /api/containers/:id/text` answer for their types — turn one of those off and the agent and
+    the search index see a container of that type as its title and nothing else (ADR 0036).
+
+    A name here that is not a key of `local.plugin_services` in main.tf is simply ignored.
+  EOT
   type        = list(string)
-  default     = ["calendar", "excalidraw", "literature", "mail", "mediawiki", "rocketchat", "table"]
+  default     = ["calendar", "excalidraw", "hylimo", "literature", "mail", "mediawiki", "rocketchat", "table"]
+
+  validation {
+    condition = length(setsubtract(
+      var.enabled_plugin_services,
+      ["calendar", "excalidraw", "hylimo", "literature", "mail", "mediawiki", "rocketchat", "table"]
+    )) == 0
+    error_message = "enabled_plugin_services may only name backends that exist: calendar, excalidraw, hylimo, literature, mail, mediawiki, rocketchat, table."
+  }
 }
 
 variable "mediawiki_allowed_hosts" {
-  description = "MEDIAWIKI_ALLOWED_HOSTS — the wikis the server may reach. Empty allows none."
+  description = <<-EOT
+    MEDIAWIKI_ALLOWED_HOSTS — the wikis the mediawiki backend may reach, comma-separated, a leading
+    `.` meaning "and its subdomains".
+
+    **Empty allows any host**, which is the service's own default and the opposite of what the
+    description here used to claim. The address comes from a container's configuration, so anyone who
+    may create a wiki mirror chooses it; naming the wikis is how an instance stops being a fetcher
+    for arbitrary URLs.
+  EOT
   type        = string
   default     = ""
 }
 
 variable "rocketchat_allowed_hosts" {
-  description = "ROCKETCHAT_ALLOWED_HOSTS."
+  description = "ROCKETCHAT_ALLOWED_HOSTS — the chat servers the rocketchat backend may reach, same syntax and the same caveat: empty allows any host."
   type        = string
   default     = ""
 }
@@ -355,14 +454,93 @@ variable "literature_contact" {
   default     = ""
 }
 
-variable "max_upload_size" {
-  description = "Ingress body-size limit. Every blob a user uploads goes through it."
-  type        = string
-  default     = "512m"
+variable "max_upload_bytes" {
+  description = <<-EOT
+    MAX_UPLOAD_BYTES — the largest single upload the platform accepts, refused before a ticket is
+    issued and counted again while the bytes stream past.
+
+    This replaces `max_upload_size`, which was an nginx-Ingress body-size annotation. Traefik places
+    no limit on a request body, so on the cluster this actually runs on that annotation had no effect
+    whatever it said; the number that has always decided is the server's own, and now it is set here.
+  EOT
+  type        = number
+  default     = 268435456 # 256 MiB, the server's own default
 }
 
 variable "block_internal_routes" {
-  description = "Whether to add the reverse-proxy rule restricting /api/internal/ to the pod network. The server's IP allowlist already enforces it; the server's own comment asks for both."
+  description = <<-EOT
+    Whether the gateway refuses `/api/internal/` outright. It should: the render service reaches
+    those routes on the in-cluster Service address, so nothing legitimate arrives through the
+    gateway, and the server's own IP allowlist and shared secret are then the backstop rather than
+    the only guard.
+
+    It is a route with no backend, which is core Gateway API and needs nothing from the
+    implementation — unlike the Traefik ipAllowList it replaces, which on k3s let every external
+    request through because klipper-lb hands Traefik the node's own address as the client's.
+  EOT
   type        = bool
   default     = true
+}
+
+# ---------------------------------------------------------------------------------------------
+# Variables that were renamed. Kept, and only so that an out-of-date tfvars file fails loudly:
+# OpenTofu answers an assignment to a variable that does not exist with a warning, then applies the
+# defaults — which for `ingress_host` would mean quietly serving an instance on `note.localhost`.
+# Delete this block once no tfvars file in use still mentions them.
+# ---------------------------------------------------------------------------------------------
+
+variable "ingress_host" {
+  description = "Removed — renamed to public_host."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ingress_host == ""
+    error_message = "ingress_host is now public_host (the Ingress became a Gateway; see infra/tofu/gateway.tf)."
+  }
+}
+
+variable "ingress_class_name" {
+  description = "Removed — renamed to gateway_class_name."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ingress_class_name == ""
+    error_message = "ingress_class_name is now gateway_class_name, and names a GatewayClass rather than an IngressClass."
+  }
+}
+
+variable "ingress_tls_secret_name" {
+  description = "Removed — renamed to tls_secret_name."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.ingress_tls_secret_name == ""
+    error_message = "ingress_tls_secret_name is now tls_secret_name."
+  }
+}
+
+variable "max_upload_size" {
+  description = "Removed — replaced by max_upload_bytes, a number, enforced by the server."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.max_upload_size == ""
+    error_message = "max_upload_size is now max_upload_bytes, a number of bytes: the proxy annotation it set never reached Traefik, the server's own limit is what applies."
+  }
+}
+
+variable "encryption_key" {
+  description = "Removed — renamed to secrets_key, and it now sets the variable the server actually reads."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  validation {
+    condition     = var.encryption_key == ""
+    error_message = "encryption_key is now secrets_key, and sets SECRETS_KEY rather than ENCRYPTION_KEY, which nothing in the server reads. It must be 32 bytes base64: openssl rand -base64 32."
+  }
 }

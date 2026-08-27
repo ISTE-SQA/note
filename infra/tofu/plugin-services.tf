@@ -1,4 +1,4 @@
-# The seven plugin backends (D9).
+# The plugin backends (D9) — which ones, and what each is, is `local.plugin_services` in main.tf.
 #
 # An image each, built from one parameterised stage. A service is never compiled — `npm run build` in
 # a plugin is `vite build`, which emits the browser bundle and the manifest — so what ships is the
@@ -54,6 +54,9 @@ resource "kubernetes_deployment" "plugin_service" {
           }
 
           dynamic "env" {
+            # The common set, then whatever this particular backend adds. The per-service part is a
+            # lookup into one map in main.tf rather than a chain of `each.key == "..."` conditionals,
+            # so a backend that needs a variable declares it next to its port and its plugin id.
             for_each = merge(
               {
                 NODE_ENV  = "production"
@@ -65,8 +68,7 @@ resource "kubernetes_deployment" "plugin_service" {
 
                 "${each.value.env}_SERVICE_PORT" = tostring(each.value.port)
               },
-              each.key == "calendar" ? { CALENDAR_TIMEZONE = var.calendar_timezone, CALENDAR_LOCALE = var.calendar_locale } : {},
-              each.key == "literature" ? { LITERATURE_CONTACT = var.literature_contact } : {}
+              lookup(local.plugin_service_env, each.key, {})
             )
             content {
               name  = env.key
@@ -75,8 +77,8 @@ resource "kubernetes_deployment" "plugin_service" {
           }
 
           # The generic name, from this plugin's own key and no other. A Secret mounted whole would
-          # hand every service the credentials of all seven — each of which reaches every container of
-          # its declared types, belonging to everybody, with no ACL in between.
+          # hand every service the credentials of all of them — each of which reaches every container
+          # of its declared types, belonging to everybody, with no ACL in between.
           env {
             name = "NOTE_SERVICE_TOKEN"
             value_from {

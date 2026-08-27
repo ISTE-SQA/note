@@ -28,18 +28,28 @@ locals {
     S3_REGION           = "us-east-1"
     S3_FORCE_PATH_STYLE = "true"
 
-    # One hop, the Ingress controller. Higher and a client could spoof its own address by adding
+    # One hop, the gateway. Higher and a client could spoof its own address by adding
     # X-Forwarded-For entries, which is what the login rate limit is keyed on.
     TRUST_PROXY_HOPS = "1"
 
     RENDER_SERVICE_ALLOWED_IPS = var.pod_cidr
 
+    # The ceiling on a single upload, and the only one there is: nothing in front of the server
+    # limits a request body (see max_upload_bytes).
+    MAX_UPLOAD_BYTES = tostring(var.max_upload_bytes)
+
+    # LLM_PROVIDER is the one that decides whether any of the rest is consulted. Its own default is
+    # `mock`, so leaving it out — which this did — meant a deployment with a gateway URL, a key and a
+    # model answering every chat from the canned model instead.
+    LLM_PROVIDER = var.llm_provider
     LLM_BASE_URL = var.llm_base_url
     LLM_MODEL    = var.llm_model
 
-    MEDIAWIKI_ALLOWED_HOSTS  = var.mediawiki_allowed_hosts
-    ROCKETCHAT_ALLOWED_HOSTS = var.rocketchat_allowed_hosts
-
+    # Deliberately not here: MEDIAWIKI_ALLOWED_HOSTS and ROCKETCHAT_ALLOWED_HOSTS. They read as
+    # platform policy and are not platform variables — the server's config schema does not declare
+    # them, and the process that makes the outbound call is the plugin's own service. They are set on
+    # those Deployments instead (`local.plugin_service_env`).
+    #
     # Deliberately unset: PLUGIN_BOOTSTRAP_URLS. Installing plugins on boot would make the server
     # trust a plugin origin every time it starts, which `plugins:sync` exists precisely to avoid
     # (see packages/server/src/cli/sync-plugins.ts). The sync job below does it once per revision.
@@ -48,9 +58,13 @@ locals {
   llm_models_env = var.llm_models != "" ? { LLM_MODELS = var.llm_models } : {}
 
   # Names, not values — these come out of Secrets.
+  #
+  # SECRETS_KEY, not ENCRYPTION_KEY: `SecretBox` reads the former and the server reads the latter
+  # nowhere at all, so the deployment that set ENCRYPTION_KEY was deriving the sealing key from
+  # AUTH_SECRET while believing it had separated the two.
   app_secret_keys = concat(
     ["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RENDER_SERVICE_TOKEN"],
-    var.encryption_key != "" ? ["ENCRYPTION_KEY"] : [],
+    var.secrets_key != "" ? ["SECRETS_KEY"] : [],
     var.llm_api_key != "" ? ["LLM_API_KEY"] : []
   )
 }

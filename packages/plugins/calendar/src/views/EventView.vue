@@ -9,7 +9,14 @@ import DateField from "../components/DateField.vue";
 import TimeField from "../components/TimeField.vue";
 import Invitees from "../components/Invitees.vue";
 import RepeatField from "../components/RepeatField.vue";
-import { invitationFor, replyFor, sendInvitation } from "../lib/invitations";
+import {
+    invitationFor,
+    invitedAlready,
+    replyFor,
+    sendInvitation,
+    staleInvitees,
+    tellInvitees
+} from "../lib/invitations";
 import { weekStartsOn as weekStartFor } from "../lib/locale";
 import { refile } from "../lib/periods";
 import {
@@ -192,6 +199,26 @@ function gather(): void {
         fields.value.start = begins.toISOString();
         fields.value.end = ends.toISOString();
     }
+    touch();
+}
+
+/**
+ * A change the people already invited would need to be told about, stamped and then saved.
+ *
+ * Bound to the when, the where, the title and the repeat rule — and deliberately not to the notes,
+ * the guest list or an answer coming back, which all write the event without moving the appointment.
+ * The stamp is what raises the "these people have the old time" bar (ADR 0080); putting it on every
+ * write would raise that bar over adding a guest, which is not a change anybody needs telling about.
+ *
+ * It does not send anything. The editor saves on a debounce, so a send from here would be a send from
+ * a timer — half a typed title mailed to everybody — and the capability that delivers is `humanOnly`
+ * besides (§8, D14). What this does is make the offer *appear*; the button underneath it is a person.
+ */
+function touch(): void {
+    if (!canEdit.value) {
+        return;
+    }
+    fields.value.changedAt = new Date().toISOString();
     schedule();
 }
 
@@ -324,6 +351,56 @@ const cancelled = computed(() => fields.value.status === "CANCELLED");
 const answering = ref(false);
 
 /**
+ * The people holding an invitation that no longer matches the appointment (ADR 0080).
+ *
+ * Only ever a question about a meeting of *ours*: an event somebody else called is theirs to move,
+ * and a cancelled one is not going to be updated, it is over.
+ */
+const stale = computed(() => (invited.value || cancelled.value ? [] : staleInvitees(fields.value)));
+const alreadyInvited = computed(() => invitedAlready(fields.value));
+
+/**
+ * Tells everybody who already has an invitation that it has changed — Outlook's "send update", and
+ * the same message: the same `UID` at a higher `SEQUENCE`, so their client moves the meeting it holds
+ * instead of drawing a second one beside it.
+ *
+ * Offered rather than done. The change is already saved by the time this appears — the appointment is
+ * a fact about this calendar the moment it is edited, whether or not anybody has been told yet — so
+ * declining leaves a correct event and a bar that goes on saying who has the old time.
+ */
+async function sendUpdate(): Promise<void> {
+    if (sending.value || !canEdit.value) {
+        return;
+    }
+    sending.value = true;
+    try {
+        const outcome = await tellInvitees({
+            ctx: props.ctx,
+            title: title.value.trim() || "Untitled event",
+            fields: fields.value,
+            method: "REQUEST",
+            persist: async (next) => {
+                fields.value = next;
+                await write();
+            }
+        });
+        if (outcome.failed === 0) {
+            props.ctx.ui.toast(`${outcome.sent} ${outcome.sent === 1 ? "person has" : "people have"} the new time`, {
+                kind: "success"
+            });
+        } else {
+            props.ctx.ui.toast(`${outcome.failed} could not be told`, {
+                kind: "error",
+                description:
+                    outcome.sent > 0 ? `${outcome.sent} of them were. The rows say which.` : "The rows say why."
+            });
+        }
+    } finally {
+        sending.value = false;
+    }
+}
+
+/**
  * Answers, and tells the organizer.
  *
  * Written down first and sent second, deliberately: the answer is a fact about this calendar the
@@ -383,11 +460,11 @@ async function cancelEvent(): Promise<void> {
     if (sending.value || !canEdit.value) {
         return;
     }
-    const invited = fields.value.invitees.filter((invitee) => invitee.sentAt);
+    const recipients = alreadyInvited.value;
     const confirmed = await props.ctx.ui.confirm("Cancel this event?", {
         description:
-            invited.length > 0
-                ? `${invited.length} ${invited.length === 1 ? "person" : "people"} will be told it is off. ` +
+            recipients.length > 0
+                ? `${recipients.length} ${recipients.length === 1 ? "person" : "people"} will be told it is off. ` +
                   "The event stays here, marked cancelled."
                 : "Nobody was invited, so nothing is sent. The event stays here, marked cancelled.",
         confirmLabel: "Cancel the event"
@@ -398,31 +475,21 @@ async function cancelEvent(): Promise<void> {
 
     sending.value = true;
     try {
-        fields.value.status = "CANCELLED";
-        // A cancellation is an update to the event, and every client decides whether to believe it by
-        // comparing sequences. One that arrived below the last invitation's would be ignored.
-        fields.value.sequence += 1;
-        await write();
-
-        const cancellation = invitationFor({
+        const outcome = await tellInvitees({
             ctx: props.ctx,
             title: title.value.trim() || "Untitled event",
             fields: fields.value,
-            invitees: fields.value.invitees,
-            now: new Date(),
-            method: "CANCEL"
-        });
-        let failed = 0;
-        for (const invitee of invited) {
-            try {
-                await sendInvitation(props.ctx, invitee, cancellation);
-            } catch {
-                failed += 1;
+            method: "CANCEL",
+            persist: async (next) => {
+                fields.value = next;
+                await write();
             }
-        }
+        });
         props.ctx.ui.toast(
-            failed === 0 ? "Cancelled, and everybody has been told" : `Cancelled — ${failed} could not be told`,
-            { kind: failed === 0 ? "success" : "warning" }
+            outcome.failed === 0
+                ? "Cancelled, and everybody has been told"
+                : `Cancelled — ${outcome.failed} could not be told`,
+            { kind: outcome.failed === 0 ? "success" : "warning" }
         );
     } finally {
         sending.value = false;
@@ -442,7 +509,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 :readonly="!canEdit"
                 aria-label="Title"
                 placeholder="Untitled event"
-                @input="schedule"
+                @input="touch"
             />
 
             <p class="m-0 text-[0.8125rem] text-muted-foreground">{{ summary }}</p>
@@ -455,6 +522,32 @@ const summary = computed(() => formatWhen(fields.value, locale));
             >
                 This event has been cancelled.
             </p>
+
+            <!-- The appointment moved after it was sent out, and the people holding it do not know
+             (ADR 0080). Above the fields rather than beside the guest list, because it is a fact about
+             the meeting and not about any one row: what is on screen below is no longer what those
+             people have. The button is the whole point of the bar — it is offered, not done, because
+             the editor saves on a timer and a send must be a person. -->
+            <div
+                v-if="stale.length > 0"
+                class="m-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-primary/10 px-2.5 py-1.5 text-[0.8125rem]"
+                data-testid="event-update-bar"
+            >
+                <span class="flex-1">
+                    This has changed since it was sent.
+                    {{ stale.length === 1 ? "One person has" : `${stale.length} people have` }} the old version.
+                </span>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    :disabled="!canEdit || sending"
+                    data-testid="event-send-update"
+                    @click="sendUpdate"
+                >
+                    Send update
+                </Button>
+            </div>
 
             <!-- Somebody else's meeting: the question is whether you are coming (ADR 0071). -->
             <div v-if="invited && !cancelled" class="flex flex-wrap items-center gap-2">
@@ -547,7 +640,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                         :week-starts-on="weekStartsOn"
                         :today="today"
                         :disabled="!canEdit"
-                        @update:model-value="schedule"
+                        @update:model-value="touch"
                     />
                 </Field>
 
@@ -559,7 +652,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                         type="text"
                         :readonly="!canEdit"
                         placeholder="A room, a link, nothing"
-                        @input="schedule"
+                        @input="touch"
                     />
                 </Field>
 

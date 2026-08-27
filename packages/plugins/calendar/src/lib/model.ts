@@ -89,6 +89,16 @@ export interface EventFields {
      * client tells an update from a duplicate — a `REQUEST` with the same sequence is ignored.
      */
     sequence: number;
+    /**
+     * When the appointment last moved in a way the guests would need to be told about — the time, the
+     * place, the title, the rule it repeats by. ISO, or empty for an event nothing has changed on.
+     *
+     * Not "when was this container last written": notes, a guest added, an answer coming back and the
+     * send itself all write the event without changing the appointment, and each of them would
+     * otherwise raise the "these people have the old time" prompt over a change nobody made. Compared
+     * against each invitee's `sentAt` by `needsResending` (ADR 0080).
+     */
+    changedAt: string;
 }
 
 /** What an attendee can say, in iCalendar's own words. */
@@ -165,7 +175,8 @@ export const emptyFields: EventFields = {
     organizer: null,
     myPartstat: "",
     status: "",
-    sequence: 0
+    sequence: 0,
+    changedAt: ""
 };
 
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
@@ -210,7 +221,8 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         organizer: readOrganizer(raw.organizer),
         myPartstat: readPartstat(raw.myPartstat),
         status: string(raw.status).toUpperCase() === "CANCELLED" ? "CANCELLED" : "",
-        sequence: typeof raw.sequence === "number" && raw.sequence >= 0 ? Math.floor(raw.sequence) : 0
+        sequence: typeof raw.sequence === "number" && raw.sequence >= 0 ? Math.floor(raw.sequence) : 0,
+        changedAt: string(raw.changedAt)
     };
 }
 
@@ -262,7 +274,13 @@ function readInvitees(value: unknown): Invitee[] {
             ...(typeof raw.via === "string" && raw.via ? { via: raw.via } : {}),
             ...(typeof raw.sentAt === "string" && raw.sentAt ? { sentAt: raw.sentAt } : {}),
             ...(typeof raw.messageId === "string" && raw.messageId ? { messageId: raw.messageId } : {}),
-            ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {})
+            ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {}),
+            // Read back, because `calendar.applyResponse` writes them: an answer that arrived through
+            // the mirror was being dropped on the very next read of the event, so the list said "no
+            // answer" for everybody however many people had replied — and a re-send then carried that
+            // emptiness out to all of them, which is the one thing ADR 0071 added `PARTSTAT` to avoid.
+            ...(readPartstat(raw.partstat) ? { partstat: readPartstat(raw.partstat) as Partstat } : {}),
+            ...(typeof raw.answeredAt === "string" && raw.answeredAt ? { answeredAt: raw.answeredAt } : {})
         });
     }
     return invitees;
@@ -290,7 +308,8 @@ export function eventConfig(fields: EventFields): Record<string, unknown> {
         organizer: fields.organizer,
         myPartstat: fields.myPartstat,
         status: fields.status,
-        sequence: fields.sequence
+        sequence: fields.sequence,
+        changedAt: fields.changedAt
     };
 }
 

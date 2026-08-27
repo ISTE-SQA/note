@@ -1,4 +1,4 @@
-import { formatWhen, type EventFields, type Invitee, type Partstat } from "./model.js";
+import { formatWhen, inviteeKey, type EventFields, type Invitee, type Partstat } from "./model.js";
 import type {
     Contact,
     ContactInvitation,
@@ -142,6 +142,16 @@ export function invitationFor(input: {
     invitees: Invitee[];
     now: Date;
     /**
+     * The **event's** container, when the context is not the event's own.
+     *
+     * An event we organise has no `UID` of its own and borrows its container id, so this is the
+     * identity every other client matches replies and updates by. The event screen's context *is* the
+     * event and the default is right; the calendar grid's context is the calendar, and a cancellation
+     * sent from there under the calendar's id would be a message about a meeting nobody has ever
+     * heard of — the guests keep the original, and the second one appears beside it.
+     */
+    containerId?: string;
+    /**
      * `REQUEST` unless this is calling the meeting off (ADR 0071). A `CANCEL` carries the same event
      * to the same people, so it is the same builder with one word changed rather than a second one
      * that will drift.
@@ -153,8 +163,9 @@ export function invitationFor(input: {
     const organizer = { name: user.displayName, address: user.email };
     const title = input.title || "Untitled event";
     const method = input.method ?? "REQUEST";
+    const containerId = input.containerId ?? ctx.containerId;
     return {
-        containerId: ctx.containerId,
+        containerId,
         title,
         start: fields.start,
         end: fields.end,
@@ -163,7 +174,7 @@ export function invitationFor(input: {
         organizer,
         method,
         ics: writeIcs({
-            uid: uidOf(ctx, fields),
+            uid: fields.uid || containerId,
             title,
             fields,
             ...(fields.notes.trim() ? { description: fields.notes.trim() } : {}),
@@ -305,6 +316,111 @@ export function sentLabel(iso: string, locale: string): string {
     return Number.isNaN(at.getTime())
         ? "sent"
         : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+}
+
+/** Everybody who actually has an invitation. The only people a change or a cancellation is owed to. */
+export function invitedAlready(fields: EventFields): Invitee[] {
+    return fields.invitees.filter((invitee) => invitee.sentAt);
+}
+
+/** Everybody holding an invitation that no longer says what the appointment says (ADR 0080). */
+export function staleInvitees(fields: EventFields): Invitee[] {
+    return invitedAlready(fields).filter((invitee) => needsResending(invitee, fields.changedAt));
+}
+
+/**
+ * Tells the people who already have an invitation what has become of it (ADR 0080).
+ *
+ * One function for both halves of RFC 5546's back half, because they are one message with one word
+ * different: an **update** is `METHOD:REQUEST` at a higher `SEQUENCE` — the same `UID`, so every
+ * client on the other end moves the meeting it already has rather than drawing a second one — and a
+ * **cancellation** is `METHOD:CANCEL`, which takes it off their calendar. Splitting them into two
+ * senders would be two copies of the sequence rule, the who-gets-told rule and the write-as-you-go
+ * rule, and they would drift.
+ *
+ * **Only to the people who were actually sent something.** Somebody added to the list and never
+ * invited has nothing to be updated about, and mailing them about a meeting they have never heard of
+ * is the sort of thing that makes people distrust a calendar.
+ *
+ * **Each channel is the one it went out on.** `sendInvitation` prefers the provider the row
+ * remembers, so an update to a colleague invited over chat goes back over chat and a guest invited
+ * from a mailbox is mailed from that mailbox — without this function knowing that either exists.
+ *
+ * **Written down as it goes**, like the first send: `persist` is called after the sequence is bumped
+ * and again after every person, so a mail server that is down halfway leaves a list that says exactly
+ * who was reached. Pressing the button again then retries the rest instead of telling the first half
+ * twice.
+ *
+ * Nothing here sends by itself — every caller is a button (§8, D14).
+ */
+export async function tellInvitees(input: {
+    ctx: ContainerContext;
+    title: string;
+    fields: EventFields;
+    method: "REQUEST" | "CANCEL";
+    persist: (fields: EventFields) => Promise<void>;
+    /** The event's container, when the caller's context is not it — see {@link invitationFor}. */
+    containerId?: string;
+    now?: Date;
+}): Promise<{ fields: EventFields; sent: number; failed: number }> {
+    const now = input.now ?? new Date();
+    const recipients = invitedAlready(input.fields);
+
+    // Bumped before anything goes out, and saved before anything goes out. Every other client decides
+    // whether to believe an arriving message by comparing this against the one it already holds, so a
+    // message that left carrying a number this instance then forgot would be a message the next
+    // update cannot beat.
+    let fields: EventFields = {
+        ...input.fields,
+        sequence: input.fields.sequence + 1,
+        ...(input.method === "CANCEL" ? { status: "CANCELLED" as const } : {})
+    };
+    await input.persist(fields);
+
+    if (recipients.length === 0) {
+        return { fields, sent: 0, failed: 0 };
+    }
+
+    const message = invitationFor({
+        ctx: input.ctx,
+        title: input.title || "Untitled event",
+        fields,
+        invitees: fields.invitees,
+        now,
+        method: input.method,
+        ...(input.containerId ? { containerId: input.containerId } : {})
+    });
+
+    let sent = 0;
+    let failed = 0;
+    for (const invitee of recipients) {
+        try {
+            const answer = await sendInvitation(input.ctx, invitee, message);
+            fields = { ...fields, invitees: fields.invitees.map((row) => {
+                if (inviteeKey(row) !== inviteeKey(invitee)) {
+                    return row;
+                }
+                // `sentAt` moves forward, which is what takes this person off the stale list — the
+                // same field the first send writes, for the same reason.
+                const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
+                if (answer.containerId) {
+                    next.messageId = answer.containerId;
+                }
+                delete next.error;
+                return next;
+            }) };
+            sent += 1;
+        } catch (error) {
+            fields = { ...fields, invitees: fields.invitees.map((row) =>
+                inviteeKey(row) === inviteeKey(invitee)
+                    ? { ...row, error: error instanceof Error ? error.message : String(error) }
+                    : row
+            ) };
+            failed += 1;
+        }
+        await input.persist(fields);
+    }
+    return { fields, sent, failed };
 }
 
 /** Whether the event has moved since an invitation went out, which is when a resend is worth offering. */

@@ -206,6 +206,37 @@ async function ready(event: Event): Promise<void> {
 }
 
 onBeforeUnmount(() => release?.());
+
+/**
+ * A click in the date picker, the clock or the people list is not a click outside this popup.
+ *
+ * Everything in this card that opens a second popup — `DateField`, `TimeField`, the suggestions under
+ * the invitee box — renders it through a **portal**, so its card is a sibling of this one rather than
+ * a descendant. reka therefore reads a pointer landing in it as an interaction outside *this* layer,
+ * dismisses, and `update:open(false)` becomes `cancel`: choosing a person threw away the half-written
+ * event (reported 2026-08-27). Picking a date or a time did the same.
+ *
+ * **`composedPath()`, not `target`.** This is the whole of why the obvious fix does not work. A plugin
+ * runs in a shadow root, reka listens for the pointer on the document, and an event crossing a shadow
+ * boundary is **retargeted**: by the time it is read out here `target` is the shadow *host* — one
+ * `<div>` in the shell, the same one whatever was actually clicked — so `target.closest(...)` looks
+ * inside nothing and answers no, for a click that plainly landed in the list. The composed path is the
+ * real chain, all 25 nodes of it, and it is only there to be read while the event is being dispatched,
+ * which is where this runs.
+ *
+ * `data-dismissable-layer` is reka's own mark on every such card, so this recognises the popups that do
+ * not exist yet as well as the three that do. It cannot swallow a real click away: by the time this
+ * runs the interaction is already known to be outside this card, so a hit inside a dismissable layer
+ * is a hit inside a *nested* one. Escape and a click on the grid still close the draft.
+ */
+function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void {
+    const inNestedLayer = event.detail.originalEvent
+        .composedPath()
+        .some((node) => node instanceof Element && node.matches("[data-dismissable-layer]"));
+    if (inNestedLayer) {
+        event.preventDefault();
+    }
+}
 </script>
 
 <template>
@@ -219,6 +250,8 @@ onBeforeUnmount(() => release?.());
             aria-label="New event"
             @open-auto-focus.prevent="ready($event)"
             @keydown.enter.prevent="emit('save', draft())"
+            @pointer-down-outside="insideANestedPopup"
+            @focus-outside="insideANestedPopup"
         >
             <input
                 v-model="title"

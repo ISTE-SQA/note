@@ -26,6 +26,7 @@ import {
     weekDays,
     type EventFields
 } from "../lib/model";
+import { invitedAlready, tellInvitees } from "../lib/invitations";
 import { fileFor, periodOf, refile } from "../lib/periods";
 import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
@@ -483,11 +484,18 @@ const menuItems = computed<MenuItem[]>(() => {
                 { id: "delete", label: "Delete the series", danger: true, disabled: !canEdit.value }
             ];
         }
+        // An event people were actually invited to is **cancelled**, not deleted (ADR 0080). The item
+        // says so rather than deleting quietly and leaving everybody holding a meeting that no longer
+        // exists — which is what this menu did, and it is the one place a calendar can lie to other
+        // people's calendars. Deleting is still what happens to an event nobody was told about.
+        const told = invitedAlready(request.target.entry.fields).length > 0;
         return [
             { id: "open", label: "Open" },
             { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
             { id: "today", label: "Move to today", disabled: !canEdit.value },
-            { id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }
+            told
+                ? { id: "cancel", label: "Cancel the event", danger: true, disabled: !canEdit.value }
+                : { id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }
         ];
     }
     return [
@@ -540,12 +548,18 @@ async function act(id: string, request: MenuRequest): Promise<void> {
                 });
                 await load();
             } else if (id === "today") {
-                const moved = movedToToday(entry.fields, new Date());
+                // Stamped as a change to the appointment, exactly as dragging the fields in the editor
+                // would be: this is the one gesture out here that moves a meeting, and without the
+                // stamp the guests' invitations would silently stop matching (ADR 0080).
+                const moved = { ...movedToToday(entry.fields, new Date()), changedAt: new Date().toISOString() };
                 await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
                 // Today is very often a different month from wherever it was, and an entry that keeps
                 // its old folder after its date changes is what makes the filing stop meaning anything.
                 await refile(props.ctx.containers, entry.container, moved, locale);
                 await load();
+                await offerUpdate(entry, moved);
+            } else if (id === "cancel") {
+                await cancelEntry(entry);
             } else if (id === "delete") {
                 if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
                     await props.ctx.containers.remove(entry.container.id);
@@ -574,6 +588,80 @@ async function act(id: string, request: MenuRequest): Promise<void> {
     } catch (error) {
         props.ctx.ui.toast("That did not work", { kind: "error", description: String(error) });
     }
+}
+
+/**
+ * Offers to tell the guests that a meeting has moved, from out here (ADR 0080).
+ *
+ * A `confirm` rather than the event screen's bar, because there is no screen to put a bar on: the
+ * chip is half a line high and the gesture that moved it is already over. Declining is safe — the
+ * stamp `act` wrote stays on the event, so the bar is waiting the next time it is opened, and the
+ * offer is never the last chance to make it.
+ *
+ * Silent when nobody has been invited yet, which is most events.
+ */
+async function offerUpdate(entry: CalendarEntry, moved: EventFields): Promise<void> {
+    const recipients = invitedAlready(moved);
+    if (recipients.length === 0 || !canEdit.value) {
+        return;
+    }
+    const yes = await props.ctx.ui.confirm("Tell the people who are coming?", {
+        description:
+            `${recipients.length === 1 ? "One person has" : `${recipients.length} people have`} the old time. ` +
+            "They will get an update on the channel they were invited on.",
+        confirmLabel: "Send update"
+    });
+    if (!yes) {
+        return;
+    }
+    const outcome = await tellInvitees({
+        ctx: props.ctx,
+        title: entry.title,
+        fields: moved,
+        method: "REQUEST",
+        containerId: entry.container.id,
+        persist: async (next) => {
+            await props.ctx.containers.update(entry.container.id, { config: eventConfig(next) });
+        }
+    });
+    await load();
+    props.ctx.ui.toast(outcome.failed === 0 ? "Everybody has the new time" : `${outcome.failed} could not be told`, {
+        kind: outcome.failed === 0 ? "success" : "warning"
+    });
+}
+
+/**
+ * Calls a meeting off from the grid: the same `METHOD:CANCEL` the event screen sends, and the event
+ * kept and marked rather than deleted (ADR 0071).
+ */
+async function cancelEntry(entry: CalendarEntry): Promise<void> {
+    const recipients = invitedAlready(entry.fields);
+    const yes = await props.ctx.ui.confirm(`Cancel “${entry.title}”?`, {
+        description:
+            `${recipients.length === 1 ? "One person" : `${recipients.length} people`} will be told it is off. ` +
+            "The event stays in the calendar, marked cancelled.",
+        confirmLabel: "Cancel the event"
+    });
+    if (!yes) {
+        return;
+    }
+    const outcome = await tellInvitees({
+        ctx: props.ctx,
+        title: entry.title,
+        fields: entry.fields,
+        method: "CANCEL",
+        containerId: entry.container.id,
+        persist: async (next) => {
+            await props.ctx.containers.update(entry.container.id, { config: eventConfig(next) });
+        }
+    });
+    await load();
+    props.ctx.ui.toast(
+        outcome.failed === 0
+            ? "Cancelled, and everybody has been told"
+            : `Cancelled — ${outcome.failed} could not be told`,
+        { kind: outcome.failed === 0 ? "success" : "warning" }
+    );
 }
 
 /** An agenda row has the same menu as anything else that draws an event. */

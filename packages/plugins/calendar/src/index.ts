@@ -515,7 +515,14 @@ const event: ContainerTypeImpl = {
             icon: "calendar-clock",
             requires: "edit",
             async run(ctx: ContainerContext) {
-                const moved = movedToToday(readEvent(ctx.container.value.config), new Date());
+                // Stamped as a change to the appointment (ADR 0080). This action moves a meeting
+                // without ever drawing the event screen — and the agent may run it, which is the case
+                // the stamp is really for: it may move the meeting and it may not tell anybody (§8,
+                // D14), so what it leaves behind is the offer, waiting on the event for a person.
+                const moved = {
+                    ...movedToToday(readEvent(ctx.container.value.config), new Date()),
+                    changedAt: new Date().toISOString()
+                };
                 await ctx.containers.update(ctx.containerId, { config: eventConfig(moved) });
                 // Today is usually a different month from wherever this was.
                 await refile(ctx.containers, ctx.container.value, moved, ctx.platform.locale);

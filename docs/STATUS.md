@@ -7293,3 +7293,23 @@ _lazy_ — a heading is an outline node and wants a row eagerly, twenty snippets
 `Ctrl-Shift-Z` is **not** broken. It was recorded as a defect in ADR 0083 and it was the probe:
 Playwright's `Control+Shift+z` sends a lowercase `key`, which CodeMirror's character-key lookup
 resolves to plain `Ctrl-z`. Write `Control+Shift+Z`.
+
+---
+
+**2026-08-27, later: a fenced code block is a container** (ADR 0084, amended). The ADR had specified
+_lazy_ identity for code blocks; the user asked for the sidebar, which forces eager — you embed
+something by dragging it out of the sidebar, so a block that is not there until it is embedded cannot
+be embedded by the gesture people use.
+
+`document.code` sits beside `document.section`: core, derived by `DocumentProjection`, drawn by a core
+view, referencable, not copyable, out of the search index. The new part is **identity**, because a
+fence usually has no name and position alone is not one — a fence inserted at the top of a page would
+hand every id below it to the wrong block. Three passes: name, then a digest of the block's own text,
+then position. Everything after the language on the fence is the block's name.
+
+Also: **the code block's copy button no longer reserves a strip.** The opening fence used to keep
+`2.1rem` — 33.6px of empty grey above every block — so the button could stand in it whole. It floats
+over the first line now, which is what the rendered code block always did.
+
+Still not done from ADR 0084, and still the thing worth doing next: **moving the table into the
+document editor's bundle**.

@@ -24,7 +24,20 @@ const source = ref("");
 const failure = ref<string>();
 let release: (() => void) | undefined;
 
-const editable = props.ctx.mode === "full" && props.ctx.permission.value !== "view";
+/**
+ * Where this document can be typed in.
+ *
+ * **`embed` as well as `full`** (ADR 0083). A document embedded in a page used to be a rendering you
+ * had to open before you could change a word, and the rule was there for a real reason: two editors
+ * bound to one `LoroText` is the thing the old comment warned about. It turns out not to be a
+ * problem, and the reason is the same one that makes two *people* work — the binding treats anything
+ * it did not dispatch as remote, and `ctx.document` hands both instances the same reference-counted
+ * handle, so the second editor is exactly as remote as a colleague in another browser.
+ *
+ * `sidebar` and the export stay read-only, and not for want of trying: a sidebar entry is a preview
+ * two lines tall, and an export is a snapshot by definition.
+ */
+const editable = (props.ctx.mode === "full" || props.ctx.mode === "embed") && props.ctx.permission.value !== "view";
 
 /**
  * Whether this rendering owns a viewport, or is a box inside somebody else's.
@@ -132,6 +145,23 @@ onBeforeUnmount(() => {
                 </div>
                 <ScrollBar orientation="horizontal" />
             </ScrollArea>
+            <!--
+                Embedded, and editable: the same editor without a scroller of its own, because the
+                page around it is already scrolling and a box that scrolls inside a scrolling page is
+                the thing `paned` exists to avoid.
+            -->
+            <NoteEditor
+                v-else-if="editable"
+                ref="editor"
+                class="note-outer-scroll"
+                :doc="handle.doc"
+                :presence="handle.presence"
+                :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
+                :embed="embed"
+                :commands="embedCommands(ctx)"
+                :extensions="[containerDrop(ctx), blockSource(ctx), tableImport(ctx)]"
+                placeholder="Write something, or press / for commands"
+            />
             <MarkdownView v-else :source="source" :embed="embed" />
         </template>
         <p v-else class="py-4 text-[0.9rem] text-muted-foreground">Loading…</p>

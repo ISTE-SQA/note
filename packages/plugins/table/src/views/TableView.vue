@@ -24,15 +24,20 @@ import { registerGrid } from "../lib/grids";
 import { bindGrid } from "../lib/useGrid";
 import { embedExitEvent, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
 import {
-    appendEmbedToEditor,
     blockSource,
     containerCommands,
     containerDrop,
     containerFromDrag,
+    announceBlockTakenFromEvent,
+    endBlockDrop,
     endTextDrag,
     isContainerDrag,
     isTextDrag,
+    offerBlockDrop,
     offerTextDrag,
+    placeEmbedInEditor,
+    SETUP_ORIGIN,
+    takeBlockDrop,
     takeTextDrag,
     tableCommand
 } from "@note/editor-document";
@@ -139,7 +144,9 @@ void props.ctx.document(props.ctx.containerId).then(async (value) => {
     // The size comes from `container.config` when somebody asked for one: the type's `agentSchema`
     // offers `rows` and `columns`, and a schema that takes a number nothing reads is exactly the kind
     // of promise this milestone was about removing. The default is still 3 × 3.
-    initialise(value.doc, requestedSize(props.ctx.container.value.config));
+    // `SETUP_ORIGIN`: giving an empty table its rows is what opening one costs, not something a
+    // person did, and the page's undo stack must not begin with it (ADR 0084).
+    initialise(value.doc, requestedSize(props.ctx.container.value.config), SETUP_ORIGIN);
     handle.value = value;
     const bound = bindGrid(value);
     release = bound.dispose;
@@ -271,6 +278,9 @@ function onCellDragOver(rowIndex: number, columnIndex: number, event: DragEvent)
             // whole cell: shift is a reference, otherwise an embed.
             event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
         }
+        // And the same *rule*, drawn by the cell's own editor, so the dead space answers where the
+        // text does instead of going quiet two pixels below the last line (ADR 0082).
+        offerBlockDrop(view, event);
         return;
     }
     // Text is the editor's business — which of move and copy this is, where it would land, and the
@@ -295,6 +305,7 @@ function onCellDragLeave(rowIndex: number, columnIndex: number, event: DragEvent
     const view = viewAt(rowIndex, columnIndex);
     if (view) {
         endTextDrag(view);
+        endBlockDrop(view);
     }
 }
 
@@ -310,7 +321,13 @@ async function onCellDrop(rowIndex: number, columnIndex: number, event: DragEven
             return;
         }
         event.preventDefault();
-        await appendEmbedToEditor(props.ctx, view, dropped.containerId, dropped.mode, here);
+        // Where the rule was, not the end of the cell: a drop aimed between two blocks in a cell used
+        // to land under both of them.
+        await placeEmbedInEditor(props.ctx, view, dropped.containerId, dropped.mode, takeBlockDrop(view), here);
+        // A block that came from this page leaves the place it came from (ADR 0082). The cell answers
+        // for the space around its editor, so it has to say this itself — the editor never saw the
+        // drop, which is the whole reason these three handlers exist.
+        announceBlockTakenFromEvent(event, view.contentDOM);
         return;
     }
     takeTextDrag(view, event);

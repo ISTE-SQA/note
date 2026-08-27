@@ -3,6 +3,7 @@ import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
+import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
 import { CONTENT } from "./collab.js";
 
@@ -202,9 +203,47 @@ async function placeEmbed(
     view: EditorView,
     at: number,
     containerId: string,
-    requested: EmbedMode
+    requested: EmbedMode,
+    insertLine?: number | null
 ): Promise<void> {
     const mode = await resolveMode(ctx, into, containerId, requested);
+    // A block lands **between** blocks, which is what the rule drawn during the drag promised: at the
+    // start of the line it was drawn above, or at the end of the document when it was drawn under the
+    // last one. It used to land at the exact character under the pointer and open a `\n` in front of
+    // itself, so a drop aimed at the middle of a sentence cut the sentence in half — and the caret on
+    // offer at the time said so, which is why both were wrong together (ADR 0081).
+    //
+    // `insertLine` is absent for a caller with no pointer (the slash menu, `appendEmbedToEditor`) and
+    // for a **reference**, which is a word and belongs exactly where it was aimed.
+    if (mode === "embed" && insertLine != null) {
+        const from = insertionPosFor(view.state, insertLine);
+        const landing = view.state.doc.lineAt(from);
+        const atEnd = from === view.state.doc.length;
+        // **An empty line is a line the embed can have.** Landing on one used to write the embed *and*
+        // a newline, so an empty table cell went from one blank line to an embed with a blank line
+        // under it — a cell half again as tall as it needs to be, for nothing (reported 2026-08-27).
+        // Filling it is what "put it here" means when "here" is already empty.
+        if (landing.text.trim() === "") {
+            const text = encodeEmbed({ containerId, mode });
+            view.dispatch({
+                changes: { from: landing.from, to: landing.to, insert: text },
+                selection: { anchor: landing.from + text.length },
+                scrollIntoView: true
+            });
+            return;
+        }
+        // At the end of a document whose last line has something on it, the embed needs a line of its
+        // own to go on; before a line that has something on it, it takes the line and pushes that one
+        // down. Neither wants a trailing newline: the blank line it leaves is the same one this is
+        // about, one block further on.
+        const text = atEnd ? `\n${encodeEmbed({ containerId, mode })}` : `${encodeEmbed({ containerId, mode })}\n`;
+        view.dispatch({
+            changes: { from, insert: text },
+            selection: { anchor: from + text.length },
+            scrollIntoView: true
+        });
+        return;
+    }
     const line = view.state.doc.lineAt(at);
     const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
     const suffix = mode === "embed" ? "\n" : " ";
@@ -244,6 +283,197 @@ export async function appendEmbedToEditor(
     view.focus();
 }
 
+/**
+ * A block that has been taken by another editor, so the editor it came from can let it go (ADR 0082).
+ *
+ * The event travels on `document`, for the reason ADR 0079 gives about `note-text-taken`: the two
+ * editors may be in different plugin bundles with different copies of this module, so a shared
+ * registry would be two objects and a direct call impossible. A DOM event needs neither.
+ *
+ * `into` is the receiving editor's own element, and it is what makes the move **stay inside one page**.
+ */
+const BLOCK_TAKEN = "note-block-taken";
+
+interface BlockTaken {
+    documentId: string;
+    from: number;
+    to: number;
+    into: Node;
+}
+
+/**
+ * Whether one of these two editors is drawn inside the other — across shadow roots.
+ *
+ * `Node.contains` stops at a shadow boundary, and every embedded container is a shadow root, so the
+ * plain test answers **no** for a table cell that is visibly in the middle of the page. This climbs
+ * out of each root by its host until it runs out of roots.
+ *
+ * Either direction counts, and that is the whole definition of "the same page" here: dragging a card
+ * from the page *into* a cell makes the receiver a descendant of the source, and dragging it back
+ * *out* makes the source a descendant of the receiver. Two documents in two panes are neither, which
+ * is why a block dropped there still embeds and leaves the original alone.
+ */
+function sharesAPage(a: Node, b: Node): boolean {
+    const reaches = (ancestor: Node, node: Node): boolean => {
+        let current: Node | null = node;
+        while (current) {
+            if (ancestor.contains(current)) {
+                return true;
+            }
+            const root = current.getRootNode();
+            current = root instanceof ShadowRoot ? root.host : null;
+        }
+        return false;
+    };
+    return reaches(a, b) || reaches(b, a);
+}
+
+/**
+ * Says that this editor has taken a block, so the one holding it can delete it.
+ *
+ * Called by every target that accepts a container drag of a block — the editor's own drop, and the
+ * table cell's, which draws a box bigger than the editor in it and answers for the space around it.
+ */
+export function announceBlockTakenFromEvent(event: DragEvent, into: Node): void {
+    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+    const drag = data ? decodeContainerDrag(data) : undefined;
+    if (drag) {
+        announceBlockTaken(drag, into);
+    }
+}
+
+export function announceBlockTaken(drag: ContainerDrag, into: Node): void {
+    if (drag.origin !== "block" || !drag.block) {
+        return;
+    }
+    document.dispatchEvent(
+        new CustomEvent<BlockTaken>(BLOCK_TAKEN, {
+            detail: { documentId: drag.block.documentId, from: drag.block.from, to: drag.block.to, into }
+        })
+    );
+}
+
+/**
+ * The other half: this editor gives the block up, if it was this editor's and it went somewhere on
+ * this page.
+ *
+ * **Whole lines.** The range names the block's source — an embed's line, a heading and its section —
+ * and leaving the newline behind would leave a blank line where the card was, which is not what
+ * "moved" looks like.
+ */
+function blockMoveSource(documentId: string): Extension {
+    return ViewPlugin.define((view) => {
+        /**
+         * The block this editor is holding in the air, if any.
+         *
+         * **The id is not enough to say which editor.** Every cell of a table is given the *table's*
+         * container id (`TableView`'s `here`), so a `documentId` match names all of them at once — and
+         * on 2026-08-27 that emptied a cell nobody had touched: dragging an embed out of one cell
+         * deleted the same line range from every other cell in the table, so a cell reading
+         * "test test test" lost its text to a drag that happened two columns away. The editor that
+         * started the drag is the only one that may give anything up, and this is how it knows it did.
+         *
+         * Listened for on `view.dom` rather than on the content, so it runs after the handler that
+         * fills `dataTransfer` — an editor's own `dragstart` is on `contentDOM`, and the payload does
+         * not exist until it has run.
+         */
+        let inFlight: { from: number; to: number } | null = null;
+
+        const onDragStart = (event: DragEvent): void => {
+            const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+            const drag = data ? decodeContainerDrag(data) : undefined;
+            inFlight =
+                drag?.origin === "block" && drag.block && drag.block.documentId === documentId
+                    ? { from: drag.block.from, to: drag.block.to }
+                    : null;
+        };
+        const onDragEnd = (): void => {
+            inFlight = null;
+        };
+
+        const onTaken = (event: Event): void => {
+            const detail = (event as CustomEvent<BlockTaken>).detail;
+            if (!inFlight || !detail || detail.documentId !== documentId || !(detail.into instanceof Node)) {
+                return;
+            }
+            if (detail.from !== inFlight.from || detail.to !== inFlight.to) {
+                return;
+            }
+            if (!sharesAPage(view.dom, detail.into)) {
+                return;
+            }
+            inFlight = null;
+            const doc = view.state.doc;
+            const from = doc.lineAt(Math.min(Math.max(detail.from, 0), doc.length)).from;
+            const to = Math.min(doc.length, doc.lineAt(Math.min(Math.max(detail.to, 0), doc.length)).to + 1);
+            if (to > from) {
+                view.dispatch({ changes: { from, to, insert: "" } });
+            }
+        };
+
+        view.dom.addEventListener("dragstart", onDragStart);
+        view.dom.addEventListener("dragend", onDragEnd);
+        document.addEventListener(BLOCK_TAKEN, onTaken);
+        return {
+            destroy: () => {
+                view.dom.removeEventListener("dragstart", onDragStart);
+                view.dom.removeEventListener("dragend", onDragEnd);
+                document.removeEventListener(BLOCK_TAKEN, onTaken);
+            }
+        };
+    });
+}
+
+/**
+ * The three calls a **host that draws a box bigger than the editor in it** needs, so that the space
+ * around the text says where a block would land (ADR 0082).
+ *
+ * This is `offerTextDrag`/`takeTextDrag`/`endTextDrag` from ADR 0079, for a container instead of a
+ * word, and it exists for the same reason: a row is as tall as its tallest cell, so a cell with one
+ * word in it can be thirty pixels of editor in two hundred and fifty pixels of `<td>`. The cell has
+ * always *taken* a container dropped in that space — it just appended it to the end of the cell and
+ * said nothing on the way, so the pointer went from "here, between these two blocks" over the text to
+ * no answer at all two pixels lower, and the drop then landed somewhere else again. Reported on
+ * 2026-08-27 as a cell that stops detecting a valid insertion position once the pointer moves in it.
+ *
+ * No synthetic event is needed, unlike the text version: `insertionLineAt` reads the pointer directly,
+ * and the imprecise `posAtCoords` it uses answers "the end of the document" for a point below the last
+ * line — which is what the space under a cell's text means.
+ */
+export function offerBlockDrop(view: EditorView, event: DragEvent): void {
+    showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
+}
+
+/** The line the offer promised, taken away as it is read: the drop lands where the rule was drawn. */
+export function takeBlockDrop(view: EditorView): number | null {
+    const line = blockDropLineOf(view);
+    showBlockDropLine(view, null);
+    return line;
+}
+
+export function endBlockDrop(view: EditorView): void {
+    showBlockDropLine(view, null);
+}
+
+/**
+ * Writes an embed at a line a host worked out, rather than at the end of the editor.
+ *
+ * `appendEmbedToEditor` stays for the callers that genuinely mean the end — a paste with no pointer,
+ * a capability call — and this is for the ones that have somewhere better.
+ */
+export async function placeEmbedInEditor(
+    ctx: ContainerContext,
+    view: EditorView,
+    containerId: string,
+    requested: EmbedMode,
+    line: number | null,
+    options: ContainerCommandOptions = {}
+): Promise<void> {
+    const at = line == null ? view.state.doc.length : insertionPosFor(view.state, line);
+    await placeEmbed(ctx, options.containerId ?? ctx.containerId, view, at, containerId, requested, line);
+    view.focus();
+}
+
 export interface ContainerDropOptions extends ContainerCommandOptions {
     /**
      * Refuses a drag this editor should handle itself. The document editor passes one: a block
@@ -272,8 +502,15 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
 
-    /** Whether this drag is one we would take, and therefore one the pointer should offer. */
-    const offered = (event: DragEvent): boolean => {
+    /**
+     * Whether this drag is one we would take, and therefore one the pointer should offer.
+     *
+     * It also draws the promise. An **embed** is a block, so the promise is a rule between two blocks
+     * (ADR 0081); a **reference** is a word, so the promise stays CodeMirror's caret and this takes the
+     * rule away — which is what makes shift visibly change the answer while the pointer is still
+     * moving, exactly as it already changes the badge.
+     */
+    const offered = (event: DragEvent, view?: EditorView): boolean => {
         if (!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
             return false;
         }
@@ -281,6 +518,9 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         // `link`, so the cursor itself changes the moment shift goes down: the browser draws a
         // different badge for each effect, and both are in the sidebar's `effectAllowed`.
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+        if (view) {
+            showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
+        }
         return true;
     };
 
@@ -298,15 +538,41 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
         const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
         const requested: EmbedMode = event.shiftKey ? "link" : "embed";
+        // The line the rule was drawn on, read before it is taken away: the drop lands where the drag
+        // said it would, and not one line off because the pointer moved between the last `dragover`
+        // and the release.
+        const insertLine = event.shiftKey ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
+        showBlockDropLine(view, null);
 
-        void placeEmbed(ctx, into, view, at, containerId, requested);
+        void placeEmbed(ctx, into, view, at, containerId, requested, insertLine);
+        // The page (or cell) this came from lets it go, if it is on this page. A drag from anywhere
+        // else hears nothing and keeps what it had (ADR 0082).
+        announceBlockTaken(drag, view.contentDOM);
         return true;
     };
 
     return [
+        blockDropLine(),
+        blockMoveSource(into),
         EditorView.domEventHandlers({
-            dragover: (event) => offered(event),
-            drop: (event, view) => accept(event, view)
+            dragover: (event, view) => offered(event, view),
+            drop: (event, view) => accept(event, view),
+            // Only when the pointer has really gone: `dragleave` fires for every hop between the lines
+            // inside the content as well, and clearing on those would blink the rule off and on all
+            // the way down the page.
+            dragleave: (event, view) => {
+                const going = event.relatedTarget;
+                if (!(going instanceof Node) || !view.dom.contains(going)) {
+                    showBlockDropLine(view, null);
+                }
+                return false;
+            },
+            // The source says the gesture is over. A drag that ends anywhere — cancelled with Escape,
+            // dropped on something else, let go outside the window — leaves no rule behind.
+            dragend: (_event, view) => {
+                showBlockDropLine(view, null);
+                return false;
+            }
         }),
         marginDrop(offered, accept)
     ];
@@ -332,7 +598,7 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
  * is in the air, so a section dragged across the margin still reorders rather than embedding itself.
  */
 function marginDrop(
-    offered: (event: DragEvent) => boolean,
+    offered: (event: DragEvent, view?: EditorView) => boolean,
     accept: (event: DragEvent, view: EditorView) => boolean
 ): Extension {
     return ViewPlugin.define((view) => {
@@ -342,7 +608,10 @@ function marginDrop(
         };
         const onDragOver = (event: DragEvent): void => {
             if (outside(event)) {
-                offered(event);
+                // The view too, so the margin draws the same rule the text does — `insertionLineAt`
+                // resolves an x beside the text to the nearest position on the line at that y, which
+                // is exactly what the strip means.
+                offered(event, view);
             }
         };
         const onDrop = (event: DragEvent): void => {

@@ -1706,3 +1706,15 @@
     border-radius: calc(var(--radius, 0.625rem) - 4px);
     background: color-mix(in oklab, var(--muted, currentColor) 45%, transparent);
 }
+
+/*
+ * The text caret, silenced while a **block** is being offered a home (ADR 0081).
+ *
+ * CodeMirror's `dropCursor` asks nothing about what is being dragged, so without this it draws its
+ * thin bar between two characters at the same moment `cm-note-block-drop-before` draws the rule
+ * between two blocks — two promises about one drop, and only one of them true. The class goes on
+ * while the rule is up and comes off with it, so text and a shift-held reference still get the caret.
+ */
+.cm-note-host .cm-editor.cm-note-block-dropping .cm-dropCursor {
+    display: none;
+}

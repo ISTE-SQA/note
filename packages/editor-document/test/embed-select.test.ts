@@ -82,6 +82,47 @@ describe("selecting a card", () => {
         expect(view.state.selection.main.head).toBe(line.from - 1);
     });
 
+    it("parks on the card itself when the page is that card and nothing else", () => {
+        const view = open(EMBED);
+        const line = view.state.doc.line(1);
+        selectEmbed(view, line);
+        // There is no line below to park on and none above either, so the caret rests on the card —
+        // and the field reads a caret there as this card being selected, which is what keeps the ring.
+        expect(view.state.selection.main.head).toBe(line.from);
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+    });
+
+    it("stays selected when the DOM hands the caret back, having nowhere to put it", () => {
+        const view = open(EMBED);
+        selectEmbed(view, view.state.doc.line(1));
+        // What CodeMirror's observer dispatches after the browser has resolved a selection it could
+        // not place: a plain selection, at either end of the one line there is.
+        view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length), userEvent: "select" });
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+        view.dispatch({ selection: EditorSelection.cursor(0), userEvent: "select" });
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+    });
+
+    it("is selected by a click that lands on its line, which is what a click beside a card is", () => {
+        const view = open(`Above\n${EMBED}`);
+        const line = view.state.doc.line(2);
+        expect(selectedEmbed(view.state)).toBeNull();
+        view.dispatch({ selection: EditorSelection.cursor(line.to), userEvent: "select.pointer" });
+        expect(selectedEmbed(view.state)?.number).toBe(2);
+    });
+
+    it("keeps the card it holds when a read-back lands on the one next door", () => {
+        // Two cards and no text between them: the parked caret is on the neighbour's line, because
+        // that is the nearest line there is, and a read-back must not hand the ring over.
+        const view = open(`${EMBED}\n${EMBED}`);
+        selectEmbed(view, view.state.doc.line(2));
+        view.dispatch({ selection: EditorSelection.cursor(0), userEvent: "select" });
+        expect(selectedEmbed(view.state)?.number).toBe(2);
+        // A click on the first one is an instruction, and does hand it over.
+        view.dispatch({ selection: EditorSelection.cursor(0), userEvent: "select.pointer" });
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+    });
+
     it("is dropped by a selection this file did not make — a click, a command, the DOM", () => {
         const view = open(`Above\n${EMBED}\nBelow`);
         selectEmbed(view, view.state.doc.line(2));

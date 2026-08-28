@@ -7633,3 +7633,24 @@ a block embed's line is _replaced_ by a widget, and there is no `.cm-line` for t
 so between two cards, which is exactly where a table and the embed above it live, every rule a drag
 can draw is on a line like that. `block-rule.ts` marks the card itself, the way `embed-select.ts`
 marks it for the selection ring, and both halves of the product install it.
+
+**2026-08-28, a card with nothing around it.** A page holding one embed and no line after it drew a
+two-pixel text caret at the corner of the card and no ring — jumping from its left edge to its right
+on an arrow key. That page is what a container dropped into an _empty_ editor leaves (ADR 0084: it
+fills the line it finds and leaves no blank one behind), and `embed-select.ts` parks the caret below
+the selected card, or above it when the card is last. Here there is neither, so the trick it depends
+on had nothing to work with.
+
+A caret on a card's line is now read as **that card being selected**, which is the honest answer
+everywhere: there is no text on that line to put a cursor in, so a click beside or below a card means
+the card. `park` prefers a neighbour that is _text_ — a neighbouring card's line is inside a block
+widget too, and no better — and falls back to the card's own line, where the read-back now comes back
+to the same card instead of to nothing.
+
+Two guards keep that from being a different bug. An **edit** never adopts, even when it leaves the
+caret on a line that has just become a valid embed: typing `!embed[` auto-closes the bracket, so the
+line is complete while the source is still being written, and reading it as a selected card made the
+next keystroke replace the whole line (`typeOverEmbed`). And a **read-back** keeps the card already
+held rather than taking the one under the caret, which only shows up between two cards with no text
+between them, where the parked caret is on the neighbour's line; a _pointer_ selection still says
+which card, because that is what a click is.

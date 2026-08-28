@@ -697,6 +697,56 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * **A page that is one card and nothing else**, where the caret has nowhere to be.
+     *
+     * A container dropped into an empty editor fills the line it finds and leaves no blank one behind
+     * (ADR 0084), which is what an empty page is. What was left then had no line at all: `park` puts
+     * the caret below the selected card, or above it when the card is last, and here there is neither.
+     * So the ring went and a two-pixel text caret was drawn at the corner of the card — jumping from
+     * its left edge to its right on an arrow key, which is what "the cursor behaves weirdly" was
+     * (reported 2026-08-28, with a screenshot of the bar).
+     *
+     * A caret on a card's line is now read as that card being selected — which is also the honest
+     * answer for a click beside or below a card anywhere else, since there is no text on that line to
+     * put a cursor in. Enter is then the way to somewhere to type, exactly as it is for a card in the
+     * middle of a page.
+     */
+    test("selects the card when the page holds nothing else", async ({ page }) => {
+        const stamp = Date.now();
+        const only = `Only a card ${stamp}`;
+        await seedDirectory(only);
+        await signIn(page);
+        await createDocument(page, `Only a card ${stamp}`);
+        await expect(row(page, only)).toBeVisible();
+
+        // Into the **empty** page, which leaves the card as the whole document.
+        const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
+        await dragRowToPoint(page, only, view.x + view.width / 2, view.y + view.height / 2);
+        const card = content(page).locator("> .cm-note-embed-block");
+        await expect(card).toHaveCount(1, { timeout: 15_000 });
+        await expect(content(page).locator("> .cm-line")).toHaveCount(0);
+
+        // A click below it — where a page normally has a line to type on — selects the card, and
+        // nothing draws a caret.
+        const box = (await card.boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height + 40);
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(1);
+        await expect(shown(page).locator(".cm-cursor:visible")).toHaveCount(0);
+
+        // And the arrow keys leave it selected rather than walking the caret round its edges.
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowUp");
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(1);
+        await expect(shown(page).locator(".cm-cursor:visible")).toHaveCount(0);
+
+        // Enter is how a page like this gets somewhere to write.
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("after the card");
+        await expect(content(page).locator("> .cm-line").last()).toHaveText("after the card");
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(0);
+    });
+
+    /**
      * A document embedded in a narrow box fills it.
      *
      * The bug this was written for: `.note-markdown` is centred with `margin-inline: auto`, and an

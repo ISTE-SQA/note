@@ -5,6 +5,7 @@ import {
     type Line,
     MapMode,
     Prec,
+    type SelectionRange,
     StateEffect,
     StateField,
     type Text,
@@ -39,6 +40,21 @@ import { decodeEmbed } from "@note/editor-model";
  * which card that is. The field is mapped through every change, so it survives a collaborator's edit
  * and an undo; it is dropped the moment its line stops being an embed, and by any selection the user
  * makes that this file did not make itself.
+ *
+ * ## Unless there is nowhere to park
+ *
+ * A page that is **one card and nothing else** has no line below it and none above it either, which
+ * is what a container dropped into an empty page leaves (ADR 0084: what is dropped into an empty
+ * editor fills it and leaves no blank line behind). The trick above has nothing to work with there,
+ * and what it degraded to was the thing it exists to prevent: the ring gone, and a two-pixel caret
+ * drawn at the corner of the card, moving from one edge of it to the other on an arrow key. Reported
+ * 2026-08-28.
+ *
+ * So the caret is parked on the card's own line in that case, and {@link cardUnder} reads a caret
+ * there as *this card is selected* — which is also the honest reading of a click beside or below a
+ * card anywhere else. The round trip through the DOM then comes back to the same card instead of to
+ * nothing, and there is no livelock, because nothing is re-asserted: the field simply agrees with
+ * wherever the browser put it.
  */
 
 /** The class on a block embed's wrapper while it is selected, or inside a range. See `style.css`. */
@@ -48,14 +64,40 @@ const SELECTED = "cm-note-embed-selected";
 const setSelected = StateEffect.define<number | null>();
 
 /**
+ * **A caret that comes to rest on a card's line is that card, selected.**
+ *
+ * There is nowhere on that line to type — the whole of it is one atomic widget — so a caret there is
+ * not a place, it is an object being pointed at. Everything in this file avoids putting one there
+ * ({@link park}), and two things put one there anyway:
+ *
+ * - **A click beside or below a card.** `posAtCoords` answers with a position on the card's line,
+ *   because that is the line at those coordinates, and CodeMirror dispatches a plain selection.
+ * - **A page that is nothing but a card**, where {@link park} has nowhere else to go: no line after
+ *   it to park on and none before it either. The DOM cannot hold the caret, the browser resolves it
+ *   to whatever it can, and the read-back arrives here as a selection this file did not make.
+ *
+ * Both used to clear the selection and draw the text caret at the card's edge — a two-pixel bar at
+ * the top-left or top-right corner, which is what "the cursor behaves weirdly" was (reported
+ * 2026-08-28, of a page holding one embed and no line after it). Reading the caret as the card makes
+ * the two cases the one thing they look like, and it cannot fight anything: no other caret can rest
+ * on a card's line for any other reason.
+ */
+function cardUnder(doc: Text, range: SelectionRange): number | null {
+    return range.empty ? (blockEmbedLine(doc, range.head)?.from ?? null) : null;
+}
+
+/**
  * Which card is selected: the document position its line starts at, or null.
  *
- * Cleared by any transaction that sets a selection without saying so through {@link setSelected} —
- * a click, a command from the default keymap, the DOM read-back described above. Everything in this
+ * Set by {@link setSelected}, and otherwise by where a selection lands: a caret on a card's line is
+ * that card (above), and a selection anywhere else lets go of whatever was held. Everything in this
  * file that moves the caret on purpose carries the effect, so "the user went somewhere else" and "we
  * put the caret where we wanted it" cannot be confused.
  */
 const selectedEmbedField = StateField.define<number | null>({
+    // Nothing is selected until somebody selects something. A page whose first line is a card has its
+    // caret at position 0 before anybody has touched it, and coming up with a ring already drawn would
+    // be the editor answering a question nobody asked.
     create: () => null,
     update(value, transaction) {
         for (const effect of transaction.effects) {
@@ -63,18 +105,41 @@ const selectedEmbedField = StateField.define<number | null>({
                 return effect.value;
             }
         }
-        if (value === null) {
-            return null;
-        }
-        if (transaction.docChanged) {
+        // Mapped first, so everything below is talking about the document as it now is.
+        if (value !== null && transaction.docChanged) {
             const mapped = transaction.changes.mapPos(value, -1, MapMode.TrackDel);
             // Deleted, or edited into something that is no longer a card: there is nothing to select.
-            if (mapped === null || blockEmbedLine(transaction.newDoc, mapped)?.from !== mapped) {
-                return null;
-            }
-            value = mapped;
+            value = mapped !== null && blockEmbedLine(transaction.newDoc, mapped)?.from === mapped ? mapped : null;
         }
-        return transaction.selection ? null : value;
+        if (!transaction.selection) {
+            return value;
+        }
+        /**
+         * **An edit lets go of the card, even when it leaves the caret on one.**
+         *
+         * Typing `!embed[` into a page auto-closes the bracket, so the line is a *complete* embed the
+         * moment the last character of the uuid is typed — with the caret still inside it, on a line
+         * whose source the person is plainly still writing. Reading that as "this card is selected"
+         * made the next keystroke a `typeOverEmbed` that replaced the whole line with it: typing an
+         * embed by hand left a line reading `]`, and `e2e/files.spec.ts` lost its document to it.
+         * A card becomes an object again the moment the caret leaves the line and comes back.
+         */
+        if (transaction.docChanged) {
+            return null;
+        }
+        const landed = cardUnder(transaction.newDoc, transaction.newSelection.main);
+        if (landed === null) {
+            return null;
+        }
+        /**
+         * A **pointer** says which card, and anything else keeps the one already held.
+         *
+         * The distinction is only visible in a document of two cards and no text between them, where
+         * the parked caret is on the *neighbour's* line because that is the nearest line there is
+         * (see {@link park}). A read-back that resolves to it must not hand the ring to the card next
+         * door — while a click really aimed at that card is exactly that instruction.
+         */
+        return transaction.isUserEvent("select.pointer") ? landed : (value ?? landed);
     }
 });
 
@@ -103,20 +168,31 @@ export function selectedEmbed(state: EditorState): Line | null {
 }
 
 /**
- * Where the caret goes while a card is selected: the start of the line after it, or the end of the
- * line before it when the card is last.
+ * Where the caret goes while a card is selected: the start of the line after it, the end of the line
+ * before it when the card is last, and the card's own line when neither of those is text.
  *
- * It is not a detail — it is what stops the browser from having an opinion. Both of those are real
- * text positions that survive a round trip through the DOM, so CodeMirror writes the selection, reads
- * the same thing back, and nothing dispatches over the top of us. The cursor itself is not drawn (see
+ * It is not a detail — it is what stops the browser from having an opinion. A line of text is a real
+ * position that survives a round trip through the DOM, so CodeMirror writes the selection, reads the
+ * same thing back, and nothing dispatches over the top of us. The cursor itself is not drawn (see
  * `selectionClass`), so where exactly it rests is invisible; that it rests *somewhere the DOM can
  * hold* is the whole trick.
  */
 function park(state: EditorState, line: Line): number {
-    if (line.to < state.doc.length) {
-        return line.to + 1;
+    // A neighbour that is itself a card is no better than this line: its positions are inside a block
+    // widget too, so the DOM cannot hold them either. Below first, above second, and when neither is
+    // somewhere the caret can be, the card's own line — which the field reads as *this* card being
+    // selected, so the round trip through the DOM comes back to where it started rather than to
+    // nothing at all. A page that is one card and nothing else is that case, and it is the only one
+    // in which the caret has never had anywhere to be.
+    const below = line.to < state.doc.length ? state.doc.line(line.number + 1) : null;
+    if (below && !blockEmbedLine(state.doc, below.from)) {
+        return below.from;
     }
-    return line.from > 0 ? line.from - 1 : line.from;
+    const above = line.from > 0 ? state.doc.line(line.number - 1) : null;
+    if (above && !blockEmbedLine(state.doc, above.from)) {
+        return above.to;
+    }
+    return line.from;
 }
 
 /** Selects a card, and takes the keyboard: the next Backspace has to reach the editor, not the page. */

@@ -87,8 +87,9 @@ function select(entry: RailEntry): void {
         return;
     }
     // Too narrow to hold a list beside the rail: the folder becomes a tab, which is what it was
-    // before this view existed and is still a perfectly good place for it.
-    props.ctx.ui.open(entry.container.id);
+    // before this view existed and is still a perfectly good place for it. `exact` (ADR 0087) — this
+    // view is the account that captures the folder, and it is here because it cannot show it.
+    props.ctx.ui.open(entry.container.id, { exact: true });
 }
 
 /**
@@ -129,7 +130,7 @@ async function compose(): Promise<void> {
             props.ctx.view.ref<string | undefined>(`${folder.id}:selected`, undefined).value = draft.id;
             selected.value = folder.id;
         } else {
-            props.ctx.ui.open(draft.id);
+            props.ctx.ui.open(draft.id, { exact: true });
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -141,7 +142,7 @@ async function compose(): Promise<void> {
 /**
  * Showing a mail somebody found somewhere else (ADR 0060).
  *
- * The manifest declares `searchCapture` on this type, so a hit anywhere beneath an account opens the
+ * The manifest declares `openCapture` on this type, so a hit anywhere beneath an account opens the
  * **client** and is then handed here. Which folder, which row and which mail inside it all come out
  * of the hit's own ancestry (`targetOf`), so nothing is fetched to answer this.
  *

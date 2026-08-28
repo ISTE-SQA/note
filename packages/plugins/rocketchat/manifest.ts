@@ -112,10 +112,11 @@ export const manifest = {
             // use as one. Its sections are still in the tree, and still expand there.
             structural: false,
             /**
-             * **This server handles search for everything under it** (ADR 0060).
+             * **This server is the application over everything under it** (ADR 0087).
              *
-             * A message found from anywhere — the palette, the start page, a folder's own panel —
-             * opens *this*, with the room selected and the message scrolled to and lit. The
+             * A message opened from anywhere — the palette, a folder's own panel, an embed in a
+             * document, a reference, a notification — opens *this*, with the room selected and the
+             * message scrolled to and lit. The
              * alternative is what happened before: one mirrored message in a tab, with no room
              * around it, no history above it and no composer below it, which is technically what was
              * found and is not what anybody meant.
@@ -128,7 +129,7 @@ export const manifest = {
              * It says nothing about what a search *covers*: open a channel and `Ctrl+F` searches that
              * channel, exactly as before.
              */
-            searchCapture: true,
+            openCapture: true,
             referencable: true,
             copyable: false,
             requiresConfiguration: true,

@@ -2,7 +2,46 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): saving a new event invites the people on it, and a button in a plugin looks
+**2026-08-28 (last): opening a container is a gesture, and an application can capture it**
+([ADR 0087](adr/0087-opening-is-a-gesture-a-container-can-capture.md), superseding
+[ADR 0060](adr/0060-a-container-captures-its-subtrees-search.md)).
+
+Capture — "a RocketChat message opens the RocketChat client at that message, not the message alone" —
+was right and was wired to search only. The flag was `searchCapture`, it was resolved inside
+`openSearchHit`, and ADR 0060 said in as many words that it was "ignored by a link, an embed, a
+sidebar double-click and `ui.open`". Three of those four turned out to be the same failure: an
+embedded appointment opened the appointment alone, a followed reference opened a bare mirrored
+message, a notification's action likewise, and `ui.open` — which is how a plugin does all three — was
+the exclusion that made it unfixable from a plugin's side.
+
+- **The flag is `openCapture` and the resolution lives in `openContainer`**, which every door already
+  led to. A search hit is now an ordinary caller of it; its only privilege is that it brings a
+  `locator` and an ancestry that came free with the query.
+- **`exact` is the opt-out**, and the default is capture — so a call site added a year from now is
+  programmatic navigation until somebody says otherwise. Three kinds of caller pass it: the sidebar
+  (a row **is** the container), a drag into a pane (which already went straight to the layout), and a
+  plugin that _is_ the application putting one of its own insides out into a tab. About a dozen
+  first-party sites are in the third group — a chat client too narrow to split, a mailbox's "open in
+  a tab", a calendar's "Open" on a chip — and each would otherwise resolve back to the view it was
+  called from and be handed the thing it just said it could not show. `UiApi.open` takes `{ exact }`.
+- **`reveal` moved off the search interface** to `ContainerNavigation`, and takes a `RevealTarget`
+  that `ContainerSearchHit` now extends. **No plugin's `reveal` changed a line**: every field they
+  read was already there. What changed is what the name means — `reveal` is how a container is opened
+  _into_, and a search panel is one of the two things that asks.
+- **The ancestry is the cost.** ADR 0060 walked `SearchHit.path`, which only search has. Every other
+  door has an id, so the shell walks up with `loadAncestors` — a request per uncached level, cached
+  for the session, cut at the first ancestor the reader may not see, and **skipped entirely** where
+  no installed type captures (`anythingCapturesOpen`).
+- **The renamed flag needs the plugins refreshed.** A manifest is stored at install time, so until
+  `npm run plugins:sync` runs, every installed manifest still says `searchCapture` and the new schema
+  defaults `openCapture` to false — capture stops working silently. Verified against the live registry
+  after the sync: `probe-nest`, `mail-account`, `rocketchat-server`, `calendar`.
+- **`probe-nest` grew the fixture for the other half.** Its children now have two buttons — `open` and
+  `open exactly` — and the new browser test asserts what nothing else can: the first leaves **one**
+  tab and hands the nest the child, the second makes a second tab, and a double-click in the tree
+  opens the child itself. Full suite: 113 passed, one PDF find-panel flake that passed on re-run.
+
+**2026-08-28: saving a new event invites the people on it, and a button in a plugin looks
 pressable again.** Six things reported by eye in the calendar, and two of them are not the calendar's.
 
 - **`cursor: pointer` never reached a plugin.** Tailwind 4 dropped it from preflight and the shell put
@@ -507,7 +546,7 @@ that catches it by luck is a flake either way.
 
 Four reports against the rows ADR 0064 had just rebuilt, and the calendar was three of them.
 
-- **A calendar now captures its subtree** (`searchCapture: true`, ADR 0060). Its entries are
+- **A calendar now captures its subtree** (`openCapture: true`, ADR 0060). Its entries are
   containers, so a hit on one opened the appointment alone in a tab — a date with no week around it —
   and `reveal`, which moves the calendar to the day, could only ever be reached from a `Ctrl+F`
   _inside_ the calendar. The comment in `lib/reveal.ts` named this exact failure and stopped one line
@@ -1016,7 +1055,7 @@ inside it. Verified in a browser against the mirrored `Alice (GreenMail)` accoun
 "release" and clicking the hit lands on the first message of "Rewriting the export pipeline", which is
 the one the thread would otherwise have left collapsed.
 
-- `searchCapture: true` on `mail-account` and on nothing below it. `mail-folder` and `mail-thread`
+- `openCapture: true` on `mail-account` and on nothing below it. `mail-folder` and `mail-thread`
   implement `reveal` without capturing, because a panel attached to _them_ needs one either way.
 - `targetOf` in `packages/plugins/mail/src/lib/navigators.ts` reads folder, row and message out of
   the hit's ancestry, so revealing costs no request at all. `false` for a folder nested inside another
@@ -1045,7 +1084,7 @@ phase 3, less mail. A RocketChat message found from the palette now opens the **
 room selected and the message scrolled to, in one tab. Verified in a browser against the mirrored
 `RocketChat (dev)` account: searching "flaky" and clicking `#1038` lands on `#1038` in `#backlog`.
 
-- `searchCapture` is a manifest flag, threaded through the server's descriptor and
+- `openCapture` is a manifest flag, threaded through the server's descriptor and
   `GET /api/container-types`. Only `rocketchat-server` declares it. **`SearchHit.path` now carries
   `type`** as well as id and title, because resolving capture is a walk over the ancestry the hit
   already has and must not cost a request per ancestor.

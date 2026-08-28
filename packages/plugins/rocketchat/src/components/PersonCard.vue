@@ -64,7 +64,9 @@ onMounted(async () => {
 });
 
 function open(): void {
-    props.ctx.ui.open(props.containerId);
+    // `exact` (ADR 0087): a person is not a place the chat client navigates to — its `reveal` says so
+    // — and without this the click would put the client up first and the person's page beside it.
+    props.ctx.ui.open(props.containerId, { exact: true });
     emit("close");
 }
 

@@ -38,7 +38,7 @@ function registry(): ContainerTypeDescriptor[] {
         offered: true,
         referencable: true,
         copyable: true,
-        searchCapture: false,
+        openCapture: false,
         actions: []
     };
     return [
@@ -154,7 +154,7 @@ describe("search capture", () => {
      * the whole decision and it is one line of code either way round.
      */
     function capturing(type: string): ContainerTypeDescriptor {
-        return { ...registry()[0]!, type, label: type, searchCapture: true };
+        return { ...registry()[0]!, type, label: type, openCapture: true };
     }
 
     it("reads the flag off the type, and defaults to not capturing", async () => {
@@ -162,12 +162,12 @@ describe("search capture", () => {
         const types = await freshModule();
         await types.ensureContainerTypesLoaded();
 
-        expect(types.capturesSearch("chat-server")).toBe(true);
-        expect(types.capturesSearch("document")).toBe(false);
+        expect(types.capturesOpen("chat-server")).toBe(true);
+        expect(types.capturesOpen("document")).toBe(false);
         // A type nobody has heard of captures nothing, which is the same answer an empty registry
         // gives — and the safe one, since it means the hit opens itself.
-        expect(types.capturesSearch("nothing-of-the-sort")).toBe(false);
-        expect(types.capturesSearch(undefined)).toBe(false);
+        expect(types.capturesOpen("nothing-of-the-sort")).toBe(false);
+        expect(types.capturesOpen(undefined)).toBe(false);
     });
 
     it("takes the outermost claim, not the nearest", async () => {
@@ -185,7 +185,7 @@ describe("search capture", () => {
             { id: "channel", type: "chat-channel" }
         ];
         // Root first, so the first match down the list is the outermost one.
-        expect(path.find((entry) => types.capturesSearch(entry.type))?.id).toBe("server");
+        expect(path.find((entry) => types.capturesOpen(entry.type))?.id).toBe("server");
     });
 
     it("finds nothing when no ancestor claims it, so the hit opens itself", async () => {
@@ -197,6 +197,6 @@ describe("search capture", () => {
             { id: "root", type: "directory" },
             { id: "folder", type: "directory" }
         ];
-        expect(path.find((entry) => types.capturesSearch(entry.type))).toBeUndefined();
+        expect(path.find((entry) => types.capturesOpen(entry.type))).toBeUndefined();
     });
 });

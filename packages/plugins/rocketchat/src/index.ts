@@ -57,7 +57,7 @@ const server: ContainerTypeImpl = {
     /**
      * Showing a message somebody found somewhere else (ADR 0060).
      *
-     * The manifest declares `searchCapture` on this type, so a hit anywhere beneath a server opens
+     * The manifest declares `openCapture` on this type, so a hit anywhere beneath a server opens
      * the **client** and is then handed here. The room comes out of the hit's own ancestry — the
      * server populates it so a result list can draw a breadcrumb without a request per hit, and it
      * is the same list capture was resolved from, so nothing extra is fetched to answer this.

@@ -51,7 +51,7 @@ const STEP = 24;
 /**
  * Showing a message the reader found somewhere else (ADR 0060).
  *
- * This is what `searchCapture` on `rocketchat-server` buys: a hit on a mirrored message opens the
+ * This is what `openCapture` on `rocketchat-server` buys: a hit on a mirrored message opens the
  * **client**, with the room selected and the message scrolled to and lit, rather than one message on
  * its own with no room around it and no history above it.
  *
@@ -136,7 +136,10 @@ function openRoom(room: Container): void {
         selected.value = room.id;
         return;
     }
-    props.ctx.ui.open(room.id);
+    // `exact` (ADR 0087): this view **is** what captures the room, and it is here because the pane is
+    // too narrow to hold a list beside a conversation. Asking for the room without saying so would
+    // resolve back to this client, which would be handed the room it just failed to show.
+    props.ctx.ui.open(room.id, { exact: true });
 }
 
 function toggleSection(group: string): void {
@@ -376,7 +379,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                             type="button"
                             :aria-label="`Open ${section.title} in a tab`"
                             :data-tip="`Open ${section.title} in a tab`"
-                            @click="ctx.ui.open(sectionContainer(section.group)!.id)"
+                            @click="ctx.ui.open(sectionContainer(section.group)!.id, { exact: true })"
                         >
                             <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                                 <path

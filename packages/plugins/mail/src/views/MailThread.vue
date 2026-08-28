@@ -198,7 +198,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
  */
 function discarded(mail: string | undefined): void {
     if (mail && !inReadingPane(props.ctx)) {
-        props.ctx.ui.open(mail, { replace: true });
+        props.ctx.ui.open(mail, { replace: true, exact: true });
         return;
     }
     void load({ quiet: true });

@@ -201,7 +201,7 @@ async function alreadyMirrored(ctx: ContainerContext, request: ContainerSearchRe
  *
  * Three steps, and the third is the one that is easy to leave out. Mirroring gives a container id, and
  * opening it in a tab would put a mail on screen with no folder around it and no conversation above
- * it — which is the exact failure `searchCapture` exists to prevent (ADR 0060), arrived at from
+ * it — which is the exact failure `openCapture` exists to prevent (ADR 0060), arrived at from
  * inside the client rather than from the palette. So the ancestry of what was just written is walked
  * and handed to the same navigator a local hit uses.
  *

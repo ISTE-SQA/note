@@ -1,4 +1,4 @@
-import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerContext, RevealTarget } from "@note/plugin-api";
 
 /**
  * The mail client mounted for one container context, so that a search hit can be shown **in it**
@@ -148,7 +148,7 @@ export function takeRevealed(threadId: string): string | undefined {
  * search results has no need of a folder and must not be refused for the want of one — a path the
  * ACL trimmed above the conversation is still a path with the message in it.
  */
-export function messageOf(hit: Pick<ContainerSearchHit, "containerId" | "type" | "path">): string | undefined {
+export function messageOf(hit: Pick<RevealTarget, "containerId" | "type" | "path">): string | undefined {
     if (hit.type === "mail-message") {
         return hit.containerId;
     }
@@ -184,7 +184,7 @@ export function messageOf(hit: Pick<ContainerSearchHit, "containerId" | "type" |
  * the account's rail, and the account's own `reveal` is what refuses that — here it is simply the
  * truth about where the mail lives.
  */
-export function targetOf(hit: Pick<ContainerSearchHit, "containerId" | "type" | "title" | "path">): MailTarget | undefined {
+export function targetOf(hit: Pick<RevealTarget, "containerId" | "type" | "title" | "path">): MailTarget | undefined {
     const chain = [...(hit.path ?? []), { id: hit.containerId, type: hit.type, title: hit.title }];
     let folder = -1;
     for (let index = chain.length - 1; index >= 0; index -= 1) {

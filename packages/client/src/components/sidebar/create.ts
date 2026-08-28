@@ -17,6 +17,9 @@ import { requestRename } from "./state";
  * that will host the input does not exist yet — it appears when the listing refreshes. A structural
  * type has no tab to open; `openContainer` knows that and reveals it in the tree instead, so the
  * sequence here is the same either way.
+ *
+ * Opened `exact` (ADR 0087). Something just made in a place **is** that thing; a container created
+ * inside a subtree that captures would otherwise open the application above it and be handed itself.
  */
 
 /** The types that may be created inside a container of this type, from the cached registry. */
@@ -36,7 +39,7 @@ export async function createInto(parentId: string, descriptor: ContainerTypeDesc
     if (descriptor.requiresConfiguration) {
         const configured = await requestConfiguration({ descriptor, parentId });
         if (configured) {
-            void openContainer(configured);
+            void openContainer(configured, { exact: true });
         }
         return false;
     }
@@ -45,7 +48,7 @@ export async function createInto(parentId: string, descriptor: ContainerTypeDesc
     if (!created) {
         return false;
     }
-    void openContainer(created.id);
+    void openContainer(created.id, { exact: true });
     requestRename(created.id);
     return true;
 }

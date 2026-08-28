@@ -1,4 +1,4 @@
-import { capturesSearch } from "@/state/container-types";
+import { capturesOpen } from "@/state/container-types";
 import type { HitLocation } from "@note/plugin-api";
 
 /**
@@ -58,14 +58,14 @@ export function hitLocation(
     const below = scope ? entries.findIndex((entry) => entry.id === scope) + 1 : 0;
 
     /**
-     * And from the application inwards (ADR 0060).
+     * And from the application inwards (ADR 0087).
      *
      * A capturing type is what a click actually opens, so where the *mirror* is filed — "Integrations",
      * "Accounts" — is not where the message was said, and naming it spends the row's one muted line on
      * this instance's housekeeping. Outermost, matching `captureFor`: a channel is not a smaller
      * RocketChat.
      */
-    const captured = entries.findIndex((entry) => capturesSearch(entry.type));
+    const captured = entries.findIndex((entry) => capturesOpen(entry.type));
     const from = Math.max(below, captured === -1 ? 0 : captured);
 
     const trail = entries.slice(from);

@@ -7,7 +7,7 @@
  * ```
  * find    ContainerTypeImpl.search      default: the platform index, scoped to this subtree
  * draw    ContainerTypeImpl.renderHit   default: the shell's own row — icon, title, path, snippet
- * go      ContainerTypeImpl.reveal      default: open the hit's container in a tab
+ * go      ContainerTypeImpl.reveal      default: open the hit's container in a tab (ADR 0087)
  * ```
  *
  * ## The two shapes of hit
@@ -28,9 +28,16 @@
  */
 import type { Component } from "vue";
 import type { ContainerContext, PluginContext } from "./context.js";
+import type { RevealTarget } from "./navigation.js";
 
-/** One entry in the search panel's list. */
-export interface ContainerSearchHit {
+/**
+ * One entry in the search panel's list: a {@link RevealTarget} with a result row's extras on it.
+ *
+ * It **is** a reveal target rather than merely resembling one, and that is the point — clicking a row
+ * and clicking an embedded container are the same gesture reaching the same `reveal`, so a type that
+ * learned to show a search hit already knows how to be opened into (ADR 0087).
+ */
+export interface ContainerSearchHit extends RevealTarget {
     /**
      * Distinct within one result set, and stable while the query does not change.
      *
@@ -38,10 +45,6 @@ export interface ContainerSearchHit {
      * by container would collapse them into one row and move the keyboard's cursor to the wrong place.
      */
     id: string;
-    /** What clicking this is ultimately about. The container being searched, for an in-view hit. */
-    containerId: string;
-    /** The container type of {@link containerId} — what decides which plugin draws the row. */
-    type: string;
     /**
      * What to call this, which is not the same question for the two shapes of hit.
      *
@@ -58,29 +61,12 @@ export interface ContainerSearchHit {
     /** The container's own icon as a lucide name, or null for whatever the type uses. */
     icon?: string | null;
     /**
-     * Where it sits, root first, so a row can show a path without a query per hit.
-     *
-     * Omitted by an in-view hit, which is not anywhere else: the container is the one the panel is
-     * already attached to, and repeating its path on every row spends the column on what the reader
-     * can see in the tab strip.
-     */
-    path?: { id: string; title: string; type: string }[];
-    /**
      * The matching words with everything else around them. `<mark>` is the only markup that may
      * appear and the only one that is rendered; **everything else must be escaped by whoever wrote
      * it**, and the shell rebuilds the marks as elements rather than trusting the string (see the
      * client's `snippet.ts`). A provider with nothing to quote leaves it unset.
      */
     snippet?: string;
-    /**
-     * Where inside the container this is — **opaque to the shell**, handed straight back to
-     * {@link ContainerTypeImpl.reveal}.
-     *
-     * A character offset, a page number, a cell reference, a message id: the type that produced it is
-     * the only thing that has to understand it, which is what keeps the panel from having to know
-     * what "a place inside a container" means for eleven different types.
-     */
-    locator?: unknown;
 }
 
 /**
@@ -269,18 +255,6 @@ export interface ContainerSearchProvider {
      */
     renderHit?: Component;
 
-    /**
-     * Shows the place a hit names, inside the instance the panel is attached to.
-     *
-     * Called on the **mounted instance in that view**, not on a fresh one — the shell keeps a registry
-     * of live instances by view key for exactly this. So a document scrolls to the offset and selects
-     * it; it does not open a second copy of itself to do so.
-     *
-     * Return `false` to say "I could not show that", and the shell falls back to opening the hit's
-     * container in a tab — which is also what a type without this member gets. That fallback is why
-     * the panel is useful before anybody implements this.
-     */
-    reveal?(ctx: ContainerContext, hit: ContainerSearchHit): boolean | void | Promise<boolean | void>;
     /**
      * What the panel says when this provider found nothing — in place of "Nothing here matches".
      *

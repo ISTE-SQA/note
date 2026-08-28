@@ -104,7 +104,7 @@ export async function searchUpstream(
  *
  * Opening it in a tab is the whole of showing it, which is what makes this the simplest of the three:
  * a wiki page is a page. There is no client to put it back inside — no mailbox, no conversation — so
- * a site declares no `searchCapture` and this needs no navigator.
+ * a site declares no `openCapture` and this needs no navigator.
  *
  * `false` when the wiki no longer has it — deleted, or renamed since the search ran. The shell then
  * falls back to opening the container the hit named, which is the site.

@@ -543,7 +543,7 @@ async function openThread(row: Row): Promise<void> {
         selectedSubject.value = row.subject;
         return;
     }
-    props.ctx.ui.open(target);
+    props.ctx.ui.open(target, { exact: true });
 }
 
 function closeReader(): void {
@@ -554,7 +554,7 @@ function closeReader(): void {
 /** Out to a tab, from the reader's own header: the one control that escalates a glance to a place. */
 function openInTab(): void {
     if (selected.value) {
-        props.ctx.ui.open(selected.value);
+        props.ctx.ui.open(selected.value, { exact: true });
     }
 }
 

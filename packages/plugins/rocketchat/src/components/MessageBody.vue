@@ -388,7 +388,7 @@ onMounted(async () => {
                     v-else
                     class="inline-flex cursor-pointer items-center gap-[0.35rem] rounded-full border border-border bg-background px-[0.55rem] py-[0.2rem] text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
                     type="button"
-                    @click="ctx.ui.open(file.container.id)"
+                    @click="ctx.ui.open(file.container.id, { exact: true })"
                 >
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                         <path

@@ -42,14 +42,12 @@ describe("calendarOfHit", () => {
 });
 
 /**
- * The claim `searchCapture` makes, checked against the code that has to keep it — the same check the
+ * The claim `openCapture` makes, checked against the code that has to keep it — the same check the
  * mail and rocketchat packages make, and here for the same reason: the server holds the manifest and
  * has never seen a `ContainerTypeImpl`, so only a package with both halves in scope can make it.
  */
 describe("search capture", () => {
-    const declared = manifest.containerTypes.filter(
-        (type) => (type as { searchCapture?: boolean }).searchCapture === true
-    );
+    const declared = manifest.containerTypes.filter((type) => (type as { openCapture?: boolean }).openCapture === true);
 
     it("is declared by the calendar and by nothing else", () => {
         // Not the periods: the outermost capturing ancestor wins, so August would change nothing, and
@@ -60,8 +58,8 @@ describe("search capture", () => {
     it("is backed by a reveal on every type that declares it", () => {
         for (const type of declared) {
             const impl = plugin.containerTypes.find((candidate) => candidate.type === type.type);
-            expect(impl, `${type.type} declares searchCapture but has no implementation`).toBeDefined();
-            expect(impl?.reveal, `${type.type} declares searchCapture without a reveal`).toBeTypeOf("function");
+            expect(impl, `${type.type} declares openCapture but has no implementation`).toBeDefined();
+            expect(impl?.reveal, `${type.type} declares openCapture without a reveal`).toBeTypeOf("function");
         }
     });
 

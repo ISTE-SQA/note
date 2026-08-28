@@ -41,7 +41,7 @@ const descriptor = (over: Partial<ContainerTypeDescriptor> = {}): ContainerTypeD
         configSchema: null,
         secrets: [],
         structural: false,
-        searchCapture: false,
+        openCapture: false,
         creatableIn: ["directory"],
         contains: [],
         offered: true,

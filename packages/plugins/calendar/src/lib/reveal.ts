@@ -1,8 +1,9 @@
 import { formatDay, readEvent, startsAt } from "./model.js";
-import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerContext, RevealTarget } from "@note/plugin-api";
 
 /**
- * Showing an entry somebody found with `Ctrl+F` or from the palette (ADR 0059).
+ * Showing an entry somebody asked for from anywhere: `Ctrl+F`, the palette, an embedded chip, a
+ * reference in a document (ADR 0059, ADR 0087).
  *
  * A calendar is the one type here whose search needs no provider of its own: its entries **are**
  * containers, so the platform's index already answers "what beneath you matches" better than
@@ -12,7 +13,7 @@ import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
  * So this is `reveal` and nothing else: the calendar **goes to the day**, and the entry that matched
  * is flashed where it sits.
  *
- * **And the manifest declares `searchCapture`, which is what lets this be reached at all from
+ * **And the manifest declares `openCapture`, which is what lets this be reached at all from
  * outside** (ADR 0060). This file used to name that flag as the thing preventing the same failure
  * "one level up" — in chat and in mail — without noticing that a calendar is the same shape: without
  * it, `reveal` only ever ran for a `Ctrl+F` inside the calendar, and every hit from the palette went
@@ -43,13 +44,13 @@ export function registerCalendar(ctx: ContainerContext, calendar: RevealableCale
 }
 
 /**
- * The entry a hit is about, which is not always the container it names.
+ * The entry a target is about, which is not always the container it names.
  *
  * A hit on the **notes** under an appointment (ADR 0024 — the prose of a record is a document under
  * it) names the document, and the thing to go to is the appointment it hangs off. The ancestry the
  * server populates on every hit is walked from the inside out, so the nearest event wins.
  */
-export function entryOf(hit: ContainerSearchHit, eventType: string): string | undefined {
+export function entryOf(hit: Pick<RevealTarget, "containerId" | "type" | "path">, eventType: string): string | undefined {
     const chain = [...(hit.path ?? []), { id: hit.containerId, type: hit.type }];
     for (let index = chain.length - 1; index >= 0; index -= 1) {
         if (chain[index]!.type === eventType) {
@@ -68,7 +69,7 @@ export function entryOf(hit: ContainerSearchHit, eventType: string): string | un
  */
 export async function revealEntry(
     ctx: ContainerContext,
-    hit: ContainerSearchHit,
+    hit: RevealTarget,
     types: { event: string },
     anchor: { day: { value: string } }
 ): Promise<boolean> {

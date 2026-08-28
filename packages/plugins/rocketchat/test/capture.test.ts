@@ -3,7 +3,7 @@ import plugin from "../src/index";
 import { describe, expect, it } from "vitest";
 
 /**
- * The promise `searchCapture` makes (ADR 0060), checked against the code that has to keep it.
+ * The promise `openCapture` makes (ADR 0060), checked against the code that has to keep it.
  *
  * **A type that captures must implement `reveal`.** Capture without it is strictly worse than no
  * capture: a search hit opens the client and the container the person actually clicked on is thrown
@@ -16,9 +16,7 @@ import { describe, expect, it } from "vitest";
  * this package. The check can only live where both halves are in scope, which is here.
  */
 describe("search capture", () => {
-    const declared = manifest.containerTypes.filter(
-        (type) => (type as { searchCapture?: boolean }).searchCapture === true
-    );
+    const declared = manifest.containerTypes.filter((type) => (type as { openCapture?: boolean }).openCapture === true);
 
     it("is declared by the server and by nothing else", () => {
         // Where two capturing claims nest the outermost wins, so declaring it on the channel would
@@ -29,8 +27,8 @@ describe("search capture", () => {
     it("is backed by a reveal on every type that declares it", () => {
         for (const type of declared) {
             const impl = plugin.containerTypes.find((candidate) => candidate.type === type.type);
-            expect(impl, `${type.type} declares searchCapture but has no implementation`).toBeDefined();
-            expect(impl?.reveal, `${type.type} declares searchCapture without a reveal`).toBeTypeOf("function");
+            expect(impl, `${type.type} declares openCapture but has no implementation`).toBeDefined();
+            expect(impl?.reveal, `${type.type} declares openCapture without a reveal`).toBeTypeOf("function");
         }
     });
 

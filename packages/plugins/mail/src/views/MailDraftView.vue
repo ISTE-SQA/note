@@ -23,7 +23,7 @@ const props = defineProps<{ ctx: ContainerContext }>();
 function gone(mail?: string): void {
     props.ctx.log.debug("the draft is gone", { containerId: props.ctx.containerId });
     if (mail) {
-        props.ctx.ui.open(mail, { replace: true });
+        props.ctx.ui.open(mail, { replace: true, exact: true });
     }
 }
 </script>

@@ -98,7 +98,7 @@ Nothing outstanding.
 | [0057](0057-the-assistant-writes-a-workflow.md)                            | The assistant writes a workflow, and never turns one on                             | accepted   |
 | [0058](0058-a-plugin-writes-its-own-layout.md)                             | A plugin's service writes its own layout, and the assistant fills a table           | accepted   |
 | [0059](0059-search-is-a-question-a-container-answers.md)                   | Search is a question a container answers                                            | accepted   |
-| [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                | accepted   |
+| [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                | superseded |
 | [0061](0061-the-local-copy-is-a-database.md)                               | The local copy is a database, not a cache of answers                                | accepted   |
 | [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)              | A mirror can be asked what it has not fetched                                       | accepted   |
 | [0063](0063-an-outbound-read-is-a-pull.md)                                 | An outbound read is a pull                                                          | accepted   |
@@ -125,3 +125,4 @@ Nothing outstanding.
 | [0084](0084-a-block-of-a-page-belongs-to-the-page.md)                      | A block of a page belongs to the page                                               | accepted   |
 | [0085](0085-a-diagram-is-a-program.md)                                     | A diagram is a program, and one language server draws every one of them             | accepted   |
 | [0086](0086-saving-a-new-event-invites-the-people-on-it.md)                | Saving a new event invites the people on it                                         | accepted   |
+| [0087](0087-opening-is-a-gesture-a-container-can-capture.md)               | Opening is a gesture, and a container can capture it                                | accepted   |

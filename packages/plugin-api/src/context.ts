@@ -375,8 +375,19 @@ export interface UiApi {
      *
      * Ignored where there is no view to replace — an embed, an export, a screenshot — which open as
      * they always did.
+     *
+     * **An ancestor may capture this** (ADR 0087). A type that declares `openCapture` is an
+     * application over everything beneath it, so asking for a chat message opens the chat client with
+     * that room and that message showing, rather than one mirrored message on its own. That is what a
+     * plugin almost always wants: an embed, a chip, a citation, a "go to the event this came from" are
+     * all *navigation*, and navigation should land where a person can act.
+     *
+     * `exact` turns it off, for the one case where the caller **is** the application: a chat client
+     * putting a room out into a tab of its own because its pane is too narrow to split is not asking
+     * to be reopened at that room, it is asking for the room. Pass it when the target is inside the
+     * container this plugin is already drawing.
      */
-    open(containerId: string, options?: { replace?: boolean }): void;
+    open(containerId: string, options?: { replace?: boolean; exact?: boolean }): void;
     /**
      * Renders another container inline, in the `embed` mode of the container contract (§5), into an
      * element the caller owns. Resolves to a disposer.

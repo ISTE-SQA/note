@@ -14,7 +14,7 @@ vi.mock("@/state/container-types", () => ({
     // The one thing the real module is asked, and the reason this file mocks rather than seeds: the
     // registry is a fetch, and which types capture a subtree (ADR 0060) is a fact about the plugins
     // installed on somebody's instance.
-    capturesSearch: (type: string | undefined) => type === "chat-server"
+    capturesOpen: (type: string | undefined) => type === "chat-server"
 }));
 
 const path = [

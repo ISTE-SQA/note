@@ -64,7 +64,7 @@ const calendar: ContainerTypeImpl = {
      * What it could not do is the going: an appointment opened in a tab of its own is a date with no
      * week around it, and the week is most of what somebody searching a calendar is looking for.
      *
-     * Reached from a hit anywhere in the instance, because the manifest declares `searchCapture` on
+     * Reached from a hit anywhere in the instance, because the manifest declares `openCapture` on
      * this type (ADR 0060) — the palette, the start page, a folder's own panel.
      *
      * The anchor is a view ref (ADR 0013), so this writes the same value the toolbar's own arrows do

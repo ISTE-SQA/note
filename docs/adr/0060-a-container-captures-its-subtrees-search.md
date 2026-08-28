@@ -1,6 +1,8 @@
 # ADR 0060 — A container can capture its subtree's search results
 
-- **Status:** accepted
+- **Status:** superseded by [ADR 0087](0087-opening-is-a-gesture-a-container-can-capture.md) (2026-08-28)
+  — the claim was right and the scope was not: capture is a property of the gesture of _opening_, not
+  of search, and the flag is now `openCapture`
 - **Date:** 2026-08-24
 - **Follows:** [ADR 0059](0059-search-is-a-question-a-container-answers.md) (the reveal seam this
   reuses), [ADR 0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md) (a room is a place you

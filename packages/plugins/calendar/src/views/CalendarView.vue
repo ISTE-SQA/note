@@ -578,7 +578,10 @@ async function act(id: string, request: MenuRequest): Promise<void> {
         if (target.kind === "event") {
             const entry = target.entry;
             if (id === "open") {
-                props.ctx.ui.open(entry.container.id);
+                // `exact` (ADR 0087): "Open" on a chip means the appointment's own view. This calendar
+                // captures it, and capture would hand it straight back here to be flashed where it
+                // already is — a menu item that appears to do nothing.
+                props.ctx.ui.open(entry.container.id, { exact: true });
             } else if (id === "skip") {
                 // The occurrence stops happening; the series is untouched. This is `EXDATE`, which is
                 // what every other client writes for the same gesture — so the meeting is missing
@@ -803,7 +806,7 @@ function agendaDay(entry: CalendarEntry): string {
                             class="agenda-button"
                             type="button"
                             :data-entry="entry.container.id"
-                            @click="ctx.ui.open(entry.container.id)"
+                            @click="ctx.ui.open(entry.container.id, { exact: true })"
                             @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                         >
                             <span class="text-muted-foreground tabular-nums">{{ agendaDay(entry) }}</span>
@@ -829,7 +832,7 @@ function agendaDay(entry: CalendarEntry): string {
                 :week-starts-on="weekStartsOn"
                 :locale="locale"
                 :can-edit="canEdit"
-                @open="ctx.ui.open($event)"
+                @open="ctx.ui.open($event, { exact: true })"
                 @draft="openDraft"
                 @menu="openMenu"
                 @day="openDay"
@@ -844,7 +847,7 @@ function agendaDay(entry: CalendarEntry): string {
                 :now="now"
                 :locale="locale"
                 :can-edit="canEdit"
-                @open="ctx.ui.open($event)"
+                @open="ctx.ui.open($event, { exact: true })"
                 @draft="openDraft"
                 @menu="openMenu"
             />

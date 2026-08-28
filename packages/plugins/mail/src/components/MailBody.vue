@@ -330,7 +330,7 @@ watch(
                     class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
                     type="button"
                     draggable="true"
-                    @click="ctx.ui.open(attachment.id)"
+                    @click="ctx.ui.open(attachment.id, { exact: true })"
                     @dragstart="startMailDrag($event, attachment.id, attachment.title)"
                 >
                     {{ attachment.title }}

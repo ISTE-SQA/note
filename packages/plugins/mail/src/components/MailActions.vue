@@ -86,7 +86,7 @@ async function begin(mode: ComposeMode): Promise<void> {
             // this tab*, because the mail that was in it is what became the conversation, and a
             // second tab with the same subject beside the first one is the shell losing track of
             // what is on screen rather than the mail turning into a thread.
-            props.ctx.ui.open(started.thread.id, { replace: true });
+            props.ctx.ui.open(started.thread.id, { replace: true, exact: true });
         }
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

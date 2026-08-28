@@ -428,7 +428,9 @@ async function jumpTo(containerId: string): Promise<void> {
     const row = rowFor(containerId);
     const viewport = row ? scrollerFor(row) : undefined;
     if (!row || !viewport) {
-        props.ctx.ui.open(containerId);
+        // `exact` (ADR 0087): the message is not among the rows this room has loaded, and handing it
+        // back to the client that captures it would ask the same view the same question again.
+        props.ctx.ui.open(containerId, { exact: true });
         return;
     }
     // Lit before the scroll rather than after it. `revealIn` keeps correcting for as long as the rows

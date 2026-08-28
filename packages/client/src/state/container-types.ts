@@ -93,17 +93,33 @@ export function canContain(parentType: string | undefined, childType: string | u
     );
 }
 
-/** Whether a link to a container of this type may be put where the container itself may not go. */
 /**
- * Whether this type handles search for everything beneath it (ADR 0060).
+ * Whether this type is an application over everything beneath it (ADR 0087).
  *
- * Read by `openSearchHit` and by nothing else, which is the point: capture changes where a search hit
- * opens and never what a search covers, nor what the container is when it is reached any other way.
+ * A type that says so captures the *opening* of anything in its subtree: a chat message opens the
+ * chat client at that message, a mail opens the mailbox at that mail. It changes nothing about what
+ * the container **is** — a link still points at the message, an embed still draws the message, and a
+ * search under a captured subtree still covers all of it. It is a claim about a gesture (ADR 0028).
+ *
+ * Read by `openContainer` and by `hitLocation`, and by nothing else.
  */
-export function capturesSearch(type: string | undefined): boolean {
-    return describeType(type)?.searchCapture === true;
+export function capturesOpen(type: string | undefined): boolean {
+    return describeType(type)?.openCapture === true;
 }
 
+/**
+ * Whether **anything** on this instance captures, which is what makes the walk in `openContainer`
+ * free on an instance where nothing does.
+ *
+ * Resolving capture means knowing a container's ancestry, and that is a request per uncached level.
+ * Most installs have no capturing type at all and every open would pay for a question whose answer is
+ * fixed, so it is asked once, of the registry the shell already holds.
+ */
+export const anythingCapturesOpen: ComputedRef<boolean> = computed(() =>
+    containerTypes.value.some((descriptor) => descriptor.openCapture)
+);
+
+/** Whether a link to a container of this type may be put where the container itself may not go. */
 export function isReferencable(type: string | undefined): boolean {
     return describeType(type)?.referencable ?? false;
 }

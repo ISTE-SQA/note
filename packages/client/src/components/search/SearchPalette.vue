@@ -123,12 +123,13 @@ async function runCommand(entry: CommandEntry): Promise<void> {
 }
 
 /**
- * `openSearchHit`, not `openContainer` — capture (ADR 0060).
+ * `openSearchHit`, not `openContainer`: the hit carries a locator and an ancestry, and both are
+ * wasted by an open that takes an id.
  *
  * A RocketChat message found here opens the RocketChat client with that room and that message
  * showing, rather than one mirrored message on its own with no room around it. The palette does not
- * decide that and does not know which types claim it; it hands the whole hit to the one door and the
- * hit's own ancestry answers.
+ * decide that and does not know which types claim it — since ADR 0087 nothing on this path does, and
+ * `openContainer` resolves the application for every door alike.
  */
 async function openHit(hit: SearchHit): Promise<void> {
     paletteOpen.value = false;

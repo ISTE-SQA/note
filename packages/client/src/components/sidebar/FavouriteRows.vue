@@ -31,7 +31,7 @@ onMounted(ensureFavouritesLoaded);
                     class="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
                     :class="selectedContainerId === container.id && 'bg-accent text-accent-foreground'"
                     :data-container-id="container.id"
-                    @click="openContainer(container.id)"
+                    @click="openContainer(container.id, { exact: true })"
                 >
                     <!-- The container's own icon and tint, resolved the way a tree row resolves
                          them: its override, then this person's per-type one, then the type's. -->

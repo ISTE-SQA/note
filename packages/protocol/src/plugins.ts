@@ -223,13 +223,18 @@ export const containerTypeManifestSchema = z.object({
      */
     structural: z.boolean().default(false),
     /**
-     * This type **handles search for everything beneath it** (ADR 0060).
+     * This type is **an application over everything beneath it** (ADR 0087).
      *
-     * A RocketChat message found from anywhere opens the RocketChat client with that room and that
+     * A RocketChat message opened from anywhere opens the RocketChat client with that room and that
      * message showing, rather than opening one mirrored message on its own with no room around it,
      * no history above it and no composer below it. The same is true of a mail in its folder and a
      * citation in its library: the thing that knows how to *show* one of those is the application
      * over the subtree, and the message is a place inside it.
+     *
+     * It applies to every **programmatic** open — a search hit, an embedded container, a followed
+     * reference, a notification, `ui.open`, a pasted link — and not to the two gestures where a
+     * person pointed at one container and said "that one": the sidebar, and a drag into a pane. It
+     * was `searchCapture` until ADR 0087 and applied to the first of those alone.
      *
      * Two things it deliberately does not mean.
      *
@@ -246,7 +251,7 @@ export const containerTypeManifestSchema = z.object({
      * not declaring it — the client opens and the container the user clicked on is thrown away.
      * `packages/server/test/manifests.test.ts` fails a declaration that does not.
      */
-    searchCapture: z.boolean().default(false),
+    openCapture: z.boolean().default(false),
     /**
      * This type's text projection is a **summary of what is inside it**, so only its title is indexed.
      *

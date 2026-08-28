@@ -1000,10 +1000,13 @@ const ui: UiApi = {
         }
     },
     confirm: (question, options) => requestConfirmation(question, options),
-    open(containerId) {
+    open(containerId, openOptions) {
         // The shell's one door (§6.3): a permanent tab in the focused pane, not a preview — a plugin
         // asking for a container is an intent, not a glance.
-        void openContainer(containerId);
+        //
+        // And captured unless the caller says otherwise (ADR 0087): a chip, an embed, a citation, a
+        // "go to what this came from" are navigation, and navigation lands where a person can act.
+        void openContainer(containerId, { exact: openOptions?.exact === true });
     },
     async embed(containerId, element, options) {
         /*
@@ -1405,7 +1408,10 @@ function viewUi(viewKey: string | undefined): UiApi {
     return {
         ...ui,
         open(containerId, openOptions) {
-            void openContainer(containerId, openOptions?.replace ? { replace: tabId } : {});
+            void openContainer(containerId, {
+                exact: openOptions?.exact === true,
+                ...(openOptions?.replace ? { replace: tabId } : {})
+            });
         }
     };
 }

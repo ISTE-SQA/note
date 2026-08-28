@@ -1,6 +1,7 @@
 import { logger } from "@/lib/logger";
+import type { Container } from "@note/protocol";
 import { containerInstance, whenContainerShown } from "@/state/container-instances";
-import type { ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerSearchHit, RevealTarget } from "@note/plugin-api";
 
 /**
  * What any search surface can hand {@link openSearchHit}.
@@ -11,8 +12,8 @@ import type { ContainerSearchHit } from "@note/plugin-api";
  */
 export type OpenableHit = Omit<ContainerSearchHit, "id"> & { id?: string };
 import { router } from "@/router";
-import { capturesSearch, isStructural } from "@/state/container-types";
-import { ensureContainer, reveal, select } from "@/state/containers";
+import { anythingCapturesOpen, capturesOpen, isStructural } from "@/state/container-types";
+import { ensureContainer, loadAncestors, reveal, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { hasView } from "@/state/plugins";
 import { forgetOpened, rememberOpened } from "@/state/recents";
@@ -28,11 +29,44 @@ import { toast } from "vue-sonner";
  *
  * `preview` is VS Code's italic tab: a glance replaces the last glance, while anything the user asked
  * for by name stays. The sidebar passes `true`; a followed link does not.
+ *
+ * **And what opens is not always what was asked for** (ADR 0087). A type that declares `openCapture`
+ * is an application over everything beneath it, so opening a chat message opens the chat client with
+ * that room and that message showing. That resolution happens here, once, for every door that leads
+ * here — which is the whole reason it moved: it used to live in `openSearchHit`, where only a search
+ * hit could reach it, and an embedded event, a followed reference and a notification all opened the
+ * bare container instead. Pass {@link OpenOptions.exact} to turn it off.
  */
-export async function openContainer(
-    containerId: string,
-    options: { preview?: boolean; keepSelection?: boolean; replace?: string } = {}
-): Promise<void> {
+export interface OpenOptions {
+    /** VS Code's italic tab: a glance that the next glance replaces. */
+    preview?: boolean;
+    /** Leave the sidebar's highlight where it is — a followed link, a reveal into an open client. */
+    keepSelection?: boolean;
+    /** The tab whose subject has moved — see `OpenTabOptions.replace`. */
+    replace?: string;
+    /**
+     * **Open this container itself; let no ancestor capture it** (ADR 0087).
+     *
+     * For the two gestures where a person pointed at one specific container and said "that one": a
+     * sidebar row, and a container dragged into a pane. Also for a plugin that *is* the application
+     * and is putting one of its own insides out into a tab — a chat client whose pane is too narrow
+     * to split does not want to be reopened at that room, it wants the room.
+     *
+     * It is also what stops the fallback recursing: a `reveal` that answers "I cannot show that" ends
+     * in an exact open of the thing that was asked for, which is where this started.
+     */
+    exact?: boolean;
+    /**
+     * What to hand the capturing container, when the caller knows more than the container id.
+     *
+     * A search hit does: it carries the locator that says *where inside* — the eleventh match, this
+     * message, that page — and its ancestry came free with the query. Everything else leaves it unset
+     * and the shell builds one out of the container and its ancestors.
+     */
+    reveal?: RevealTarget;
+}
+
+export async function openContainer(containerId: string, options: OpenOptions = {}): Promise<void> {
     let container;
     try {
         container = await ensureContainer(containerId);
@@ -71,6 +105,31 @@ export async function openContainer(
         await openContainer(container.linkTo, { ...options, keepSelection: true });
         return;
     }
+
+    /**
+     * **Capture** — what opens is the application, and this is what it is handed (ADR 0087).
+     *
+     * After the link, because a link is a way to *reach* something and what it reaches is what gets
+     * captured; before everything below, because from here on the subject of this call is the
+     * capturing container: it is what the sidebar highlights, what the shortlist counts, and what the
+     * tab is for.
+     *
+     * The reveal is queued **by container**, not by tab. `openContainer` may have had to create a
+     * workspace before it could put a tab in one, and until that lands there is no active tab to name
+     * — which is exactly what a reveal after a capture runs into, because capture is most useful from
+     * the palette and the palette is most useful when nothing is open.
+     */
+    if (!options.exact) {
+        const captured = await capturedOpen(container, options.reveal);
+        if (captured) {
+            await openContainer(captured.capture.id, { ...options, exact: true, reveal: undefined });
+            whenContainerShown(captured.capture.id, (instance) => {
+                void revealIn(instance.viewKey, captured.target);
+            });
+            return;
+        }
+    }
+
     // Every way in comes through here, which is why the shortlist the start page offers is recorded
     // here too: one call site, one count per open, however the user got here.
     rememberOpened(containerId);
@@ -108,64 +167,97 @@ export async function openContainer(
 }
 
 /**
- * Activating a hit in a container's search panel (ADR 0059).
+ * Asking a mounted instance to show a place inside itself, and opening the place itself if it will
+ * not (ADR 0059, ADR 0087).
  *
- * **Ask the instance first.** A hit may name a place *inside* the container the panel is attached to —
- * the eleventh occurrence of a word in a document — and opening a tab for that is opening a second
- * copy of what is already on screen. The instance mounted in this view is the only thing that can
- * scroll to it, and `state/container-instances.ts` is how it is reached.
+ * **Ask the instance first.** A target may name a place *inside* the container this view is already
+ * showing — the eleventh occurrence of a word in a document, a message in a room — and opening a tab
+ * for that is opening a second copy of what is on screen. The instance mounted in this view is the
+ * only thing that can scroll to it, and `state/container-instances.ts` is how it is reached.
  *
- * Everything else falls through to {@link openContainer}, which is also what a type with no `reveal`
- * gets: a hit under a folder is a different container, and opening it is exactly right. That fallback
- * is why the panel was useful before any plugin implemented a thing.
+ * A `reveal` that returns `false` has said "I cannot show that" — a message deleted underneath the
+ * list, a person that a chat client has no page for — and is treated as if it were not there. So is a
+ * type that has no `reveal` at all, which is why a search panel was useful before any plugin
+ * implemented one.
  *
- * A `reveal` that returns `false` has said "I cannot show that" — a message that has been deleted
- * underneath the list, a page the viewer has since closed — and is treated as if it were not there.
+ * **The fallback is `exact`**, and it has to be. This is reached *from* capture, so an open that
+ * could be captured again would resolve to the same application, ask it the same question, get the
+ * same `false`, and go round for ever.
  */
-export async function revealOrOpen(viewKey: string, hit: ContainerSearchHit): Promise<void> {
+export async function revealIn(viewKey: string, target: RevealTarget): Promise<void> {
     const instance = containerInstance(viewKey);
     if (instance?.impl.reveal) {
         try {
-            if ((await instance.impl.reveal(instance.ctx, hit)) !== false) {
+            if ((await instance.impl.reveal(instance.ctx, target)) !== false) {
                 return;
             }
         } catch (error) {
             // A plugin that throws here has still been asked, and the container is still openable.
-            logger.warn("a container type failed to reveal a search hit", instance.type, error);
+            logger.warn("a container type failed to reveal a target", instance.type, error);
         }
     }
-    await openContainer(hit.containerId);
+    await openContainer(target.containerId, { exact: true });
 }
 
 /**
- * The container a search hit should **open**, which is not always the container it names (ADR 0060).
+ * The application that should open instead of this container, and what to hand it (ADR 0087).
  *
- * A type that declares `searchCapture` is claiming to be an application over everything beneath it,
- * so a hit inside its subtree opens *it*. The walk is over the ancestry the hit already carries —
- * root first, populated by the server so the UI can draw a breadcrumb without a query per hit — which
- * is why this costs nothing and needs no round trip.
+ * A type that declares `openCapture` is claiming to be an application over everything beneath it, so
+ * anything in its subtree opens *it*. The walk is over the container's ancestry, root first.
  *
  * **Outermost, not nearest.** A RocketChat message's path is `… / server / group / channel / message`,
  * and where two capturing claims nest the outer one is the application while the inner is a view
  * inside it. A channel is not a smaller RocketChat.
  *
- * A hit whose ancestry the ACL trimmed resolves to whatever is visible, which is the correct answer
- * and not always the expected one.
+ * **Where the ancestry comes from decides what this costs.** A search hit brings its own — the server
+ * populates it so a result list can draw a breadcrumb without a query per hit — and nothing is
+ * fetched. Every other door has only a container id, so the shell walks up itself: a request per
+ * uncached level, cached in `containersById` for the rest of the session, and skipped entirely on an
+ * instance where no installed type captures anything.
+ *
+ * An ancestry the ACL trimmed resolves to whatever is visible, which is the correct answer and not
+ * always the expected one.
  */
-export function captureFor(hit: OpenableHit): { id: string; title: string } | undefined {
-    return hit.path?.find((entry) => capturesSearch(entry.type));
+async function capturedOpen(
+    container: Container,
+    provided?: RevealTarget
+): Promise<{ capture: { id: string; title: string }; target: RevealTarget } | undefined> {
+    if (!anythingCapturesOpen.value) {
+        return undefined;
+    }
+    const path =
+        provided?.path ??
+        (await loadAncestors(container.id)).map((entry) => ({
+            id: entry.id,
+            title: entry.title,
+            type: entry.type
+        }));
+    const capture = path.find((entry) => capturesOpen(entry.type));
+    // `capture.id === container.id` is the container that captures being opened as itself, which is
+    // simply opening it: an application is not a place inside itself.
+    if (!capture || capture.id === container.id) {
+        return undefined;
+    }
+    const target: RevealTarget = provided
+        ? { ...provided, path }
+        : { containerId: container.id, type: container.type, title: container.title, path };
+    return { capture, target };
 }
 
 /**
  * Opening a search hit, from any surface: the palette, the start page, a container's own panel.
  *
- * Three things in order, and the order is the whole of it — resolve what should open, open it, then
- * hand it the hit. The last two are not simultaneous: the tab appears before the plugin's bundle has
- * necessarily finished loading, so the reveal waits on the instance rather than on a timer.
+ * Everything about *where* this lands is {@link openContainer}'s, including capture — a hit is one
+ * more programmatic open, and it stopped being the only one that resolved an application in ADR 0087.
+ * What is left here is the two things only a search surface knows.
  *
- * `viewKey` is the panel's own view, when the caller has one. A container's search panel passes it so
- * that a hit *inside what is already open* is revealed in place rather than opening a second copy of
- * it; the palette has no view of its own and passes nothing.
+ * **The hit is the reveal target.** It carries the locator that says where inside — this match, this
+ * message, this page — which a bare container id cannot, and its ancestry came free with the query,
+ * so the walk is skipped.
+ *
+ * **`viewKey` is the panel's own view**, when the caller has one. A container's search panel passes
+ * it so that a hit *inside what is already open* is revealed in place rather than opening a second
+ * copy of it; the palette has no view of its own and passes nothing.
  */
 export async function openSearchHit(hit: OpenableHit, options: { viewKey?: string } = {}): Promise<void> {
     /**
@@ -179,28 +271,9 @@ export async function openSearchHit(hit: OpenableHit, options: { viewKey?: strin
     if (options.viewKey) {
         const instance = containerInstance(options.viewKey);
         if (instance?.containerId === whole.containerId || instance?.impl.reveal) {
-            await revealOrOpen(options.viewKey, whole);
+            await revealIn(options.viewKey, whole);
             return;
         }
     }
-
-    const capture = captureFor(whole);
-    if (!capture || capture.id === whole.containerId) {
-        await openContainer(whole.containerId);
-        return;
-    }
-
-    await openContainer(capture.id);
-    /**
-     * Waited for **by container**, not by tab.
-     *
-     * `openContainer` may have had to create a workspace before it could put a tab in one, and until
-     * that lands there is no active tab to name — which is exactly what a reveal after a capture runs
-     * into, because capture is most useful from the palette and the palette is most useful when
-     * nothing is open. Reading `activeTabId` here returned `undefined` and the reveal was dropped in
-     * silence; the container is the thing this call actually knows about.
-     */
-    whenContainerShown(capture.id, (instance) => {
-        void revealOrOpen(instance.viewKey, whole);
-    });
+    await openContainer(whole.containerId, { reveal: whole });
 }

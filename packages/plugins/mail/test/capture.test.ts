@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
  *
  * A mirrored mail is a container of its own and is findable by it, which is right — and opening one
  * from a global search put a message on screen with no folder around it, no conversation above it and
- * nothing to reply with. `searchCapture` on the account is what sends a hit to the client instead, and
+ * nothing to reply with. `openCapture` on the account is what sends a hit to the client instead, and
  * `targetOf` is the whole of how the client knows where to go: it reads the ancestry the hit already
  * carries and never touches the network.
  */
@@ -125,9 +125,7 @@ describe("the conversation registry", () => {
  * `ContainerTypeImpl`, so only a package with both halves in scope can make it.
  */
 describe("search capture", () => {
-    const declared = manifest.containerTypes.filter(
-        (type) => (type as { searchCapture?: boolean }).searchCapture === true
-    );
+    const declared = manifest.containerTypes.filter((type) => (type as { openCapture?: boolean }).openCapture === true);
 
     it("is declared by the account and by nothing else", () => {
         expect(declared.map((type) => type.type)).toEqual(["mail-account"]);
@@ -136,8 +134,8 @@ describe("search capture", () => {
     it("is backed by a reveal on every type that declares it", () => {
         for (const type of declared) {
             const impl = plugin.containerTypes.find((candidate) => candidate.type === type.type);
-            expect(impl, `${type.type} declares searchCapture but has no implementation`).toBeDefined();
-            expect(impl?.reveal, `${type.type} declares searchCapture without a reveal`).toBeTypeOf("function");
+            expect(impl, `${type.type} declares openCapture but has no implementation`).toBeDefined();
+            expect(impl?.reveal, `${type.type} declares openCapture without a reveal`).toBeTypeOf("function");
         }
     });
 

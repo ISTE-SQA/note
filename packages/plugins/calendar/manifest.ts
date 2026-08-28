@@ -129,13 +129,13 @@ export const manifest = {
             // point — and its children are also listed under it in the tree.
             structural: false,
             /**
-             * **This calendar handles search for everything under it** (ADR 0060).
+             * **This calendar is the application over everything under it** (ADR 0087).
              *
-             * An appointment found from anywhere — the palette, the start page, a folder's panel —
-             * opens *this*, moved to the day it is on and with the entry lit where it sits. `reveal`
-             * in `src/index.ts` has done that half since ADR 0059 and could only ever be reached from
-             * inside the calendar; without this flag, a hit from the palette opened the event alone
-             * in a tab, which is a date with no week around it. The comment in `lib/reveal.ts` named
+             * An appointment opened from anywhere — the palette, a folder's panel, a chip embedded in
+             * a page of notes, a reference — opens *this*, moved to the day it is on and with the
+             * entry lit where it sits. `reveal` in `src/index.ts` has done that half since ADR 0059
+             * and could only ever be reached from inside the calendar; without this flag, opening an
+             * appointment put it alone in a tab, which is a date with no week around it. The comment in `lib/reveal.ts` named
              * this exact failure and stopped one line short of declaring the fix.
              *
              * The periods below deliberately do **not** declare it. The outermost capturing ancestor
@@ -145,7 +145,7 @@ export const manifest = {
              * It says nothing about what a search *covers*: `Ctrl+F` in a calendar still searches
              * that calendar, through the platform's index, exactly as before.
              */
-            searchCapture: true,
+            openCapture: true,
             referencable: true,
             // A copy of a calendar is a second calendar with the same appointments in it, which is a
             // thing nobody wants and a mirror of an obligation that only exists once.

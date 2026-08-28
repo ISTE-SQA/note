@@ -36,7 +36,7 @@ const instances = shallowReactive(new Map<string, ContainerInstance>());
 /**
  * Reveals waiting for a container that has not mounted yet, **by container id**.
  *
- * Capture (ADR 0060) opens a container and then asks it to show a descendant, and those are not
+ * Capture (ADR 0087) opens a container and then asks it to show a descendant, and those are not
  * simultaneous: the tab appears, the plugin's bundle may still be loading, and the request has to
  * survive the gap.
  *

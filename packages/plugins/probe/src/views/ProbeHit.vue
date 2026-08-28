@@ -24,7 +24,7 @@ import type { ContainerSearchHit, HitLocation } from "@note/plugin-api";
  * `location` is the second claim this fixture carries (ADR 0064): a row's first line is where the hit
  * is, computed by the shell relative to what is being searched, and it is the shell's arithmetic that
  * a browser test can otherwise only reach through somebody else's chat server. `probe-nest` declares
- * `searchCapture`, so a probe inside one is exactly the shape the rule was written for — the nest is
+ * `openCapture`, so a probe inside one is exactly the shape the rule was written for — the nest is
  * named in the palette and is not named in the nest's own panel.
  */
 defineProps<{ hit: ContainerSearchHit; location: HitLocation }>();

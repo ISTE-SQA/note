@@ -1212,11 +1212,76 @@ test.describe("the shell", () => {
     });
 
     /**
+     * **Capture is what *opening* means, not what a search hit means** (ADR 0087).
+     *
+     * The previous test goes through the palette, which is the one door capture ever had. This one
+     * goes through the two that mattered and did not: a plugin asking for a container, and the tree.
+     *
+     * The nest lists its children with two buttons, and the difference between them is invisible to
+     * everything except a browser. `open` is `ctx.ui.open(child)`, which is what an embedded event's
+     * caption, a reference badge and a notification's action all reduce to — before ADR 0087 it put
+     * the probe in a **second tab**, beside the nest that knows how to show it. `open exactly` is the
+     * escape hatch, for a plugin that is the application and wants one of its own insides out.
+     *
+     * And the tree is the gesture capture must not touch: a row **is** the container, pointed at by
+     * name in the one place that shows where everything lives.
+     */
+    test("captures a plugin's open, and leaves the tree pointing at what it names", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const nestTitle = `Opened nest ${stamp}`;
+        const childTitle = `Opened probe ${stamp}`;
+
+        const nest = await createContainer(admin, fixtureParent, "probe-nest", nestTitle);
+        await createContainer(admin, nest, "probe", childTitle);
+
+        await signIn(page);
+        await expandRow(page, testsRoot);
+        await row(page, nestTitle).dblclick();
+        await expect(tab(page, nestTitle)).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("probe-nest-revealed")).toHaveText("nothing revealed", { timeout: 15_000 });
+
+        /**
+         * **Captured**: one tab, still the nest, and the nest was handed the child.
+         *
+         * The tab count is the assertion that matters. `ui.open` reached the same door as everything
+         * else, the door resolved the application above the probe, and the application was already on
+         * screen — so opening resolved to focusing what is in front of the reader.
+         */
+        await page.getByTestId("probe-nest-open").first().click();
+        await expect(page.getByTestId("probe-nest-revealed")).toHaveText(childTitle, { timeout: 15_000 });
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+
+        // **Exact**: the same child, the same call, one word different, and now it is a tab.
+        await page.getByTestId("probe-nest-open-exact").first().click();
+        await expect(tab(page, childTitle)).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+
+        /**
+         * And the tree, which is `exact` for the same reason it always was: the row is the thing.
+         * A double-click on a probe inside a nest opens the **probe** — not the nest with the probe
+         * revealed in it — or the sidebar would be telling the reader that a container they can see
+         * is somewhere they cannot open.
+         *
+         * That a tab for the child exists at all is the assertion: under capture there would never be
+         * one, whatever else were open. It is in front, which is the other half of "the row opened".
+         */
+        await resetLayout(admin);
+        await page.reload();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0, { timeout: 15_000 });
+        await expandRow(page, testsRoot);
+        await expandRow(page, nestTitle);
+        await row(page, childTitle).dblclick();
+        await expect(tab(page, childTitle)).toBeVisible({ timeout: 15_000 });
+        await expect(tab(page, childTitle)).toHaveAttribute("data-active", "true");
+    });
+
+    /**
      * **A row says where a hit is, and only as far as the reader cannot already see it** (ADR 0064).
      *
      * The same hit, in two lists, saying two different things — which is the whole claim, and which no
      * screenshot of one list can distinguish from a breadcrumb that happens to be short. `probe-nest`
-     * is the fixture because it declares `searchCapture`, so a probe inside one is exactly the shape
+     * is the fixture because it declares `openCapture`, so a probe inside one is exactly the shape
      * the rule was written for; the two types that make the claim in earnest need somebody else's mail
      * or chat server to exist at all.
      */
@@ -1323,7 +1388,7 @@ test.describe("the shell", () => {
      * The type with no provider of its own: its entries are containers, so the index answers what
      * matches better than the plugin could. What it cannot do is the going — an appointment opened in
      * a tab is a date with no week around it — so this asserts the *reveal*, which is the whole of
-     * what the calendar contributes, and the `searchCapture` that is what lets a hit from anywhere
+     * what the calendar contributes, and the `openCapture` that is what lets a hit from anywhere
      * else reach it (ADR 0060).
      *
      * The row is the third claim (ADR 0064): an appointment's whole point is **when** it is, which is

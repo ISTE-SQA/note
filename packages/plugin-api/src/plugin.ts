@@ -1,6 +1,7 @@
 import type { CapabilityDeclaration, PermissionLevel, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 import type { ContainerContext, PluginContext } from "./context.js";
+import type { ContainerNavigation } from "./navigation.js";
 import type { ContainerSearchProvider } from "./search.js";
 
 /**
@@ -101,7 +102,7 @@ export interface ContainerRef {
     hasChildren?: boolean;
 }
 
-export interface ContainerTypeImpl extends ContainerSearchProvider {
+export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNavigation {
     type: string;
     /**
      * The component mounted into the shadow root the platform creates for each instance. It receives

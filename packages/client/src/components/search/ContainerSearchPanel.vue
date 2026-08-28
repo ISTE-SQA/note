@@ -189,8 +189,8 @@ function move(delta: number): void {
  *
  * `openSearchHit`, so that one door decides what activating a hit means wherever it was clicked. It
  * tries this view first — a hit naming a place *inside* what is already on screen is revealed in
- * place rather than opening a second copy of it — and otherwise resolves capture (ADR 0060) exactly
- * as the palette does.
+ * place rather than opening a second copy of it — and otherwise opens through the one door, which
+ * resolves capture (ADR 0087) exactly as it does for every other way in.
  */
 function activate(index = panel.value.cursor.value): void {
     const hit = hits.value[index] ?? hits.value[0];

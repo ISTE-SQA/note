@@ -64,10 +64,11 @@ export interface ContainerTypeDescriptor {
      */
     structural: boolean;
     /**
-     * This type handles search for everything beneath it (ADR 0060): a hit anywhere in its subtree
-     * opens **it**, and is then handed to its `reveal`. Declared per type in the manifest.
+     * This type is an application over everything beneath it (ADR 0087): opening anything in its
+     * subtree opens **it**, and hands it what was asked for through `reveal`. Declared per type in
+     * the manifest.
      */
-    searchCapture: boolean;
+    openCapture: boolean;
     /**
      * This type's text projection summarises what is inside it, so **only its title is indexed**.
      *
@@ -125,7 +126,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: true,
-        searchCapture: false,
+        openCapture: false,
         textSummarisesChildren: false,
         actions: [],
         capabilities: []
@@ -152,7 +153,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
-        searchCapture: false,
+        openCapture: false,
         textSummarisesChildren: false,
         actions: [],
         capabilities: []
@@ -183,7 +184,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // Not structural: a section has something to show — the slice of the document under its
         // heading — so clicking one opens it rather than merely expanding it.
         structural: false,
-        searchCapture: false,
+        openCapture: false,
         textSummarisesChildren: false,
         actions: [],
         capabilities: []
@@ -217,7 +218,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         /** It has something to show — the fence's contents — so clicking one opens it. */
         structural: false,
-        searchCapture: false,
+        openCapture: false,
         textSummarisesChildren: false,
         actions: [],
         capabilities: []
@@ -250,7 +251,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
-        searchCapture: false,
+        openCapture: false,
         textSummarisesChildren: false,
         actions: [],
         capabilities: []
@@ -271,7 +272,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
-        searchCapture: false,
+        openCapture: false,
         textSummarisesChildren: false,
         actions: [],
         capabilities: []
@@ -355,7 +356,7 @@ export class ContainerTypeRegistry {
                     requiresConfiguration: declared.requiresConfiguration,
                     structural: declared.structural,
                     textSummarisesChildren: declared.textSummarisesChildren,
-                    searchCapture: declared.searchCapture,
+                    openCapture: declared.openCapture,
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,
                     secrets: declared.secrets,

@@ -56,7 +56,7 @@ const account: ContainerTypeImpl = {
     /**
      * Showing a mail somebody found somewhere else (ADR 0060).
      *
-     * The manifest declares `searchCapture` on this type, so a hit anywhere beneath an account — a
+     * The manifest declares `openCapture` on this type, so a hit anywhere beneath an account — a
      * mail, a conversation, a folder, an attachment — opens the **client** rather than the container
      * itself, and is then handed here. A mirrored mail opened on its own is a message with no folder
      * around it, no conversation above it and nothing to reply with; this is what makes clicking a

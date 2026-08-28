@@ -196,7 +196,11 @@ function open(): void {
     // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
     // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
     // or dragged — the VS Code rule.
-    void openContainer(treeId.value, { preview: true });
+    //
+    // `exact`, like every other way out of the tree (ADR 0087): a row **is** the container, pointed at
+    // by name in the one place that shows where everything lives, and answering it with the
+    // application three levels above would make the tree lie about itself.
+    void openContainer(treeId.value, { preview: true, exact: true });
 }
 
 /**
@@ -215,7 +219,7 @@ function openPermanently(): void {
     if (renaming.value || (structural.value && !hasView(subject.value.type))) {
         return;
     }
-    void openContainer(treeId.value);
+    void openContainer(treeId.value, { exact: true });
 }
 
 function toggle(): void {

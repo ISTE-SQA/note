@@ -172,7 +172,7 @@ export async function searchUpstream(
  *
  * Three steps, and the third is the one that is easy to leave out. Mirroring gives a container id,
  * and opening that in a tab would put one line of chat on screen with no room around it and nothing
- * above it — the exact failure `searchCapture` exists to prevent (ADR 0060), arrived at from inside
+ * above it — the exact failure `openCapture` exists to prevent (ADR 0060), arrived at from inside
  * the client rather than from the palette. So the room it landed in is read back and handed to the
  * same navigator a local hit uses.
  *

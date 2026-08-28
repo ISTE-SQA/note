@@ -28,7 +28,8 @@ import {
     containerCommands,
     containerDrop,
     containerFromDrag,
-    announceBlockTakenFromEvent,
+    announceBlockTaken,
+    draggedContainer,
     endBlockDrop,
     endTextDrag,
     isContainerDrag,
@@ -320,14 +321,22 @@ async function onCellDrop(rowIndex: number, columnIndex: number, event: DragEven
         if (!dropped) {
             return;
         }
+        // The whole payload, read **now**: `dataTransfer` is unreadable the moment this handler
+        // returns, and the announcement below happens an await later. Read from the event afterwards
+        // it was always empty, so a block dropped in a cell's dead space never left the place it came
+        // from — the copy half of a report on 2026-08-28, for the one path the editor does not answer.
+        const carried = draggedContainer(event);
         event.preventDefault();
         // Where the rule was, not the end of the cell: a drop aimed between two blocks in a cell used
         // to land under both of them.
         await placeEmbedInEditor(props.ctx, view, dropped.containerId, dropped.mode, takeBlockDrop(view), here);
         // A block that came from this page leaves the place it came from (ADR 0082). The cell answers
         // for the space around its editor, so it has to say this itself — the editor never saw the
-        // drop, which is the whole reason these three handlers exist.
-        announceBlockTakenFromEvent(event, view.contentDOM);
+        // drop, which is the whole reason these three handlers exist. After the insert, never before:
+        // the source obeys synchronously, and a page that re-renders takes this cell's editor with it.
+        if (carried) {
+            announceBlockTaken(carried, view.contentDOM);
+        }
         return;
     }
     takeTextDrag(view, event);

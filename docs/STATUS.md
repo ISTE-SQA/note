@@ -7601,3 +7601,35 @@ rather than opinions.
   character sits on the text baseline: in a gutter cell as tall as the line, the open one lands along
   the bottom of it, which no amount of alignment fixes. They are lucide's chevrons — the same two the
   sidebar's disclosure arrow is — centred in a 1.15rem target, in the manner of VS Code.
+
+**2026-08-28, a card is a hole in the editor.** Two reports about dragging around a table, and four
+faults under them. All four were invisible to the suite, and all four are about what an _embed_ is to
+the editor that draws it.
+
+- **A move became a copy in every direction** — page into a cell, cell out to the page, cell to cell.
+  The receiving editor announces the block it took _after_ the platform has agreed to the embed, since
+  announcing first deleted the block before it had arrived anywhere (2026-08-27). By then the gesture
+  is over: the order is `drop`, `dragend`, and only then the announcement, so the editor that started
+  the drag had disarmed itself one event earlier and never let go. The arming now outlives the drag,
+  and a `dragId` in the payload is what makes a record that outlives its gesture safe — a table's
+  cells all report the _table's_ id, so a document id and a range name every cell at once.
+- **A `<td>`'s own drop read an empty payload.** `dataTransfer` is legible only during the drop's own
+  dispatch, and the cell reached for it after the same await. `draggedContainer(event)` reads it at
+  the top of the handler; the announcement takes what it read.
+- **Two cells of one table are on the same page and did not know it.** "The same page" was asked as
+  "is one of these editors inside the other", and two cells are siblings in a single shadow root. It
+  is now the **outermost shadow root** the two share, which is the surface a tab put on screen: the
+  page for a table embedded in one, the table itself for a table opened as a tab.
+- **The space around a card was dead.** `EmbedWidget.ignoreEvent()` is true — what happens inside an
+  embedded container is that container's business — and CodeMirror takes that at the door:
+  `eventBelongsToEditor` drops any event that came out of such a widget, so the page's own `dragover`
+  never ran near one. Nothing offered anything, nothing prevented the default, and the drop fell
+  through to the shell, which opened what was dropped in a new tab. `marginDrop` in `containers.ts`
+  now answers for those events too, in the bubble phase, standing back from anything a container or a
+  block drag has already taken.
+
+And the promise could not be drawn even where it was made: the landing rule is a **line** decoration,
+a block embed's line is _replaced_ by a widget, and there is no `.cm-line` for the class to land on —
+so between two cards, which is exactly where a table and the embed above it live, every rule a drag
+can draw is on a line like that. `block-rule.ts` marks the card itself, the way `embed-select.ts`
+marks it for the selection ring, and both halves of the product install it.

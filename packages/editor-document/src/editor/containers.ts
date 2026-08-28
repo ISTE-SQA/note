@@ -4,6 +4,8 @@ import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@n
 import type { Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
+import { draggingABlock } from "./block-drag.js";
+import { blockRuleOnCards } from "./block-rule.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
 import { CONTENT } from "./collab.js";
 
@@ -329,22 +331,58 @@ interface BlockTaken {
     documentId: string;
     from: number;
     to: number;
+    /** The drag this was, so the editor holding the block can be sure the drag was its own. */
+    dragId: string | undefined;
     into: Node;
 }
 
 /**
- * Whether one of these two editors is drawn inside the other — across shadow roots.
+ * The **outermost shadow root** a node is drawn in, which is the surface a tab put on screen.
  *
- * `Node.contains` stops at a shadow boundary, and every embedded container is a shadow root, so the
- * plain test answers **no** for a table cell that is visibly in the middle of the page. This climbs
- * out of each root by its host until it runs out of roots.
+ * Every container the shell mounts gets a root of its own (`ContainerHost`), and an embedded one is a
+ * root inside that root. So climbing out of them all and keeping the last stops at the page — for the
+ * page's own text, for a table embedded in it, for a cell of that table, and for a document embedded
+ * in one of those cells. A table opened as a tab of its own has no page above it, and the last root is
+ * the table's, which is right for the same reason: it is the whole of what is on screen there.
  *
- * Either direction counts, and that is the whole definition of "the same page" here: dragging a card
- * from the page *into* a cell makes the receiver a descendant of the source, and dragging it back
- * *out* makes the source a descendant of the receiver. Two documents in two panes are neither, which
- * is why a block dropped there still embeds and leaves the original alone.
+ * Null for an editor the shell mounts without a container around it, where the fallback below decides.
  */
-function sharesAPage(a: Node, b: Node): boolean {
+function surfaceOf(node: Node): ShadowRoot | null {
+    let current: Node | null = node;
+    let outermost: ShadowRoot | null = null;
+    while (current) {
+        if (current instanceof ShadowRoot) {
+            outermost = current;
+            current = current.host;
+            continue;
+        }
+        current = current.parentNode;
+    }
+    return outermost;
+}
+
+/**
+ * Whether these two editors are on the same page, which is the whole of what makes a block **move**
+ * rather than be embedded a second time (ADR 0082).
+ *
+ * The surface is the question, and it took two goes to ask it. `Node.contains` stops at a shadow
+ * boundary, so the plain test answers no for a table cell that is visibly in the middle of the page;
+ * climbing out by each root's host fixed that, and left one case behind — **two cells of one table**,
+ * which are siblings in a single root and contain each other in neither direction. Measured on
+ * 2026-08-28: a card dragged from one cell to another arrived in the second and stayed in the first.
+ *
+ * Comparing the surface answers all three at once, and keeps the refusal that matters: two documents
+ * in two panes are two surfaces, so a block dropped there embeds and the original stays where it is.
+ *
+ * The containment test remains underneath for the editors that are in no shadow root at all — a
+ * composer the shell mounts directly — where "the same surface" would otherwise be "the document",
+ * which is everything.
+ */
+export function sharesAPage(a: Node, b: Node): boolean {
+    const surface = surfaceOf(a);
+    if (surface && surface === surfaceOf(b)) {
+        return true;
+    }
     const reaches = (ancestor: Node, node: Node): boolean => {
         let current: Node | null = node;
         while (current) {
@@ -360,26 +398,38 @@ function sharesAPage(a: Node, b: Node): boolean {
 }
 
 /**
+ * What a drop is carrying, read **while the drop is being handled** and not a moment later.
+ *
+ * `dataTransfer`'s store is readable only during the `drop` event's own dispatch; once the handler has
+ * returned — and an `await` is enough — `getData` answers the empty string, with no error to say why.
+ * A target that embeds the container first and announces afterwards (which is what
+ * {@link announceBlockTaken} is for, and what a drop must do — see `containerDrop`) therefore has to
+ * take the payload out of the event before it starts waiting, and hold on to it.
+ */
+export function draggedContainer(event: DragEvent): ContainerDrag | undefined {
+    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+    return data ? decodeContainerDrag(data) : undefined;
+}
+
+/**
  * Says that this editor has taken a block, so the one holding it can delete it.
  *
  * Called by every target that accepts a container drag of a block — the editor's own drop, and the
  * table cell's, which draws a box bigger than the editor in it and answers for the space around it.
  */
-export function announceBlockTakenFromEvent(event: DragEvent, into: Node): void {
-    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
-    const drag = data ? decodeContainerDrag(data) : undefined;
-    if (drag) {
-        announceBlockTaken(drag, into);
-    }
-}
-
 export function announceBlockTaken(drag: ContainerDrag, into: Node): void {
     if (drag.origin !== "block" || !drag.block) {
         return;
     }
     document.dispatchEvent(
         new CustomEvent<BlockTaken>(BLOCK_TAKEN, {
-            detail: { documentId: drag.block.documentId, from: drag.block.from, to: drag.block.to, into }
+            detail: {
+                documentId: drag.block.documentId,
+                from: drag.block.from,
+                to: drag.block.to,
+                dragId: drag.block.dragId,
+                into
+            }
         })
     );
 }
@@ -408,23 +458,42 @@ function blockMoveSource(documentId: string): Extension {
          * fills `dataTransfer` — an editor's own `dragstart` is on `contentDOM`, and the payload does
          * not exist until it has run.
          */
-        let inFlight: { from: number; to: number } | null = null;
+        let inFlight: { from: number; to: number; dragId: string | undefined } | null = null;
 
         const onDragStart = (event: DragEvent): void => {
-            const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
-            const drag = data ? decodeContainerDrag(data) : undefined;
+            const drag = draggedContainer(event);
             inFlight =
                 drag?.origin === "block" && drag.block && drag.block.documentId === documentId
-                    ? { from: drag.block.from, to: drag.block.to }
+                    ? { from: drag.block.from, to: drag.block.to, dragId: drag.block.dragId }
                     : null;
         };
+        /**
+         * **`dragend` is not when the answer arrives.**
+         *
+         * A target embeds the container first and announces afterwards, because announcing first
+         * deleted the block before the platform had said whether it could be embedded anywhere (see
+         * `containerDrop`). The gesture is long over by then: the order, measured on 2026-08-28, is
+         * `drop`, `dragend`, and only then the announcement — so disarming here is disarming a
+         * heartbeat before the one event this exists to hear, and every move quietly became a copy.
+         * Reported the same day, as "dragging an embed into a table copies again".
+         *
+         * So the arming outlives the drag, and what makes that safe is the `dragId`: a stale record
+         * names a gesture that is over and can never be matched by another one. Only a drag with no id
+         * — a payload from a bundle built before the id existed — still has to be given up here, since
+         * for those the range is all there is and a table's cells all report the same document.
+         */
         const onDragEnd = (): void => {
-            inFlight = null;
+            if (!inFlight?.dragId) {
+                inFlight = null;
+            }
         };
 
         const onTaken = (event: Event): void => {
             const detail = (event as CustomEvent<BlockTaken>).detail;
             if (!inFlight || !detail || detail.documentId !== documentId || !(detail.into instanceof Node)) {
+                return;
+            }
+            if (inFlight.dragId ? detail.dragId !== inFlight.dragId : detail.dragId !== undefined) {
                 return;
             }
             if (detail.from !== inFlight.from || detail.to !== inFlight.to) {
@@ -557,8 +626,9 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
 
     /** Puts the dropped container where the pointer was. Answers whether the drop was taken. */
     const accept = (event: DragEvent, view: EditorView): boolean => {
-        const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
-        const drag = data ? decodeContainerDrag(data) : undefined;
+        // Read here, at the top of the handler, and used after the await below: `dataTransfer` is
+        // unreadable the moment this returns.
+        const drag = draggedContainer(event);
         const containerId = drag?.containerId;
         if (!drag || !containerId || options.reject?.(drag)) {
             return false;
@@ -593,6 +663,9 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
 
     return [
         blockDropLine(),
+        // The rule this draws lands on a *line*, and a card has none: `block-rule.ts` is the same
+        // promise, put on the card itself.
+        blockRuleOnCards(),
         blockMoveSource(into),
         EditorView.domEventHandlers({
             dragover: (event, view) => offered(event, view),
@@ -619,7 +692,10 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
 }
 
 /**
- * The same drop, aimed at the **margins** — the empty column either side of the text.
+ * The same drop, aimed at the parts of the page **CodeMirror will not tell this editor about**: the
+ * margins either side of the text, and the space around a card.
+ *
+ * ## The margins
  *
  * CodeMirror registers `domEventHandlers` on `contentDOM`, and this editor gives that element a
  * measure (`max-width: min(--note-measure, 100% - 3rem)`, `style.css`) so prose stays readable. In a
@@ -628,34 +704,60 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
  * the pane underneath had already decided the middle was the document's (`EditorPane.zoneFor`), so
  * nothing else took it either.
  *
- * Aiming is not a problem, because `posAtCoords` resolves an x outside the text to the nearest
- * position on the line at that y. The strip is simply where the line's own margin is.
+ * ## Around a card
  *
- * Registered on `scrollDOM` on the **bubble** phase, and only for events that did not come from
- * inside the content — those are the handler above's, already dealt with, and taking them here as
- * well would insert the embed twice. Bubbling is also what keeps this out of the way of an in-page
- * block drag: `block-drag.ts` listens on this element with `capture` and stops propagation while one
- * is in the air, so a section dragged across the margin still reorders rather than embedding itself.
+ * `EmbedWidget.ignoreEvent()` is true, because clicks, keys and drags inside an embedded container
+ * belong to that container. CodeMirror takes that literally and at the door: `eventBelongsToEditor`
+ * walks up from the target and drops the event if any widget on the way ignores events — so **every**
+ * drag over a card, including the parts of it that are this page's own chrome and the empty room
+ * around a table narrower than the page, was invisible to the handlers above.
+ *
+ * That is the second half of a report from 2026-08-28: "I have an embed directly above a table, it
+ * seems like I am not able to drag another embed between the table and the embed". Between them there
+ * is nothing but card, so nothing offered anything, and the drop fell through to the shell — which
+ * opened what was dropped in a new tab. Measured the same day: no rule drawn anywhere along the
+ * crawl from one card into the next, and a second tab afterwards.
+ *
+ * The container inside still gets first refusal, because this runs in the **bubble** phase and stands
+ * back from anything already taken — a table cell's `<td>` handlers, an editor mounted in an embedded
+ * page. `defaultPrevented` is the same arbitration the rest of the product uses.
+ *
+ * ## And out of the way of a block drag
+ *
+ * `block-drag.ts` listens on this element with `capture` and stops propagation while one of this
+ * page's own blocks is in the air, so a section dragged across the margin reorders rather than
+ * embedding itself. Over a card it deliberately lets the event through — the card may want it — and
+ * takes what nobody claimed on the way back up, one listener along from this one. So this asks first,
+ * and stands back for the whole gesture: a block of this page moving within this page is that file's,
+ * and turning it into an embed of the section would be a different thing entirely.
  */
 function marginDrop(
     offered: (event: DragEvent, view?: EditorView) => boolean,
     accept: (event: DragEvent, view: EditorView) => boolean
 ): Extension {
     return ViewPlugin.define((view) => {
-        const outside = (event: DragEvent): boolean => {
+        /** Whether the editor's own handlers will never see this — which is the whole of what this is for. */
+        const unheard = (event: DragEvent): boolean => {
             const target = event.target;
-            return !(target instanceof Node) || !view.contentDOM.contains(target);
+            if (!(target instanceof Node) || !view.contentDOM.contains(target)) {
+                return true;
+            }
+            // A card and everything drawn in it: the wrapper this editor draws, the host the container
+            // is mounted in, and — since a shadow root retargets to its host — everything inside it.
+            return target instanceof Element && target.closest(".cm-note-embed, .cm-note-embed-block") !== null;
         };
+        const mine = (event: DragEvent): boolean =>
+            !event.defaultPrevented && !draggingABlock(view.state) && unheard(event);
         const onDragOver = (event: DragEvent): void => {
-            if (outside(event)) {
+            if (mine(event)) {
                 // The view too, so the margin draws the same rule the text does — `insertionLineAt`
-                // resolves an x beside the text to the nearest position on the line at that y, which
-                // is exactly what the strip means.
+                // resolves an x outside the text to the nearest position on the line at that y, which
+                // is exactly what the strip and the space around a card mean.
                 offered(event, view);
             }
         };
         const onDrop = (event: DragEvent): void => {
-            if (outside(event)) {
+            if (mine(event)) {
                 accept(event, view);
             }
         };
@@ -685,8 +787,7 @@ function marginDrop(
  * embed.
  */
 export function containerFromDrag(event: DragEvent): { containerId: string; mode: EmbedMode } | undefined {
-    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
-    const drag = data ? decodeContainerDrag(data) : undefined;
+    const drag = draggedContainer(event);
     if (!drag?.containerId) {
         return undefined;
     }

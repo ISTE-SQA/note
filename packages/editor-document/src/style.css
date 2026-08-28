@@ -1636,6 +1636,24 @@
 }
 
 /*
+ * The same rule, on a **card**, where there is no line to put it on.
+ *
+ * A block embed's line is replaced by a widget, so the two rules above match nothing at all for it —
+ * and between a table and the embed above it, every rule a drag can draw is on a line like that. The
+ * class is put here by `block-rule.ts` rather than by a decoration, for the reason that file gives.
+ *
+ * On the wrapper, which is the element that owns the space around the card as padding, so the mark
+ * sits in the air between the two blocks rather than across the top of the card itself.
+ */
+.cm-note-host .cm-note-embed-block.cm-note-block-drop-before {
+    box-shadow: inset 0 2px 0 -1px var(--brand, currentColor);
+}
+
+.cm-note-host .cm-note-embed-block.cm-note-block-drop-after {
+    box-shadow: inset 0 -2px 0 -1px var(--brand, currentColor);
+}
+
+/*
  * The editor used as a **composer** — the agent's prompt box (§8.1), and later a mail reply and a
  * chat message, which is why this lives with the editor rather than in the shell.
  *

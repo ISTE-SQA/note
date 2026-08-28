@@ -79,7 +79,20 @@ export const containerDragSchema = z.object({
         .object({
             documentId: idSchema,
             from: z.number().int().min(0),
-            to: z.number().int().min(0)
+            to: z.number().int().min(0),
+            /**
+             * This drag, told apart from every other one. Minted at `dragstart` by the editor the
+             * block came from, and read back by that same editor when a target says it has taken it.
+             *
+             * **A document id does not name an editor.** Every cell of a table reports the *table's*
+             * id, so a `documentId` and a range together match all of them at once — which is
+             * survivable only while the answer is needed *during* the drag, when the editor holding
+             * the block can be recognised by the `dragstart` it just saw. It is not: a drop waits on
+             * the platform to say whether the container may be embedded, and `dragend` has long since
+             * fired by the time the answer comes. So the arming outlives the gesture, and this is what
+             * makes that safe.
+             */
+            dragId: z.string().min(1).max(64).optional()
         })
         .optional()
 });

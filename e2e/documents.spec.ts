@@ -795,11 +795,142 @@ test.describe("the document editor", () => {
         );
 
         await expect(cell.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
-        // One drag, one outcome: nothing opened a tab behind it. And the card is still on the page —
-        // a block dropped into another document is embedded there, never moved out of this one, which
-        // is the rule for every other page and a table cell is a page (ADR 0072).
+        // One drag, one outcome: nothing opened a tab behind it. And the card **left the page** — a
+        // block moves within one page and a cell of a table on it is that page (ADR 0082), so what is
+        // left up there is the table alone. It used to be two: the announcement that lets the source
+        // go was disarmed by `dragend` a moment before it arrived, and every move was a copy.
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
-        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(2);
+        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(1);
+    });
+
+    /**
+     * **A card moves within a page**, whichever of its editors it starts and ends in (ADR 0082).
+     *
+     * The rule is one sentence — a block dropped somewhere else on the same page is moved, and one
+     * dropped on a different page is embedded there and left alone — and the page in question has a
+     * dozen editors in it since a cell became a document (ADR 0072). All three legs below were copies
+     * when this was written, reported on 2026-08-28 as "dragging an embed from the document into a
+     * table copies again, same about dragging out or dragging to another cell", and they were three
+     * different faults wearing one symptom:
+     *
+     * - **The announcement outlived its arming.** The editor that takes a block says so on `document`
+     *   *after* the platform has agreed to the embed, because saying it first deleted the block before
+     *   it had arrived anywhere. By then `dragend` has fired — the order is `drop`, `dragend`, then the
+     *   announcement — and the source had disarmed itself on it. It now holds the arming until the
+     *   next drag, which the payload's `dragId` makes safe.
+     * - **The cell read an empty payload.** `<td>`'s own drop handler reached for `dataTransfer` after
+     *   the same await, where `getData` answers the empty string and no error.
+     * - **Two cells of a table are on the same page and did not know it.** "The same page" was asked
+     *   as "is one of these inside the other", and two cells are siblings in one shadow root.
+     */
+    test("moves a card between cells, and back out onto the page", async ({ page }) => {
+        const stamp = Date.now();
+        const moved = `Moves about ${stamp}`;
+        await seedDirectory(moved);
+        await signIn(page);
+        await createDocument(page, `Moves about ${stamp}`);
+        await expect(row(page, moved)).toBeVisible();
+
+        await type(page, "Intro\n/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = (index: string) => shown(page).locator(`td[data-cell="${index}"]`).first();
+        await expect(cell("1-0")).toBeVisible({ timeout: 20_000 });
+
+        // Into a cell, from the sidebar. Nothing is moved by this one: the tree keeps its row.
+        const first = (await cell("1-0").boundingBox())!;
+        await dragRowToPoint(page, moved, first.x + first.width / 2, first.y + 8);
+        await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        // Cell to cell.
+        const grip = (index: string) => cell(index).locator(".cm-note-embed-block [data-note-embed-grip]").first();
+        let from = (await grip("1-0").boundingBox())!;
+        const third = (await cell("1-2").boundingBox())!;
+        await dragPointToPoint(
+            page,
+            { x: from.x + from.width / 2, y: from.y + from.height / 2 },
+            { x: third.x + third.width / 2, y: third.y + 8 }
+        );
+        await expect(cell("1-2").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+        await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(0);
+
+        // And out of the cell onto the page's own text. The **last** line, well inside the pane: a
+        // drop within a tenth of an edge splits the layout instead (§6.3).
+        await content(page).locator("> .cm-line").last().click();
+        await page.keyboard.press("End");
+        await page.keyboard.type("\nTail of the page");
+        const tail = (await content(page).locator("> .cm-line").last().boundingBox())!;
+        from = (await grip("1-2").boundingBox())!;
+        await dragPointToPoint(
+            page,
+            { x: from.x + from.width / 2, y: from.y + from.height / 2 },
+            { x: tail.x + tail.width / 2, y: tail.y + tail.height / 2 }
+        );
+        // The table and the card that has just left it, and the cell it came from is empty.
+        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(2, { timeout: 15_000 });
+        await expect(cell("1-2").locator(".cm-note-embed-block")).toHaveCount(0);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+    });
+
+    /**
+     * **The space between two cards is somewhere a block can land.**
+     *
+     * Reported on 2026-08-28: "I have an embed directly above a table, it seems like I am not able to
+     * drag another embed between the table and the embed". Between them there is nothing but card, and
+     * a card was dead to this page in two separate ways.
+     *
+     * `EmbedWidget.ignoreEvent()` is true — what happens inside an embedded container is that
+     * container's business — and CodeMirror takes that at the door: `eventBelongsToEditor` drops any
+     * event that came out of such a widget, so the page's own `dragover` never ran anywhere near one.
+     * Nothing offered anything and nothing prevented the default, so the drop fell through to the
+     * shell, which opened what was dropped **in a new tab**. Hence the tab count here.
+     *
+     * And the promise could not have been drawn even once it was made: the rule is a line decoration,
+     * a block embed's line is *replaced* by a widget, and there is no `.cm-line` for the class to land
+     * on. `block-rule.ts` puts it on the card instead, which is what the mid-drag assertion is about —
+     * a drop that works with no indicator is a drop nobody makes.
+     */
+    test("takes a container dropped between a card and the table under it", async ({ page }) => {
+        const stamp = Date.now();
+        const above = `Gap above ${stamp}`;
+        const dropped = `Gap between ${stamp}`;
+        await seedDirectory(above);
+        await seedDirectory(dropped);
+        await signIn(page);
+        await createDocument(page, `Gaps ${stamp}`);
+        await expect(row(page, dropped)).toBeVisible();
+
+        await type(page, "Intro");
+        const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
+        await dragRowToPoint(page, above, view.x + view.width / 2, view.y + view.height / 2);
+        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        await content(page).locator("> .cm-line").last().click();
+        await page.keyboard.press("End");
+        await page.keyboard.type("/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        await expect(shown(page).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
+
+        // The top of the table's own block, which is the air between the two cards.
+        const table = (await content(page).locator("> .cm-note-embed-block").last().boundingBox())!;
+        const target = { x: table.x + table.width / 2, y: table.y + 3 };
+        const source = (await row(page, dropped).boundingBox())!;
+        await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+        await page.mouse.down();
+        // Two moves, as everywhere: the first starts the drag and dispatches nothing.
+        await page.mouse.move(target.x, target.y, { steps: 10 });
+        await page.mouse.move(target.x, target.y, { steps: 3 });
+        // The promise, drawn on the card the block would land above.
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-block-drop-before")).toHaveCount(1);
+        await page.mouse.up();
+
+        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(3, { timeout: 15_000 });
+        // Between the two, and not opened in a tab of its own.
+        await expect(content(page).locator("> .cm-note-embed-block").nth(1).getByText(dropped)).toBeVisible();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
     });
 
     /**

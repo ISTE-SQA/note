@@ -103,11 +103,16 @@ export function showBlockDropLine(view: EditorView, line: number | null): void {
 
 /** The line currently promised, so a drop can land exactly where the rule was drawn. */
 export function blockDropLineOf(view: EditorView): number | null {
-    return view.state.field(dropLineField, false)?.line ?? null;
+    return blockDropTarget(view.state);
+}
+
+/** The same question of a state, for the view plugin that draws the rule on a card (`block-rule.ts`). */
+export function blockDropTarget(state: EditorState): number | null {
+    return state.field(dropLineField, false)?.line ?? null;
 }
 
 /**
- * The field, plus the class that silences the text caret while the rule is up.
+ * The field, and the class that silences the text caret while the rule is up.
  *
  * CodeMirror's `dropCursor` draws on any `dragover` whose default is prevented — it asks nothing about
  * what is being dragged — so without this the caret and the rule are on screen together, saying two

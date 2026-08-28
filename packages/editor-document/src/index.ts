@@ -30,7 +30,8 @@ export { clipboard } from "./editor/clipboard.js";
 export { endTextDrag, isTextDrag, offerTextDrag, takeTextDrag, textDrag } from "./editor/text-drag.js";
 export {
     appendEmbed,
-    announceBlockTakenFromEvent,
+    announceBlockTaken,
+    draggedContainer,
     endBlockDrop,
     offerBlockDrop,
     placeEmbedInEditor,

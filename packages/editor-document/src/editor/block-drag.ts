@@ -169,6 +169,26 @@ const dragField = StateField.define<{ drag: DragState | null; decorations: Decor
     provide: (field) => EditorView.decorations.from(field, (value) => value.decorations)
 });
 
+/**
+ * Whether one of this document's own blocks is being dragged **right now**.
+ *
+ * Asked by the container drop (`containers.ts`), which answers for the space around a card that this
+ * file deliberately lets through: over an embed the two of them are the only listeners left, and a
+ * block of this page moving within this page is a reorder of text, not an embed of the section it
+ * happens to be.
+ */
+export function draggingABlock(state: EditorState): boolean {
+    return state.field(dragField, false)?.drag != null;
+}
+
+/**
+ * The line a block being dragged in this page would land above, for the view plugin that draws that
+ * promise on a card (`block-rule.ts`). Null when nothing is in the air, or when it is over nowhere.
+ */
+export function blockDragTarget(state: EditorState): number | null {
+    return state.field(dragField, false)?.drag?.insertBefore ?? null;
+}
+
 export function blockDrag(options: BlockDragOptions = {}): Extension {
     return [
         dragField,

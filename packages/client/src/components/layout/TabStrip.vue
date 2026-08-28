@@ -2,10 +2,21 @@
 import DropLine from "@/components/DropLine.vue";
 import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, leftElement, springLoaded } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@note/ui/context-menu";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
-import { activateTab, closeTab, draggingTabId, moveTab, openBlankTab, openInLayout, promoteTab } from "@/state/layout";
+import {
+    activateTab,
+    closeAllTabs,
+    closeOtherTabs,
+    closeTab,
+    draggingTabId,
+    moveTab,
+    openBlankTab,
+    openInLayout,
+    promoteTab
+} from "@/state/layout";
 import { scrollSideways } from "@/lib/wheel";
 import { controlsInset, isDesktop } from "@/lib/window-controls";
 import { topRightLeaf } from "@/lib/layout-tree";
@@ -13,7 +24,7 @@ import { activeLayout } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { pluginViewLabel } from "@/state/plugin-views";
-import { Compass, Plus, X } from "@lucide/vue";
+import { Compass, CopyX, ListX, Plus, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -23,6 +34,7 @@ import { computed, ref, watch } from "vue";
  *
  * - A **preview tab** is italic. Double-clicking it — or dragging it anywhere — makes it permanent.
  * - Middle-click closes, because that is what people's hands already do.
+ * - Right-click offers the same three closes every editor has: this one, the others, all of them.
  * - A tab can be dragged within its strip to reorder, onto another pane's strip to move, and onto the
  *   edge of a pane's body to split (that half is in `EditorPane.vue`, which owns the body).
  *
@@ -338,51 +350,72 @@ function onDrop(event: DragEvent): void {
                  past the last tab still stretches across the pane and can be dropped on. Nothing else
                  lives in the row, so scrolling ends where the tabs do. -->
             <div class="flex w-max min-w-full items-center gap-1 p-1.5">
-                <div
-                    v-for="tab in tabs"
-                    :key="tab.id"
-                    class="group relative flex h-7 max-w-52 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent py-1 pr-1 pl-2 text-sm select-none"
-                    :class="[
-                        tab.id === pane.activeTabId
-                            ? focused
-                                ? 'bg-accent text-accent-foreground'
-                                : 'bg-accent/50 text-muted-foreground'
-                            : 'text-foreground hover:bg-accent/75',
-                        draggingTabId === tab.id && 'opacity-50'
-                    ]"
-                    data-testid="layout-tab"
-                    :data-tab-id="tab.id"
-                    :data-container-id="tab.containerId"
-                    :data-active="tab.id === pane.activeTabId || undefined"
-                    :data-preview="tab.preview || undefined"
-                    draggable="true"
-                    @click="activateTab(pane.id, tab.id)"
-                    @dblclick="promoteTab(tab.id)"
-                    @mousedown="onMiddleClick($event, tab)"
-                    @dragstart="onDragStart($event, tab)"
-                    @dragend="onDragEnd"
-                    @dragenter.stop="onDragOverTab($event, tab)"
-                    @dragover.stop="onDragOverTab($event, tab)"
-                    @drop.stop="onDrop"
-                >
-                    <DropLine v-if="lineFor(tab)" orientation="vertical" :side="lineFor(tab)!" />
+                <!-- The menu wraps the tab rather than the strip: what "others" and "all" are counted
+                     against is a pane's tabs, and which tab was right-clicked is the whole of what the
+                     first two entries mean. `ContextMenu` renders no element of its own, so this is
+                     still a flex row of tabs. -->
+                <ContextMenu v-for="tab in tabs" :key="tab.id">
+                    <ContextMenuTrigger as-child>
+                        <div
+                            class="group relative flex h-7 max-w-52 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent py-1 pr-1 pl-2 text-sm select-none"
+                            :class="[
+                                tab.id === pane.activeTabId
+                                    ? focused
+                                        ? 'bg-accent text-accent-foreground'
+                                        : 'bg-accent/50 text-muted-foreground'
+                                    : 'text-foreground hover:bg-accent/75',
+                                draggingTabId === tab.id && 'opacity-50'
+                            ]"
+                            data-testid="layout-tab"
+                            :data-tab-id="tab.id"
+                            :data-container-id="tab.containerId"
+                            :data-active="tab.id === pane.activeTabId || undefined"
+                            :data-preview="tab.preview || undefined"
+                            draggable="true"
+                            @click="activateTab(pane.id, tab.id)"
+                            @dblclick="promoteTab(tab.id)"
+                            @mousedown="onMiddleClick($event, tab)"
+                            @dragstart="onDragStart($event, tab)"
+                            @dragend="onDragEnd"
+                            @dragenter.stop="onDragOverTab($event, tab)"
+                            @dragover.stop="onDragOverTab($event, tab)"
+                            @drop.stop="onDrop"
+                        >
+                            <DropLine v-if="lineFor(tab)" orientation="vertical" :side="lineFor(tab)!" />
 
-                    <component :is="iconOf(tab)" class="size-4 shrink-0" />
-                    <span class="truncate" :class="tab.preview && 'italic'">{{ titleOf(tab) }}</span>
-                    <button
-                        type="button"
-                        class="ml-1 flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 hover:bg-accent-foreground/10 focus-visible:opacity-100 group-hover:opacity-100"
-                        :class="tab.id === pane.activeTabId && 'opacity-100'"
-                        :aria-label="`Close ${titleOf(tab)}`"
-                        data-testid="layout-tab-close"
-                        :data-tab-id="tab.id"
-                        @click.stop="closeTab(pane.id, tab.id)"
-                        @mousedown.stop
-                        @dblclick.stop
-                    >
-                        <X class="size-3.5" />
-                    </button>
-                </div>
+                            <component :is="iconOf(tab)" class="size-4 shrink-0" />
+                            <span class="truncate" :class="tab.preview && 'italic'">{{ titleOf(tab) }}</span>
+                            <button
+                                type="button"
+                                class="ml-1 flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 hover:bg-accent-foreground/10 focus-visible:opacity-100 group-hover:opacity-100"
+                                :class="tab.id === pane.activeTabId && 'opacity-100'"
+                                :aria-label="`Close ${titleOf(tab)}`"
+                                data-testid="layout-tab-close"
+                                :data-tab-id="tab.id"
+                                @click.stop="closeTab(pane.id, tab.id)"
+                                @mousedown.stop
+                                @dblclick.stop
+                            >
+                                <X class="size-3.5" />
+                            </button>
+                        </div>
+                    </ContextMenuTrigger>
+
+                    <ContextMenuContent class="w-48">
+                        <ContextMenuItem @select="closeTab(pane.id, tab.id)">
+                            <X class="size-4 text-muted-foreground" />
+                            Close
+                        </ContextMenuItem>
+                        <ContextMenuItem :disabled="tabs.length < 2" @select="closeOtherTabs(pane.id, tab.id)">
+                            <CopyX class="size-4 text-muted-foreground" />
+                            Close others
+                        </ContextMenuItem>
+                        <ContextMenuItem @select="closeAllTabs(pane.id)">
+                            <ListX class="size-4 text-muted-foreground" />
+                            Close all
+                        </ContextMenuItem>
+                    </ContextMenuContent>
+                </ContextMenu>
             </div>
             <ScrollBar orientation="horizontal" />
         </ScrollArea>

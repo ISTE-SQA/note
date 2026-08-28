@@ -2,6 +2,7 @@ import {
     activateTab,
     childrenOf,
     closeTab,
+    closeTabs,
     findTab,
     leaves,
     moveTab,
@@ -342,6 +343,67 @@ describe("closeTab", () => {
         const closed = valid(closeTab(three, middle.paneId, tabIds[2]));
         expect(leaves(closed).map((pane) => pane.id)).toEqual(["pane-root", right.paneId]);
         expect(rootOf(closed)!.direction).toBe("row");
+    });
+});
+
+describe("closeTabs", () => {
+    it("falls to the nearest survivor on the right when the tab in front is among them", () => {
+        const { layout, tabIds } = withTabs(5);
+        const on = activateTab(layout, "pane-root", tabIds[1]);
+
+        // Everything around the second tab except the fourth, which is the only survivor to its right.
+        const closed = valid(closeTabs(on, "pane-root", [tabIds[0], tabIds[1], tabIds[2]]));
+
+        expect(closed.nodes[0].tabs.map((tab) => tab.id)).toEqual([tabIds[3], tabIds[4]]);
+        expect(closed.nodes[0].activeTabId).toBe(tabIds[3]);
+    });
+
+    it("falls to the left when nothing survives to the right", () => {
+        const { layout, tabIds } = withTabs(3);
+        const on = activateTab(layout, "pane-root", tabIds[2]);
+
+        const closed = valid(closeTabs(on, "pane-root", [tabIds[1], tabIds[2]]));
+
+        expect(closed.nodes[0].activeTabId).toBe(tabIds[0]);
+    });
+
+    it("leaves the tab in front alone when it is not among them — 'close others'", () => {
+        const { layout, tabIds } = withTabs(3);
+        const on = activateTab(layout, "pane-root", tabIds[1]);
+
+        const closed = valid(closeTabs(on, "pane-root", [tabIds[0], tabIds[2]]));
+
+        expect(closed.nodes[0].tabs.map((tab) => tab.id)).toEqual([tabIds[1]]);
+        expect(closed.nodes[0].activeTabId).toBe(tabIds[1]);
+    });
+
+    it("empties the pane on 'close all', and keeps it as somewhere to open into", () => {
+        const { layout, tabIds } = withTabs(3);
+        const closed = valid(closeTabs(layout, "pane-root", tabIds));
+
+        expect(tabCount(closed)).toBe(0);
+        expect(leaves(closed)).toHaveLength(1);
+        expect(closed.activeNodeId).toBe(leaves(closed)[0].id);
+    });
+
+    it("takes the emptied pane and its split with it, leaving the other pane alone", () => {
+        const { layout, tabIds } = withTabs(3);
+        const split = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[2]));
+        const two = valid(split.layout);
+        const more = open(two, 9, { paneId: split.paneId });
+
+        const closed = valid(closeTabs(more.layout, split.paneId, [tabIds[2], more.tabId]));
+
+        expect(leaves(closed).map((pane) => pane.id)).toEqual(["pane-root"]);
+        expect(closed.nodes[0].tabs.map((tab) => tab.containerId)).toEqual([container(0), container(1)]);
+    });
+
+    it("is the same layout when it is asked to close nothing it holds", () => {
+        const { layout, tabIds } = withTabs(2);
+
+        expect(closeTabs(layout, "pane-root", [])).toBe(layout);
+        expect(closeTabs(layout, "pane-root", ["tab-nowhere"])).toBe(layout);
+        expect(closeTabs(layout, "pane-missing", tabIds)).toBe(layout);
     });
 });
 

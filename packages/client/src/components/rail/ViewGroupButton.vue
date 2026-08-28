@@ -16,16 +16,19 @@ import {
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Input } from "@note/ui/input";
 import { cn } from "@note/ui/lib/utils";
-import { Bookmark, FolderMinus, Settings2, Trash2, X } from "@lucide/vue";
+import { Bookmark, CopyX, FolderMinus, ListX, Settings2, Trash2, X } from "@lucide/vue";
 import { requestConfirmation } from "@/state/confirm";
 import { vTooltip } from "@/state/tooltip";
 import {
     activateViewGroup,
     activeGroupId,
+    closeAllViewGroups,
+    closeOtherViewGroups,
     closeViewGroup,
     deleteViewGroup,
     hasUnsavedLayout,
     isEmptyWorkspace,
+    openGroups,
     saveWorkspace,
     setViewGroupFolder,
     updateViewGroupAppearance
@@ -201,6 +204,32 @@ function close(): void {
     void closeViewGroup(props.group.id);
 }
 
+/**
+ * Middle-click closes, which is the gesture every browser and every editor has taught the hand — and
+ * on `mousedown` for the same reason the tab strip does it there: the default action of the middle
+ * button is the autoscroll cursor, and it is armed before the click completes.
+ *
+ * Only an open workspace. A saved one that is closed is a layout waiting to be opened, and the button
+ * that means "get rid of this" for it is Delete, which asks first.
+ */
+function onMiddleClick(event: MouseEvent): void {
+    if (event.button === 1 && props.group.open) {
+        event.preventDefault();
+        close();
+    }
+}
+
+/** Nothing to close beside this one, and the menu says so rather than doing nothing when picked. */
+const others = computed(() => openGroups.value.filter((group) => group.id !== props.group.id).length);
+
+function closeOthers(): void {
+    void closeOtherViewGroups(props.group.id);
+}
+
+function closeAll(): void {
+    void closeAllViewGroups();
+}
+
 async function remove(): Promise<void> {
     const confirmed = await requestConfirmation(`Delete “${displayName.value}”?`, {
         description: "The workspace and its layout are removed. The containers in its tabs are untouched.",
@@ -288,6 +317,7 @@ function chooseIcon(name: string | null): void {
                 :data-drop-side="side"
                 draggable="true"
                 @click="activate"
+                @mousedown="onMiddleClick"
                 @dragstart="onDragStart"
                 @dragend="endGroupDrag"
                 @dragenter="onDragOver"
@@ -342,6 +372,16 @@ function chooseIcon(name: string | null): void {
             <ContextMenuItem :disabled="!group.open" @select="close">
                 <X class="size-4 text-muted-foreground" />
                 Close
+            </ContextMenuItem>
+            <!-- The two bulk closes act on what is **open**, which is the only thing "close" can mean:
+                 a saved workspace that is shut is already in the state these leave things in. -->
+            <ContextMenuItem :disabled="others === 0" @select="closeOthers">
+                <CopyX class="size-4 text-muted-foreground" />
+                Close others
+            </ContextMenuItem>
+            <ContextMenuItem :disabled="others === 0 && !group.open" @select="closeAll">
+                <ListX class="size-4 text-muted-foreground" />
+                Close all
             </ContextMenuItem>
         </ContextMenuContent>
     </ContextMenu>

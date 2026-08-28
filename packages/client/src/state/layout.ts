@@ -15,6 +15,7 @@ import { shellEvents } from "@/lib/shell-events";
 // them one by one reads far worse than `tree.` at the call site.
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
+import { requestConfirmation } from "@/state/confirm";
 import { retainContainerSearches } from "@/state/container-search";
 import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { appendAfter, between, compareSiblings } from "@note/container-model";
@@ -353,6 +354,52 @@ export async function closeViewGroup(id: string): Promise<void> {
         }
     } catch (error) {
         report("Could not close that workspace", error);
+    }
+}
+
+/**
+ * "Close others" and "Close all", from the rail's menu.
+ *
+ * One at a time and in order rather than all at once: {@link closeViewGroup} is a PATCH or a DELETE
+ * per workspace and picks the successor to show as it goes, so a parallel volley would race over
+ * which one the window lands in. The active one goes **last** for the same reason — closing it first
+ * makes the shell hop through every workspace that is about to close on its way to the `+`.
+ */
+export async function closeOtherViewGroups(id: string): Promise<void> {
+    await closeGroups(openGroups.value.filter((group) => group.id !== id));
+}
+
+export async function closeAllViewGroups(): Promise<void> {
+    await closeGroups(openGroups.value);
+}
+
+async function closeGroups(targets: readonly ViewGroup[]): Promise<void> {
+    if (targets.length === 0) {
+        return;
+    }
+    /*
+     * An unsaved workspace closing *is* it being deleted (§6.1), and here that can be several of them
+     * at once — from a menu entry naming none of what it is about to take. So it is asked about, but
+     * only when it takes more than one: closing a single workspace is what "Close" already does one
+     * item up the same menu, and a question there would be two clicks for the everyday case.
+     */
+    const unsaved = targets.filter((group) => !group.pinned);
+    if (targets.length > 1 && unsaved.length > 0) {
+        const confirmed = await requestConfirmation(`Close ${targets.length} workspaces?`, {
+            description:
+                `${unsaved.length} of them ${unsaved.length === 1 ? "has" : "have"} never been saved and ` +
+                "will be gone for good. The containers in their tabs are untouched.",
+            confirmLabel: "Close"
+        });
+        if (!confirmed) {
+            return;
+        }
+    }
+    const ordered = [...targets].sort(
+        (left, right) => Number(left.id === activeId.value) - Number(right.id === activeId.value)
+    );
+    for (const group of ordered) {
+        await closeViewGroup(group.id);
     }
 }
 
@@ -803,6 +850,31 @@ export function openContainerIds(): string[] {
 
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
+}
+
+/**
+ * The tab strip's menu: every tab in `paneId` but one, or every tab in it when there is none to keep.
+ *
+ * A pane rather than the whole workspace, because the menu is opened on a tab and a tab belongs to a
+ * strip. Closing every tab of the *only* pane empties the workspace, which closes it — the §6.1 rule
+ * `mutate` owns, and the same thing that happens when the last tab is closed one at a time.
+ */
+export function closeOtherTabs(paneId: string, keepTabId: string): void {
+    closeTabsExcept(paneId, keepTabId);
+}
+
+export function closeAllTabs(paneId: string): void {
+    closeTabsExcept(paneId, undefined);
+}
+
+function closeTabsExcept(paneId: string, keepTabId: string | undefined): void {
+    const layout = activeLayout.value;
+    const pane = layout ? tree.paneById(layout, paneId) : undefined;
+    if (!pane) {
+        return;
+    }
+    const doomed = pane.tabs.map((tab) => tab.id).filter((id) => id !== keepTabId);
+    mutate(activeId.value, (current) => tree.closeTabs(current, paneId, doomed));
 }
 
 export function activateTab(paneId: string, tabId: string): void {

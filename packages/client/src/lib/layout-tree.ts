@@ -408,6 +408,38 @@ export function closeTab(layout: Layout, paneId: string, tabId: string): Layout 
 }
 
 /**
+ * Closes several tabs of one pane at once — "close others", "close all", and anything else the strip's
+ * menu grows later.
+ *
+ * Not a fold over {@link closeTab}, which would run the repair pass once per tab and, on the way to
+ * closing five of six, walk the active tab through four intermediate neighbours before landing on the
+ * one it was always going to land on. The rule it keeps is the same one: when the tab in front is
+ * among those going, the pane falls to the nearest **survivor** to its right, or to its left at the
+ * end of the strip.
+ */
+export function closeTabs(layout: Layout, paneId: string, tabIds: readonly string[]): Layout {
+    const draft = draftOf(layout);
+    const pane = leafIn(draft, paneId);
+    if (!pane) {
+        return layout;
+    }
+    const doomed = new Set(tabIds);
+    const kept = pane.tabs.filter((tab) => !doomed.has(tab.id));
+    if (kept.length === pane.tabs.length) {
+        return layout;
+    }
+    if (pane.activeTabId !== null && doomed.has(pane.activeTabId)) {
+        // Where the tab in front stood, counted in survivors: everything kept from its left stays to
+        // its left, so the survivor now at that index is the first one to its right.
+        const at = pane.tabs.findIndex((tab) => tab.id === pane.activeTabId);
+        const left = pane.tabs.filter((tab, index) => index < at && !doomed.has(tab.id)).length;
+        pane.activeTabId = (kept[left] ?? kept[left - 1])?.id ?? null;
+    }
+    pane.tabs = kept;
+    return finish(draft);
+}
+
+/**
  * Moves a tab to `index` within `toPaneId`. Reordering inside one strip and dragging into another
  * pane are deliberately the same call: to the tree they are the same edit, and having two entry
  * points would mean two places to get the promotion and the pruning right.

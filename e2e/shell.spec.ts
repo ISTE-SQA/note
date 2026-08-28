@@ -586,6 +586,91 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
     });
 
+    /**
+     * The three closes every editor has, on the strip's own menu (§6.3).
+     *
+     * Through the menu rather than through the store, because the interesting part is not the tree
+     * operation — `packages/client/test/layout.test.ts` has that — but that a tab is both a context
+     * menu trigger and a drag source, which are two claims on the same element and the reason this is
+     * asserted in a browser at all.
+     */
+    test("closes the others and then all of them from a tab's menu", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const titles = [`Menu A ${stamp}`, `Menu B ${stamp}`, `Menu C ${stamp}`];
+        for (const title of titles) {
+            await seed("document", title);
+        }
+
+        await signIn(page);
+        await openFixtures(page, titles[0]);
+        // Double-click: a single click leaves a *preview* tab, which the next one would replace.
+        for (const title of titles) {
+            await row(page, title).dblclick();
+            await expect(tab(page, title)).toBeVisible();
+        }
+        await expect(page.getByTestId("layout-tab")).toHaveCount(3);
+
+        await tab(page, titles[1]).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Close others" }).click();
+
+        // The one the menu was opened on is the one left, and it is what the pane is showing.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(tab(page, titles[1])).toHaveAttribute("data-active", "true");
+
+        await tab(page, titles[1]).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Close all" }).click();
+
+        // The last tab of the only pane, so §6.1 applies: the workspace goes with it.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+        await expect(page.getByTestId("rail-view-group")).toHaveCount(0);
+    });
+
+    /**
+     * The rail's half of the same idea (§6.1): middle-click closes a workspace, and the menu closes
+     * the others in one go — after asking, because an unsaved workspace closing *is* it being deleted
+     * and the entry names none of what it is about to take.
+     */
+    test("closes a workspace by middle-click, and the rest from the rail's menu", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const titles = [`Rail A ${stamp}`, `Rail B ${stamp}`, `Rail C ${stamp}`, `Rail D ${stamp}`];
+        for (const title of titles) {
+            await seed("document", title);
+        }
+
+        await signIn(page);
+        await openFixtures(page, titles[0]);
+        // A workspace comes into existence by opening something, so three of them is `+` then a row.
+        for (const title of titles) {
+            await page.getByTestId("rail-new-view-group").click();
+            await row(page, title).click();
+            await expect(tab(page, title)).toBeVisible();
+        }
+        const tiles = page.getByTestId("rail-view-group");
+        await expect(tiles).toHaveCount(4);
+
+        await tiles.last().click({ button: "middle" });
+        await expect(tiles).toHaveCount(3);
+
+        await tiles.first().click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Close others" }).click();
+
+        // Two unsaved workspaces are about to be thrown away, and it says so before doing it.
+        const asked = page.getByRole("alertdialog");
+        await expect(asked).toBeVisible();
+        await asked.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(tiles).toHaveCount(1);
+
+        // Nothing left to be "other". "Close all" now takes one workspace, which is what "Close" two
+        // entries up already does, so it goes without a question — and leaves the new-workspace page.
+        await tiles.first().click({ button: "right" });
+        await expect(page.getByRole("menuitem", { name: "Close others" })).toHaveAttribute("data-disabled", "");
+        await page.getByRole("menuitem", { name: "Close all" }).click();
+        await expect(tiles).toHaveCount(0);
+        await expect(page.locator("[data-new-workspace]")).toBeVisible();
+    });
+
     test("gives a plugin's editor its own keys but never the shell's", async ({ page }) => {
         await resetLayout(admin);
         const title = `Shortcut ${Date.now()}`;

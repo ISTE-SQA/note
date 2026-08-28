@@ -235,13 +235,18 @@
  * and it is the one that reads as a defect — a box around one number, half a shade off the column it
  * is in. Weight says the same thing without drawing a shape.
  *
+ * The weight is the column's own colour at full strength, not `--foreground`: every other number is
+ * that grey at 70% (above), so undimming one is the smallest mark that can be read as *this line*.
+ * Taking it all the way to the foreground makes the number louder than the code beside it, which is
+ * a third highlight for the same fact rather than a quieter version of the one being removed.
+ *
  * The background is set rather than dropped: these cells are inside a `position: sticky` gutter that
  * lines of code scroll underneath (above), so `transparent` here would be a hole in it at whichever
  * line the caret happens to be on.
  */
 .hylimo-source .cm-activeLineGutter {
     background: var(--background);
-    color: var(--foreground);
+    color: var(--muted-foreground);
 }
 
 /*

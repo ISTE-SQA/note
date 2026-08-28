@@ -221,11 +221,17 @@ test.describe("a HyLiMo diagram", () => {
         // cell is a second highlight for what the line's own already says, and it reads as a box
         // around one number — half a shade off the gutter it is in.
         const numbers = await view(page).evaluate((root) => {
-            // Any CSS colour, resolved to rgba: computed styles come back as `oklch(...)` here.
+            // Any CSS colour, resolved through a canvas — computed styles come back as `oklch()` and
+            // `color-mix()` here — and *composited* over what is behind it, because the difference
+            // between one number and the next is an alpha rather than a hue.
             const canvas = document.createElement("canvas");
             const ctx = canvas.getContext("2d")!;
-            const rgba = (colour: string) => {
+            const over = (colour: string, behind?: string) => {
                 ctx.clearRect(0, 0, 1, 1);
+                if (behind !== undefined) {
+                    ctx.fillStyle = behind;
+                    ctx.fillRect(0, 0, 1, 1);
+                }
                 ctx.fillStyle = colour;
                 ctx.fillRect(0, 0, 1, 1);
                 const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
@@ -239,10 +245,11 @@ test.describe("a HyLiMo diagram", () => {
             // What is *seen* behind a number: a cell of its own, or the gutter it sits in when the
             // cell paints nothing. One of these two has a background and the other does not, and both
             // must come out the same colour.
-            const gutter = rgba(getComputedStyle(root.querySelector(".cm-gutters")!).backgroundColor);
+            const gutter = getComputedStyle(root.querySelector(".cm-gutters")!).backgroundColor;
             const read = (cell: Element) => {
-                const own = rgba(getComputedStyle(cell).backgroundColor);
-                return { background: own.alpha === 0 ? gutter : own, colour: rgba(getComputedStyle(cell).color) };
+                const own = getComputedStyle(cell).backgroundColor;
+                const behind = over(own).alpha === 0 ? gutter : own;
+                return { background: over(behind), colour: over(getComputedStyle(cell).color, behind) };
             };
             return { active: read(active), plain: read(plain) };
         });

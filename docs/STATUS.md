@@ -7524,8 +7524,11 @@ rather than opinions.
   to the far end and checks instead.
 - **The current line is marked by weight, the way Monaco does it.** Its number had a tinted cell —
   a second highlight for what the line's own already said, reading as a box around one number half a
-  shade off the column it is in — and is now simply brighter, on the gutter's own background (which
-  it has to keep: the gutter is sticky and code scrolls under it). The indentation guide through that
+  shade off the column it is in — and is now brighter instead, on the gutter's own background (which
+  it has to keep: the gutter is sticky and code scrolls under it). Brighter means _the column's own
+  grey at full strength_, every other number being that grey at 70%; taken all the way to
+  `--foreground` it was louder than the code beside it, which is a third highlight for the same fact
+  rather than a quieter version of the one being removed. The indentation guide through that
   line was also visibly paler than the ones above and below, because the markers package paints them
   in a `::before` at `z-index: -1`, which lands _below_ every line background in the scroller's
   stacking context; at `z-index: 0` a guide is the same guide on every line. Measured off a

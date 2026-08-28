@@ -204,6 +204,17 @@ nothing. The dot now comes off unless the replaced range starts with one. The sa
 repeats the label for every item, and is dropped for the same reason it was ever noticed — the menu
 read `classclass`.
 
+**The selection is drawn by this plugin, and the reason is arithmetic rather than taste.** CodeMirror
+builds its selection rectangles from `coordsAtPos` — caret coordinates, which are the font's ascent
+and descent — so on a 1.6 line height a selected word is a 16px stripe inside a 21.8px line, next to
+a current-line highlight that is the whole line. No stylesheet reaches it: the height is in the
+element's `style` attribute, and it does not move when the line height does. `lib/selection.ts` draws
+the rectangles in a `layer()` of its own, taking the horizontal extent from the same `coordsAtPos`
+and the vertical extent from the line block, and hides CodeMirror's; `drawSelection` stays because
+the cursor layer is the other half of it. The current line is then highlighted only while nothing is
+selected — a selection already says where the caret is, and two highlights disagreeing about it is
+what the second one looks like.
+
 **Every tooltip in the editor is drawn on one card, and CodeMirror's own light/dark flag is why.**
 `@codemirror/view` paints `.cm-tooltip` from `&light` and `&dark` — its theme's flag, which this
 editor never sets, taking the shell's custom properties instead — so the light branch always won and

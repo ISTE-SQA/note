@@ -9,7 +9,6 @@ import { EditorState, type Extension } from "@codemirror/state";
 import {
     EditorView,
     drawSelection,
-    highlightActiveLine,
     highlightActiveLineGutter,
     highlightSpecialChars,
     keymap,
@@ -25,6 +24,7 @@ import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
 import { completion } from "../lib/completion.js";
 import { syncScriptFolding } from "../lib/fold.js";
+import { selectionLayers } from "../lib/selection.js";
 import { tooltipTheme } from "../lib/tooltips.js";
 import { sourceText } from "../lib/source.js";
 import { syncScript } from "../lib/syncscript.js";
@@ -115,7 +115,6 @@ onMounted(() => {
         extensions: [
             lineNumbers(),
             highlightActiveLineGutter(),
-            highlightActiveLine(),
             highlightSpecialChars(),
             drawSelection(),
             /**
@@ -128,6 +127,13 @@ onMounted(() => {
              * restated, because which colour a selection is is a decision about the product.
              */
             selectionTheme,
+            /**
+             * The selection drawn as tall as the line it is on, the current line highlighted only
+             * while there is not one, and the other occurrences of the selected word (`lib/selection.ts`).
+             * CodeMirror's own rectangles are the height of the *text*, which beside a full-height
+             * current-line band reads as two different ideas of what a line is.
+             */
+            selectionLayers(),
             rectangularSelection(),
             highlightSelectionMatches(),
             bracketMatching(),

@@ -61,6 +61,9 @@ export const tooltipTheme = EditorView.theme({
     "&.cm-editor .cm-tooltip-lint": {
         margin: 0,
         padding: 0,
+        // The severity bar runs down the left edge of a card with rounded corners, and a square bar
+        // against a round corner is the corner looking broken. The list is what clips it.
+        borderRadius: "inherit",
         maxWidth: "26rem",
         maxHeight: "16rem",
         overflowY: "auto",

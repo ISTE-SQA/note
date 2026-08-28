@@ -7756,3 +7756,35 @@ the plugin's shadow root, which is `@note/ui/base.css` reaching them exactly as 
 bar every non-`ScrollArea` scroller in the product wears, and the same 10px/`--border` the component
 draws. Headless Chromium renders no scrollbars at all (zero-width overlay), so this one cannot be
 photographed, only queried.
+
+**2026-08-28, last of the day: how the diagram's editor draws a selection.** Three things, one of
+them structural.
+
+- **CodeMirror's selection rectangles are the height of the _text_, not of the line.** They are built
+  from `coordsAtPos`, which returns caret coordinates — font ascent and descent — so at this editor's
+  1.6 line height a selected word sat in a 16px stripe on a 21.8px line, visibly shorter than the
+  current-line band beside it. It is not reachable from CSS: the rectangles carry their height in a
+  `style` attribute, and raising the line height to 3 leaves them at 16px (measured, because the
+  alternative was believing it). `lib/selection.ts` draws them in a `layer()` of its own, horizontal
+  extent from the same `coordsAtPos` and vertical extent from the line block, with CodeMirror's
+  hidden. Its own layer stays because that is where the cursor comes from — `drawSelection` cannot be
+  asked for one half of itself.
+- **A layer's class is installed with `classList.add`**, so it takes exactly one name. Passing
+  `"cm-selectionLayer hylimo-selection"` throws `InvalidCharacterError` on mount and the editor loses
+  every layer it has. The layer is `hylimo-selection` alone, and the selection colour is restated
+  against `--accent` — the token, not the decision.
+- **The current line is no longer highlighted while a selection exists.** CodeMirror's
+  `highlightActiveLine` marks the line of every range head whether the range is empty or not, so
+  selecting a word left two highlights arguing about where you are. Ours skips it when any range has
+  a length; the same applies to the marks on the other occurrences of the selected word, which are an
+  inline box and get their height from a `0.21em` block padding — half the leading.
+
+Also: the diagnostic card's severity bar was square against a rounded corner, which reads as the
+corner being broken. The list inside the card takes `border-radius: inherit`.
+
+Still not the product's `ScrollArea`, and probably cannot be: the completion menu and its
+documentation panel are DOM CodeMirror creates and destroys itself. They wear the fallback bar from
+`@note/ui/base.css`, which is the same 10px `--border` thumb the component draws —
+`getComputedStyle(panel, "::-webkit-scrollbar")` says 10px with a 9999px radius inside the plugin's
+shadow root. Headless Chromium renders zero-width overlay scrollbars, so this one can be queried but
+never photographed.

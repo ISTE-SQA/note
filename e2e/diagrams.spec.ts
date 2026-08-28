@@ -300,6 +300,50 @@ test.describe("a HyLiMo diagram", () => {
         await expect(menu).toBeVisible({ timeout: 15_000 });
     });
 
+    test("draws a selection as tall as its line, and drops the line highlight while there is one", async ({
+        page
+    }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Selecting diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Empty diagram");
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.press("Control+a");
+        await page.keyboard.insertText('classDiagram {\n    Person = class("Person")\n    Robot = class("Robot")\n}\n');
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+
+        // A word rather than a line, so that the other places it appears are marked too.
+        await view(page).locator(".cm-line").nth(1).locator("span.cm-hyl-function").first().dblclick();
+
+        const selected = await view(page).evaluate((root) => {
+            const height = (element: Element | null) =>
+                element ? Math.round(element.getBoundingClientRect().height * 10) / 10 : null;
+            return {
+                // CodeMirror's own rectangles are the height of the *text*: 16px on a 21.8px line.
+                selection: height(root.querySelector(".hylimo-selection .cm-selectionBackground")),
+                line: height(root.querySelector(".cm-line")),
+                match: height(root.querySelector(".cm-selectionMatch")),
+                highlighted: root.querySelectorAll(".cm-activeLine").length
+            };
+        });
+        expect(selected.selection, "the selection is drawn").not.toBeNull();
+        expect(Math.abs(selected.selection! - selected.line!), "and it is as tall as the line").toBeLessThan(0.5);
+        expect(Math.abs(selected.match! - selected.line!), "as is the mark on the same word elsewhere").toBeLessThan(1);
+        expect(selected.highlighted, "the current line is not also highlighted under a selection").toBe(0);
+
+        // Collapse it, and the line comes back: two highlights arguing about where you are is the
+        // thing being avoided, not the highlight itself.
+        await page.keyboard.press("ArrowRight");
+        await expect(view(page).locator(".cm-activeLine")).toHaveCount(1);
+    });
+
     test("marks the current line by weight, not with a box or a dimmed guide", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

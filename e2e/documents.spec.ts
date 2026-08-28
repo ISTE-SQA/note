@@ -1622,6 +1622,139 @@ test.describe("the document editor", () => {
         expect(measured.inner).toBe(0);
         expect(measured.rendered).toBeLessThan(total / 4);
     });
+
+    /**
+     * **Scrolling up past a card leaves the reader going up** (`scroll-anchor.ts`).
+     *
+     * Virtualisation is what makes the long page above possible and it is also what breaks this one:
+     * a card outside the drawn range is not mounted, and one coming back into it is a placeholder for
+     * a moment and its real height a moment later. Every one of those changes the height of the page
+     * *above the reader*, and the reader goes with it. Reported 2026-08-28, scrolling a page of embeds
+     * from the bottom: "I am further up before being reset back a bit again."
+     *
+     * The measurement is the complaint rather than the mechanism. Numbered lines are read off the top
+     * of the pane on every frame while the wheel turns steadily upwards, and going up a document means
+     * that number only ever falls; each rise is one throw, and the test names the largest.
+     *
+     * It has to be a **wheel** and it has to be **continuous**. CodeMirror corrects for this itself
+     * when it owns the scroller, when the editor has focus, or within 100ms of a wheel — so a test
+     * that clicked first, or that scrolled by assignment and waited a second between steps, passes
+     * against the bug. This one reads.
+     */
+    test("holds the reader's place while scrolling up past a card", async ({ page }) => {
+        const stamp = Date.now();
+        const lines = (from: number, to: number, word: string): string =>
+            Array.from(
+                { length: to - from },
+                (_, index) => `${word}-${String(from + index).padStart(3, "0")} lorem ipsum.`
+            ).join("\n");
+
+        await signIn(page);
+        /*
+         * A page to embed, rather than a table made on the spot.
+         *
+         * What the collapse costs is the difference between the card and the one line CodeMirror
+         * assumes for what it is not drawing, and what makes it *visible* is the card taking longer
+         * than a moment to come back — CodeMirror's own correction covers the first hundred
+         * milliseconds after a wheel. A card mounting a container with a document in it takes longer
+         * than that; a fresh table, sixteen rows and all, came back inside the window and this test
+         * passed against the bug.
+         *
+         * Short, though. A page taller than the pane virtualises its own text, so its card settles by
+         * a couple of hundred pixels the first time anybody reads it — a real shift, once, and not
+         * this one.
+         */
+        await createDocument(page, `Anchoring source ${stamp}`);
+        await focusEditor(page);
+        await page.keyboard.insertText(lines(0, 12, "INSIDE"));
+        await expect(content(page)).toContainText("INSIDE-011");
+
+        await createDocument(page, `Anchoring ${stamp}`);
+        await focusEditor(page);
+        // A page several panes tall with that card near the top: the arrangement where what is above
+        // the reader changes height while they are reading. The numbers are the landmarks.
+        await page.keyboard.insertText(lines(0, 120, "MARK"));
+        await expect(content(page)).toContainText("MARK-119");
+        // The text first and the card dropped in afterwards, from the top of the page: a drop lands
+        // where the pointer is, and the pointer is in the middle of whatever is on screen.
+        await page.keyboard.press("Control+Home");
+        await dragRowIntoDocument(page, `Anchoring source ${stamp}`);
+        await expect(shown(page).locator(".cm-note-embed-block").first()).toBeVisible({ timeout: 20_000 });
+        await expect(shown(page).locator(".cm-note-embed").first()).toContainText("INSIDE-011", { timeout: 20_000 });
+
+        /*
+         * Reloaded before the reading starts, and this is not hygiene.
+         *
+         * A card that was mounted a moment ago mounts again from the client's own cache, in well
+         * under the 100ms CodeMirror's correction covers — so a test that scrolls the page it has
+         * just built measures the one case that was never broken. After a reload the container is
+         * fetched, which is what a reader who opens a page and scrolls up it is doing.
+         */
+        await page.reload();
+        // Whichever tab the restored layout puts in front, this test is about that document: both of
+        // them are open, and the one holding the card is the one to read.
+        await page
+            .getByTestId("layout-tab")
+            .filter({ hasText: `Anchoring ${stamp}` })
+            .click();
+        await expect(content(page)).toContainText("MARK-000", { timeout: 20_000 });
+        await expect(shown(page).locator(".cm-note-embed-block").first()).toBeVisible({ timeout: 20_000 });
+
+        // Watch the top of the pane from inside the page: a reading per frame, so a throw that is
+        // corrected before the next assertion could run is still in the record.
+        await content(page).evaluate((element) => {
+            const scroller = element.closest("[data-slot=scroll-area-viewport]") as HTMLElement;
+            const win = window as unknown as { marks: number[]; scroller: HTMLElement };
+            win.scroller = scroller;
+            win.marks = [];
+            const read = (): void => {
+                const top = scroller.getBoundingClientRect().top;
+                for (const block of element.children) {
+                    if (block.getBoundingClientRect().bottom <= top + 1) {
+                        continue;
+                    }
+                    // Only while the top of the pane is on a line of this page. A card fills the pane
+                    // for several screens, and what it is showing there is its own container's
+                    // business — an embedded document virtualises its own text, so its height settles
+                    // while the reader is inside it and every line of the page below moves up. That
+                    // is not the page moving under them: the top of the pane is exactly where they
+                    // put it, which is what the frames on either side of the card record.
+                    const seen = block.matches(".cm-line") ? /MARK-(\d+)/.exec(block.textContent ?? "") : null;
+                    if (seen) {
+                        win.marks.push(Number(seen[1]));
+                    }
+                    break;
+                }
+                requestAnimationFrame(read);
+            };
+            read();
+        });
+
+        await content(page).evaluate(() => {
+            const win = window as unknown as { scroller: HTMLElement };
+            win.scroller.scrollTop = win.scroller.scrollHeight;
+        });
+        await page.waitForTimeout(2000);
+        await content(page).evaluate(() => ((window as unknown as { marks: number[] }).marks = []));
+
+        // The pane's own box, not the content's: scrolled to the bottom of a long document, the top
+        // of `.cm-content` is a screen and a half above the window and aiming at it aims at nothing.
+        const pane = (await shown(page).locator("[data-slot=scroll-area-viewport]").first().boundingBox())!;
+        await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
+        for (let turn = 0; turn < 50; turn += 1) {
+            await page.mouse.wheel(0, -120);
+            await page.waitForTimeout(60);
+        }
+        await page.waitForTimeout(1000);
+
+        const marks = await content(page).evaluate(() => (window as unknown as { marks: number[] }).marks);
+        const thrown = marks
+            .map((mark, index) => (index === 0 ? 0 : mark - marks[index - 1]))
+            .filter((step) => step > 0);
+        expect(marks.length, "the pane was read while it moved").toBeGreaterThan(30);
+        expect(marks[0] - marks[marks.length - 1], "the wheel took the reader a long way up").toBeGreaterThan(20);
+        expect(thrown, "the reader was never sent back down the page").toEqual([]);
+    });
 });
 
 /**

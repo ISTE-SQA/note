@@ -9,6 +9,7 @@ import { askForImagePreview } from "../preview.js";
 import { decodeEmbed, type EmbedRef } from "@note/editor-model";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
 import { copyText } from "@note/ui/lib/clipboard";
+import { holdScrollPosition } from "./scroll-anchor.js";
 
 /**
  * The rendered half of live preview: what stands in for source text when the cursor is elsewhere.
@@ -289,7 +290,7 @@ export class ImageWidget extends WidgetType {
         image.alt = this.alt;
         showWidth(image, this.width);
         // A picture has no height until it has arrived, and the height map keeps whatever it measured
-        // in the meantime — the same staleness `alignGripToFirstRow` describes for a card, and the
+        // in the meantime — the same staleness `watchCard` describes for a card, and the
         // same one-line answer.
         image.addEventListener("load", () => remeasureHeights(view));
         /*
@@ -394,6 +395,9 @@ export class ImageWidget extends WidgetType {
  * behaviour we had before this, rather than a thrown error in a `ResizeObserver`.
  */
 function remeasureHeights(view: EditorView): void {
+    // The reader is somewhere in this document, and a card that grew above them moves the page under
+    // them unless somebody says so in the same breath (`scroll-anchor.ts`).
+    holdScrollPosition(view);
     const internals = view as unknown as { viewState?: { mustMeasureContent?: boolean | string } };
     if (internals.viewState) {
         internals.viewState.mustMeasureContent = true;
@@ -401,12 +405,119 @@ function remeasureHeights(view: EditorView): void {
     view.requestMeasure();
 }
 
+/**
+ * How tall each block embed was last drawn, so that scrolling past one twice does not move the page.
+ *
+ * CodeMirror draws what is near the viewport and no more, and a widget it is not drawing is as tall
+ * as its `estimatedHeight` says — which was `-1`, "I do not know", and therefore one line of text. A
+ * page of cards is then a document whose length depends on where in it the reader is standing:
+ * scrolling up past a table took a thousand pixels out of the part above the viewport, the browser
+ * clamped the scroll position to what was left, and the reader landed a screen below where they had
+ * been going. On the way back down it grew again. Reported 2026-08-28 as the position resetting while
+ * scrolling up, and measured the same day on a page of nine embeds — each one falling to 56px the
+ * moment it left the viewport, and climbing back a beat after it returned.
+ *
+ * Two heights, because the two halves of the answer are asked of different elements. `block` is the
+ * wrapper, which is the line CodeMirror measures. `card` is the host, which is where the space has to
+ * be *held* while the container mounts again — otherwise the widget is redrawn empty, that emptiness
+ * is measured, and the collapse happens anyway, one frame later than before.
+ *
+ * Keyed by what the source says rather than per editor: the same container at the same width is the
+ * same height in every pane, near enough, and a wrong guess is corrected by the first measurement of
+ * what was actually drawn. A number per embed a reader has scrolled past is not worth a lifetime.
+ */
+interface DrawnSize {
+    block: number;
+    card: number;
+}
+
+const drawnSizes = new Map<string, DrawnSize>();
+
+function sizeKey(ref: EmbedRef): string {
+    return `${ref.containerId}:${ref.mode}:${ref.width ?? "auto"}`;
+}
+
+/**
+ * How long a card has to hold still before its height counts as its height, in milliseconds.
+ *
+ * A card does not arrive at a size, it climbs to one: mounting one measured 46px, then 325, then 340
+ * over four frames, and a card whose container is still fetching its document is 21px of nothing for
+ * as long as that takes. Any of those written down as "how tall this embed is" is worse than writing
+ * nothing down, because the number is then reserved for and the collapse this whole mechanism exists
+ * to prevent is the thing that gets remembered.
+ *
+ * So the last measurement wins only if nothing follows it. The wait is generous next to the ~100ms a
+ * re-mount was measured taking, and costs nothing but a timer: an embed scrolled past before it
+ * settles simply leaves the previous, good answer in place.
+ */
+const SETTLED = 300;
+
+/** A card on its way out of the DOM measures zero, and zero is not a height worth reserving. */
+function rememberSize(key: string, wrapper: HTMLElement, host: HTMLElement): void {
+    const block = wrapper.getBoundingClientRect().height;
+    const card = host.getBoundingClientRect().height;
+    if (block <= 0 || card <= 0) {
+        return;
+    }
+    drawnSizes.set(key, { block, card });
+}
+
 /** `1.9rem`, the height `.cm-note-embed-block` gives a grip when there is nothing better to say. */
 const CARD_GRIP = 30.4;
 
-function alignGripToFirstRow(view: EditorView, wrapper: HTMLElement, host: HTMLElement): () => void {
+/**
+ * Everything a drawn card is watched for, all of it hanging off one `ResizeObserver`.
+ *
+ * Three answers come out of the same measurement, so they are asked together: where the grip stands
+ * beside the container's first row, what height this embed settles at (`drawnSizes`), and — until it
+ * has one — the height it had last time. The fourth is the one it tells CodeMirror about: a card that
+ * changed size is a document whose lines have moved, which is both a height map to re-read and a
+ * reader to keep still.
+ */
+function watchCard(view: EditorView, wrapper: HTMLElement, host: HTMLElement, key: string): () => void {
     let frame = 0;
+    let settling = 0;
+    let holding = 0;
+    /*
+     * The card keeps the size it had, for as long as it takes to get it back.
+     *
+     * `estimatedHeight` holds the space while the widget is *not drawn*; this holds it through the
+     * moment it is drawn again, which is the same collapse arriving from the other side. A container
+     * mounts over several frames — a card measured 46px, then 325, then 340 — and without this the
+     * reader watching that part of the page sees the card they scrolled back to appear as an empty
+     * strip and then shove everything under it down.
+     *
+     * Given up after `SETTLED` whatever has happened by then, because the alternative is a hole in
+     * the page that nothing ever closes: a container that is genuinely shorter than it used to be, or
+     * one whose plugin never answers, would otherwise keep a seat warm for the rest of the session.
+     * A `min-block-size` is only ever a floor, so a container that comes back *taller* is unaffected.
+     */
+    const reserve = drawnSizes.get(key)?.card ?? 0;
+    let reserving = reserve > 0;
+    const release = (): void => {
+        clearTimeout(holding);
+        if (!reserving) {
+            return;
+        }
+        reserving = false;
+        host.style.minBlockSize = "";
+        remember();
+    };
+    // Every size this card is drawn at passes through here, and the one it stops at is the one worth
+    // keeping — see `SETTLED`. Never the size it is being *held* at, which is a memory of a memory.
+    const remember = (): void => {
+        if (reserving) {
+            return;
+        }
+        clearTimeout(settling);
+        settling = window.setTimeout(() => rememberSize(key, wrapper, host), SETTLED);
+    };
+    if (reserving) {
+        host.style.minBlockSize = `${reserve}px`;
+        holding = window.setTimeout(release, SETTLED);
+    }
     const measure = (): void => {
+        remember();
         const box = wrapper.getBoundingClientRect();
         const drawn = traceExtent(wrapper, host, box);
         const entry = findEntry(host.shadowRoot ?? host, "start");
@@ -434,6 +545,8 @@ function alignGripToFirstRow(view: EditorView, wrapper: HTMLElement, host: HTMLE
     observer.observe(host);
     return () => {
         cancelAnimationFrame(frame);
+        clearTimeout(settling);
+        clearTimeout(holding);
         observer.disconnect();
     };
 }
@@ -771,7 +884,7 @@ function selectOnClick(view: EditorView, wrapper: HTMLElement, host: HTMLElement
 
 export class EmbedWidget extends WidgetType {
     private dispose: Promise<() => void> | undefined;
-    private unalign: (() => void) | undefined;
+    private unwatch: (() => void) | undefined;
 
     constructor(
         private readonly ref: EmbedRef,
@@ -795,6 +908,18 @@ export class EmbedWidget extends WidgetType {
             other.ref.mode === this.ref.mode &&
             other.block === this.block
         );
+    }
+
+    /**
+     * How much room to keep for this card when it is not being drawn — `drawnSizes` above, and the
+     * reason it is written down.
+     *
+     * Block only. An inline embed is a badge in a sentence, whose height is the line it is in and
+     * whose `estimatedHeight` CodeMirror reads for a different question entirely (whether the widget
+     * is tall enough to matter to the height map at all).
+     */
+    override get estimatedHeight(): number {
+        return this.block ? (drawnSizes.get(sizeKey(this.ref))?.block ?? -1) : -1;
     }
 
     override toDOM(view: EditorView): HTMLElement {
@@ -843,7 +968,7 @@ export class EmbedWidget extends WidgetType {
             // measures are true of an empty card: where its trailing edge is, which is where the
             // resize handle stands, and where the ⋯ button goes. The observer catches the rest when
             // the container arrives and every time it changes size afterwards.
-            this.unalign = alignGripToFirstRow(view, root, host);
+            this.unwatch = watchCard(view, root, host, sizeKey(this.ref));
         }
         if (!this.render) {
             // Standalone use — mail compose before a draft exists, a unit test, the render service
@@ -873,8 +998,8 @@ export class EmbedWidget extends WidgetType {
     }
 
     override destroy(): void {
-        this.unalign?.();
-        this.unalign = undefined;
+        this.unwatch?.();
+        this.unwatch = undefined;
         const pending = this.dispose;
         this.dispose = undefined;
         void pending?.then((dispose) => dispose()).catch(() => undefined);

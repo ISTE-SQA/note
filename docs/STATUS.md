@@ -2,7 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): the margin beside the text is the page, and CodeMirror knows how tall a card
+**2026-08-28 (last): the reader keeps their place while the page around them arrives.**
+
+- **Scrolling up past a card no longer throws the reader back down** (ADR 0089, `scroll-anchor.ts`).
+  Reported as the position resetting while scrolling up a page of embeds, and measured at about a
+  thousand pixels a pass. Three things were true at once: a card CodeMirror is not drawing is as tall
+  as its `estimatedHeight`, which was "one line"; a card it has just redrawn is an empty strip for a
+  hundred milliseconds and gets measured that way; and CodeMirror's own scroll anchoring never runs
+  here, because it wants its own scroller, or focus, or a wheel in the last 100ms — and this editor
+  scrolls in the pane's `ScrollArea`, a reader has clicked nothing, and a container mounts a beat too
+  late. So an embed now remembers the height it **settles** at and answers `estimatedHeight` with it,
+  a redrawn card holds that height as a floor while its container comes back, and the editor anchors
+  its own scrolling: what is at the top of the window is marked on every scroll and put back whenever
+  anything changes height. Written as a position rather than a delta, so it costs nothing where
+  CodeMirror already corrects. Measured per frame over a full pass, in both directions: one throw
+  before, none after.
+
+**2026-08-28: the margin beside the text is the page, and CodeMirror knows how tall a card
 is.**
 
 - **A press in the strip either side of the text lands on the line beside it** (`margin-click.ts`).

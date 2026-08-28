@@ -8,6 +8,7 @@ import { embedSelection } from "./embed-select.js";
 import { formatBar } from "./format-bar.js";
 import { livePreview } from "./live-preview.js";
 import { marginClick } from "./margin-click.js";
+import { scrollAnchor } from "./scroll-anchor.js";
 import { ruleNavigation } from "./rule-nav.js";
 import { defaultSlashCommands, slashCommands, type SlashCommand } from "./slash.js";
 import type { EmbedRenderer } from "./widgets.js";
@@ -112,6 +113,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         embedResize(),
         embedNavigation(),
         marginClick(),
+        scrollAnchor(),
         ruleNavigation(),
         clipboard(),
         contextMenu(),

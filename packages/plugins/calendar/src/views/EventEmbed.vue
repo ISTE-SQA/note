@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import EventCard from "../components/EventCard.vue";
-import EventView from "./EventView.vue";
 import { CANCELLED_TITLE } from "../lib/chip";
 import { formatWhen, isCancelled, readEvent, startsAt } from "../lib/model";
-import { anchorOf, type Anchor } from "../lib/interaction";
 import type { ContainerContext } from "@note/plugin-api";
-import { computed, ref } from "vue";
+import { computed } from "vue";
 
 /**
  * An event inside something else: a line in a document, a mail, a chat message.
@@ -14,18 +11,20 @@ import { computed, ref } from "vue";
  * have, which is what an embedded event is for. Editing it means opening it; the fields are a form
  * and a form in the middle of a paragraph is a trap for the caret.
  *
- * **So the card is the way in**, and a click opens it *here* rather than somewhere else: the reader
- * is in the middle of a document or a conversation, and taking the page away to answer "what is this
- * meeting" is a poor trade for two lines they were already looking at. `EventCard` is the same card
- * the calendar's grids open, and its one button is the tab, for when the answer is not enough.
+ * **A click goes to the calendar** (§7.9, ADR 0087), and the appointment's card opens there, on the
+ * week it is in. It used to open that card *here* — and a popover the width of the whole form, drawn
+ * over the document or the conversation somebody is reading, covers what they were reading in order
+ * to answer a question they asked about it. The week is where an appointment has room, and where the
+ * days either side of it are the rest of the answer.
  *
- * `.stop` is the other half of that: a click that nothing catches carries on up through the shadow
- * host into whatever the embed is sitting in, and pressing an appointment inside a chat message
- * registered as pressing the message.
+ * So this opens the event the **ordinary** way: not `exact`, so the calendar it lives in captures it,
+ * opens instead of it, and is handed the entry to show. An event in no calendar — nothing makes one,
+ * and nothing forbids it either — falls back to a tab of its own, which is what an uncaptured open
+ * has always meant.
  *
- * The card holds `EventView` **directly** rather than through `ui.embed`, and has to: this context is
- * already the event's, and a container may not embed itself — the shell's loop guard refuses it, and
- * is right to, because the chain from the card's portal runs back through this very embed.
+ * `.stop` is the other half of it: a click that nothing catches carries on up through the shadow host
+ * into whatever the embed is sitting in, and pressing an appointment inside a chat message registered
+ * as pressing the message.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -52,13 +51,11 @@ const when = computed(() => {
     return cancelled.value ? `Cancelled · ${spelled}` : spelled;
 });
 
+/** What the click will do, for anyone who cannot see where it lands. */
 const label = computed(() => {
     const title = props.ctx.container.value.title || "this event";
-    return cancelled.value ? `Show ${title} (cancelled)` : `Show ${title}`;
+    return cancelled.value ? `Show ${title} in the calendar (cancelled)` : `Show ${title} in the calendar`;
 });
-
-/** Where the click landed. The card measures nothing here — there is no grid — so this is the anchor. */
-const card = ref<Anchor | null>(null);
 </script>
 
 <template>
@@ -67,7 +64,7 @@ const card = ref<Anchor | null>(null);
         type="button"
         :aria-label="label"
         data-testid="event-embed-open"
-        @click.stop="card = anchorOf($event)"
+        @click.stop="ctx.ui.open(ctx.containerId)"
     >
         <div
             class="flex min-w-11 flex-col items-center justify-center rounded-[calc(var(--radius)-2px)] bg-muted p-1 leading-[1.1]"
@@ -84,19 +81,4 @@ const card = ref<Anchor | null>(null);
             <p v-if="fields.location" class="text-[0.75rem] text-muted-foreground">{{ fields.location }}</p>
         </div>
     </button>
-
-    <EventCard
-        v-if="card"
-        :ctx="ctx"
-        :container-id="ctx.containerId"
-        :at="card"
-        :label="ctx.container.value.title || 'Untitled event'"
-        @open="
-            card = null;
-            ctx.ui.open(ctx.containerId, { exact: true });
-        "
-        @close="card = null"
-    >
-        <EventView :ctx="ctx" />
-    </EventCard>
 </template>

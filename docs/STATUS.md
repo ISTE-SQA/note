@@ -2,7 +2,25 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): a cancelled event says so outside the grids, and an embedded calendar sends you
+**2026-08-28 (last): the card opens on the week, wherever it was asked for — and in a quarter of a
+second rather than two.**
+
+- **An embedded _event_ goes to the calendar too**, not only an embedded calendar's agenda row. The
+  card is the width of the event's whole form; drawn over the document or the chat message somebody is
+  reading it covers what they were reading to answer a question they asked about it, and it does that
+  where the days either side — the rest of the answer — do not fit. `EventEmbed` now opens the entry
+  the ordinary way and the calendar captures it. That leaves **one** route into `EventCard`, so the
+  loop guard it used to have to dodge (a container may not embed itself, and an event's own embed
+  rendering the card ran back through itself) is no longer reachable.
+- **The card took 1.9 seconds to appear.** It waits on `revealIn`, whose defaults keep correcting the
+  scroll for `atLeast: 1500`ms before they will call it an arrival — right for a transcript whose
+  embeds mount one after another, pointless for a grid that is one render and then still. Measured on
+  the same three routes, before and after: event embed **1871 → 269**ms, search hit **1848 → 229**ms,
+  a click on a chip (which never went through `reveal`) 78 → 37ms.
+- The chip poll also looks after a tick rather than after a 50ms sleep, so a calendar already showing
+  the day is not charged for the case that is still mounting.
+
+**2026-08-28: a cancelled event says so outside the grids, and an embedded calendar sends you
 to the calendar.**
 
 - **Grey and struck through wherever an appointment is drawn**, not only in the month, the week and

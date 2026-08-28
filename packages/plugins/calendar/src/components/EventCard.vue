@@ -17,14 +17,16 @@ import type { ContainerContext } from "@note/plugin-api";
  * calendar with one shape for making an appointment and another for reading one is two calendars. The
  * difference is the content, which is not written here — **what is inside is the event's own view**,
  * handed in as the default slot, so the card and the page can never drift into two descriptions of
- * one meeting. The two callers supply it two ways, for the one reason that decides it:
+ * one meeting. `CalendarView` has the *calendar's* context and cannot make one for an entry, so it
+ * mounts the event through `ui.embed` ({@link EventMount}) and the shell builds the context.
  *
- *  - `CalendarView` has the *calendar's* context and cannot make one for an entry, so it mounts the
- *    event through `ui.embed` ({@link EventMount}) and the shell builds the context.
- *  - `EventEmbed` already **is** the event's context, so it renders `EventView` directly — and has
- *    to, because embedding a container inside itself is what the shell's loop guard refuses.
- *
- * The chrome is one strip: the way in, and the way out.
+ * **It only ever opens on the week.** An appointment clicked anywhere else — embedded in a page, in a
+ * chat message, in an agenda, in a search result — goes to the calendar first, and this opens there
+ * (ADR 0087). A card of this size drawn over the document somebody is reading covers what they were
+ * reading to answer a question they asked about it; on the week the days either side of the meeting
+ * are the rest of the answer. That also leaves one route in, so the loop guard this used to have to
+ * dodge — a container may not embed itself, and an event's own embed rendering the card ran back
+ * through itself — is no longer a thing anybody can reach.
  */
 const props = defineProps<{
     ctx: ContainerContext;

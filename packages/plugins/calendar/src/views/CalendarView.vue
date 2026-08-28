@@ -129,11 +129,16 @@ onBeforeUnmount(
                  * *rendered* chip and there are two asynchronies between the fetch and it. The bound
                  * is generous — a fresh tab loads a plugin bundle first — and expiring is not an
                  * error: the entry may simply be outside the window this scale draws.
+                 *
+                 * A tick before the first look, and a frame between tries: a calendar that is already
+                 * showing the day answers on the first pass, and that case must not be charged for
+                 * the one that is not.
                  */
                 const deadline = Date.now() + 4000;
+                await nextTick();
                 let chips = chipsFor();
                 while (chips.length === 0 && Date.now() < deadline) {
-                    await new Promise((settle) => setTimeout(settle, 50));
+                    await new Promise((settle) => setTimeout(settle, 32));
                     await nextTick();
                     chips = chipsFor();
                 }
@@ -160,9 +165,19 @@ onBeforeUnmount(
                 }
                 const viewport = chip.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
                 if (viewport) {
-                    // Only this grid's scroller. `scrollIntoView` walked every scroller out to the
-                    // shell's panes, so landing on an appointment moved the page under the tab strip.
-                    await revealIn(viewport, () => chipsFor()[0]);
+                    /**
+                     * Only this grid's scroller. `scrollIntoView` walked every scroller between the
+                     * chip and the document, through shadow roots and out into the shell's own panes,
+                     * so landing on an appointment moved the page under the tab strip.
+                     *
+                     * **And briefly.** `revealIn`'s defaults keep correcting for a second and a half
+                     * before they will call it an arrival, which is right for a transcript whose
+                     * embeds mount one after another and pointless here: a grid is one render, and
+                     * nothing in it grows afterwards. The card waits on this, so those defaults were
+                     * the whole of why an appointment opened from a search took two seconds to show
+                     * anything — the calendar was on the right day almost at once, and then sat there.
+                     */
+                    await revealIn(viewport, () => chipsFor()[0], { atLeast: 0, quiet: 100 });
                 }
                 /**
                  * The card last, and only once the scrolling has finished: it is anchored to the box

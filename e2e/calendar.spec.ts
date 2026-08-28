@@ -188,11 +188,18 @@ test.describe("an event opens as a card", () => {
     });
 
     /**
-     * The other route, and the reason there are two: an embedded event is *already* the event's
-     * context, and a container may not embed itself — the shell's loop guard refuses it — so the card
-     * renders the view directly there. The behaviour has to be identical from the outside.
+     * **An appointment clicked anywhere but the week goes to the week** (ADR 0087).
+     *
+     * This card is the width of the event's whole form. Drawn over the document — or the chat message
+     * — somebody is reading, it covers what they were reading in order to answer a question they
+     * asked about it, and it does that where there is no room for the days either side that are the
+     * rest of the answer. So an embedded event opens the entry the ordinary way, the calendar it
+     * lives in captures it, and the card opens there.
+     *
+     * The card still opens **on its own**, which is the half worth asserting: arriving at a wall of
+     * thirty chips with one of them flashing is arriving somewhere, not being answered.
      */
-    test("clicking an event embedded in a page shows the same card", async ({ page }) => {
+    test("clicking an event embedded in a page opens it on the week", async ({ page }) => {
         const stamp = Date.now();
         const calendarTitle = `Diary ${stamp}`;
         const eventTitle = `Handover ${stamp}`;
@@ -211,12 +218,14 @@ test.describe("an event opens as a card", () => {
         await expect(embed).toBeVisible({ timeout: 15_000 });
         await embed.click();
 
-        const card = page.getByTestId("event-card");
-        await expect(card).toBeVisible();
-        await expect(card.getByLabel("Title")).toHaveValue(eventTitle, { timeout: 15_000 });
-        // The document is still the page being read, which is the whole of why the card exists here.
+        // The calendar, and not the appointment: capture is the whole point of the route.
+        await expect(tab(page, calendarTitle)).toHaveCount(1);
         await expect(tab(page, eventTitle)).toHaveCount(0);
-        await expect(shown(page).getByTestId("document-view").first()).toBeVisible();
+        const card = page.getByTestId("event-card");
+        await expect(card).toBeVisible({ timeout: 15_000 });
+        await expect(card.getByLabel("Title")).toHaveValue(eventTitle, { timeout: 15_000 });
+        // And it is on the week, not over the page that was being read.
+        await expect(shown(page).getByTestId("document-view")).toHaveCount(0);
     });
 
     /**
@@ -280,7 +289,7 @@ test.describe("an event opens as a card", () => {
         await expect(embed).toBeVisible({ timeout: 15_000 });
         await expect(embed).toContainText("Cancelled");
         // And it says it to a reader who cannot see the strike, which is the half a class cannot do.
-        await expect(embed).toHaveAttribute("aria-label", `Show ${eventTitle} (cancelled)`);
+        await expect(embed).toHaveAttribute("aria-label", `Show ${eventTitle} in the calendar (cancelled)`);
         const struck = await embed
             .locator("p")
             .first()

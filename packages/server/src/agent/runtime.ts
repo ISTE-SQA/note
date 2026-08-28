@@ -777,7 +777,23 @@ export class AgentRuntime {
          * would stop the conversation at the one moment the person is present and engaged.
          */
         const asks = risk === "confirm" || (risk === "write" && mode === "ask");
-        if (asks && !(await this.deps.approvals.granted(state.chatId, call.name))) {
+        /*
+         * **A grant answers for `write` and for nothing else.**
+         *
+         * A grant row is keyed by `(chat, tool)` and is only ever *written* for a `write` call — but
+         * a tool name is not a class. `classify` exists precisely to make one call of a tool
+         * `confirm` while another is `write`: renaming a container the agent made this turn is
+         * `write` and renaming somebody else's is `confirm`, and `invoke_capability`/`run_action`
+         * dispatch to a whole manifest's worth of classes under one name. So consulting the grant on
+         * the class it was *not* taken for let one click on "stop asking" wave through every later
+         * `confirm` of that tool — the escalations of ADR 0035, the pull budget's ninth call, and
+         * `importHistory` behind a grant taken for `stopImport`.
+         *
+         * ADR 0035: a `confirm` operation "cannot be auto-approved and cannot be stickied". This is
+         * where that is true, and it has to be checked against the class of *this* call.
+         */
+        const waved = risk === "write" && (await this.deps.approvals.granted(state.chatId, call.name));
+        if (asks && !waved) {
             /*
              * The answer, if this is the call the turn already stopped on.
              *

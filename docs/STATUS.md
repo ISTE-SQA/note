@@ -7680,3 +7680,26 @@ second measurement to find. One editor has two of them — a container arriving 
 block of this page on its way to a new position — and they draw through the same marks. Keyed by the
 view, the second to speak overwrote the first's registration and then cancelled it on the way out,
 which left the source cell holding a rule it had already been told to drop.
+
+**2026-08-28, later: the completion menu.** Three complaints, one root cause and one own goal.
+
+- **One letter was not enough to open the menu, and Ctrl-Space did nothing.** Both are the same bug,
+  and it is not in the server: HyLiMo answers a single letter with 154 items (checked against
+  `CompletionEngine` in Node). Its `filterText` is dotted — `.toString`, because the same list serves
+  `person.toS` — the LSP client uses `filterText` as the option's `label`, and CodeMirror's fuzzy
+  matcher matches a **single-character query only at the start of a label**. So `c` against `.class`
+  matched nothing and the whole answer was discarded; two letters take the general path and match
+  anywhere, which is why it looked like a two-letter minimum. The dot comes off in `lib/completion.ts`
+  unless the replaced range starts with one, which is exactly the member-access case it was there for.
+- **The documentation panel was mine to lose.** It is a child of the completion tooltip positioned at
+  `left: 100%`, and the `overflow: hidden` that keeps the list inside the menu's rounded corners
+  clipped it away completely. It had been in the DOM at full size the whole time. A tooltip that hosts
+  another tooltip cannot clip itself.
+- **Nothing was needed to get it out of the pane.** The first fix attempted was
+  `tooltips({ position: "fixed" })`, on the theory that the `ScrollArea` was clipping it; the computed
+  position is `fixed` with or without that line, because that is CodeMirror's default off iOS. The
+  extension was removed rather than left in as a no-op with an explanation attached.
+
+Also: the panel is capped at `20rem` and scrolls (a standard-library function's docs measured 1467px
+and covered the window), and its lists get their markers back — the shell's preflight takes them off
+every `ul` in the product.

@@ -27,7 +27,11 @@ const menuTheme = EditorView.theme({
         background: "var(--popover, var(--background, #fff))",
         color: "var(--popover-foreground, var(--foreground, inherit))",
         boxShadow: "0 10px 24px -8px rgb(0 0 0 / 25%)",
-        overflow: "hidden",
+        // **No `overflow: hidden`**, however much the rounded corners would like it. The
+        // documentation panel is a *child* of this element, placed at `left: 100%` — outside its box
+        // by construction — so clipping the corners clips the entire panel away. It was in the DOM at
+        // its full size the whole time, which is why it read as "there is no second panel" rather
+        // than as a style bug. The list's own padding keeps the rows off the corners instead.
 
         "& > ul": {
             // Monospace, unlike the slash menu's: these are identifiers, and they are about to be
@@ -95,7 +99,15 @@ const menuTheme = EditorView.theme({
         color: "var(--popover-foreground, var(--foreground, inherit))",
         boxShadow: "0 10px 24px -8px rgb(0 0 0 / 25%)",
         padding: "0.5rem 0.75rem",
-        maxWidth: "22rem",
+        // Not the width: CodeMirror writes `max-width` into this element's `style` attribute as it
+        // places it, capped at its own 400px, and an inline declaration beats any rule here. The
+        // height is nobody's, and a standard-library function's documentation runs to a page and a
+        // half — unbounded, `canvas` measured 1467px and covered the window from top to bottom.
+        maxHeight: "20rem",
+        overflowY: "auto",
+        // The base theme's `pre-line` is for documentation that arrives as plain text. This is
+        // rendered Markdown, where the newlines between the tags are not content.
+        whiteSpace: "normal",
         fontFamily: "inherit",
         fontSize: "0.8125rem",
         lineHeight: 1.5,
@@ -105,7 +117,8 @@ const menuTheme = EditorView.theme({
             fontSize: "0.95em"
         },
         "& p": { margin: "0.35rem 0" },
-        "& ul": { margin: "0.35rem 0", paddingLeft: "1.1rem" },
+        // `listStyle` because the shell's preflight takes the markers off every list in the product.
+        "& ul": { margin: "0.35rem 0", paddingLeft: "1.1rem", listStyle: "disc" },
         "& strong": { fontWeight: 650 }
     },
 
@@ -130,26 +143,54 @@ const menuTheme = EditorView.theme({
 });
 
 /**
- * The server's completions, minus the detail that repeats the label.
+ * The server's completions, with the dot that is not being typed taken off the front of them.
  *
- * HyLiMo answers with `detail` set to the same string as `label` for every item — so the menu read
- * `classclass`, `actoractor`, once for the name and once for the column that exists to say something
- * *else* about it. Dropped here rather than restyled away, because the two are separate elements and
- * no stylesheet can compare them.
+ * Two things about HyLiMo's items need answering here, and both come from the same field. Every item
+ * carries `filterText: ".toString"` — dotted, because the same list serves `person.toS`, where the
+ * range being replaced *starts at the dot* — and `@codemirror/lsp-client` uses `filterText` as the
+ * option's `label`, which is the string CodeMirror filters on.
+ *
+ * **The dot broke completion on the first letter, and Ctrl-Space with it.** CodeMirror's fuzzy
+ * matcher has one special case: "for single-character queries, only match when they occur right at
+ * the start" (`FuzzyMatcher.match`). A query of `c` against `.class` does not start there, so every
+ * one of the ninety-odd options the server had just returned was filtered out and no menu opened —
+ * and it looked like the menu needing two letters, because two characters take the general path and
+ * match anywhere. Pressing Ctrl-Space made no difference for the same reason: the request was sent,
+ * answered, and thrown away by the filter.
+ *
+ * So the dot comes off unless it is *there* — the replaced range starts with one exactly when the
+ * completion is a member access, which is the case the prefix was for. Insertion is unaffected: the
+ * client sets `apply` to the server's own text whenever it differs from the label, and this puts the
+ * original label back as `apply` in the one case where it did not.
+ *
+ * **`detail` repeats the label.** HyLiMo sets it to the same string for every item, so the menu read
+ * `classclass`, once for the name and once for the column that exists to say something *else* about
+ * it. Dropped here rather than restyled away, because the two are separate elements and no
+ * stylesheet can compare them.
  */
+export function readable(options: readonly Completion[], member: boolean): Completion[] {
+    return options.map((option) => {
+        const strip = !member && option.label.startsWith(".");
+        const label = strip ? option.label.slice(1) : option.label;
+        return {
+            ...option,
+            label,
+            // `apply` is already the server's text wherever that differed from the label; where it
+            // did not, the label *was* the text, and the text still has its dot.
+            apply: strip ? (option.apply ?? option.label) : option.apply,
+            // What the row shows is `displayLabel`, and that is what the detail repeats.
+            detail: option.detail === (option.displayLabel ?? label) ? undefined : option.detail
+        };
+    });
+}
+
 const source: CompletionSource = async (context) => {
     const result = await serverCompletionSource(context);
     if (result === null) {
         return null;
     }
-    return {
-        ...result,
-        options: result.options.map((option: Completion) =>
-            // `label` is the server's `filterText` (`.class`, prefixed so a member completes after a
-            // dot); what the row shows is `displayLabel`, and that is what the detail repeats.
-            option.detail === (option.displayLabel ?? option.label) ? { ...option, detail: undefined } : option
-        )
-    };
+    // The replaced range starts with a dot exactly when this is a member access.
+    return { ...result, options: readable(result.options, context.state.sliceDoc(result.from, result.from + 1) === ".") };
 };
 
 /**

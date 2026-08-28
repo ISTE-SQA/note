@@ -197,6 +197,109 @@ test.describe("a HyLiMo diagram", () => {
         expect(offset, "the line numbers stay against the left edge of the scrolled pane").toBeLessThanOrEqual(1);
     });
 
+    test("completes from the first letter, and shows the documentation beside the menu", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Completing diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Empty diagram");
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.press("Control+a");
+        // A program that parses: HyLiMo computes completions by *running* the source, and answers a
+        // document with an unclosed brace with nothing at all.
+        await page.keyboard.insertText('classDiagram {\n    Person = class("Person")\n    Robot = \n}\n');
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+
+        await page.keyboard.press("Control+Home");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("ArrowDown");
+        await page.keyboard.press("End");
+        await page.keyboard.type("c");
+
+        // **One letter.** The server answers ninety-odd options for it; they used to be filtered out
+        // to nothing, because their labels carry HyLiMo's `.` prefix and CodeMirror only matches a
+        // one-character query at the start of a label.
+        const menu = view(page).locator(".cm-tooltip-autocomplete");
+        await expect(menu).toBeVisible({ timeout: 15_000 });
+        expect(await menu.locator("li").count(), "one letter is enough to offer something").toBeGreaterThan(0);
+
+        // The documentation panel, which is where most of HyLiMo's help is.
+        const panel = view(page).locator(".cm-completionInfo");
+        await expect(panel).toBeVisible();
+        await expect(panel).toContainText(/\w/);
+
+        // And it is *painted*. It was in the DOM at its full size while two different boxes clipped it
+        // away — the menu's own `overflow: hidden`, and the pane's scroller — so its rectangle proves
+        // nothing on its own and the pixel is the assertion.
+        // And it is *painted*. It was in the DOM at its full size the whole time — the menu's own
+        // `overflow: hidden` clipped away a child that is placed at `left: 100%` by construction — so
+        // its rectangle proves nothing on its own. What proves it is the picture changing where the
+        // panel is: a patch of the diagram beyond the pane's edge, photographed with the panel up and
+        // again without it.
+        const where = await view(page).evaluate((root) => {
+            const box = root.querySelector(".cm-completionInfo")!.getBoundingClientRect();
+            const pane = root.querySelector("[data-testid='hylimo-source-pane']")!.getBoundingClientRect();
+            return {
+                top: Math.round(box.top + 10),
+                right: box.right,
+                from: Math.round(Math.max(pane.right + 8, box.left + 8))
+            };
+        });
+        expect(where.right - 8, "the panel reaches past the pane, which is what used to clip it").toBeGreaterThan(
+            where.from
+        );
+        const shown = (await page.screenshot({ type: "png" })).toString("base64");
+
+        // Asked for explicitly, it comes back — and taking it away is also how the patch above is
+        // measured, so the two questions are answered by the same two keystrokes.
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        const hidden = (await page.screenshot({ type: "png" })).toString("base64");
+        const changed = await page.evaluate(
+            async ({ shown, hidden, where }) => {
+                const read = async (data: string) => {
+                    const image = new Image();
+                    image.src = `data:image/png;base64,${data}`;
+                    await image.decode();
+                    const canvas = document.createElement("canvas");
+                    canvas.width = image.width;
+                    canvas.height = image.height;
+                    const ctx = canvas.getContext("2d")!;
+                    ctx.drawImage(image, 0, 0);
+                    const scale = image.width / window.innerWidth;
+                    return ctx.getImageData(
+                        Math.round(where.from * scale),
+                        Math.round(where.top * scale),
+                        Math.round(120 * scale),
+                        Math.round(160 * scale)
+                    ).data;
+                };
+                const a = await read(shown);
+                const b = await read(hidden);
+                let differing = 0;
+                for (let index = 0; index < a.length; index += 4) {
+                    if (Math.abs(a[index]! - b[index]!) > 8 || Math.abs(a[index + 2]! - b[index + 2]!) > 8) {
+                        differing += 1;
+                    }
+                }
+                return Math.round((differing / (a.length / 4)) * 100);
+            },
+            { shown, hidden, where }
+        );
+        // The two pictures differ only where the panel put ink: its background is the popover colour,
+        // which in a light theme is the white the diagram already was. A fifth of the patch is text.
+        expect(changed, "the panel is painted out there: closing it changes the picture").toBeGreaterThan(5);
+
+        await page.keyboard.press("Control+Space");
+        await expect(menu).toBeVisible({ timeout: 15_000 });
+    });
+
     test("marks the current line by weight, not with a box or a dimmed guide", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

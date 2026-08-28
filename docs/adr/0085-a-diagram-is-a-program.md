@@ -193,6 +193,23 @@ pith line: it runs 13% of the radius inside the rind, which at this size is half
 strokes half a stroke apart are one thick line. The three segment lines say the same thing and
 survive being drawn.
 
+**HyLiMo's completions need two things done to them before CodeMirror will show them**, and both
+come from one field. Every item carries `filterText: ".toString"` — dotted, because the same list
+serves `person.toS`, where the range being replaced starts at the dot — and `@codemirror/lsp-client`
+uses `filterText` as the option's `label`, which is the string the menu filters on. CodeMirror's
+fuzzy matcher has one special case, that a **single-character query matches only at the start of a
+label**, so `c` against `.class` matched nothing: the server's ninety-odd answers were fetched and
+then filtered away, which looked like a menu that needed two letters and like Ctrl-Space doing
+nothing. The dot now comes off unless the replaced range starts with one. The same field's `detail`
+repeats the label for every item, and is dropped for the same reason it was ever noticed — the menu
+read `classclass`.
+
+**The documentation panel was clipped by the menu's own rounded corners.** It is a _child_ of the
+completion tooltip placed at `left: 100%`, so an `overflow: hidden` put there to keep the list inside
+the radius removed the second panel entirely — present in the DOM at its full size, painted nowhere.
+Worth stating as a rule: a tooltip that hosts another tooltip cannot clip itself. (CodeMirror already
+positions tooltips `fixed` by default, so nothing was needed to get the panel out of the pane.)
+
 **The source pane scrolls sideways rather than wrapping**, and three things follow from it. A wrapped
 line of prose is still one thought; a wrapped line of SyncScript loses the indentation that said which
 `{ }` it was inside, and the guides down each level then point at a line starting halfway across the

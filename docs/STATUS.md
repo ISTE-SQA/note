@@ -2,7 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): the card opens on the week, wherever it was asked for — and in a quarter of a
+**2026-08-28 (last): tabs and workspaces close the way an editor's do, and a mail in a tab has a
+margin.**
+
+- **Middle-click closes a workspace** on the rail, the gesture a tab strip has had since Milestone 5.
+  Only an open one: a saved workspace that is shut is a layout waiting to be opened, and the way to
+  get rid of _that_ is Delete, which asks first.
+- **"Close others" and "Close all" on both menus** — the rail's tile and, new, the tab's own context
+  menu (Close / Close others / Close all). The pure operation behind them is `closeTabs` in
+  `lib/layout-tree.ts`, one repair pass for the whole set rather than a fold over `closeTab`: the tab
+  in front falls to the nearest **survivor** on its right, not through four intermediate neighbours on
+  the way there. Closing every tab of the only pane empties the workspace, which closes it — the same
+  §6.1 rule as closing the last tab one at a time.
+- **Closing several workspaces asks first, once.** An unsaved workspace closing _is_ it being deleted,
+  and a bulk entry names none of what it is about to take. Only above one: "Close all" with a single
+  workspace open is what "Close" two entries up already does.
+- **A mail or a thread opened as a container had no inset at all** — the subject against the tab
+  strip, the sender's name starting at the very first pixel. `.mail-scroll-body` named only the
+  embedded modes, so `full` fell through to nothing; it now has the page's inset (`1rem 1.25rem
+1.5rem`, the same as the folder's reading pane) and the embedded modes keep overriding it.
+  Measured in the browser both ways: 0px on all four sides with the rule taken back out, 16/20/24/20
+  with it.
+
+**2026-08-28: the card opens on the week, wherever it was asked for — and in a quarter of a
 second rather than two.**
 
 - **An embedded _event_ goes to the calendar too**, not only an embedded calendar's agenda row. The

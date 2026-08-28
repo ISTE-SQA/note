@@ -86,7 +86,18 @@
 /*
  * The inset is on the content and not on the scroller — the bar is positioned against the component's
  * root, so padding there would leave it hanging inside the gutter rather than at the pane's edge.
+ *
+ * **A mail read in a tab needs one too**, and had none: this rule used to name only the embedded modes,
+ * so a message or a conversation opened as a container was drawn hard against all four sides of the
+ * pane — the subject touching the tab strip, the sender's name starting at the very first pixel. It
+ * looked like a rendering fault rather than a layout. Every host that embeds mail sets its own inset
+ * through `--mail-embed-padding`, so the default here is the page's, and the embedded modes keep
+ * overriding it below.
  */
+:is(.mail-thread, .mail-single) .mail-scroll-body {
+    padding: 1rem 1.25rem 1.5rem;
+}
+
 :is(.mail-thread, .mail-single):is([data-mode="embed"], [data-mode="sidebar"]) .mail-scroll-body {
     padding: var(--mail-embed-padding, 0.75rem 1rem 1.25rem);
 }

@@ -20,13 +20,48 @@ export interface RevealableEditor {
 
 const editors = new WeakMap<ContainerContext, RevealableEditor>();
 
+/**
+ * A selection asked for **before there was an editor to make it** (ADR 0087).
+ *
+ * Capture opens the page and then asks it to go to a block, and those two are not simultaneous: the
+ * tab appears, the shell registers the instance, and CodeMirror is mounted after that. So the first
+ * reveal after a capture always arrived early — the same ordering bug the nest fixture was built to
+ * catch one level up, arriving again one level down, where nothing was watching for it.
+ *
+ * Keyed on the context, like the editor itself, and holding **one** span: a reader who clicks two
+ * blocks of the same page before it has drawn means the second.
+ */
+const pending = new WeakMap<ContainerContext, { from: number; to: number }>();
+
 export function registerEditor(ctx: ContainerContext, editor: RevealableEditor): () => void {
     editors.set(ctx, editor);
+    const waiting = pending.get(ctx);
+    if (waiting) {
+        pending.delete(ctx);
+        editor.select(waiting.from, waiting.to);
+    }
     return () => {
         if (editors.get(ctx) === editor) {
             editors.delete(ctx);
         }
     };
+}
+
+/**
+ * Selects a range now, or as soon as this view has an editor.
+ *
+ * Always "yes" from the caller's point of view, and deliberately: the two ways this does not end in a
+ * scroll are a page that is still mounting — which is the common case and resolves itself — and a
+ * rendering that has no editor at all, where the reader is on the right page and the alternative is
+ * the shell opening the block in a **second** tab beside the one it just opened.
+ */
+export function selectWhenReady(ctx: ContainerContext, from: number, to: number): void {
+    const editor = editors.get(ctx);
+    if (editor) {
+        editor.select(from, to);
+        return;
+    }
+    pending.set(ctx, { from, to });
 }
 
 /**

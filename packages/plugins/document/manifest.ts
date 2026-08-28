@@ -38,6 +38,25 @@ export const manifest = {
             requiresConfiguration: false,
             // A document is a thing, not a place: it holds text of its own and renders it.
             structural: false,
+            /**
+             * **A document is the application over its own blocks** (ADR 0087, ADR 0084).
+             *
+             * A section, a code fence, a table and an embedded page are containers in their own right
+             * — they have ids, ACLs and backlinks, and that is what lets a heading be pointed at —
+             * but every one of them *is a range of this document's markdown*. Opening one gave a
+             * read-only slice with "Open the whole document" underneath it: a paragraph with no page
+             * around it, which is the same failure a chat message with no room around it was.
+             *
+             * So opening a block opens the page and scrolls to it (`reveal` in `src/index.ts`). The
+             * two gestures where somebody pointed at the block itself are unaffected and keep the
+             * standalone view: a sidebar row, and a container dragged into a pane.
+             *
+             * Declared here and not on `document.section` or `document.code`, which the platform
+             * owns: the outermost capturing ancestor wins, so a section would change nothing — and
+             * that it would change nothing is the reason it is right. A section is not a smaller
+             * document, it is a part of this one.
+             */
+            openCapture: true,
             capabilities: [],
             crdt: { schema: "document@1" },
             agentSchema: {

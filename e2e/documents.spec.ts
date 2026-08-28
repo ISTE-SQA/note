@@ -355,6 +355,58 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * **A section opens in the page it is part of** (ADR 0087).
+     *
+     * A section, a code fence and a table are containers with ids and backlinks, and every one of them
+     * is a *range of a document's markdown*. Following a reference to one used to give a read-only
+     * slice with "Open the whole document" underneath it — a paragraph with no page around it, which
+     * is the same failure a mirrored chat message with no room around it was. The document captures
+     * its subtree now, so the page opens and scrolls to the block.
+     *
+     * The badge is the gesture that matters: it is programmatic navigation, which is exactly the class
+     * capture was widened to cover. The **sidebar** is not, and the test above still opens a section
+     * on its own by clicking its row — that is the escape hatch, and both have to be true at once.
+     */
+    test("opens the page when a reference to one of its sections is followed", async ({ page }) => {
+        const stamp = Date.now();
+        const paper = `Paper ${stamp}`;
+        const notes = `Notes ${stamp}`;
+        const heading = `Zibblesection${stamp}`;
+
+        await signIn(page);
+        await createDocument(page, paper);
+        await type(page, `# Overview\nintro\n## ${heading}\nthe part worth pointing at\n# Results\nwhat\n`);
+
+        // The projection settles a beat after the typing stops; the section is a row when it has.
+        const chevron = row(page, paper).getByRole("button").first();
+        await expect(chevron).toBeVisible({ timeout: 20_000 });
+        await chevron.click();
+        await row(page, "Overview").getByRole("button").first().click();
+        await expect(row(page, heading)).toBeVisible({ timeout: 20_000 });
+
+        // A second page, and a reference in it to that section — shift is what makes a drop a badge
+        // rather than an embed.
+        await createDocument(page, notes);
+        await dragRowIntoDocument(page, heading, { shift: true });
+        const badge = shown(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(badge).toContainText(heading);
+
+        /**
+         * And following it lands on the **paper**, not on a slice of it. `section-view` is the whole
+         * assertion: it is what a section renders as when it is opened as itself, and before capture
+         * reached this door it is what this click produced.
+         */
+        await badge.click();
+        await expect(page.getByTestId("layout-tab").filter({ hasText: paper })).toHaveAttribute("data-active", "true", {
+            timeout: 15_000
+        });
+        await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
+        await expect(shown(page).getByTestId("section-view")).toHaveCount(0);
+        await expect(content(page)).toContainText("the part worth pointing at");
+    });
+
+    /**
      * A heading has a grip, and dragging it inside its own page reorders the whole section — heading,
      * body and everything nested under it — rather than the one line the grip sits on.
      */

@@ -3,8 +3,9 @@ import DocumentView from "./views/DocumentView.vue";
 import "./style.css";
 import { manifest } from "../manifest";
 import { documentText } from "@note/editor-document";
-import { editorFor } from "./lib/editors";
+import { editorFor, selectWhenReady } from "./lib/editors";
 import { isSourceRange, searchDocument } from "./lib/find";
+import { locateInSource } from "./lib/locate";
 import { deriveTitle, toPlainText } from "@note/editor-model";
 import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
@@ -45,17 +46,45 @@ const document: ContainerTypeImpl = {
     },
 
     /**
-     * Selects the match and scrolls the editor to it.
+     * Going to a place in this document — a match, or a **block of it** (ADR 0059, ADR 0087).
      *
-     * `false` — meaning "open it in a tab instead" — for the two cases that are not faults: a hit
-     * from some other panel whose locator this type did not write, and a document with no editor,
-     * which is every embedded or read-only rendering of one.
+     * Two shapes, and the second is what capture asks for.
+     *
+     * **A match** carries a source range this type wrote itself, from `Ctrl+F` in this very document,
+     * and the answer is to select it. `false` for a range this type did not write, and for a document
+     * with no editor — every embedded or read-only rendering of one — which is the shell's cue to
+     * open the thing in a tab instead.
+     *
+     * **A block** is a section, a code fence, a table, an embedded page: a container in its own right
+     * (ADR 0084) whose content is a *range of this document's markdown*. Opening one on its own used
+     * to give a read-only slice with an "Open the whole document" link under it, which is a paragraph
+     * with no page around it — the exact shape ADR 0060 described for a chat message and left for
+     * search alone to fix. The document now captures its subtree, so the page opens and this scrolls
+     * to the block.
+     *
+     * A located block is a **success even when there is no editor to scroll**: the reader is on the
+     * right page, and answering `false` there would leave the page open *and* open the block beside
+     * it, which is two tabs for one click.
      */
-    reveal(ctx, hit) {
-        if (!isSourceRange(hit.locator)) {
+    async reveal(ctx, target) {
+        if (isSourceRange(target.locator)) {
+            return editorFor(ctx)?.select(target.locator.from, target.locator.to) ?? false;
+        }
+        // The document itself, reached through capture from somewhere further in: it is on screen,
+        // and being on screen is the whole of showing a page.
+        if (target.containerId === ctx.containerId) {
+            return true;
+        }
+        const handle = await ctx.document(ctx.containerId);
+        await handle.ready;
+        const span = await locateInSource(documentText(handle.doc).toString(), ctx.containerId, target, ctx.containers);
+        if (!span) {
             return false;
         }
-        return editorFor(ctx)?.select(hit.locator.from, hit.locator.to) ?? false;
+        // Not `editorFor`: this runs the instant the tab appears, and CodeMirror is mounted after
+        // that. `selectWhenReady` holds the span until there is an editor to give it to.
+        selectWhenReady(ctx, span.from, span.to);
+        return true;
     },
 
     /**

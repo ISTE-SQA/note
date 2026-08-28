@@ -2,7 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): opening a container is a gesture, and an application can capture it**
+**2026-08-28 (last): a document is the application over its own blocks.** The first thing the new
+capture rule was pointed at, and the case it was most obviously missing.
+
+A section, a code fence, a table and an embedded page are containers in their own right (ADR 0084) —
+ids, ACLs, backlinks, the whole contract — and every one of them **is a range of a document's
+markdown**. Opening one gave a read-only slice with "Open the whole document" underneath it: a
+paragraph with no page around it, which is precisely the shape a mirrored chat message with no room
+around it was. `document` now declares `openCapture`.
+
+- **`reveal` learned to place a block in its own source** (`src/lib/locate.ts`), and the three kinds
+  are located three different ways because they are _identified_ three different ways: an embed names
+  its container in the markdown (no request at all), a section stores an index path into the outline
+  (ADR 0011), a code block stores an index into the fences. The ancestry is walked **innermost
+  first**, so a table inside a section goes to the table rather than to the top of the section, and a
+  block of an embedded page — which this document cannot place — falls back outwards to that page's
+  embed line rather than to nothing.
+- **The ordering bug arrived again, one level down.** Capture opens the page and asks it to go to the
+  block; CodeMirror is mounted after the shell registers the instance, so the first reveal always
+  landed before there was an editor. `selectWhenReady` holds the span and `registerEditor` applies it
+  — the same shape as the shell's `whenContainerShown`, at the next seam in.
+- **A located block is a success even with no editor** (an embedded or read-only rendering). Saying
+  `false` there would leave the page open _and_ open the block beside it: two tabs for one click.
+- **`ImagePreview` is now `exact`.** Its one promise is the file's own view — size, type, download —
+  and pictures nearly always live inside something that captures, so capture answered "show me this
+  file" with the page the reader had just come from.
+- **The sidebar is untouched**, which is the half that keeps this honest: a section row still opens
+  the standalone slice, and the existing outline test proves it.
+
+Verified by putting the bug back: with `openCapture: false` on `document` the new browser test fails
+on exactly the assertion it should, and passes with it on. 79 e2e across documents, shell, containers
+and files; 571 unit tests in the packages touched.
+
+**2026-08-28: opening a container is a gesture, and an application can capture it**
 ([ADR 0087](adr/0087-opening-is-a-gesture-a-container-can-capture.md), superseding
 [ADR 0060](adr/0060-a-container-captures-its-subtrees-search.md)).
 

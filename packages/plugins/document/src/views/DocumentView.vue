@@ -67,6 +67,16 @@ const paned = props.ctx.mode !== "embed" && props.ctx.mode !== "sidebar";
  */
 const box = paned ? "h-full" : "h-auto px-4 py-3";
 
+/**
+ * What the editor is told about the space it is in.
+ *
+ * `note-outer-scroll` either way — the editor never draws its own scrollbar (CLAUDE.md §3). What
+ * changes is whether there is a viewport for it to be scrolled *within*: in a pane there is, and it
+ * keeps `40vh` under the last line so the end of a long document can be brought to the middle of the
+ * screen. Embedded there is none, and that reservation is drawn as empty card instead.
+ */
+const hostClass = paned ? "note-outer-scroll" : "note-outer-scroll note-in-flow";
+
 /** The shell mounts embedded containers; this plugin only says where they go. */
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, options);
@@ -132,7 +142,7 @@ onBeforeUnmount(() => {
                     <NoteEditor
                         v-if="editable"
                         ref="editor"
-                        class="note-outer-scroll"
+                        :class="hostClass"
                         :doc="handle.doc"
                         :presence="handle.presence"
                         :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
@@ -153,7 +163,7 @@ onBeforeUnmount(() => {
             <NoteEditor
                 v-else-if="editable"
                 ref="editor"
-                class="note-outer-scroll"
+                :class="hostClass"
                 :doc="handle.doc"
                 :presence="handle.presence"
                 :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"

@@ -153,8 +153,30 @@
 .cm-note-host .cm-content {
     max-width: min(var(--note-measure), 100% - 3rem);
     margin-inline: auto;
-    padding: 1.25rem 0 40vh;
+    padding: 1.25rem 0 var(--note-editor-tail, 40vh);
     caret-color: var(--foreground, currentColor);
+}
+
+/*
+ * An editor that is a **box in somebody else's page** keeps no room to scroll past its last line.
+ *
+ * The `40vh` above is scroll-past-the-end room: the end of a long document should be reachable to the
+ * middle of the screen rather than pinned to the bottom edge, and that is worth two fifths of a
+ * viewport in a pane the editor fills. An embedded document (ADR 0083) is a real editor now, and it
+ * fills nothing — it is as tall as its text inside a card, in a page that is already scrolling. There
+ * is no viewport to scroll it within, so the reservation buys nothing and is simply drawn: 360px of
+ * empty card under the last line at this window's height, which is what a document with an embed at
+ * the top of it looked like, the embed swallowing the page and everything after it pushed off the
+ * bottom.
+ *
+ * Symmetric with the top rather than nothing at all, because this is a box and a box has an inset.
+ *
+ * The composer is the same idea and predates it, but states the whole padding for itself — it has a
+ * horizontal inset of its own and a floor measured off these numbers, so it is left as it is rather
+ * than folded in here.
+ */
+.cm-note-host.note-in-flow {
+    --note-editor-tail: 1.25rem;
 }
 
 /*

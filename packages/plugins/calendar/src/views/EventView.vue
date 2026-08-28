@@ -451,7 +451,16 @@ const summary = computed(() => formatWhen(fields.value, locale));
 </script>
 
 <template>
-    <ScrollArea class="scroll-area-fill h-full">
+    <!--
+        `scroll-area-bounded` beside `scroll-area-fill`, for the one place this view is not a pane:
+        the card the calendar opens over the grid (`EventCard`). That box has no definite height, so
+        reka's viewport — `height: 100%` — resolves to `auto` and takes the whole form's height, and
+        the card's `overflow-hidden` then clips everything below the fold with no scrollbar to notice.
+        The card sets `--scroll-area-bound`, which is a custom property and therefore inherits across
+        the shadow boundary into this view; in a tab nothing sets it and the rule computes to no
+        maximum at all. See `.scroll-area-bounded` in `@note/ui/base.css`.
+    -->
+    <ScrollArea class="scroll-area-fill scroll-area-bounded h-full">
         <div class="flex flex-1 flex-col gap-3 bg-background p-4 text-foreground">
             <input
                 v-model="title"

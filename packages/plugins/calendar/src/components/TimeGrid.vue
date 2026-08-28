@@ -2,7 +2,7 @@
 import { entriesOn, entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
+import { anchorOf, untitled, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
 import { usesTwelveHourClock } from "../lib/locale";
 import {
     allDayRange,
@@ -39,7 +39,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    open: [id: string];
+    open: [id: string, at: Anchor];
     draft: [draft: Draft];
     menu: [request: MenuRequest];
 }>();
@@ -404,7 +404,7 @@ onMounted(() => {
                     :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
                     :title="blockLabel(entry)"
                     @pointerdown.stop
-                    @click.stop="emit('open', entry.container.id)"
+                    @click.stop="emit('open', entry.container.id, anchorOf($event))"
                     @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                 >
                     <span :class="CHIP_TITLE">{{ entry.title }}</span>
@@ -461,7 +461,7 @@ onMounted(() => {
                         :style="blockStyle(entry, day)"
                         :title="blockLabel(entry)"
                         @pointerdown.stop
-                        @click.stop="emit('open', entry.container.id)"
+                        @click.stop="emit('open', entry.container.id, anchorOf($event))"
                         @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                     >
                         <span class="tabular-nums opacity-85">{{ startLabel(entry) }}</span>

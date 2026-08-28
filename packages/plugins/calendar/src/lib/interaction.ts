@@ -83,11 +83,35 @@ export function anchorOf(event: MouseEvent): Anchor {
  * cannot carry it off.
  */
 export function drawnBox(root: HTMLElement | undefined): Box | null {
+    return boxAround(root, "[data-pending]");
+}
+
+/**
+ * The same question about an entry that already exists: where is this event drawn, right now?
+ *
+ * What the card a click opens is anchored to (§7.9). `data-entry` is the container id, which both
+ * grids and the agenda already carry for `reveal`, so nothing new has to be marked — and a repeating
+ * series is several chips under one id, which is why this is the union rather than the first hit: the
+ * card belongs beside the run, and `sideForBox` then decides whether "beside" means below.
+ *
+ * The id is put in the selector with `CSS.escape`, because a container id is not a value this module
+ * gets to assume anything about.
+ */
+export function entryBox(root: HTMLElement | undefined, containerId: string): Box | null {
+    return containerId ? boxAround(root, `[data-entry="${CSS.escape(containerId)}"]`) : null;
+}
+
+/**
+ * The rectangle around everything a selector matches, or `null` when it matches nothing that has a
+ * size. Zero-sized matches are skipped rather than counted: a chip in a week the view has scrolled
+ * past is still in the DOM, and one of those in the union drags the box off to a corner of the pane.
+ */
+function boxAround(root: HTMLElement | undefined, selector: string): Box | null {
     if (!root) {
         return null;
     }
     let found: Box | null = null;
-    for (const mark of root.querySelectorAll<HTMLElement>("[data-pending]")) {
+    for (const mark of root.querySelectorAll<HTMLElement>(selector)) {
         const box = mark.getBoundingClientRect();
         if (box.width <= 0 || box.height <= 0) {
             continue;

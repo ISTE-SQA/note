@@ -4,7 +4,7 @@ import { Button } from "@note/ui/button";
 import { entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, chipTimeClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
+import { anchorOf, untitled, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
 import {
     allDayRange,
     formatWhen,
@@ -44,7 +44,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    open: [id: string];
+    open: [id: string, at: Anchor];
     day: [day: Date];
     draft: [draft: Draft];
     menu: [request: MenuRequest];
@@ -280,9 +280,10 @@ function segmentLabel(bar: Bar): string {
     return isCancelled(bar.fields) ? `${bar.title} — ${when} (cancelled)` : `${bar.title} — ${when}`;
 }
 
-function openBar(bar: Bar): void {
+/** The pointer goes up with the id: the card opens beside the bar, and at the pointer if it cannot. */
+function openBar(bar: Bar, event: MouseEvent): void {
     if (bar.source) {
-        emit("open", bar.source.container.id);
+        emit("open", bar.source.container.id, anchorOf(event));
     }
 }
 
@@ -469,7 +470,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                             }"
                             :title="segmentLabel(segment.entry)"
                             @pointerdown.stop
-                            @click.stop="openBar(segment.entry)"
+                            @click.stop="openBar(segment.entry, $event)"
                             @contextmenu.prevent.stop="openBarMenu(segment.entry, $event)"
                         >
                             <span

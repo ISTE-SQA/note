@@ -2,6 +2,8 @@
 import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
+import EventCard from "../components/EventCard.vue";
+import EventMount from "../components/EventMount.vue";
 import QuickCreate from "../components/QuickCreate.vue";
 import { entryKey, loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
 import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
@@ -301,6 +303,9 @@ function sweep(direction: -1 | 0 | 1): void {
 
 /** Moves the calendar and lets the surface follow, working the direction out from the dates. */
 async function goTo(day: Date): Promise<void> {
+    // A card is anchored to a chip; paging the calendar takes that chip away, and a card left behind
+    // points at whatever now occupies the rectangle it measured.
+    card.value = null;
     const direction = day.getTime() === anchor.value.getTime() ? 0 : day.getTime() > anchor.value.getTime() ? 1 : -1;
     anchorDay.value = formatDay(day);
     // After the render, so the nudge carries the days it is moving to rather than the ones it left.
@@ -387,8 +392,44 @@ function openDraft(request: Draft): void {
     if (!canEdit.value) {
         return;
     }
+    card.value = null;
     menu.value = null;
     draft.value = request;
+}
+
+// --- reading one entry ---------------------------------------------------------------------------
+
+/**
+ * The entry a click opened, as a card beside it (§7.9).
+ *
+ * **A click on an event is a question about the week it is in.** Answering it by putting the event's
+ * page in a tab takes the week away — the days either side, the tab that was there, wherever the
+ * reader had scrolled to — which is a great deal to spend on "what is this, and who is coming".
+ * `EventCard` holds the event's own view open over the grid instead, and its one button is the tab,
+ * for when the answer is not enough.
+ *
+ * Anchored twice over: the id finds what the grid drew (`entryBox`), and the pointer is the fallback
+ * for an entry the view is not showing — a chip in a week that has since been paged away.
+ */
+const card = ref<{ containerId: string; at: Anchor } | null>(null);
+
+function openEntry(containerId: string, at: Anchor): void {
+    draft.value = null;
+    menu.value = null;
+    card.value = { containerId, at };
+}
+
+/** What the card is called, for anyone who cannot see it. The entries are already loaded here; the
+ * card itself never asks the platform for a title it would then draw twice. */
+function titleOf(containerId: string): string {
+    return entries.value.find((entry) => entry.container.id === containerId)?.title ?? "Event";
+}
+
+/** The tab, from the card. `exact` because the calendar is the application this was clicked in
+ * (ADR 0087): without it the event resolves back to this calendar, which is the view that asked. */
+function openInTab(containerId: string): void {
+    card.value = null;
+    props.ctx.ui.open(containerId, { exact: true });
 }
 
 /** The popup edits its own copy of the fields; this is how the bar behind it hears about that. */
@@ -510,6 +551,7 @@ async function invite(containerId: string, input: { title: string; fields: Event
 const menu = ref<MenuRequest | null>(null);
 
 function openMenu(request: MenuRequest): void {
+    card.value = null;
     draft.value = null;
     menu.value = request;
 }
@@ -806,7 +848,7 @@ function agendaDay(entry: CalendarEntry): string {
                             class="agenda-button"
                             type="button"
                             :data-entry="entry.container.id"
-                            @click="ctx.ui.open(entry.container.id, { exact: true })"
+                            @click="openEntry(entry.container.id, anchorOf($event))"
                             @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                         >
                             <span class="text-muted-foreground tabular-nums">{{ agendaDay(entry) }}</span>
@@ -832,7 +874,7 @@ function agendaDay(entry: CalendarEntry): string {
                 :week-starts-on="weekStartsOn"
                 :locale="locale"
                 :can-edit="canEdit"
-                @open="ctx.ui.open($event, { exact: true })"
+                @open="openEntry"
                 @draft="openDraft"
                 @menu="openMenu"
                 @day="openDay"
@@ -847,7 +889,7 @@ function agendaDay(entry: CalendarEntry): string {
                 :now="now"
                 :locale="locale"
                 :can-edit="canEdit"
-                @open="ctx.ui.open($event, { exact: true })"
+                @open="openEntry"
                 @draft="openDraft"
                 @menu="openMenu"
             />
@@ -866,6 +908,25 @@ function agendaDay(entry: CalendarEntry): string {
             @change="reviseDraft"
             @cancel="draft = null"
         />
+        <!-- The entry a click opened. Keyed by the container so clicking a second event replaces the
+             card rather than re-anchoring the first one's contents. -->
+        <EventCard
+            v-if="card"
+            :key="card.containerId"
+            :ctx="ctx"
+            :container-id="card.containerId"
+            :at="card.at"
+            :surface="surface"
+            :label="titleOf(card.containerId)"
+            @open="openInTab(card.containerId)"
+            @close="card = null"
+        >
+            <EventMount
+                :ctx="ctx"
+                :container-id="card.containerId"
+                @ready="(drawn: boolean) => !drawn && (card = null)"
+            />
+        </EventCard>
         <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />
         <PeriodPicker
             v-if="picker"

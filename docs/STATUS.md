@@ -2,7 +2,41 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): a mirror could not read back the file it had just sent.**
+**2026-08-28 (last): clicking an appointment opens it beside the week, not instead of it.**
+
+A click on an event put the event's page in a tab, which spends the days either side, the tab that was
+there and wherever the reader had scrolled to on a question — what is this, who is coming — that is
+about the week it is in. It now opens a card over the grid, and the tab is what the one button in it
+is for. `Note.md` §7.9 says so.
+
+- **The card holds the event's own view, not a summary of it** (`EventCard.vue`). That is the whole
+  design: a card that restated the title, the time and the guests would be a second description of one
+  meeting, drifting from the page from the day it was written. It is editable, because the view is —
+  the same fields, the same autosave, the same Cancel-this-event button.
+- **Two routes in, for one reason.** `CalendarView` holds the _calendar's_ context and a plugin cannot
+  make one for an entry, so the grid mounts the event through `ui.embed` at `mode: "full"`
+  (`EventMount.vue`) and the shell builds the context, with the same access decision every other embed
+  gets. `EventEmbed` **is** the event's context already, and mounts `EventView` directly — it has to:
+  the chain from its card's portal runs back through the embed, and a container that embeds itself is
+  what the shell's loop guard refuses. Both hand the same component the same slot.
+- **An embedded event opens the card too**, which is the other half of what was asked for: a reader in
+  the middle of a document or a chat message has even less to gain from losing the page.
+- **It is beside the chip, never over it.** `entryBox` measures what the grid drew — `data-entry` was
+  already on every chip for `reveal` — and `sideForBox` puts the card underneath a wide all-day run
+  and beside a tall block, the same judgement the quick-create popup makes.
+- **The scroll was the one thing that did not work, and it failed silently.** The view scrolls in a
+  reka `ScrollArea` whose viewport is `height: 100%`, and a card that shrink-wraps has no definite
+  height for that to resolve against, so the viewport took the form's full height and the card's
+  `overflow-hidden` cut the notes off with no scrollbar to notice: 749px of content in a 554px card,
+  `scrollHeight === clientHeight`. `.scroll-area-bounded` is the fix and `--scroll-area-bound` is set
+  from outside — a custom property, so it inherits across the shadow boundary into the event's own
+  view, which is the only way to reach it from there.
+- **Both routes are a browser test** (`e2e/calendar.spec.ts`, 2 tests): the card carries the event's
+  title _input_, no tab is spent, it does not cover its own chip, its viewport really scrolls, and the
+  button does open the tab. Verified by putting the bug back — with the old `ui.open` on either
+  surface the matching test fails.
+
+**2026-08-28: a mirror could not read back the file it had just sent.**
 
 Reported as "an invitation shows an `invite.ics` now, it used to show the event". It used to show a
 _link_ — until 2026-08-17 (`0a685ce`) an invitation carried a URL to its event and the chat

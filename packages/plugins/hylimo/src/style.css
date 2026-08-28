@@ -224,9 +224,39 @@
     color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
 }
 
-.hylimo-source .cm-activeLine,
-.hylimo-source .cm-activeLineGutter {
+.hylimo-source .cm-activeLine {
     background: color-mix(in oklch, var(--muted) 45%, transparent);
+}
+
+/*
+ * The current line's *number*, the way Monaco does it: brighter, not boxed.
+ *
+ * A tinted cell in the gutter is a second highlight for the same fact the line's own already states,
+ * and it is the one that reads as a defect — a box around one number, half a shade off the column it
+ * is in. Weight says the same thing without drawing a shape.
+ *
+ * The background is set rather than dropped: these cells are inside a `position: sticky` gutter that
+ * lines of code scroll underneath (above), so `transparent` here would be a hole in it at whichever
+ * line the caret happens to be on.
+ */
+.hylimo-source .cm-activeLineGutter {
+    background: var(--background);
+    color: var(--foreground);
+}
+
+/*
+ * The indentation guides are drawn *over* a line's background rather than under it.
+ *
+ * The package paints them in a `::before` at `z-index: -1`, which — because `.cm-line` sets
+ * `position: relative` without a stacking context of its own — lands in the scroller's context below
+ * every line background. Under the active line's tint the guide for the level you are actually in
+ * came out paler than the ones either side of it, which is precisely backwards. At `z-index: 0` it
+ * is painted after the backgrounds instead, so a guide is the same guide on every line. Nothing is
+ * covered by it: the guides sit at the start of each indent unit, and a line's own text begins after
+ * the last one.
+ */
+.hylimo-source .cm-indent-markers::before {
+    z-index: 0;
 }
 
 .hylimo-source .cm-content {

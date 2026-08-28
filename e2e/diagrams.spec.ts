@@ -197,6 +197,107 @@ test.describe("a HyLiMo diagram", () => {
         expect(offset, "the line numbers stay against the left edge of the scrolled pane").toBeLessThanOrEqual(1);
     });
 
+    test("marks the current line by weight, not with a box or a dimmed guide", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Current line diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Class diagram");
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        // Onto a deeply indented line, whose neighbour is at the same depth and not the current one.
+        await page.keyboard.press("Control+Home");
+        for (let index = 0; index < 4; index += 1) {
+            await page.keyboard.press("ArrowDown");
+        }
+        await page.keyboard.press("End");
+
+        // The number: brighter, and in the same column of colour as every number above it. A tinted
+        // cell is a second highlight for what the line's own already says, and it reads as a box
+        // around one number — half a shade off the gutter it is in.
+        const numbers = await view(page).evaluate((root) => {
+            // Any CSS colour, resolved to rgba: computed styles come back as `oklch(...)` here.
+            const canvas = document.createElement("canvas");
+            const ctx = canvas.getContext("2d")!;
+            const rgba = (colour: string) => {
+                ctx.clearRect(0, 0, 1, 1);
+                ctx.fillStyle = colour;
+                ctx.fillRect(0, 0, 1, 1);
+                const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+                return { rgb: `${r},${g},${b}`, alpha: a!, lum: 0.2126 * r! + 0.7152 * g! + 0.0722 * b! };
+            };
+            const cells = [...root.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].filter(
+                (cell) => (cell as HTMLElement).offsetHeight > 0
+            );
+            const active = cells.find((cell) => cell.classList.contains("cm-activeLineGutter"))!;
+            const plain = cells.find((cell) => !cell.classList.contains("cm-activeLineGutter"))!;
+            // What is *seen* behind a number: a cell of its own, or the gutter it sits in when the
+            // cell paints nothing. One of these two has a background and the other does not, and both
+            // must come out the same colour.
+            const gutter = rgba(getComputedStyle(root.querySelector(".cm-gutters")!).backgroundColor);
+            const read = (cell: Element) => {
+                const own = rgba(getComputedStyle(cell).backgroundColor);
+                return { background: own.alpha === 0 ? gutter : own, colour: rgba(getComputedStyle(cell).color) };
+            };
+            return { active: read(active), plain: read(plain) };
+        });
+        expect(numbers.active.background.rgb, "the current line's number is not in a box").toBe(
+            numbers.plain.background.rgb
+        );
+        const contrast = (cell: { background: { lum: number }; colour: { lum: number } }) =>
+            Math.abs(cell.colour.lum - cell.background.lum);
+        expect(contrast(numbers.active), "and it is the brighter of the two").toBeGreaterThan(contrast(numbers.plain));
+
+        // The guide: the indentation markers are painted in a pseudo-element that lands *below* every
+        // line background unless it is lifted out of there, which left the guide for the level you
+        // are actually in paler than the ones either side of it. Sampled rather than asserted from
+        // CSS, because what went wrong was the compositing and not the colour.
+        const rows = await view(page).evaluate((root) => {
+            const lines = [...root.querySelectorAll(".cm-line")];
+            const at = lines.findIndex((line) => line.classList.contains("cm-activeLine"));
+            const strip = (line: Element) => {
+                const box = line.getBoundingClientRect();
+                return { y: Math.round(box.top + box.height / 2), x: Math.round(box.left), width: 80 };
+            };
+            return { active: strip(lines[at]!), neighbour: strip(lines[at - 1]!) };
+        });
+        const shot = (await page.screenshot({ type: "png" })).toString("base64");
+        const guides = await page.evaluate(
+            async ({ shot, rows }) => {
+                const image = new Image();
+                image.src = `data:image/png;base64,${shot}`;
+                await image.decode();
+                const canvas = document.createElement("canvas");
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const ctx = canvas.getContext("2d")!;
+                ctx.drawImage(image, 0, 0);
+                // The darkest pixel across the indentation is the guide, whatever is behind it.
+                const darkest = (row: { x: number; y: number; width: number }) => {
+                    const data = ctx.getImageData(row.x, row.y, row.width, 1).data;
+                    let min = Infinity;
+                    for (let index = 0; index < row.width; index += 1) {
+                        const lum =
+                            0.2126 * data[index * 4]! + 0.7152 * data[index * 4 + 1]! + 0.0722 * data[index * 4 + 2]!;
+                        min = Math.min(min, lum);
+                    }
+                    return min;
+                };
+                return { active: darkest(rows.active), neighbour: darkest(rows.neighbour) };
+            },
+            { shot, rows }
+        );
+        expect(
+            Math.abs(guides.active - guides.neighbour),
+            `the guide is the same guide on the current line, got ${guides.active} against ${guides.neighbour}`
+        ).toBeLessThan(4);
+    });
+
     test("hangs a fold arrow on every block, centred on its line", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

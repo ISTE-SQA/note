@@ -203,7 +203,10 @@ of the longest line only because the editor's box grows with the text (reka's vi
 shrink-to-fit `display: table`) instead of stopping at the pane's width. The fold arrows became
 **boxes** in the same pass: CodeMirror's are the characters `⌄` and `›`, and a character sits on
 the text baseline, so in a cell as tall as the line the open one lands along the bottom of it. They
-are lucide's chevrons now, centred in a target wide enough to hit without aiming.
+are lucide's chevrons now, centred in a target wide enough to hit without aiming. The current line is
+marked the way Monaco marks it — a brighter number rather than a tinted cell — and its indentation
+guide had to be lifted out of `z-index: -1`, where the markers package puts it, to stop the line's own
+highlight painting over the guide for the level you are in.
 
 **Undo granularity is the CRDT's merge interval.** HyLiMo's own editors suppress Monaco's undo stops
 for the length of a drag; Loro's undo manager merges consecutive commits from this peer instead, and a

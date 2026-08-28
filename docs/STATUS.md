@@ -7522,6 +7522,15 @@ rather than opinions.
   stopping at the pane's width. That second one is not defended by CSS of this plugin's own; a
   `max-content` here would have hidden the day it stops being true, so `e2e/diagrams.spec.ts` scrolls
   to the far end and checks instead.
+- **The current line is marked by weight, the way Monaco does it.** Its number had a tinted cell —
+  a second highlight for what the line's own already said, reading as a box around one number half a
+  shade off the column it is in — and is now simply brighter, on the gutter's own background (which
+  it has to keep: the gutter is sticky and code scrolls under it). The indentation guide through that
+  line was also visibly paler than the ones above and below, because the markers package paints them
+  in a `::before` at `z-index: -1`, which lands _below_ every line background in the scroller's
+  stacking context; at `z-index: 0` a guide is the same guide on every line. Measured off a
+  screenshot rather than argued from CSS: the darkest pixel across the indentation was 166.7 on the
+  current line against 113.5 on its neighbour, and is now equal.
 - **The fold arrows are boxes now.** CodeMirror's markers are the characters `⌄` and `›`, and a
   character sits on the text baseline: in a gutter cell as tall as the line, the open one lands along
   the bottom of it, which no amount of alignment fixes. They are lucide's chevrons — the same two the

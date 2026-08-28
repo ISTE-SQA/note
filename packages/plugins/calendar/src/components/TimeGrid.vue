@@ -9,6 +9,7 @@ import {
     dayPlacement,
     endsAt,
     formatWhen,
+    isCancelled,
     occursOn,
     sameDay,
     snapTime,
@@ -81,8 +82,15 @@ function blockStyle(entry: CalendarEntry, day: Date): Record<string, string> {
     return { top: `${top * 100}%`, height: `${height * 100}%` };
 }
 
+/**
+ * The label on a block and on an all-day chip, and the only place a cancellation is said in words.
+ *
+ * Grey and a line through it is what a reader sees at a glance, and it is not something a screen
+ * reader can announce — this string is the accessible name of the button.
+ */
 function blockLabel(entry: CalendarEntry): string {
-    return `${entry.title} — ${formatWhen(entry.fields, props.locale)}`;
+    const when = formatWhen(entry.fields, props.locale);
+    return isCancelled(entry.fields) ? `${entry.title} — ${when} (cancelled)` : `${entry.title} — ${when}`;
 }
 
 function startLabel(entry: CalendarEntry): string {
@@ -293,10 +301,50 @@ function tinted(day: Date): boolean {
 }
 
 /** An event on the hour grid: absolutely positioned from arithmetic, and filled. */
-const blockClass =
+const BLOCK_BASE =
     "absolute right-0.5 left-0.5 flex cursor-pointer flex-col gap-[0.0625rem] overflow-hidden " +
-    "rounded-[calc(var(--radius)-4px)] border-0 bg-primary px-[0.3125rem] py-0.5 text-left " +
-    "font-[inherit] text-[0.75rem] text-primary-foreground";
+    "rounded-[calc(var(--radius)-4px)] border-0 px-[0.3125rem] py-0.5 text-left " +
+    "font-[inherit] text-[0.75rem]";
+
+/**
+ * A block's colour, decided by an `if` for the same reason `chipClass` decides a chip's: three states
+ * have an opinion about the background, and stacking utilities for one property leaves the outcome to
+ * the order Tailwind emits them in rather than the order they are written.
+ *
+ * It is here rather than in `chip.ts` because a block is not a chip — it is the shape only the hour
+ * grid draws, and this is the only template that draws it. Every utility is still written out whole:
+ * Tailwind scans this file as source text and emits nothing for a class assembled at runtime.
+ */
+function blockClass(state: { pending?: boolean; cancelled?: boolean } = {}): string {
+    if (state.pending) {
+        // The finished block, ringed to say it is not saved yet, and taking no pointers so the drag
+        // drawing it goes on being drawn.
+        return (
+            BLOCK_BASE +
+            " pointer-events-none cursor-default bg-[color-mix(in_oklch,var(--primary)_78%,transparent)]" +
+            " text-primary-foreground outline-1 outline-dashed -outline-offset-1" +
+            " outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]"
+        );
+    }
+    if (state.cancelled) {
+        /*
+         * Called off, and still occupying its hours — the same grey wash and the same line through it
+         * that the month's bars and the all-day chips get, because it is one event and switching view
+         * must not change what it looks like.
+         *
+         * The outline is what a chip does not need: a block is a rectangle drawn over an hour grid,
+         * and a pale wash with no edge on top of the hour lines reads as a tint on the column rather
+         * than as something on it.
+         */
+        return (
+            BLOCK_BASE +
+            " bg-[color-mix(in_oklch,var(--muted-foreground)_20%,transparent)] text-muted-foreground" +
+            " line-through decoration-1 outline-1 -outline-offset-1" +
+            " outline-[color-mix(in_oklch,var(--muted-foreground)_35%,transparent)]"
+        );
+    }
+    return BLOCK_BASE + " bg-primary text-primary-foreground";
+}
 
 onMounted(() => {
     // reka's viewport is what has the offset; `body` is the grid inside it.
@@ -351,8 +399,9 @@ onMounted(() => {
                     v-for="entry in allDayOn(day)"
                     :key="entryKey(entry)"
                     :data-entry="entry.container.id"
-                    :class="chipClass({ filled: true })"
+                    :class="chipClass({ filled: true, cancelled: isCancelled(entry.fields) })"
                     type="button"
+                    :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
                     :title="blockLabel(entry)"
                     @pointerdown.stop
                     @click.stop="emit('open', entry.container.id)"
@@ -406,8 +455,9 @@ onMounted(() => {
                         v-for="entry in timedOn(day)"
                         :key="entryKey(entry)"
                         :data-entry="entry.container.id"
-                        :class="blockClass"
+                        :class="blockClass({ cancelled: isCancelled(entry.fields) })"
                         type="button"
+                        :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
                         :style="blockStyle(entry, day)"
                         :title="blockLabel(entry)"
                         @pointerdown.stop
@@ -423,10 +473,7 @@ onMounted(() => {
                     <div
                         v-if="previewBlocks[index]"
                         data-pending
-                        :class="[
-                            blockClass,
-                            'pointer-events-none cursor-default bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] outline-1 outline-dashed -outline-offset-1 outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]'
-                        ]"
+                        :class="blockClass({ pending: true })"
                         :style="previewBlocks[index]!.style"
                     >
                         <span class="tabular-nums opacity-85">{{ previewBlocks[index]!.label }}</span>

@@ -31,7 +31,12 @@ const states = [
     { lane: true, continuesBefore: true, continuesAfter: true },
     { pending: true },
     { pending: true, filled: true },
-    { lane: true, pending: true, filled: true }
+    { lane: true, pending: true, filled: true },
+    { cancelled: true },
+    { cancelled: true, filled: true },
+    { lane: true, cancelled: true },
+    { lane: true, cancelled: true, filled: true },
+    { lane: true, cancelled: true, filled: true, continuesBefore: true }
 ];
 
 describe("a chip's classes", () => {
@@ -64,6 +69,31 @@ describe("a chip's classes", () => {
                 .filter((utility) => utility.startsWith("rounded-l"));
             expect(rounding, JSON.stringify(state)).toHaveLength(1);
         }
+    });
+
+    /*
+     * A cancelled event is drawn as not happening, and the two halves of that are the grey and the
+     * line through it. Asserted as "not the calendar's colour" rather than as an exact background,
+     * because the shade is a design decision and the absence of `bg-primary` is the point: a chip
+     * that kept the fill would be indistinguishable from a meeting that is still on.
+     */
+    it("greys a cancelled event and strikes it through, in both shapes", () => {
+        for (const state of [{ cancelled: true }, { cancelled: true, filled: true }, { lane: true, cancelled: true }]) {
+            const cancelled = chipClass(state);
+            expect(cancelled, JSON.stringify(state)).toContain("line-through");
+            expect(cancelled, JSON.stringify(state)).toContain("text-muted-foreground");
+            expect(cancelled, JSON.stringify(state)).not.toContain("bg-primary");
+        }
+    });
+
+    /*
+     * The dashed ring says "not saved yet", and a draft is never cancelled — nothing has been called
+     * off that was never sent. If the two states ever did meet, the drag has to win: what a person is
+     * making right now is the thing on screen they are looking at.
+     */
+    it("draws a draft as a draft even if it somehow claims to be cancelled", () => {
+        expect(chipClass({ pending: true, cancelled: true })).toContain("outline-dashed");
+        expect(chipClass({ pending: true, cancelled: true })).not.toContain("line-through");
     });
 
     it("keeps the other two exports scannable too", () => {

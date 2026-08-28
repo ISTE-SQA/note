@@ -45,6 +45,8 @@ export interface ChipState {
     filled?: boolean;
     /** Being dragged out and not saved yet. */
     pending?: boolean;
+    /** Called off by whoever organised it: greyed out and struck through, but still on the day. */
+    cancelled?: boolean;
     /** In the month's lane layer rather than in the week's all-day band. */
     lane?: boolean;
     continuesBefore?: boolean;
@@ -85,6 +87,30 @@ export function chipClass(state: ChipState = {}): string {
                 ? "bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] text-primary-foreground " +
                       "outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]"
                 : "bg-[color-mix(in_oklch,var(--primary)_20%,transparent)] text-foreground outline-primary"
+        );
+    } else if (state.cancelled) {
+        /*
+         * A meeting that was called off is **kept, and drawn as not happening**: the day it was on is
+         * a day you may still have kept free, and an event that simply vanished is one you go looking
+         * for. So it holds its place and its shape, and loses the calendar's colour — grey, and struck
+         * through.
+         *
+         * The strike is on the chip rather than on the title inside it, so it crosses the time as
+         * well and one property is set once. `text-decoration` is propagated to in-flow descendants,
+         * flex items included, which is what these spans are.
+         *
+         * **The fill still means what it meant.** A cancelled all-day chip or run is a grey bar,
+         * because a bar is how a run reads as one thing across the days it covers; a cancelled timed
+         * chip keeps the transparent background its live neighbours have. Washing that one grey as
+         * well was the first attempt and it inverted the emphasis: a cancelled 10:00 became the only
+         * boxed thing in a cell of plain ones, and the eye went to the meeting that is not happening.
+         */
+        out.push("line-through decoration-1");
+        out.push(
+            state.filled
+                ? "bg-[color-mix(in_oklch,var(--muted-foreground)_20%,transparent)] text-muted-foreground " +
+                      "hover:bg-[color-mix(in_oklch,var(--muted-foreground)_30%,transparent)]"
+                : "bg-transparent text-muted-foreground hover:bg-accent"
         );
     } else if (state.filled) {
         // Deliberately unchanged under the pointer, as the rule this replaced was: the fill is what

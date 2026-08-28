@@ -28,6 +28,7 @@ import {
     formatWhen,
     fromDayAndTime,
     inviteeKey,
+    isCancelled,
     readEvent,
     startsAt,
     type EventFields,
@@ -297,7 +298,7 @@ async function sendInvitations(): Promise<void> {
  */
 const invited = computed(() => Boolean(fields.value.organizer));
 const organizerName = computed(() => fields.value.organizer?.name || fields.value.organizer?.address || "");
-const cancelled = computed(() => fields.value.status === "CANCELLED");
+const cancelled = computed(() => isCancelled(fields.value));
 const answering = ref(false);
 
 /**

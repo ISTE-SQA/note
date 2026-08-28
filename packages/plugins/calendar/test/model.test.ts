@@ -11,6 +11,7 @@ import {
     formatTime,
     formatWhen,
     fromDayAndTime,
+    isCancelled,
     layOutWeek,
     monthGrid,
     movedToToday,
@@ -60,6 +61,18 @@ describe("reading and writing fields", () => {
     it("round-trips through config", () => {
         const fields = readEvent({ start: "2026-08-20", end: "2026-08-21", allDay: true, location: "Room 3" });
         expect(readEvent(eventConfig(fields))).toEqual(fields);
+    });
+
+    /*
+     * The grids ask this of every entry they draw, so it has to answer for a config written by
+     * somebody else's client as well as by ours: `STATUS` is case-insensitive in iCalendar, and the
+     * reader is where that is settled.
+     */
+    it("knows a cancelled event however the status was written", () => {
+        expect(isCancelled(readEvent({ start: "2026-08-20T12:00:00.000Z", status: "cancelled" }))).toBe(true);
+        expect(isCancelled(readEvent({ start: "2026-08-20T12:00:00.000Z", status: "CONFIRMED" }))).toBe(false);
+        expect(isCancelled(readEvent({ start: "2026-08-20T12:00:00.000Z" }))).toBe(false);
+        expect(isCancelled(emptyFields)).toBe(false);
     });
 
     it("defaults to the next full hour", () => {

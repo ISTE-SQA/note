@@ -8,6 +8,7 @@ import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "
 import {
     allDayRange,
     formatWhen,
+    isCancelled,
     layOutWeek,
     monthGrid,
     sameDay,
@@ -268,8 +269,15 @@ function segmentTime(bar: Bar): string {
     return new Intl.DateTimeFormat(props.locale, { hour: "2-digit", minute: "2-digit" }).format(startsAt(bar.fields));
 }
 
+/**
+ * The chip's tooltip, and the only place the cancellation is said in words rather than drawn.
+ *
+ * Grey and a line through it is what a reader sees at a glance, and it is not something a screen
+ * reader can announce — the accessible name of the bar is this string.
+ */
 function segmentLabel(bar: Bar): string {
-    return `${bar.title} — ${formatWhen(bar.fields, props.locale)}`;
+    const when = formatWhen(bar.fields, props.locale);
+    return isCancelled(bar.fields) ? `${bar.title} — ${when} (cancelled)` : `${bar.title} — ${when}`;
 }
 
 function openBar(bar: Bar): void {
@@ -446,12 +454,14 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                                     lane: true,
                                     filled: segment.entry.fields.allDay || segment.endIndex > segment.startIndex,
                                     pending: !segment.entry.source,
+                                    cancelled: isCancelled(segment.entry.fields),
                                     continuesBefore: segment.continuesBefore,
                                     continuesAfter: segment.continuesAfter
                                 })
                             "
                             type="button"
                             :data-pending="segment.entry.source ? undefined : ''"
+                            :data-cancelled="isCancelled(segment.entry.fields) ? '' : undefined"
                             :disabled="!segment.entry.source"
                             :style="{
                                 gridColumn: `${segment.startIndex + 1} / span ${segment.endIndex - segment.startIndex + 1}`,

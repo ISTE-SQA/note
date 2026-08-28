@@ -187,6 +187,18 @@ export function isDateOnly(value: string): boolean {
 }
 
 /**
+ * Whether the organizer has called this off (`STATUS:CANCELLED`).
+ *
+ * A predicate rather than the comparison written out at each call site: the grids draw a cancelled
+ * entry differently, the event view says so at the top, and every one of them is asking the same
+ * question of the same field. It also puts the spelling in one place — `status` is a string union, so
+ * a mistyped `=== "CANCELED"` is caught, but a mistyped `!== "CANCELED"` is merely always true.
+ */
+export function isCancelled(fields: EventFields): boolean {
+    return fields.status === "CANCELLED";
+}
+
+/**
  * Reads `container.config` into fields, tolerating everything: a container created by the "New…"
  * menu has no config at all, one created by the agent may have half of it, and one written by an
  * older version of this plugin may have fields this one does not know.

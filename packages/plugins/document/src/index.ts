@@ -4,11 +4,45 @@ import "./style.css";
 import { manifest } from "../manifest";
 import { documentText } from "@note/editor-document";
 import { editorFor, selectWhenReady } from "./lib/editors";
-import { isSourceRange, searchDocument } from "./lib/find";
+import { findInSource, isSourceRange, searchDocument } from "./lib/find";
 import { locateInSource } from "./lib/locate";
 import { deriveTitle, toPlainText } from "@note/editor-model";
-import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type {
+    ContainerContext,
+    ContainerSearchHit,
+    ContainerSearchRequest,
+    ContainerTypeImpl,
+    NotePlugin
+} from "@note/plugin-api";
 import type { Component } from "vue";
+
+/**
+ * Puts the caret on the searched words, when the hit that opened this page carries them.
+ *
+ * The platform's index holds one row per container, so a hit on a document says *that* it matched and
+ * never where — the page opened at the top, with the reader to find the word by eye in something they
+ * searched for by name. The words themselves are the only thing left to look with, and looking is
+ * exactly what this type's own `Ctrl+F` already does (`findInSource`).
+ *
+ * Quiet about every way it can miss, all of which leave the page open at the top, which is where it
+ * would have been anyway: no words (an ordinary open), or words that are not literally in the source
+ * because the index matched them with stemming or as a prefix.
+ */
+async function selectQuery(ctx: ContainerContext, query: string | undefined): Promise<void> {
+    const needle = query?.trim();
+    if (!needle) {
+        return;
+    }
+    const handle = await ctx.document(ctx.containerId);
+    await handle.ready;
+    const source = documentText(handle.doc).toString();
+    const container = ctx.container.value;
+    const first = findInSource(source, needle, { id: ctx.containerId, type: container.type }).next();
+    const range = first.done ? undefined : first.value.locator;
+    if (isSourceRange(range)) {
+        selectWhenReady(ctx, range.from, range.to);
+    }
+}
 
 /**
  * The document container type (`Note.md` §7.1) — markdown source in a Loro text container, live
@@ -70,9 +104,10 @@ const document: ContainerTypeImpl = {
         if (isSourceRange(target.locator)) {
             return editorFor(ctx)?.select(target.locator.from, target.locator.to) ?? false;
         }
-        // The document itself, reached through capture from somewhere further in: it is on screen,
-        // and being on screen is the whole of showing a page.
+        // The document itself, from the index or through capture: being on screen is most of showing
+        // a page, and where the words are is the rest of it (see {@link selectQuery}).
         if (target.containerId === ctx.containerId) {
+            await selectQuery(ctx, target.query);
             return true;
         }
         const handle = await ctx.document(ctx.containerId);

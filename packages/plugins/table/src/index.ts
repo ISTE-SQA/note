@@ -2,11 +2,30 @@ import TableExport from "./views/TableExport.vue";
 import TableView from "./views/TableView.vue";
 import { addColumn, addRow, fillFromCells, gridToText, readGrid } from "./lib/model.js";
 import { gridFor } from "./lib/grids.js";
-import { isCellRange, searchTable } from "./lib/find.js";
+import { findInGrid, isCellRange, searchTable, type CellRange } from "./lib/find.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
-import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
+
+/**
+ * Where in this grid those words are, or nothing.
+ *
+ * Reads the CRDT rather than the mounted grid, because `reveal` may be the first thing that happens
+ * to a table the shell has only just embedded — and `ctx.document` is the same reference-counted
+ * handle the view itself holds, so this costs no second subscription.
+ */
+async function cellFor(ctx: ContainerContext, query: string | undefined): Promise<CellRange | undefined> {
+    if (!query?.trim()) {
+        return undefined;
+    }
+    const handle = await ctx.document(ctx.containerId);
+    await handle.ready;
+    const container = ctx.container.value;
+    const first = findInGrid(readGrid(handle.doc), query.trim(), { id: ctx.containerId, type: container.type }).next();
+    const locator = first.done ? undefined : first.value.locator;
+    return isCellRange(locator) ? locator : undefined;
+}
 
 /**
  * The table container type (`Note.md` §7.1).
@@ -45,11 +64,24 @@ const table: ContainerTypeImpl = {
     /**
      * Puts the caret in that cell with the words selected.
      *
-     * `false` for the two cases that are not faults: a hit from some other panel whose locator this
-     * type did not write, and a table with no grid mounted in this view. Both open a tab instead.
+     * **Two ways of being told which cell.** A hit from this table's own `Ctrl+F` carries the cell
+     * range this type wrote (`lib/find.ts`). A hit from the platform's index carries nothing of the
+     * sort — there is one `search_document` row per container, so all it can say is that this table
+     * matched — and what it does carry is the words somebody typed. Finding them again in the grid is
+     * the same walk the panel makes, and it is the difference between landing on the table and
+     * landing in the cell that matched: the page above already scrolled to the card, and a reader who
+     * searched for a word wants the word.
+     *
+     * The **first** match, in reading order, like every other "go to it" in this product. A second
+     * press of the search is how a person asks for the next one.
+     *
+     * `false` for everything that is not a fault and is not placeable: a locator this type did not
+     * write, a query whose words are not literally in the grid (the index stems and this does not),
+     * and a table with no grid mounted in this view. The page keeps whatever it had already shown.
      */
-    reveal(ctx, hit) {
-        return isCellRange(hit.locator) ? (gridFor(ctx)?.select(hit.locator) ?? false) : false;
+    async reveal(ctx, hit) {
+        const at = isCellRange(hit.locator) ? hit.locator : await cellFor(ctx, hit.query);
+        return at ? (gridFor(ctx)?.select(at) ?? false) : false;
     },
 
     /**

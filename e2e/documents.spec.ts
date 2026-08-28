@@ -6,7 +6,8 @@ import {
     createContainer,
     pluginOrigin,
     testsRoot,
-    testsRootId
+    testsRootId,
+    waitUntilFindable
 } from "./fixtures.js";
 
 /**
@@ -113,6 +114,13 @@ async function dragBlockTo(page: Page, text: string, to: { x: number; y: number 
     await page.mouse.move(to.x, to.y, { steps: 10 });
     await page.mouse.move(to.x, to.y, { steps: 2 });
     await page.mouse.up();
+}
+
+/** The id of the table embedded in the open document, read off the card the editor drew for it. */
+async function tableOf(page: Page): Promise<string> {
+    const host = shown(page).locator("[data-note-embed]").first();
+    await expect(host).toBeVisible({ timeout: 20_000 });
+    return (await host.getAttribute("data-note-embed")) ?? "";
 }
 
 /** The middle of a locator, for aiming a drop. */
@@ -596,6 +604,63 @@ test.describe("the document editor", () => {
         expect(table - cells.right, "the grips stand outside the cells").toBeGreaterThan(4);
         expect(Math.abs(edges.ring.right - cells.right), "and the ring is drawn at the cells").toBeLessThan(4);
         expect(Math.abs(edges.ring.top - cells.top), "on the top edge as well as the right").toBeLessThan(4);
+    });
+
+    /**
+     * **A word found in a cell is a hit on the page, and it takes you to the cell** (ADR 0087).
+     *
+     * Two halves of one gesture, and both of them were wrong. A table made on a page is a container
+     * so that two people can edit one grid — not because anybody files it beside the page — and the
+     * index knows it as a container like any other, so searching for a word inside one produced a
+     * result called "Table" under a document that was not itself in the list. Clicking it opened the
+     * page (the document captures its blocks) and stopped at the card, with the word still to find by
+     * eye: the row named the wrong thing, and the click stopped one step short.
+     *
+     * Now the row is the page and the reveal is handed on to the table, which is the only thing that
+     * can say which cell. The selection *inside the cell* is the assertion that matters — a focused
+     * cell alone would pass with the caret in the first one — and so is the absence of the ring: a
+     * card that is still selected means the page answered and nothing went further in.
+     */
+    test("finds a word in a cell, as the page, and lands in the cell", async ({ page }) => {
+        const stamp = Date.now();
+        const word = `gribbleflux${stamp}`;
+        const title = `Cells ${stamp}`;
+        await signIn(page);
+        await createDocument(page, title);
+
+        await type(page, "Alpha paragraph");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+
+        const cell = shown(page).locator("td[data-cell]").nth(4);
+        await expect(cell).toBeVisible({ timeout: 20_000 });
+        await cell.locator(".cm-content").first().click();
+        await page.keyboard.type(word);
+        await expect(cell).toContainText(word);
+
+        // The table's own text projection has to reach the index before the palette can find it, and
+        // the id it is indexed under is the table's — which the test never learns, so the wait is on
+        // the query rather than on a container.
+        const admin = await adminApi();
+        await waitUntilFindable(admin, word, await tableOf(page));
+        await admin.api.dispose();
+
+        await page.keyboard.press("Control+k");
+        await page.getByTestId("search-palette-input").fill(word);
+        const hit = page.getByTestId("search-hit").filter({ hasText: word }).first();
+        await expect(hit).toBeVisible({ timeout: 15_000 });
+        // The page's name, not the block's: one row for one place.
+        await expect(hit).toContainText(title);
+        await hit.click();
+
+        // In the cell, with the word selected — not on the card, and not in the first cell.
+        const landed = shown(page).locator("td[data-cell]").nth(4);
+        await expect(landed.locator(".cm-editor.cm-focused")).toHaveCount(1, { timeout: 20_000 });
+        await expect(landed.locator(".cm-selectionBackground").first()).toBeVisible();
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(0);
     });
 
     /**

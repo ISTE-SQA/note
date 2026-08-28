@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { openSearchHit } from "@/components/search/navigate";
+import { collapseBlocks } from "@/components/search/rows";
 import type { SearchHit } from "@note/protocol";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import PluginHitRow from "@/components/search/PluginHitRow.vue";
@@ -30,7 +31,13 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
  * search, which is exactly "show me everything I was given".
  */
 const controller = createSearchController();
-const { term, hits, status, hasMore, error } = controller;
+const { term, hits: found, status, hasMore, error } = controller;
+
+/**
+ * One row per place (`collapseBlocks`): a table made on a page and the page itself are one answer to
+ * "where is that word", and two rows both named after the page would be the same answer twice.
+ */
+const hits = computed(() => collapseBlocks(found.value));
 
 /** The listbox's value, which is also what decides the highlighted row — see {@link syncHighlight}. */
 const highlighted = ref("");
@@ -133,7 +140,7 @@ async function runCommand(entry: CommandEntry): Promise<void> {
  */
 async function openHit(hit: SearchHit): Promise<void> {
     paletteOpen.value = false;
-    await openSearchHit(hit);
+    await openSearchHit(hit, { query: term.value });
 }
 
 /**

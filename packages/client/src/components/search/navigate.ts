@@ -1,6 +1,6 @@
 import { logger } from "@/lib/logger";
 import type { Container } from "@note/protocol";
-import { containerInstance, whenContainerShown } from "@/state/container-instances";
+import { containerInstance, embeddedInstance, whenContainerShown } from "@/state/container-instances";
 import type { ContainerSearchHit, RevealTarget } from "@note/plugin-api";
 
 /**
@@ -189,6 +189,7 @@ export async function revealIn(viewKey: string, target: RevealTarget): Promise<v
     if (instance?.impl.reveal) {
         try {
             if ((await instance.impl.reveal(instance.ctx, target)) !== false) {
+                await revealInsideEmbed(viewKey, target);
                 return;
             }
         } catch (error) {
@@ -197,6 +198,35 @@ export async function revealIn(viewKey: string, target: RevealTarget): Promise<v
         }
     }
     await openContainer(target.containerId, { exact: true });
+}
+
+/**
+ * And then the last step, which the page cannot take: **the container the page embeds is asked too.**
+ *
+ * A page that captures shows a block of itself by scrolling to it (ADR 0087) — and a block that is a
+ * container of its own knows things the page does not. A search for a word that lives in a table's
+ * cell is the case this exists for: the document can find the `!embed[…]` line, and only the table
+ * can find the cell. Before this the reader arrived at the card with the words still to look for by
+ * eye, which is most of the way and not the whole way.
+ *
+ * Nothing is asked twice: this runs only when the view showed something *other* than the target
+ * itself, which is exactly the capture case. A target the page does not embed, a type with no
+ * `reveal`, a `reveal` that answers `false` — all of them leave the page where the first reveal put
+ * it, which was already a correct answer to the question.
+ */
+async function revealInsideEmbed(hostKey: string, target: RevealTarget): Promise<void> {
+    if (containerInstance(hostKey)?.containerId === target.containerId) {
+        return;
+    }
+    const inner = await embeddedInstance(hostKey, target.containerId);
+    if (!inner?.impl.reveal) {
+        return;
+    }
+    try {
+        await inner.impl.reveal(inner.ctx, target);
+    } catch (error) {
+        logger.warn("an embedded container failed to reveal a target", inner.type, error);
+    }
 }
 
 /**
@@ -259,14 +289,28 @@ async function capturedOpen(
  * it so that a hit *inside what is already open* is revealed in place rather than opening a second
  * copy of it; the palette has no view of its own and passes nothing.
  */
-export async function openSearchHit(hit: OpenableHit, options: { viewKey?: string } = {}): Promise<void> {
+export async function openSearchHit(
+    hit: OpenableHit,
+    options: { viewKey?: string; query?: string } = {}
+): Promise<void> {
     /**
      * The index's hit has no `id` of its own, because a container **is** its identity there — only a
      * find-in-view returns several hits on one container and needs to tell them apart. Filling it in
      * here is what lets the palette, the start page and a container's panel all hand the same door
      * the hit they happen to hold.
      */
-    const whole: ContainerSearchHit = { ...hit, id: hit.id ?? hit.containerId };
+    const whole: ContainerSearchHit = {
+        ...hit,
+        id: hit.id ?? hit.containerId,
+        /**
+         * **What was typed**, for the type that has to find it inside itself (`RevealTarget.query`).
+         *
+         * The index answers with a container and no position, so a hit on a table cannot say which
+         * cell it matched in and a hit on a page cannot say where on the page. The words can, and the
+         * search box is the only thing that has them.
+         */
+        ...(options.query?.trim() ? { query: options.query.trim() } : {})
+    };
     // Already open in the view that asked: the instance is right there, and revealing beats opening.
     if (options.viewKey) {
         const instance = containerInstance(options.viewKey);

@@ -2,6 +2,7 @@
 import { RelativeTime } from "@note/ui/time";
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
 import { hitLocation } from "@/components/search/location";
+import { pageOfHit } from "@/components/search/rows";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { describeContainerType } from "@/state/search";
 import { computed, onMounted } from "vue";
@@ -50,11 +51,32 @@ const props = defineProps<{
 
 onMounted(ensureIcons);
 
+/**
+ * The page this hit is a block of, if it is one — see `pageOfHit`, which is shared with the list that
+ * decides there is one row per place.
+ */
+const page = computed(() => pageOfHit(props.hit, props.scope));
+
+/** What this row is about — the hit, or the page it is a block of. */
+const subject = computed(() =>
+    page.value
+        ? {
+              ...props.hit,
+              containerId: page.value.id,
+              type: page.value.type,
+              title: page.value.title,
+              // The page's own, whatever this type draws: the block carried the *block's* icon.
+              icon: null,
+              path: props.hit.path?.slice(0, -1)
+          }
+        : props.hit
+);
+
 // A hit carries the container's own icon, or null to mean "whatever this type uses" — which is what
 // the container-type catalogue knows and the search index has no business duplicating.
-const icon = computed(() => resolveIcon(props.hit.icon ?? describeContainerType(props.hit.type)?.icon));
+const icon = computed(() => resolveIcon(subject.value.icon ?? describeContainerType(subject.value.type)?.icon));
 
-const location = computed(() => hitLocation(props.hit, props.scope));
+const location = computed(() => hitLocation(subject.value, props.scope));
 
 /**
  * What the row calls this, which is a name for a container elsewhere and a *position* for a hit inside
@@ -62,7 +84,7 @@ const location = computed(() => hitLocation(props.hit, props.scope));
  * call it. "Untitled" belongs only to the first case: a document's fourth match is not an untitled
  * anything.
  */
-const name = computed(() => (location.value.here ? props.hit.title : props.hit.title || "Untitled"));
+const name = computed(() => (location.value.here ? subject.value.title : subject.value.title || "Untitled"));
 
 /** Nothing to say about where this is, and no line to say it on. */
 const located = computed(() => name.value !== "" || location.value.text !== "");

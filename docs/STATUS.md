@@ -27,9 +27,18 @@ is.**
   `!embed[…]` line and selected it as _text_, which cannot survive: a ring and a two-pixel caret at
   the card's corner for a frame, then a caret parked on the line below it. `cardInRange` reads a
   range that is one card's line as that card.
-- Not done, and the reason the reporter noticed it: a hit whose words are in a **cell** still lands
-  on the table rather than in that cell, and a table that lives in a page is still its own row in the
-  search results. Both need `reveal` to reach into an embedded instance; neither is started.
+- **A search for a word in a cell is one result, named after the page, and lands in that cell**
+  (ADR 0088). Two halves of the same mistake: the row was called "Table" under a document that was
+  often not in the list at all, and the click stopped at the card with the word still to find by eye.
+  `RevealTarget` now carries the **words that were typed** — the index holds one row per container, so
+  a hit on a table has no position and the search box is the only thing that knows what to look for —
+  and a reveal into a page **carries on into the container the page embeds**, which is the only thing
+  that can say which cell. The table walks its grid; the document looks in its source, so a hit on a
+  page proper now lands on the words too rather than at the top.
+- **A block of a page is drawn as its page in a result list**, with the block's snippet, and the list
+  keeps one row per place: a word in a page _and_ in its table is one result, not two rows with the
+  same name. Only where the type says it is part of a page, its parent is what a click would open, and
+  that parent is not the container being searched.
 
 **2026-08-28: tabs and workspaces close the way an editor's do, and a mail in a tab has a
 margin.**

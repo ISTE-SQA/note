@@ -89,9 +89,78 @@ export function whenContainerShown(containerId: string, show: (instance: Contain
     };
 }
 
+/**
+ * The instance of `containerId` **embedded inside `hostKey`'s view**, waited for briefly.
+ *
+ * A reveal into a page does not end at the page (ADR 0087): a hit whose words are in a table's cell
+ * lands on the page that holds the table, and the table is the only thing that can go the last step.
+ * The card it is mounted in belongs to the host's view, so it is keyed under it — `<hostKey>/<id>`,
+ * and deeper for an embed inside an embed, which is why this matches on the prefix rather than
+ * building the key.
+ *
+ * **Waited for, because the card is empty when the page arrives.** The tab appears, CodeMirror draws
+ * a widget, the shell mounts a container into it, and its plugin registers here after that; a reveal
+ * asked for at the moment the page opened would always be a moment early.
+ *
+ * **And given up on**, unlike {@link whenContainerShown}, which is the difference between "the thing
+ * you asked to open" and "something inside it that may not exist". A page may not embed the target at
+ * all — the target may be a section, or an embed the page has since lost — and a request that waited
+ * for ever would fire whenever that container was next embedded anywhere in this view, which could be
+ * an hour later and a scroll away. The caller's fallback is already correct: the page is open at the
+ * block, which is what was asked for.
+ */
+export function embeddedInstance(
+    hostKey: string,
+    containerId: string,
+    within = 4000
+): Promise<ContainerInstance | undefined> {
+    const prefix = `${hostKey}/`;
+    const matches = (instance: ContainerInstance): boolean =>
+        instance.containerId === containerId && instance.viewKey.startsWith(prefix);
+    for (const instance of instances.values()) {
+        if (matches(instance)) {
+            return Promise.resolve(instance);
+        }
+    }
+    return new Promise((resolve) => {
+        const key = `${prefix}${containerId}`;
+        const waiting = {
+            matches,
+            show: (instance: ContainerInstance) => {
+                clearTimeout(timer);
+                embedded.delete(key);
+                resolve(instance);
+            }
+        };
+        const timer = setTimeout(() => {
+            if (embedded.get(key) === waiting) {
+                embedded.delete(key);
+            }
+            resolve(undefined);
+        }, within);
+        embedded.set(key, waiting);
+    });
+}
+
+/** Reveals waiting for a container to be **embedded** in a view — see {@link embeddedInstance}. */
+const embedded = new Map<
+    string,
+    { matches: (instance: ContainerInstance) => boolean; show: (instance: ContainerInstance) => void }
+>();
+
 /** Registers a mounted instance and hands back the release. */
 export function registerContainerInstance(instance: ContainerInstance): () => void {
     instances.set(instance.viewKey, instance);
+    if (isEmbedded(instance)) {
+        for (const [key, request] of embedded) {
+            if (request.matches(instance)) {
+                embedded.delete(key);
+                // A tick, for the reason the queued reveal below gives: this runs before the plugin's
+                // own component has mounted, so anything `reveal` reaches for is not there yet.
+                void nextTick(() => request.show(instance));
+            }
+        }
+    }
     const waiting = isEmbedded(instance) ? undefined : pending.get(instance.containerId);
     if (waiting) {
         pending.delete(instance.containerId);
@@ -131,5 +200,5 @@ export function containerInstanceCount(): number {
 
 /** For tests: how many reveals are still waiting for a view to mount. */
 export function pendingRevealCount(): number {
-    return pending.size;
+    return pending.size + embedded.size;
 }

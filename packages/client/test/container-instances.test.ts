@@ -1,6 +1,7 @@
 import {
     containerInstance,
     containerInstanceCount,
+    embeddedInstance,
     pendingRevealCount,
     registerContainerInstance,
     whenContainerShown,
@@ -146,5 +147,50 @@ describe("waiting for a container", () => {
         const tab = mount("tab:2", "a");
         await nextTick();
         expect(show).toHaveBeenCalledWith(tab);
+    });
+});
+
+/**
+ * The other half of a reveal into a page (ADR 0087): the container the page **embeds** is asked too,
+ * and it has to be waited for, because a card is empty at the moment the page opens.
+ */
+describe("waiting for an embedded container", () => {
+    it("answers with one that is already mounted, however deep", async () => {
+        const inner = mount("tab:1/table", "table");
+        await expect(embeddedInstance("tab:1", "table")).resolves.toBe(inner);
+
+        const deeper = mount("tab:2/page/table", "table");
+        await expect(embeddedInstance("tab:2", "table")).resolves.toBe(deeper);
+    });
+
+    it("waits for the card to fill, and answers when it does", async () => {
+        const waited = embeddedInstance("tab:1", "table");
+        const inner = mount("tab:1/table", "table");
+        await expect(waited).resolves.toBe(inner);
+    });
+
+    it("gives up rather than firing into a page nobody is looking at any more", async () => {
+        vi.useFakeTimers();
+        try {
+            const waited = embeddedInstance("tab:1", "table", 500);
+            vi.advanceTimersByTime(500);
+            await expect(waited).resolves.toBeUndefined();
+            expect(pendingRevealCount()).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("is not satisfied by the same container embedded in another view", async () => {
+        vi.useFakeTimers();
+        try {
+            const waited = embeddedInstance("tab:1", "table", 500);
+            mount("tab:7/table", "table");
+            await nextTick();
+            vi.advanceTimersByTime(500);
+            await expect(waited).resolves.toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
 import { openContainer, openSearchHit } from "@/components/search/navigate";
+import { collapseBlocks } from "@/components/search/rows";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { Input } from "@note/ui/input";
@@ -59,7 +60,13 @@ const props = defineProps<{
 }>();
 
 const controller = createSearchController({ limit: 20 });
-const { term, filters, hits, status, error, hasMore, loadingMore } = controller;
+const { term, filters, hits: found, status, error, hasMore, loadingMore } = controller;
+
+/**
+ * One row per place (`collapseBlocks`): a table made on a page is drawn as that page, so a word found
+ * in a cell *and* in the prose around it is one result rather than two rows with the same name.
+ */
+const hits = computed(() => collapseBlocks(found.value));
 
 /**
  * What was typed into the box belongs to the **tab**, not to this component (`state/view-state.ts`).
@@ -176,7 +183,7 @@ useIntersectionObserver(
 function openFirstHit(): void {
     const first = hits.value[0];
     if (first) {
-        void openSearchHit(first);
+        void openSearchHit(first, { query: term.value });
     }
 }
 
@@ -286,7 +293,7 @@ function pathOf(containerId: string): string {
                             type="button"
                             class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50"
                             data-testid="search-hit"
-                            @click="openSearchHit(hit)"
+                            @click="openSearchHit(hit, { query: term })"
                         >
                             <PluginHitRow v-if="rowContextFor(hit)" :hit="fromIndex(hit)" :ctx="rowContextFor(hit)!" />
                             <SearchHitRow v-else :hit="hit" show-snippet show-date />

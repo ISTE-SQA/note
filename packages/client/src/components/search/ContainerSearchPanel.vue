@@ -195,7 +195,7 @@ function move(delta: number): void {
 function activate(index = panel.value.cursor.value): void {
     const hit = hits.value[index] ?? hits.value[0];
     if (hit) {
-        void openSearchHit(hit, { viewKey: props.viewKey });
+        void openSearchHit(hit, { viewKey: props.viewKey, query: term.value });
     }
 }
 

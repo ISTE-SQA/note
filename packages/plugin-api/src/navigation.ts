@@ -54,6 +54,20 @@ export interface RevealTarget {
      * the only thing that has to understand it.
      */
     locator?: unknown;
+    /**
+     * The words that were searched for, when this came from a search box.
+     *
+     * A {@link locator} says *where* and is written by the provider that found it; this says *what*
+     * and is written by whoever typed it. They are needed in different places, and the second is what
+     * the platform's own index leaves a type without: there is one `search_document` row per
+     * container, so a hit on a table says "this table matched" and cannot say which cell — the words
+     * are the only thing left to find it by.
+     *
+     * A type that can find them inside itself should (`reveal`), and every type may ignore them: the
+     * index matches with stemming and prefixes, so the words are not always literally in the text they
+     * found, and a reveal that cannot place them is a reveal that shows the container instead.
+     */
+    query?: string;
 }
 
 /** Mixed into {@link ContainerTypeImpl}: how this type takes somebody to a place inside itself. */

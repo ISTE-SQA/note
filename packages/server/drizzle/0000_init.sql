@@ -347,6 +347,30 @@ CREATE TABLE "view_group" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "webauthn_challenge" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid,
+	"purpose" text NOT NULL,
+	"challenge" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "webauthn_credential" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid NOT NULL,
+	"credential_id" text NOT NULL,
+	"public_key" "bytea" NOT NULL,
+	"counter" bigint DEFAULT 0 NOT NULL,
+	"transports" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"aaguid" text,
+	"label" text NOT NULL,
+	"device_type" text DEFAULT 'singleDevice' NOT NULL,
+	"backed_up" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"last_used_at" timestamp with time zone
+);
+--> statement-breakpoint
 CREATE TABLE "workflow_run_node" (
 	"run_id" uuid NOT NULL,
 	"node_id" text NOT NULL,
@@ -437,6 +461,8 @@ ALTER TABLE "plugin_user_setting" ADD CONSTRAINT "plugin_user_setting_plugin_id_
 ALTER TABLE "search_document" ADD CONSTRAINT "search_document_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "view_group" ADD CONSTRAINT "view_group_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "webauthn_challenge" ADD CONSTRAINT "webauthn_challenge_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "webauthn_credential" ADD CONSTRAINT "webauthn_credential_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "workflow_run_node" ADD CONSTRAINT "workflow_run_node_run_id_workflow_run_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."workflow_run"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "workflow_run" ADD CONSTRAINT "workflow_run_workflow_id_container_id_fk" FOREIGN KEY ("workflow_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "workflow_run" ADD CONSTRAINT "workflow_run_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -487,6 +513,9 @@ CREATE INDEX "session_family_idx" ON "session" USING btree ("family_id");--> sta
 CREATE INDEX "session_expires_idx" ON "session" USING btree ("expires_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "user_email_lower_unique" ON "user" USING btree (lower("email"));--> statement-breakpoint
 CREATE INDEX "view_group_user_sort_idx" ON "view_group" USING btree ("user_id","sort_key");--> statement-breakpoint
+CREATE INDEX "webauthn_challenge_expires_idx" ON "webauthn_challenge" USING btree ("expires_at");--> statement-breakpoint
+CREATE UNIQUE INDEX "webauthn_credential_id_unique" ON "webauthn_credential" USING btree ("credential_id");--> statement-breakpoint
+CREATE INDEX "webauthn_credential_user_idx" ON "webauthn_credential" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "workflow_run_workflow_idx" ON "workflow_run" USING btree ("workflow_id","started_at");--> statement-breakpoint
 CREATE INDEX "workflow_run_user_idx" ON "workflow_run" USING btree ("user_id","started_at");--> statement-breakpoint
 CREATE INDEX "workflow_trigger_delivery_created_idx" ON "workflow_trigger_delivery" USING btree ("created_at");--> statement-breakpoint

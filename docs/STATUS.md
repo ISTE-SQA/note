@@ -2,7 +2,53 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): a document is the application over its own blocks.** The first thing the new
+**2026-08-28 (last): a cancelled event is drawn as not happening, and the passkey migration is gone.**
+
+Two small things, neither of which needed a decision made for it.
+
+- **Cancelled entries are marked in all three calendar views** (`plugins/calendar`). A meeting called
+  off kept `STATUS:CANCELLED`, said so at the top of the event view, and looked in the month, the
+  week and the day exactly like a meeting that is still on — the one place a person actually reads
+  their week. It now keeps its place and its shape and loses the calendar's colour: grey, struck
+  through, and `(cancelled)` appended to the tooltip, which is the accessible name of the chip and
+  the only part of this a screen reader can hear.
+- **The fill still means what it meant.** An all-day chip or a run of days stays a bar, because a bar
+  is how a run reads as one thing across the days it covers, and a timed chip keeps the transparent
+  background its live neighbours have. Washing that one grey as well was the first attempt and it
+  inverted the emphasis — a cancelled 10:00 was the only boxed thing in a cell of plain ones, and the
+  eye went straight to the meeting that is not happening. Seen in a browser, in both themes, rather
+  than argued about: the components were mounted in a throwaway Vite harness against the shell's own
+  token sheet and screenshotted, which is also what proved the arbitrary `color-mix` utilities are
+  actually emitted into the plugin's stylesheet.
+- **Three states, one `if`, as `chip.ts` already required** — pending beats cancelled beats all-day —
+  and `TimeGrid`'s hour block became a function of the same shape for the same reason. `isCancelled`
+  in `model.ts` is now the one place the string is spelled, and the event view uses it too.
+- **`packages/server/drizzle` is one file again**: `0001_add_passkeys` is folded into `0000_init.sql`,
+  regenerated from `schema.ts` with the hand-written head (`pg_trgm`) and tail (`COLLATE "C"`)
+  re-added, as every collapse before it. One journal entry, one snapshot. The regenerated body
+  differs from the old one by **only** the two `webauthn_*` tables and their five objects, so nothing
+  else had drifted.
+- **Proved the way the last two collapses were**: the baseline was applied to an empty database and
+  compared against the live one through `information_schema` and `pg_*` — **295 columns, 85 indexes,
+  77 constraints, 47 enum labels and both extensions, identical**, the two `C` collations included.
+  `npm run db:migrate` is a no-op against the live database and the passkey tables are untouched.
+- **The dev ledger still holds two rows**, and that is the one thing left. It is harmless — the
+  migrator compares the newest `created_at` (1787696857997) against the baseline's journal `when`
+  (1787649527962) and skips, which is what "no-op" above means — but one of those rows names a
+  migration that no longer exists and the other's hash no longer matches the file. Rewriting it is a
+  `DELETE` against the dev database, which this session was not allowed to run:
+
+  ```sql
+  DELETE FROM drizzle.__drizzle_migrations;
+  INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+  VALUES ('2cd9653dce53d709e579d0179838364b9d614a9c138bd90851f8d3fb6dac933d', 1787649527962);
+  ```
+
+Unit suites green in the three groups: 967 + 483 + 311. No e2e run — it attaches to the running dev
+stack and deletes its fixtures, and nothing here is reachable from a spec that was not already
+covered.
+
+**2026-08-28: a document is the application over its own blocks.** The first thing the new
 capture rule was pointed at, and the case it was most obviously missing.
 
 A section, a code fence, a table and an embedded page are containers in their own right (ADR 0084) —

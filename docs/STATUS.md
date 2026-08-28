@@ -7654,3 +7654,29 @@ next keystroke replace the whole line (`typeOverEmbed`). And a **read-back** kee
 held rather than taking the one under the caret, which only shows up between two cards with no text
 between them, where the parked caret is on the neighbour's line; a _pointer_ selection still says
 which card, because that is what a click is.
+
+**2026-08-28, three insertion rules for one drop.** Reported with a picture: dragging a card around a
+page that has a table on it left blue landing rules behind in the editors the pointer had already
+crossed — one in the cell it came from, one in the cell under it, one on the page around them — and
+two of them were still there after the drop.
+
+A page is many editors since a table cell became a document (ADR 0072), and each one drew its own
+promise and was left to take it down again. Both notices that would tell it to are missing at exactly
+the boundaries a drag crosses. **`dragleave` never arrives when the pointer leaves over a card**: the
+card is a widget whose `ignoreEvent()` is true, and CodeMirror drops every event that walked out of
+one, so an editor whose last word was said over an embed keeps that word. And **`dragend` fires on the
+element the drag started from and nowhere else**, so every _other_ editor that drew a rule during the
+gesture still has it when the gesture is over.
+
+There is now one invariant, in `block-drop.ts`, that does not depend on either notice: **at most one
+rule exists, and only while somebody is claiming it for the pointer where it is now.** Drawing one
+takes down whichever was up; a `dragover` that reaches `document` unclaimed takes down the last one,
+which is what a pointer resting on the sidebar or on a plugin's own drop target means; and the end of
+the gesture clears whatever is left. All three are read from `document`, the one place every drag
+event goes.
+
+The registration is keyed by the **promise** rather than by the editor, which is the half that took a
+second measurement to find. One editor has two of them — a container arriving from elsewhere and a
+block of this page on its way to a new position — and they draw through the same marks. Keyed by the
+view, the second to speak overwrote the first's registration and then cancelled it on the way out,
+which left the source cell holding a rule it had already been told to drop.

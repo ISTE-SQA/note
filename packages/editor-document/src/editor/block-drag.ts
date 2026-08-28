@@ -7,6 +7,7 @@ import {
     parseMarkdown,
     type DocumentSection
 } from "@note/editor-model";
+import { ruleGone, theOnlyRule } from "./block-drop.js";
 import { moveLines } from "./move-lines.js";
 import { createBlockGrip } from "./widgets.js";
 
@@ -196,9 +197,16 @@ export function blockDrag(options: BlockDragOptions = {}): Extension {
             const drag = (): DragState | null => view.state.field(dragField, false)?.drag ?? null;
             /** Guards the deferred `dragstart` dispatch against a drag that is already over. */
             let ended = true;
+            /**
+             * This half's claim on the one rule the page shows (`block-drop.ts`), told apart from the
+             * container drop's claim in the same editor: both draw through `block-rule.ts`, and a
+             * registration keyed by the view had each of them cancelling the other's.
+             */
+            const promise = {};
 
             const clear = (): void => {
                 ended = true;
+                ruleGone(promise);
                 if (drag()) {
                     view.dispatch({ effects: setDrag.of(null) });
                 }
@@ -345,6 +353,14 @@ export function blockDrag(options: BlockDragOptions = {}): Extension {
                     event.dataTransfer.dropEffect = "move";
                 }
                 const insertBefore = targetFor(event);
+                // Registered whether or not it changed, because the register is about *this*
+                // `dragover` — a rule nobody re-claims is a rule the pointer has left behind
+                // (`block-drop.ts`).
+                if (insertBefore === null) {
+                    ruleGone(promise);
+                } else {
+                    theOnlyRule(promise, standBack);
+                }
                 if (insertBefore !== active.insertBefore) {
                     view.dispatch({ effects: setDrag.of({ ...active, insertBefore }) });
                 }
@@ -352,6 +368,7 @@ export function blockDrag(options: BlockDragOptions = {}): Extension {
 
             /** Puts the indicator away without claiming anything: somebody inside is taking this. */
             const standBack = (): void => {
+                ruleGone(promise);
                 const active = drag();
                 if (active && active.insertBefore !== null) {
                     view.dispatch({ effects: setDrag.of({ ...active, insertBefore: null }) });

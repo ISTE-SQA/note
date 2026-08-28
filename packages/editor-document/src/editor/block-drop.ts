@@ -95,10 +95,127 @@ const dropLineField = StateField.define<{ line: number | null; decorations: Deco
 
 /** Shows the line, or takes it away. Cheap to call on every `dragover`: a repeat is a no-op. */
 export function showBlockDropLine(view: EditorView, line: number | null): void {
+    // Registered before it is drawn, and on every call rather than only on a change: what the
+    // register is about is *this* `dragover` — see {@link theOnlyRule}.
+    if (line === null) {
+        ruleGone(view);
+    } else {
+        theOnlyRule(view, () => showBlockDropLine(view, null));
+    }
     if ((view.state.field(dropLineField, false)?.line ?? null) === line) {
         return;
     }
     view.dispatch({ effects: setBlockDropLine.of(line) });
+}
+
+/**
+ * The one rule on screen, and who takes it down.
+ *
+ * A page is many editors now — every cell of a table is a document (ADR 0072), an embedded page is
+ * another — and one drag crosses them freely. Each draws its own promise and each is supposed to take
+ * its own down: `dragleave` for a container arriving from elsewhere, the next `dragover` for a block
+ * moving within its page. Neither notice arrives at the boundaries that matter.
+ *
+ * - **`dragleave` never comes when the pointer leaves over a card.** The card is a widget whose
+ *   `ignoreEvent()` is true, and CodeMirror drops every event that walked out of one
+ *   (`eventBelongsToEditor`) — so an editor whose last word was said over an embed keeps that word.
+ * - **`dragend` fires on the element the drag started from, and nowhere else.** Every *other* editor
+ *   that drew a rule during the gesture still has it when the gesture is over.
+ *
+ * Measured on 2026-08-28, crawling a card out of the cell it was in and around the page it is on:
+ * three rules at once — the cell it left, the cell under the pointer, and the page around them — and
+ * two of them still there after Escape. Reported the same day as "sometimes lots of these insertion
+ * positions can exist at once, in particular when dragging something in a table".
+ *
+ * So the promise is registered here as well as drawn there, and one invariant covers every case a
+ * per-editor notice misses: **at most one rule exists, and only while somebody is claiming it for the
+ * pointer where it is now.** Drawing one takes down whichever was up; a `dragover` that reaches
+ * `document` unclaimed takes down the last one, which is what a pointer resting on the sidebar, the
+ * shell's chrome or a plugin's own drop target means; and the end of the gesture clears whatever is
+ * left. All three are read from `document`, because that is the one place every drag event goes.
+ */
+interface RuleOnScreen {
+    /**
+     * Whichever promise this is — **not** the editor it is drawn in.
+     *
+     * One editor has two of them: a container arriving from elsewhere (this file's field) and a block
+     * of this page on its way to a new position (`block-drag.ts`), and `block-rule.ts` draws whichever
+     * is set. Keyed by the view, the second one to speak overwrote the first's registration and then
+     * cancelled it on the way out — which is how a cell kept a rule for a whole gesture after it had
+     * cleared the only promise it knew it had. Measured 2026-08-28.
+     */
+    owner: object;
+    /** Puts it away — a different call for each half, since a block drag keeps the drag it retracts. */
+    take: () => void;
+}
+
+let onScreen: RuleOnScreen | null = null;
+/** The `dragover` a rule was claimed on, so the listener below can tell "still promised" from "stale". */
+let claimedOn: Event | null = null;
+/**
+ * The event being dispatched, for {@link theOnlyRule} to stamp a claim with.
+ *
+ * Read from the listener below rather than passed through every caller: the claim is made four
+ * handlers deep, in two files, by code that has the event but no reason to care which one it is.
+ */
+let currentEvent: Event | null = null;
+/** The listeners are installed once and never removed: they outlive every editor that wants them. */
+let watching = false;
+
+function putAway(rule: RuleOnScreen | null): void {
+    try {
+        rule?.take();
+    } catch {
+        // The view went away mid-drag — a cell re-rendered by an edit, a pane closed. Its rule went
+        // with it, which is the outcome this was asking for.
+    }
+}
+
+/** Registers the rule being drawn now, and takes down the one it replaces. */
+export function theOnlyRule(owner: object, take: () => void): void {
+    claimedOn = currentEvent;
+    if (onScreen && onScreen.owner !== owner) {
+        const previous = onScreen;
+        onScreen = null;
+        putAway(previous);
+    }
+    onScreen = { owner, take };
+    watchTheGesture();
+}
+
+/** Forgets a rule its owner has taken down itself, so nothing tries to take it down twice. */
+export function ruleGone(owner: object): void {
+    if (onScreen?.owner === owner) {
+        onScreen = null;
+    }
+}
+
+function watchTheGesture(): void {
+    if (watching || typeof document === "undefined") {
+        return;
+    }
+    watching = true;
+    const over = (): void => {
+        const rule = onScreen;
+        onScreen = null;
+        claimedOn = null;
+        putAway(rule);
+    };
+    // Capture, so `currentEvent` is set before any editor's handler runs.
+    document.addEventListener("dragover", (event) => (currentEvent = event), true);
+    // Bubble, which for `document` is after every other listener has had its say. Nobody claimed this
+    // pointer position, so nobody is promising anything for it.
+    document.addEventListener("dragover", (event) => {
+        currentEvent = null;
+        if (claimedOn !== event) {
+            over();
+        }
+    });
+    // `dragend` always arrives, at the source. `drop` in the bubble phase as well, for a drag that
+    // began outside the window and has no source here to end at — after the target's own handler,
+    // which reads the line it promised before this takes it away.
+    document.addEventListener("dragend", over, true);
+    document.addEventListener("drop", over);
 }
 
 /** The line currently promised, so a drop can land exactly where the rule was drawn. */

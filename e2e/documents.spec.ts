@@ -924,6 +924,91 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * **One promise on screen at a time**, and none once the gesture is over.
+     *
+     * Reported on 2026-08-28 with a picture of three of them: "sometimes lots of these insertion
+     * positions can exist at once, in particular when dragging something in a table". A page is many
+     * editors — every cell is a document (ADR 0072) — and each drew its own rule and was supposed to
+     * take it down again. Both notices it relied on are missing at exactly the boundaries a drag
+     * crosses: `dragleave` never arrives when the pointer leaves over a **card** (the widget ignores
+     * events, so CodeMirror drops them), and `dragend` fires only on the element the drag started
+     * from, so every other editor keeps its rule after the drop.
+     *
+     * The crawl is the test, because a single stop cannot see the fault: the stale rules are behind
+     * the pointer, in editors it has already left.
+     */
+    test("shows one insertion rule at a time, wherever the pointer goes", async ({ page }) => {
+        const stamp = Date.now();
+        const above = `One rule above ${stamp}`;
+        const inCell = `One rule cell ${stamp}`;
+        await seedDirectory(above);
+        await seedDirectory(inCell);
+        await signIn(page);
+        await createDocument(page, `One rule ${stamp}`);
+        await expect(row(page, inCell)).toBeVisible();
+
+        // The page from the report: a card, a table under it, and a card inside one of its cells.
+        await type(page, "Intro");
+        const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
+        await dragRowToPoint(page, above, view.x + view.width / 2, view.y + view.height / 2);
+        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        await content(page).locator("> .cm-line").last().click();
+        await page.keyboard.press("End");
+        await page.keyboard.type("/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = (index: string) => shown(page).locator(`td[data-cell="${index}"]`).first();
+        await expect(cell("1-0")).toBeVisible({ timeout: 20_000 });
+
+        const first = (await cell("1-0").boundingBox())!;
+        await dragRowToPoint(page, inCell, first.x + first.width / 2, first.y + 8);
+        await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        // Every rule anywhere in the view, whichever editor drew it: the locator pierces the shadow
+        // roots the cells live in, which is the only way to count what a person sees.
+        const rules = shown(page).locator(".cm-note-block-drop-before, .cm-note-block-drop-after");
+        const second = (await cell("1-1").boundingBox())!;
+        const third = (await cell("1-2").boundingBox())!;
+        const table = (await content(page).locator("> .cm-note-embed-block").last().boundingBox())!;
+        const card = (await content(page).locator("> .cm-note-embed-block").first().boundingBox())!;
+        const rail = (await page.getByTestId("side-rail").boundingBox())!;
+        const stops: { name: string; at: { x: number; y: number }; rules: number }[] = [
+            {
+                name: "the cell it came from",
+                at: { x: first.x + first.width / 2, y: first.y + first.height - 4 },
+                rules: 1
+            },
+            { name: "the next cell", at: { x: second.x + second.width / 2, y: second.y + 6 }, rules: 1 },
+            { name: "the third cell", at: { x: third.x + third.width / 2, y: third.y + third.height / 2 }, rules: 1 },
+            { name: "the table's top strip", at: { x: table.x + table.width / 2, y: table.y + 3 }, rules: 1 },
+            { name: "the card above it", at: { x: card.x + card.width / 2, y: card.y + card.height - 6 }, rules: 1 },
+            // Off the page entirely: nobody is promising anything, so nothing is promised.
+            { name: "the sidebar", at: { x: rail.x + rail.width / 2, y: rail.y + rail.height / 2 }, rules: 0 },
+            { name: "the third cell again", at: { x: third.x + third.width / 2, y: third.y + 6 }, rules: 1 }
+        ];
+
+        const grip = cell("1-0").locator(".cm-note-embed-block [data-note-embed-grip]").first();
+        const from = (await grip.boundingBox())!;
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        for (const stop of stops) {
+            // Two moves at every stop, as everywhere: the first may only start the drag.
+            await page.mouse.move(stop.at.x, stop.at.y, { steps: 6 });
+            await page.mouse.move(stop.at.x + 1, stop.at.y, { steps: 2 });
+            await expect(rules, `over ${stop.name}`).toHaveCount(stop.rules);
+        }
+        await page.mouse.up();
+
+        // The drop still lands where the last rule promised, and takes none of them with it.
+        await expect(cell("1-2").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+        await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(0);
+        await expect(rules).toHaveCount(0);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+    });
+
+    /**
      * **The space between two cards is somewhere a block can land.**
      *
      * Reported on 2026-08-28: "I have an embed directly above a table, it seems like I am not able to

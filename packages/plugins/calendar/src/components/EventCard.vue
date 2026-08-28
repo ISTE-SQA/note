@@ -113,7 +113,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
     <Popover :open="true" @update:open="(value: boolean) => !value && emit('close')">
         <PopoverAnchor :reference="reference" />
         <PopoverContent
-            class="flex w-[26rem] flex-col gap-1 rounded-lg p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+            class="relative flex w-[26rem] flex-col rounded-lg p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
             :side="side"
             align="start"
             :side-offset="10"
@@ -124,50 +124,41 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             @pointer-down-outside="insideANestedPopup"
             @focus-outside="insideANestedPopup"
         >
-            <!-- The strip, above the event rather than around it: the view below draws its own title,
-                 and a caption over it would be that title a second time. -->
-            <div class="flex items-center justify-end gap-1 px-2 pt-2">
-                <!-- The same glyph mail, chat and the library put on their own "open in a tab",
-                     because it is the same act — and it is the whole answer to "this card is not
-                     enough": the event's page, in a tab, with room for everything. -->
-                <button
-                    type="button"
-                    class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                    aria-label="Open this event in a tab"
-                    data-tip="Open in a tab"
-                    data-testid="event-card-open"
-                    @click="emit('open')"
-                >
-                    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                        <path
-                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
-                </button>
-                <button
-                    type="button"
-                    class="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                    aria-label="Close"
-                    data-tip="Close"
-                    data-testid="event-card-close"
-                    @click="emit('close')"
-                >
-                    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-                        <path
-                            d="M18 6 6 18M6 6l12 12"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
-                </button>
-            </div>
+            <!--
+                The way in, in the corner beside the name — and **no strip to hold it**.
+
+                A bar of its own was a row of chrome above a view that already begins with the event's
+                title, so the card opened with a title, a gap, and then the title again in the only
+                place a reader looks. One button, floated over the corner it would have sat in, is the
+                whole of what the card adds to the view.
+
+                No close button either: this is a popover, and Escape and a click anywhere outside
+                already dismiss it — reka's `DismissableLayer` keeps the stack, so it is the same
+                gesture that closes every other card in the product. A glyph for it would be a third
+                way to do what two already do, taking the corner the *useful* button wants.
+
+                The glyph is mail's, chat's and the library's own "open in a tab", because it is the
+                same act: a person who has learned it once in a mailbox has learned it here.
+            -->
+            <button
+                type="button"
+                class="absolute top-2.5 right-2.5 z-10 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                aria-label="Open this event in a tab"
+                data-tip="Open in a tab"
+                data-testid="event-card-open"
+                @click="emit('open')"
+            >
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                    <path
+                        d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
+            </button>
 
             <!--
                 The event, in a box that grows to it and stops.
@@ -185,7 +176,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
                 carries the theme in. A `min()` of a viewport length and a fixed one keeps the card on
                 a short window as well as a tall one.
             -->
-            <div class="min-h-0 overflow-hidden rounded-b-lg [--scroll-area-bound:min(65vh,32rem)]">
+            <div class="min-h-0 overflow-hidden rounded-lg [--scroll-area-bound:min(65vh,32rem)]">
                 <slot />
             </div>
         </PopoverContent>

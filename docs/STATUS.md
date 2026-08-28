@@ -2,7 +2,34 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): clicking an appointment opens it beside the week, not instead of it.**
+**2026-08-28 (last): the card loses its chrome, and a one-line note stops being four screens tall.**
+
+Three things from looking at the thing that was just built, and one repair.
+
+- **The card's top strip is gone** (`EventCard.vue`). It was a bar of chrome above a view that begins
+  with the event's title, so the card opened with a title, a gap and the title again. The one button
+  that earns its place — "open in a tab" — is floated over the corner beside the name, and the title
+  input carries `pr-9` so a long one does not run under it. No close button: this is a popover, and
+  Escape and a click outside already dismiss it through reka's own layer stack, which is the gesture
+  every other card in the product closes on.
+- **A prose field no longer reserves scroll-past-the-end room** (`prose.css`). The editor keeps `40vh`
+  under the last line so the end of a long document can be scrolled to the middle of the screen; in
+  the eighteen-rem box a record's notes are drawn in, that is four hundred pixels of empty paper under
+  one line and a scrollbar claiming the note is several screens long. `--note-editor-tail: 1.25rem` on
+  the host — a custom property, so it inherits across the shadow boundary into the document plugin
+  mounted inside — is the same value `.note-in-flow` uses for an embedded editor, which is the same
+  situation. Measured after: `padding-bottom` 20px, the notes scroller 286/286.
+- **Clicking an event embed does open the card**, including inside a chat message, where the
+  invitation is drawn as the event: 1 embed in the room, one click, one card. What was reported was a
+  tab open on the bundle from before the change — a plugin's `src` re-hashes on every edit and an
+  already-open tab keeps the old registration silently.
+- **The 24 unverified blob references are repaired**, which is what the 404s in the console were: for
+  each one the bytes were read through a container that could read them and uploaded again against the
+  one that could not, which is exactly the step `uploadBlob` skipped. 23 of 24 went through; the last
+  belongs to an e2e worker's account and is invisible from here. The Nik room now draws all four of
+  its invitations as events, with nothing left in the console.
+
+**2026-08-28: clicking an appointment opens it beside the week, not instead of it.**
 
 A click on an event put the event's page in a tab, which spends the days either side, the tab that was
 there and wherever the reader had scrolled to on a question — what is this, who is coming — that is

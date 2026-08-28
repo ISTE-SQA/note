@@ -27,6 +27,17 @@
  */
 .note-prose-host {
     min-width: 0;
+    /*
+     * **No scroll-past-the-end room.** The editor reserves `40vh` under the last line so that the end
+     * of a long document can be scrolled to the middle of the screen, which is worth two fifths of a
+     * viewport in a pane it fills and is absurd in a box eighteen rems tall: a one-line note had four
+     * hundred pixels of empty paper under it, and the scrollbar of this box said the note was several
+     * screens long. `--note-editor-tail` is a custom property, so it inherits **across the shadow
+     * boundary** into the document plugin mounted inside — the only way to reach it from out here, and
+     * the same mechanism that carries the theme in. The value is the one `.note-in-flow` uses for an
+     * embedded editor, which is the same situation: an editor that is a box in somebody else's page.
+     */
+    --note-editor-tail: 1.25rem;
     height: 18rem;
     min-height: 6rem;
     overflow: hidden;

@@ -462,9 +462,12 @@ const summary = computed(() => formatWhen(fields.value, locale));
     -->
     <ScrollArea class="scroll-area-fill scroll-area-bounded h-full">
         <div class="flex flex-1 flex-col gap-3 bg-background p-4 text-foreground">
+            <!-- `pr-9` for the corner the card floats its "open in a tab" button in (`EventCard`): a
+             long title ran underneath it. In a tab it is a little air at the right-hand end of a box
+             that is already wider than anything anybody types into it. -->
             <input
                 v-model="title"
-                class="border-0 border-b border-b-transparent bg-transparent py-0.5 font-[inherit] text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
+                class="border-0 border-b border-b-transparent bg-transparent py-0.5 pr-9 font-[inherit] text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
                 type="text"
                 :readonly="!canEdit"
                 aria-label="Title"

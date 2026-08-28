@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import EventCard from "../components/EventCard.vue";
 import EventView from "./EventView.vue";
-import { formatWhen, readEvent, startsAt } from "../lib/model";
+import { CANCELLED_TITLE } from "../lib/chip";
+import { formatWhen, isCancelled, readEvent, startsAt } from "../lib/model";
 import { anchorOf, type Anchor } from "../lib/interaction";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, ref } from "vue";
@@ -34,6 +35,28 @@ const locale = props.ctx.platform.locale;
 const day = computed(() => new Intl.DateTimeFormat(locale, { day: "numeric" }).format(startsAt(fields.value)));
 const month = computed(() => new Intl.DateTimeFormat(locale, { month: "short" }).format(startsAt(fields.value)));
 
+/**
+ * Called off, said in both of the ways a row can say it (§7.9).
+ *
+ * **Grey and struck through**, which is the drawing the grids use, so the appointment reads the same
+ * in a chat message as it does in the week it is missing from — and **the word**, because out here
+ * there is room for it and a strike on one line of a paragraph is a font choice until it is named.
+ *
+ * The word goes on the *when* rather than beside the title: what a cancellation changes is that the
+ * meeting is not happening at that time, and it is the line the eye is already on.
+ */
+const cancelled = computed(() => isCancelled(fields.value));
+
+const when = computed(() => {
+    const spelled = formatWhen(fields.value, locale);
+    return cancelled.value ? `Cancelled · ${spelled}` : spelled;
+});
+
+const label = computed(() => {
+    const title = props.ctx.container.value.title || "this event";
+    return cancelled.value ? `Show ${title} (cancelled)` : `Show ${title}`;
+});
+
 /** Where the click landed. The card measures nothing here — there is no grid — so this is the anchor. */
 const card = ref<Anchor | null>(null);
 </script>
@@ -42,7 +65,7 @@ const card = ref<Anchor | null>(null);
     <button
         class="flex w-full cursor-pointer items-center gap-3 border-0 bg-none px-3 py-2 text-start font-[inherit] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         type="button"
-        :aria-label="`Show ${ctx.container.value.title || 'this event'}`"
+        :aria-label="label"
         data-testid="event-embed-open"
         @click.stop="card = anchorOf($event)"
     >
@@ -54,8 +77,10 @@ const card = ref<Anchor | null>(null);
             <span class="text-[0.6875rem] text-muted-foreground uppercase">{{ month }}</span>
         </div>
         <div class="[&_p]:m-0">
-            <p class="text-[0.875rem] font-medium">{{ ctx.container.value.title || "Untitled event" }}</p>
-            <p class="text-[0.75rem] text-muted-foreground">{{ formatWhen(fields, locale) }}</p>
+            <p class="text-[0.875rem] font-medium" :class="cancelled ? CANCELLED_TITLE : ''">
+                {{ ctx.container.value.title || "Untitled event" }}
+            </p>
+            <p class="text-[0.75rem] text-muted-foreground">{{ when }}</p>
             <p v-if="fields.location" class="text-[0.75rem] text-muted-foreground">{{ fields.location }}</p>
         </div>
     </button>

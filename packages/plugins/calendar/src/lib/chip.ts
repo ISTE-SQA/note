@@ -129,3 +129,18 @@ export function chipTimeClass(filled: boolean): string {
 
 /** The title inside a chip: whatever room is left, ellipsised. */
 export const CHIP_TITLE = "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap";
+
+/**
+ * The same two facts, for an appointment drawn **outside a grid**: an embed in a page, a row in a
+ * search result, a line in an agenda.
+ *
+ * Grey and struck through, exactly as the chip is, because somebody who has learned what a
+ * struck-through appointment means in their week should not have to learn it a second time in a chat
+ * message. What is missing here is the fill — there are no lanes and no all-day band out here to
+ * argue with — and what is added, in the templates that use this, is the word: a row has the room to
+ * say "Cancelled" and a chip five characters wide has not.
+ *
+ * The strike goes on the element holding the *title*, and only there. Struck-through dates read as a
+ * correction to the date rather than as a meeting that is not happening.
+ */
+export const CANCELLED_TITLE = "text-muted-foreground line-through decoration-1";

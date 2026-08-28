@@ -5,6 +5,7 @@ import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
 import EventCard from "../components/EventCard.vue";
 import EventMount from "../components/EventMount.vue";
 import QuickCreate from "../components/QuickCreate.vue";
+import { CANCELLED_TITLE } from "../lib/chip";
 import { entryKey, loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
 import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
 import { weekStartsOn as weekStartFor } from "../lib/locale";
@@ -19,6 +20,7 @@ import {
     eventConfig,
     formatDay,
     formatWhen,
+    isCancelled,
     monthGrid,
     movedToToday,
     startOfDay,
@@ -80,21 +82,25 @@ const clock = setInterval(() => (now.value = new Date()), 60_000);
 onBeforeUnmount(() => clearInterval(clock));
 
 /**
- * Marking the entry somebody was sent to (ADR 0059).
+ * Showing the entry somebody was sent to (ADR 0059, ADR 0087).
  *
  * The day has already moved by the time this runs — `reveal` writes the anchor, and the grid redraws
- * from it — so this is only the "which one": a week has thirty chips on it and arriving at the right
- * week with nothing marked is arriving at a wall of appointments.
+ * from it — so this is the "which one", and then the answer: a week has thirty chips on it, and
+ * arriving at the right week with nothing marked is arriving at a wall of appointments.
+ *
+ * **It ends in the card**, which is what makes a search result and a click on a chip the same
+ * gesture. Somebody who searched for a meeting wanted the meeting, not the Tuesday it is on, and the
+ * card is this view's answer to "what is this" everywhere else — so a hit in the palette, a hit in
+ * `Ctrl+F`, and an entry clicked in an embedded agenda all land on the week with the thing they asked
+ * for open on top of it.
  *
  * Two ticks, not one. The first lets the anchor's watcher redraw the grid; the chip does not exist in
  * the DOM until it has. `data-entry` is on every chip in every scale for exactly this lookup.
  */
 onBeforeUnmount(
     registerCalendar(props.ctx, {
-        flash(containerId) {
+        show(containerId) {
             void (async () => {
-                await nextTick();
-                await nextTick();
                 /**
                  * **Every** chip for this entry, not the first one.
                  *
@@ -108,7 +114,29 @@ onBeforeUnmount(
                 const chipsFor = (): HTMLElement[] => [
                     ...(surface.value?.querySelectorAll<HTMLElement>(`[data-entry="${containerId}"]`) ?? [])
                 ];
-                const chips = chipsFor();
+                /**
+                 * **Waited for, not sampled once.**
+                 *
+                 * Two ticks were enough when the reveal arrived at a calendar that was already on
+                 * screen: the anchor moves, the watcher redraws the grid, and the chip is there. They
+                 * are not enough for the case capture exists for — a calendar with **no tab open**,
+                 * asked to show an entry the moment it mounts, which has not read its entries yet.
+                 * Sampling once there found nothing and gave up silently, so a search hit landed on
+                 * the right month with nothing marked and no card: everything worked except the part
+                 * anybody would notice.
+                 *
+                 * A poll rather than a watcher on `entries`, because what is being waited for is the
+                 * *rendered* chip and there are two asynchronies between the fetch and it. The bound
+                 * is generous — a fresh tab loads a plugin bundle first — and expiring is not an
+                 * error: the entry may simply be outside the window this scale draws.
+                 */
+                const deadline = Date.now() + 4000;
+                let chips = chipsFor();
+                while (chips.length === 0 && Date.now() < deadline) {
+                    await new Promise((settle) => setTimeout(settle, 50));
+                    await nextTick();
+                    chips = chipsFor();
+                }
                 // The first, for the scroll: bringing the *start* of a run into view is the answer to
                 // "where is it", and centring its last day would open the week after the meeting.
                 const chip = chips[0];
@@ -136,10 +164,22 @@ onBeforeUnmount(
                     // shell's panes, so landing on an appointment moved the page under the tab strip.
                     await revealIn(viewport, () => chipsFor()[0]);
                 }
+                /**
+                 * The card last, and only once the scrolling has finished: it is anchored to the box
+                 * the chip occupies *now* (`entryBox`), measured when it opens, and a card opened
+                 * before the reveal had settled hung two hundred pixels from the appointment it was
+                 * about.
+                 *
+                 * Re-read rather than reused for the same reason — the element survives the scroll,
+                 * its rectangle does not — and skipped where there is nothing to be beside: an
+                 * embedded agenda draws no grid, and a card in a paragraph of somebody's document is
+                 * not what a search result should do to the page they were reading.
+                 */
+                if (!isEmbed && chipsFor()[0]) {
+                    const box = chipsFor()[0]!.getBoundingClientRect();
+                    openEntry(containerId, { x: box.left, y: box.bottom });
+                }
             })();
-            // The day moved whatever the grid drew, which is most of the answer. Saying otherwise
-            // would send the shell off to open a tab on top of a calendar that is already showing it.
-            return true;
         }
     })
 );
@@ -416,6 +456,22 @@ const card = ref<{ containerId: string; at: Anchor } | null>(null);
 function openEntry(containerId: string, at: Anchor): void {
     draft.value = null;
     menu.value = null;
+    /**
+     * **Embedded, the click is a way out rather than a card** (ADR 0087).
+     *
+     * An agenda in the margin of a document is a reminder of what is coming, and a popover the width
+     * of the event's whole form opened over the paragraph somebody is reading is the opposite of
+     * that: it covers the page to answer a question that was asked *about the page*. What the reader
+     * wants from there is the calendar.
+     *
+     * So it opens the entry the ordinary way — **not** `exact` — and this calendar captures it,
+     * exactly as it captures a hit from the palette: the shell opens the calendar in a tab, hands it
+     * the entry, and `show` above goes to the day and opens the card there. One route, one landing.
+     */
+    if (isEmbed) {
+        props.ctx.ui.open(containerId);
+        return;
+    }
     card.value = { containerId, at };
 }
 
@@ -769,8 +825,16 @@ function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
     openMenu({ target: { kind: "event", entry }, at: anchorOf(event) });
 }
 
+/**
+ * When it is — and, for a meeting that was called off, that it is not happening.
+ *
+ * The agenda is the one calendar view with room for the word, so it says it: an embedded list is
+ * read at a glance from the middle of a page, where a strike through a title is a font before it is a
+ * fact. `EventEmbed` and the search row say it the same way, in the same place.
+ */
 function whenLabel(entry: CalendarEntry): string {
-    return formatWhen(entry.fields, locale);
+    const written = formatWhen(entry.fields, locale);
+    return isCancelled(entry.fields) ? `Cancelled · ${written}` : written;
 }
 
 function agendaDay(entry: CalendarEntry): string {
@@ -843,17 +907,36 @@ function agendaDay(entry: CalendarEntry): string {
         >
             <template v-if="isEmbed">
                 <ul class="flex list-none flex-col p-1">
-                    <li v-for="entry in agenda" :key="entryKey(entry)" class="agenda-row">
+                    <!--
+                        The classes here were `agenda-row`, `agenda-button` and `agenda-title` and
+                        matched **nothing**: they were the last of the hand-written stylesheet, and
+                        the rules went when it did. Three spans ran together on one line, with no
+                        hover and nothing lined up, for as long as nobody looked at an embedded
+                        calendar. Utilities cannot rot that way — this is why the plugin's sheet is
+                        four rules.
+                    -->
+                    <li v-for="entry in agenda" :key="entryKey(entry)">
                         <button
-                            class="agenda-button"
+                            class="flex w-full cursor-pointer items-baseline gap-2 rounded-[calc(var(--radius)-2px)] border-0 bg-transparent px-2 py-1 text-left font-[inherit] text-[0.8125rem] text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                             type="button"
                             :data-entry="entry.container.id"
+                            :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
                             @click="openEntry(entry.container.id, anchorOf($event))"
                             @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                         >
-                            <span class="text-muted-foreground tabular-nums">{{ agendaDay(entry) }}</span>
-                            <span class="agenda-title">{{ entry.title }}</span>
-                            <span class="text-[0.75rem] text-muted-foreground">{{ whenLabel(entry) }}</span>
+                            <span class="flex-none tabular-nums text-muted-foreground">{{ agendaDay(entry) }}</span>
+                            <span
+                                class="min-w-0 grow truncate font-medium"
+                                :class="isCancelled(entry.fields) ? CANCELLED_TITLE : ''"
+                                >{{ entry.title }}</span
+                            >
+                            <!-- Gives way first, like the breadcrumb on a search row: the day is
+                                 already spelled out on the left of this row, and a title cut to
+                                 fifteen characters so that the date can be written twice is the
+                                 wrong half to keep. -->
+                            <span class="min-w-0 shrink-[9] truncate text-[0.75rem] text-muted-foreground">{{
+                                whenLabel(entry)
+                            }}</span>
                         </button>
                     </li>
                     <li

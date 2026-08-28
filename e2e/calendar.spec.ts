@@ -53,11 +53,47 @@ function tab(page: Page, title: string) {
  * screen without the test having to page anywhere. Filed directly under the calendar rather than in a
  * year/month folder, which `loadEntries` reads either way.
  */
-async function seed(calendarTitle: string, eventTitle: string): Promise<void> {
+async function seed(
+    calendarTitle: string,
+    eventTitle: string,
+    config?: Record<string, unknown>
+): Promise<{ calendar: string; event: string }> {
     const admin = await adminApi();
     const calendar = await createContainer(admin, await testsRootId(admin), "calendar", calendarTitle);
-    await createContainer(admin, calendar, "calendar-event", eventTitle);
+    const event = await createContainer(admin, calendar, "calendar-event", eventTitle, config);
     await admin.api.dispose();
+    return { calendar, event };
+}
+
+/**
+ * Puts a container into the document that is open, by dragging its row in — the way a person does it.
+ *
+ * Two moves after the press, because Playwright's first move starts the drag and dispatches nothing;
+ * only from the second does the editor see `dragover`.
+ */
+async function dragIntoTheOpenPage(page: Page, title: string): Promise<void> {
+    const source = (await row(page, title).boundingBox())!;
+    const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
+    const x = view.x + view.width / 2;
+    const y = view.y + view.height / 2;
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 8 });
+    await page.mouse.move(x, y, { steps: 2 });
+    await page.mouse.up();
+}
+
+/** A page in the fixture directory, made the way a person makes one. */
+async function makePage(page: Page, title: string): Promise<void> {
+    await row(page, testsRoot).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New…" }).click();
+    await page.getByRole("menuitem", { name: "Document", exact: true }).click();
+    const naming = page.getByLabel("Container name");
+    await expect(naming).toBeFocused();
+    await naming.fill(title);
+    await naming.press("Enter");
+    await row(page, title).click();
+    await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
 }
 
 /** Opens the fixture directory, so a container made through the API can be clicked here. */
@@ -165,29 +201,11 @@ test.describe("an event opens as a card", () => {
         await signIn(page);
         await openFixtures(page, calendarTitle);
 
-        // A page to put it in, made the way a person makes one.
-        await row(page, testsRoot).click({ button: "right" });
-        await page.getByRole("menuitem", { name: "New…" }).click();
-        await page.getByRole("menuitem", { name: "Document", exact: true }).click();
-        const naming = page.getByLabel("Container name");
-        await expect(naming).toBeFocused();
-        await naming.fill(`Notes ${stamp}`);
-        await naming.press("Enter");
-        await row(page, `Notes ${stamp}`).click();
-        await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
+        await makePage(page, `Notes ${stamp}`);
 
         // The entry is a child of the calendar, so the row has to be uncovered before it can be dragged.
         await expandRow(page, calendarTitle);
-        const source = (await row(page, eventTitle).boundingBox())!;
-        const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
-        const x = view.x + view.width / 2;
-        const y = view.y + view.height / 2;
-        await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
-        await page.mouse.down();
-        // Two moves: the first starts the drag, the second is the one the editor sees as `dragover`.
-        await page.mouse.move(x, y, { steps: 8 });
-        await page.mouse.move(x, y, { steps: 2 });
-        await page.mouse.up();
+        await dragIntoTheOpenPage(page, eventTitle);
 
         const embed = shown(page).getByTestId("event-embed-open").first();
         await expect(embed).toBeVisible({ timeout: 15_000 });
@@ -199,5 +217,74 @@ test.describe("an event opens as a card", () => {
         // The document is still the page being read, which is the whole of why the card exists here.
         await expect(tab(page, eventTitle)).toHaveCount(0);
         await expect(shown(page).getByTestId("document-view").first()).toBeVisible();
+    });
+
+    /**
+     * **An embedded _calendar_ is the one place the card is wrong**, and the reason is the page it is
+     * in: an agenda in the margin of a document is a reminder of what is coming, and a popover the
+     * width of the event's whole form opened over the paragraph being read covers the page to answer
+     * a question asked about the page. So a row there opens the entry the ordinary way, this calendar
+     * captures it (ADR 0087), and the card is drawn on the week where there is room for it.
+     *
+     * The calendar is deliberately **not** open in a tab first. That is the case the whole path turns
+     * on: capture has to wait for a tab that is still mounting, while an instance of the very same
+     * container — this embed — is already registered. Handing the reveal to that one scrolled the
+     * document nobody asked to scroll and left the new tab sitting on today.
+     */
+    test("an entry clicked in an embedded calendar opens the calendar, with the card on it", async ({ page }) => {
+        const stamp = Date.now();
+        const calendarTitle = `Agenda ${stamp}`;
+        const eventTitle = `Standup ${stamp}`;
+        await seed(calendarTitle, eventTitle);
+
+        await signIn(page);
+        await openFixtures(page, calendarTitle);
+        await makePage(page, `Margin ${stamp}`);
+        await dragIntoTheOpenPage(page, calendarTitle);
+
+        const agendaRow = shown(page).locator("[data-entry]").filter({ hasText: eventTitle }).first();
+        await expect(agendaRow).toBeVisible({ timeout: 15_000 });
+        await agendaRow.click();
+
+        // The calendar, in a tab of its own — and the appointment still has none.
+        await expect(tab(page, calendarTitle)).toHaveCount(1);
+        await expect(tab(page, eventTitle)).toHaveCount(0);
+        const card = page.getByTestId("event-card");
+        await expect(card).toBeVisible({ timeout: 15_000 });
+        await expect(card.getByLabel("Title")).toHaveValue(eventTitle, { timeout: 15_000 });
+        // On the calendar, not over the page: the document is no longer what is on screen.
+        await expect(shown(page).getByTestId("document-view")).toHaveCount(0);
+    });
+
+    /**
+     * A meeting that was called off, drawn **outside a grid** (§7.9).
+     *
+     * The grids grey it and strike it through; a chip five characters wide can say no more than that.
+     * An embed in a page has room for the word, and needs it — a strike through one line of a
+     * paragraph is a font choice until something names it. Asserted through a real shadow root
+     * because that is the only place the class and the token both exist.
+     */
+    test("a cancelled event is drawn as cancelled where it is embedded", async ({ page }) => {
+        const stamp = Date.now();
+        const calendarTitle = `Diary ${stamp}`;
+        const eventTitle = `Called off ${stamp}`;
+        await seed(calendarTitle, eventTitle, { status: "CANCELLED" });
+
+        await signIn(page);
+        await openFixtures(page, calendarTitle);
+        await makePage(page, `Notes ${stamp}`);
+        await expandRow(page, calendarTitle);
+        await dragIntoTheOpenPage(page, eventTitle);
+
+        const embed = shown(page).getByTestId("event-embed-open").first();
+        await expect(embed).toBeVisible({ timeout: 15_000 });
+        await expect(embed).toContainText("Cancelled");
+        // And it says it to a reader who cannot see the strike, which is the half a class cannot do.
+        await expect(embed).toHaveAttribute("aria-label", `Show ${eventTitle} (cancelled)`);
+        const struck = await embed
+            .locator("p")
+            .first()
+            .evaluate((element) => getComputedStyle(element).textDecorationLine);
+        expect(struck, "the title of a cancelled event is struck through").toBe("line-through");
     });
 });

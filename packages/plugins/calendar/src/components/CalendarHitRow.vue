@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { calendarOfHit, containerLoader } from "../lib/hits";
-import { formatWhen, readEvent, startsAt, type EventFields } from "../lib/model";
+import { CANCELLED_TITLE } from "../lib/chip";
+import { formatWhen, isCancelled, readEvent, startsAt, type EventFields } from "../lib/model";
 import { MarkedText } from "@note/ui/snippet";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -72,7 +73,25 @@ const when = computed(() => {
     };
 });
 
-const spelled = computed(() => (fields.value ? formatWhen(fields.value, props.ctx.platform.locale) : ""));
+/**
+ * Called off, in the same two ways the embed says it: grey and struck through, and the word.
+ *
+ * A result list is where it matters most. Everywhere else the reader is looking at one appointment
+ * and can be told about it at length; here they are scanning twenty rows for the one they want, and a
+ * cancelled meeting that looks exactly like a live one is a row somebody opens to find out.
+ *
+ * `false` while the container is on its way, like everything else here that comes out of the fields:
+ * the index carries a title and nothing more.
+ */
+const cancelled = computed(() => (fields.value ? isCancelled(fields.value) : false));
+
+const spelled = computed(() => {
+    if (!fields.value) {
+        return "";
+    }
+    const written = formatWhen(fields.value, props.ctx.platform.locale);
+    return cancelled.value ? `Cancelled · ${written}` : written;
+});
 
 const place = computed(() => calendarOfHit(props.location));
 </script>
@@ -94,7 +113,9 @@ const place = computed(() => calendarOfHit(props.location));
                 panel.
             -->
             <span class="flex min-w-0 items-baseline gap-2 text-[0.8125rem]">
-                <span class="truncate font-semibold">{{ hit.title || "Untitled event" }}</span>
+                <span class="truncate font-semibold" :class="cancelled ? CANCELLED_TITLE : ''">{{
+                    hit.title || "Untitled event"
+                }}</span>
                 <span
                     v-if="place"
                     class="min-w-0 shrink-[9] truncate text-[0.75rem] text-muted-foreground"

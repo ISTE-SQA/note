@@ -1,4 +1,4 @@
-import { chipClass, chipTimeClass, CHIP_TITLE } from "../src/lib/chip.js";
+import { chipClass, chipTimeClass, CANCELLED_TITLE, CHIP_TITLE } from "../src/lib/chip.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -96,13 +96,26 @@ describe("a chip's classes", () => {
         expect(chipClass({ pending: true, cancelled: true })).not.toContain("line-through");
     });
 
-    it("keeps the other two exports scannable too", () => {
+    it("keeps the other exports scannable too", () => {
         for (const utility of [
             ...chipTimeClass(true).split(" "),
             ...chipTimeClass(false).split(" "),
-            ...CHIP_TITLE.split(" ")
+            ...CHIP_TITLE.split(" "),
+            ...CANCELLED_TITLE.split(" ")
         ]) {
             expect(source).toContain(utility);
         }
+    });
+
+    /*
+     * The same two facts one level out — an embed in a page, a search result, an agenda row. It has to
+     * *be* the chip's drawing rather than resemble it: a reader who learned what a struck-through grey
+     * appointment means in their week is owed the same sentence in a chat message.
+     */
+    it("says the same thing outside a grid as inside one", () => {
+        expect(CANCELLED_TITLE).toContain("line-through");
+        expect(CANCELLED_TITLE).toContain("text-muted-foreground");
+        // And no fill: there are no lanes out here for one to mean anything against.
+        expect(CANCELLED_TITLE).not.toContain("bg-");
     });
 });

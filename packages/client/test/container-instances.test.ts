@@ -120,4 +120,31 @@ describe("waiting for a container", () => {
         await nextTick();
         expect(show).not.toHaveBeenCalled();
     });
+
+    /**
+     * **The tab, never an embed of the same container** (ADR 0087).
+     *
+     * Capture opens a container *in a tab* and then asks it to show a descendant. A second instance of
+     * that container embedded in some other view — `UiApi.embed` registers one, keyed under its host —
+     * is not that tab, and it is very often the thing that was clicked: an agenda in the margin of a
+     * document, whose row opens the calendar. Handing the reveal to it scrolled the page the reader
+     * was on and left the tab that had just opened showing today.
+     */
+    it("ignores an embedded instance of the same container", async () => {
+        mount("tab:9/a", "a");
+        const show = vi.fn();
+
+        whenContainerShown("a", show);
+        expect(show).not.toHaveBeenCalled();
+        expect(pendingRevealCount()).toBe(1);
+
+        // And it goes on waiting through a second embed, which is what a page with two of them does.
+        mount("tab:9/a", "a");
+        await nextTick();
+        expect(show).not.toHaveBeenCalled();
+
+        const tab = mount("tab:2", "a");
+        await nextTick();
+        expect(show).toHaveBeenCalledWith(tab);
+    });
 });

@@ -10,8 +10,10 @@ import type { ContainerContext, RevealTarget } from "@note/plugin-api";
  * anything this plugin could write. What it cannot do is the second half — an appointment opened in a
  * tab of its own is a date with no week around it.
  *
- * So this is `reveal` and nothing else: the calendar **goes to the day**, and the entry that matched
- * is flashed where it sits.
+ * So this is `reveal` and nothing else: the calendar **goes to the day**, the entry that matched is
+ * flashed where it sits, and its card opens beside it — the same card a click on the chip opens, so
+ * arriving from a search and arriving from the week end in the same place. That last part is what
+ * makes a result *answer* the question rather than merely point at where the answer is kept.
  *
  * **And the manifest declares `openCapture`, which is what lets this be reached at all from
  * outside** (ADR 0060). This file used to name that flag as the thing preventing the same failure
@@ -23,13 +25,15 @@ import type { ContainerContext, RevealTarget } from "@note/plugin-api";
 /** The calendar view mounted for one context, so `reveal` can reach the chips it drew. */
 export interface RevealableCalendar {
     /**
-     * Brings the entry's chip into view and marks it, once the grid has re-rendered for the new day.
+     * Brings the entry's chip into view, marks it, and opens its card — once the grid has re-rendered
+     * for the new day.
      *
-     * `false` when there is no chip for it — an entry outside the window the current scale draws, or
-     * a rendering with no grid at all (an embedded agenda). The day has still moved by then, which is
-     * most of the answer, so the caller treats it as a success.
+     * Nothing is returned. The chip may not be there at all (an entry outside the window the current
+     * scale draws, a rendering with no grid — an embedded agenda), and the day has moved either way,
+     * which is most of the answer; a `false` here would send the shell off to open the appointment in
+     * a tab on top of the calendar that is already showing it.
      */
-    flash(containerId: string): boolean;
+    show(containerId: string): void;
 }
 
 const calendars = new WeakMap<ContainerContext, RevealableCalendar>();
@@ -61,7 +65,7 @@ export function entryOf(hit: Pick<RevealTarget, "containerId" | "type" | "path">
 }
 
 /**
- * Moves the calendar to the day an entry is on, and flashes it.
+ * Moves the calendar to the day an entry is on, and shows it there.
  *
  * `false` when the hit is not an entry in this calendar at all — a hit on the calendar container
  * itself, or one whose locator belongs to some other type — and the shell opens it in a tab, which is
@@ -88,6 +92,6 @@ export async function revealEntry(
     anchor.day.value = formatDay(startsAt(readEvent(entry.config)));
     // After the anchor: the grid draws the new day on the next tick, and a chip that does not exist
     // yet cannot be scrolled to. The flash resolves itself when it has rendered.
-    calendars.get(ctx)?.flash(entryId);
+    calendars.get(ctx)?.show(entryId);
     return true;
 }

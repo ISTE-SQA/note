@@ -51,6 +51,23 @@ const instances = shallowReactive(new Map<string, ContainerInstance>());
 const pending = new Map<string, (instance: ContainerInstance) => void>();
 
 /**
+ * Whether this instance is a container **embedded inside another view**, rather than the view itself.
+ *
+ * A tab's key is `tab:<id>`; `UiApi.embed` nests one under it as `<hostKey>/<containerId>`
+ * (`nestedViewKey`), so the slash is the whole test.
+ *
+ * It matters for one thing, and that thing is what {@link whenContainerShown} is for: capture opens a
+ * container **in a tab** and then asks it to show a descendant, and an embed of the same container
+ * elsewhere is not that tab. A calendar embedded in a document, whose agenda row was clicked, is
+ * registered here under the document's key — so the reveal that was meant to fill the new tab went to
+ * the agenda in the margin instead, which then scrolled a page nobody had asked it to scroll while
+ * the tab that had just opened sat on today.
+ */
+function isEmbedded(instance: ContainerInstance): boolean {
+    return instance.viewKey.includes("/");
+}
+
+/**
  * Runs `show` against an instance of `containerId`, now or as soon as one mounts.
  *
  * Returns the cancellation, for a caller that stops caring. A request nobody cancels is replaced by
@@ -59,7 +76,7 @@ const pending = new Map<string, (instance: ContainerInstance) => void>();
  */
 export function whenContainerShown(containerId: string, show: (instance: ContainerInstance) => void): () => void {
     for (const instance of instances.values()) {
-        if (instance.containerId === containerId) {
+        if (instance.containerId === containerId && !isEmbedded(instance)) {
             show(instance);
             return () => undefined;
         }
@@ -75,7 +92,7 @@ export function whenContainerShown(containerId: string, show: (instance: Contain
 /** Registers a mounted instance and hands back the release. */
 export function registerContainerInstance(instance: ContainerInstance): () => void {
     instances.set(instance.viewKey, instance);
-    const waiting = pending.get(instance.containerId);
+    const waiting = isEmbedded(instance) ? undefined : pending.get(instance.containerId);
     if (waiting) {
         pending.delete(instance.containerId);
         /**

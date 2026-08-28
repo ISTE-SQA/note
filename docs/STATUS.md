@@ -2,7 +2,40 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): the card loses its chrome, and a one-line note stops being four screens tall.**
+**2026-08-28 (last): a cancelled event says so outside the grids, and an embedded calendar sends you
+to the calendar.**
+
+- **Grey and struck through wherever an appointment is drawn**, not only in the month, the week and
+  the day: an event embedded in a page or a chat message, a row in an embedded calendar's agenda, and
+  a search result. `CANCELLED_TITLE` in `chip.ts` is the one place that drawing is spelled, so the
+  three of them cannot drift from the chip or from each other. Each also says **"Cancelled ·"** in
+  front of the when, which the chip has no room for — a strike through one line of a paragraph is a
+  font choice until something names it — and the embed's `aria-label` carries it for a reader who
+  cannot see either.
+- **An entry clicked in an embedded calendar opens the calendar, with the card on it.** A popover the
+  width of the event's whole form drawn over the paragraph somebody is reading covers the page to
+  answer a question asked about the page. So it opens the entry the ordinary way — _not_ `exact` — the
+  calendar captures it (ADR 0087), and `reveal` goes to the day and opens the card there.
+- **A search hit lands the same way**, which is the other half of the same sentence: the reveal now
+  ends in the card rather than in a flash on a chip. Somebody who searched for a meeting wanted the
+  meeting.
+- **Two bugs on that path, both invisible until the card was the payload.**
+  - `whenContainerShown` handed the reveal to **any** instance of the container, and an embed
+    registers as one. Clicking the agenda in a page opened the calendar in a tab and then revealed
+    into the embed _in the page_ — the tab sat on today. It now takes only a view-level instance; an
+    embed's view key is nested under its host, which is the whole test. Proved by putting it back:
+    the new e2e fails, and the browser shows the tab open with no card.
+  - `reveal` sampled the DOM twice and gave up. That is enough for a calendar already on screen and
+    not for the case capture exists for — a calendar with **no tab open**, asked to show an entry
+    the moment it mounts, before it has read its entries. It now waits for the chip, up to four
+    seconds.
+- **The embedded agenda's rows had no styling at all.** `agenda-row`, `agenda-button` and
+  `agenda-title` were the last of the hand-written stylesheet and matched nothing: three spans on one
+  line, no hover, nothing aligned. They are utilities now.
+- `e2e/calendar.spec.ts` is four tests; `createContainer` in the fixtures takes a `config`, so an
+  event can be seeded already cancelled.
+
+**2026-08-28: the card loses its chrome, and a one-line note stops being four screens tall.**
 
 Three things from looking at the thing that was just built, and one repair.
 

@@ -115,11 +115,17 @@ export async function createContainer(
     { api, token }: Admin,
     parentId: string,
     type: string,
-    title: string
+    title: string,
+    /**
+     * The type's own fields, for a state that is tedious or impossible to reach by hand — an event
+     * that has already been cancelled, an invitation that has already been answered. `config` is plain
+     * JSON on the way in, so this is the cheapest way to put a view straight into the case under test.
+     */
+    config?: Record<string, unknown>
 ): Promise<string> {
     const created = await api.post("/api/containers", {
         headers: authorized(token),
-        data: { type, parentId, title }
+        data: { type, parentId, title, ...(config ? { config } : {}) }
     });
     expect(created.status(), `creating a ${type} returned ${created.status()}`).toBe(201);
     return ((await created.json()) as { id: string }).id;

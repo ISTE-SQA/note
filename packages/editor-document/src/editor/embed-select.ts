@@ -161,6 +161,24 @@ export function blockEmbedLine(doc: Text, pos: number): Line | null {
     return ref && ref.mode !== "link" ? line : null;
 }
 
+/**
+ * The card a **revealed range** names, when the range is one card's line and nothing else.
+ *
+ * A search hit or a captured open (ADR 0087) arrives here as a range of the markdown, and for a block
+ * of the page that is a container — a table, an embedded document — the range it resolves to is the
+ * `!embed[…]` line. Selecting that as *text* is the one thing this file exists to say cannot be done:
+ * the line is an atomic widget, so the range is drawn for a frame as a ring round the card with a
+ * two-pixel caret at its top corner, the DOM refuses to hold it, and what is left a moment later is a
+ * caret parked on the line underneath the card with nothing to say for itself. Reported 2026-08-28 of
+ * a search hit on a table: "the cursor is not allowed there, and it makes no sense".
+ *
+ * So a reveal that lands on a card selects the card, like every other way of arriving at one.
+ */
+export function cardInRange(state: EditorState, from: number, to: number): Line | null {
+    const line = blockEmbedLine(state.doc, from);
+    return line && to <= line.to ? line : null;
+}
+
 /** The selected card, if there is one. */
 export function selectedEmbed(state: EditorState): Line | null {
     const at = state.field(selectedEmbedField, false);
@@ -237,18 +255,30 @@ export function land(view: EditorView, number: number, edge: "start" | "end"): b
         return false;
     }
     const target = view.state.doc.line(number);
-    const embed = blockEmbedLine(view.state.doc, target.from);
+    landAt(view, edge === "start" ? target.from : target.to);
+    return true;
+}
+
+/**
+ * The same landing, at an offset rather than at an edge of a line.
+ *
+ * The caller that needs it is the margin (`margin-click.ts`): a click level with the *third visual
+ * row* of a wrapped paragraph means that row, and a line number would have thrown that away and gone
+ * to the top of the paragraph. Everything else about arriving is unchanged — a card is selected
+ * rather than typed into, and any card that was selected is let go of.
+ */
+export function landAt(view: EditorView, pos: number): void {
+    const embed = blockEmbedLine(view.state.doc, pos);
     if (embed) {
         selectEmbed(view, embed);
-        return true;
+        return;
     }
     view.dispatch({
-        selection: EditorSelection.cursor(edge === "start" ? target.from : target.to),
+        selection: EditorSelection.cursor(pos),
         effects: setSelected.of(null),
         scrollIntoView: true
     });
     view.focus();
-    return true;
 }
 
 /** Off the selected card and onto the text: the far edge of the line above, or the start of the one below. */

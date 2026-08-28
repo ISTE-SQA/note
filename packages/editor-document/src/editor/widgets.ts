@@ -288,6 +288,10 @@ export class ImageWidget extends WidgetType {
         image.src = this.src;
         image.alt = this.alt;
         showWidth(image, this.width);
+        // A picture has no height until it has arrived, and the height map keeps whatever it measured
+        // in the meantime — the same staleness `alignGripToFirstRow` describes for a card, and the
+        // same one-line answer.
+        image.addEventListener("load", () => remeasureHeights(view));
         /*
          * A picture in a document opens the same viewer as a picture anywhere else (`preview.ts`).
          *
@@ -347,6 +351,22 @@ export class ImageWidget extends WidgetType {
  * shadow roots. `getBoundingClientRect` reads through both; a stylesheet could not. Re-measured on
  * resize, since typing in a cell changes the row's height under the grip.
  *
+ * ## And the editor is told, which is not a detail
+ *
+ * A container arrives **after** the widget that holds it: the card is an empty box when CodeMirror
+ * measures it, and a table, a drawing or a PDF page fills it a moment later. CodeMirror does not watch
+ * for that, so its height map kept the empty box's height for the rest of the session — 56px for a
+ * card drawn 172 — and every coordinate below the embed was resolved against a document a hundred
+ * pixels shorter than the one on screen. `posAtCoords` answers `doc.length` for a point past the end
+ * it believes in, so **clicking in the middle of the paragraph under a table put the caret at the end
+ * of the document**, and the next character typed went there. Reported 2026-08-28 as the cursor
+ * behaving strangely around embeds; measured the same day, in a document of one paragraph, one table
+ * and one paragraph.
+ *
+ * `requestMeasure` is the whole fix: it schedules the measure pass that reads the real heights out of
+ * the DOM. It is asked for in the same observer, because "the container changed size" is exactly the
+ * moment the height map went stale — and it settles, because measuring changes no layout.
+ *
  * **Failing an entry, the grip is as tall as what was drawn, up to a card's worth.** The fallback used
  * to be flat — the top of the card and 1.9rem, which is a caption strip, because a card is what a
  * block embed nearly always is. An embed that is *not* a card and not tall — a citation is two lines
@@ -355,10 +375,36 @@ export class ImageWidget extends WidgetType {
  * cap is what keeps every card's grip exactly where it was: a card is always taller than it, so the
  * minimum is the old number, and only something shorter than a caption strip can change the answer.
  */
+/**
+ * Read the line heights out of the DOM again — the half of "a widget changed size" that
+ * `requestMeasure` does not do here.
+ *
+ * CodeMirror's documentation says to call `requestMeasure` when a block widget's height changes, and
+ * on its own it is not enough in this editor. That call schedules a measure *pass*; whether the pass
+ * re-reads line heights is decided by `ViewState.measure`, which does it when the view has just been
+ * redrawn or when `.cm-content`'s own height has changed since last time. Neither is true of a
+ * container arriving inside a card: nothing was dispatched, and the content element is a flex item
+ * stretched to the pane — `flex-grow: 2` in CodeMirror's base theme, over a scroller this editor makes
+ * as tall as the pane (`note-outer-scroll`) — so for every document shorter than the window its height
+ * is the pane's height and never moves at all.
+ *
+ * So the flag is set as well, which is exactly what CodeMirror does to itself when the web fonts
+ * finish loading: content that changed size with no transaction behind it and no change to the box
+ * being watched. Written defensively — a future version that renames the field leaves us with the
+ * behaviour we had before this, rather than a thrown error in a `ResizeObserver`.
+ */
+function remeasureHeights(view: EditorView): void {
+    const internals = view as unknown as { viewState?: { mustMeasureContent?: boolean | string } };
+    if (internals.viewState) {
+        internals.viewState.mustMeasureContent = true;
+    }
+    view.requestMeasure();
+}
+
 /** `1.9rem`, the height `.cm-note-embed-block` gives a grip when there is nothing better to say. */
 const CARD_GRIP = 30.4;
 
-function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => void {
+function alignGripToFirstRow(view: EditorView, wrapper: HTMLElement, host: HTMLElement): () => void {
     let frame = 0;
     const measure = (): void => {
         const box = wrapper.getBoundingClientRect();
@@ -381,7 +427,10 @@ function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => voi
     // is before its rows have been laid out and therefore before any of them has a height.
     frame = requestAnimationFrame(measure);
 
-    const observer = new ResizeObserver(() => measure());
+    const observer = new ResizeObserver(() => {
+        measure();
+        remeasureHeights(view);
+    });
     observer.observe(host);
     return () => {
         cancelAnimationFrame(frame);
@@ -794,7 +843,7 @@ export class EmbedWidget extends WidgetType {
             // measures are true of an empty card: where its trailing edge is, which is where the
             // resize handle stands, and where the ⋯ button goes. The observer catches the rest when
             // the container arrives and every time it changes size afterwards.
-            this.unalign = alignGripToFirstRow(root, host);
+            this.unalign = alignGripToFirstRow(view, root, host);
         }
         if (!this.render) {
             // Standalone use — mail compose before a draft exists, a unit test, the render service

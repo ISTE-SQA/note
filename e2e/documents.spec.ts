@@ -599,6 +599,57 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * **The strip either side of the text is the page**, and pressing there lands on the line beside
+     * it — a caret for a paragraph, the ring for a card (`margin-click.ts`).
+     *
+     * The content has a measure so prose stays readable, and CodeMirror hears about nothing outside
+     * it. What that cost was reported on 2026-08-28: to the left of a line nothing happened at all,
+     * and to the right of a *card* the caret landed on the line underneath it, because the browser's
+     * own answer for a point past an atomic widget is the nearest position it can hold. A table is
+     * the worst of it — it is as wide as its columns, so the space beside one is the margin and
+     * never the measure, and selecting the whole grid with the pointer was impossible.
+     *
+     * Both margins, because they failed differently and could be fixed one at a time by accident.
+     */
+    test("takes a press in the margin as the line beside it", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Margins ${Date.now()}`);
+
+        await type(page, "Alpha paragraph");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        await expect(shown(page).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
+
+        const editor = content(page);
+        const box = (await editor.boundingBox())!;
+        // Well outside the text and well inside the pane: the strip is 1.5rem at its narrowest and
+        // half the difference between the measure and the pane at its widest.
+        const left = box.x - 20;
+        const right = box.x + box.width + 20;
+
+        const paragraph = (await shown(page).locator(".cm-line").filter({ hasText: "Alpha" }).first().boundingBox())!;
+        await page.mouse.click(left, paragraph.y + paragraph.height / 2);
+        await page.keyboard.type("X");
+        await expect(editor).toContainText("XAlpha paragraph");
+
+        // The card, from either side. `land` selects it rather than putting a caret on a line that
+        // has no positions to put one on.
+        const wrapper = shown(page).locator(".cm-note-embed-block").first();
+        const card = (await wrapper.boundingBox())!;
+        await page.mouse.click(left, card.y + card.height / 2);
+        await expect(wrapper).toHaveClass(/cm-note-embed-selected/);
+
+        await page.mouse.click(left, paragraph.y + paragraph.height / 2);
+        await expect(wrapper).not.toHaveClass(/cm-note-embed-selected/);
+
+        await page.mouse.click(right, card.y + card.height / 2);
+        await expect(wrapper).toHaveClass(/cm-note-embed-selected/);
+    });
+
+    /**
      * Each grip is centred on the row or the column it opens the menu for.
      *
      * Worth a test rather than an eye because both ways of getting it wrong are silent and neither

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./collab";
+import { cardInRange, selectEmbed } from "./embed-select";
 import { editorSetup } from "./setup";
 import type { SlashCommand } from "./slash";
 import type { EmbedRenderer } from "./widgets";
@@ -184,6 +185,18 @@ defineExpose({
         const end = editor.state.doc.length;
         const anchor = Math.max(0, Math.min(from, end));
         const head = Math.max(anchor, Math.min(to, end));
+        /**
+         * A range that **is** a card is the card, selected — see `cardInRange`. The scroll is asked
+         * for separately because `selectEmbed` only brings the card into view, and arriving somewhere
+         * means the middle of the pane rather than its bottom edge.
+         */
+        const card = cardInRange(editor.state, anchor, head);
+        if (card) {
+            selectEmbed(editor, card);
+            editor.dispatch({ effects: EditorView.scrollIntoView(card.from, { y: "center" }) });
+            void revealIn(editor.scrollDOM, () => lineAt(editor, card.from));
+            return true;
+        }
         editor.dispatch({
             selection: { anchor, head },
             scrollIntoView: true,

@@ -2,7 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): tabs and workspaces close the way an editor's do, and a mail in a tab has a
+**2026-08-28 (last): the margin beside the text is the page, and CodeMirror knows how tall a card
+is.**
+
+- **A press in the strip either side of the text lands on the line beside it** (`margin-click.ts`).
+  The content has a measure, CodeMirror listens on the content, and the page down each side of it
+  reached nothing: to the left of a line nothing happened at all, and to the right of a **card** the
+  browser's own answer — the nearest position it can hold — put the caret on the line _underneath_
+  the table. A card is now selected from either margin, which is what a press beside one already
+  meant inside the measure (`selectOnClick`), and a table is the case that had no gesture at all: it
+  is as wide as its columns, so the space beside one is the margin and never the measure. A text line
+  gets the press forwarded to the content with its x pulled to the edge, so drag-select, double-click
+  and Shift keep working rather than being reimplemented.
+- **CodeMirror was measuring an empty card and keeping the number.** A container arrives _after_ the
+  widget that holds it, and `requestMeasure` on its own does not re-read line heights: the pass only
+  does that when the view was redrawn or when `.cm-content`'s own height changed — and this editor
+  stretches the content to the pane, so for any document shorter than the window it never changes.
+  The height map therefore said 56px for a card drawn 172, and `posAtCoords` answers `doc.length` for
+  a point past the end it believes in: **clicking in the middle of the paragraph under a table put
+  the caret at the end of the document**, and the next character typed went there. `remeasureHeights`
+  (`widgets.ts`) sets the flag CodeMirror sets for itself when web fonts load, from the card's resize
+  observer and from a picture's `load`.
+- **A search hit on a block of a page lands on the card, selected.** The reveal resolved to the
+  `!embed[…]` line and selected it as _text_, which cannot survive: a ring and a two-pixel caret at
+  the card's corner for a frame, then a caret parked on the line below it. `cardInRange` reads a
+  range that is one card's line as that card.
+- Not done, and the reason the reporter noticed it: a hit whose words are in a **cell** still lands
+  on the table rather than in that cell, and a table that lives in a page is still its own row in the
+  search results. Both need `reveal` to reach into an embedded instance; neither is started.
+
+**2026-08-28: tabs and workspaces close the way an editor's do, and a mail in a tab has a
 margin.**
 
 - **Middle-click closes a workspace** on the rail, the gesture a tab strip has had since Milestone 5.

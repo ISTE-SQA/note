@@ -1,4 +1,5 @@
 import { validateLayout, type Layout, type ViewGroup } from "@note/protocol";
+import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * The view groups that live in this browser and nowhere else (Note.md §6.1).
@@ -38,7 +39,7 @@ function draftKeyFor(userId: string): string {
  * rather than something that quietly wrote to somebody else's row.
  */
 export function newLocalGroupId(): string {
-    return `local-${crypto.randomUUID()}`;
+    return `local-${randomUUID()}`;
 }
 
 export function isLocalGroupId(id: string): boolean {

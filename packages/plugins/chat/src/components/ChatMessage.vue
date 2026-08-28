@@ -22,6 +22,7 @@ import {
     RotateCcw
 } from "@lucide/vue";
 import { computed, createApp, nextTick, ref, useTemplateRef } from "vue";
+import { copyText } from "@note/ui/lib/clipboard";
 
 /**
  * One turn of the conversation: a prompt, or an answer with everything that went into it.
@@ -120,14 +121,13 @@ const copied = ref(false);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function copy(): Promise<void> {
-    try {
-        await navigator.clipboard.writeText(node.value.content);
-        copied.value = true;
-        clearTimeout(copyTimer);
-        copyTimer = setTimeout(() => (copied.value = false), 1500);
-    } catch {
-        // Clipboard denied (an insecure context, usually). Nothing to recover, and nothing to say.
+    // Refused, and nothing to recover: the text is on screen and selectable.
+    if (!(await copyText(node.value.content))) {
+        return;
     }
+    copied.value = true;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied.value = false), 1500);
 }
 
 // --- versions ---------------------------------------------------------------------------------------

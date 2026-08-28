@@ -107,6 +107,50 @@ export default defineConfig(
         }
     },
     {
+        /**
+         * The three browser APIs that exist only in a **secure context**, and their replacements.
+         *
+         * `crypto.randomUUID`, `crypto.subtle` and `navigator.clipboard` are not merely restricted
+         * on an origin without a certificate — they are `undefined`, so a call is a synchronous
+         * `TypeError` rather than a rejected promise or a denied permission. `crypto.randomUUID` in
+         * a class-field initialiser is the worst of them: it throws while the module is evaluating
+         * and the application never mounts, on a page whose only symptom is being blank.
+         *
+         * Development never meets any of this, because `http://localhost` *is* a secure context.
+         * A deployment without TLS meets all three at once.
+         *
+         * This is browser code only. The server and the plugin services are Node, where
+         * `crypto.randomUUID` is global and unconditional.
+         */
+        files: [
+            "packages/client/**/*.{ts,vue}",
+            "packages/ui/**/*.{ts,vue}",
+            "packages/editor-document/**/*.{ts,vue}",
+            "packages/editor-model/**/*.{ts,vue}",
+            "packages/plugin-api/**/*.{ts,vue}",
+            "packages/plugins/*/src/**/*.{ts,vue}"
+        ],
+        ignores: ["packages/ui/src/lib/ids.ts", "packages/ui/src/lib/sha256.ts", "packages/ui/src/lib/clipboard.ts"],
+        rules: {
+            "no-restricted-syntax": [
+                "error",
+                {
+                    selector: 'MemberExpression[object.name="crypto"][property.name="randomUUID"]',
+                    message: "crypto.randomUUID is secure-context only. Use randomUUID from @note/ui/lib/ids."
+                },
+                {
+                    selector: 'MemberExpression[object.name="crypto"][property.name="subtle"]',
+                    message: "crypto.subtle is secure-context only. Use sha256Hex from @note/ui/lib/sha256."
+                },
+                {
+                    selector: 'MemberExpression[object.name="navigator"][property.name="clipboard"]',
+                    message:
+                        "navigator.clipboard is secure-context only, and undefined rather than denied. Use copyText or readClipboardFlavours from @note/ui/lib/clipboard."
+                }
+            ]
+        }
+    },
+    {
         // The CLI entry points, the dev runner and the suite's global setup are the places where
         // stdout is the interface — a setup step has no logger and nobody to tell but the terminal.
         // A plugin *service* is a standalone process too: it has no pino, no shell logger and no

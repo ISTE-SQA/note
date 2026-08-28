@@ -11,6 +11,7 @@ import { bibtexArgs, manifest } from "../manifest.js";
 import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
+import { copyText } from "@note/ui/lib/clipboard";
 
 /**
  * Literature sources and the shelves they stand on (`Note.md` §7.10).
@@ -109,10 +110,9 @@ const literature: ContainerTypeImpl = {
             async run(ctx) {
                 const container = ctx.container.value;
                 const text = toBibtex(readSource(container.config, container.title), container.title);
-                try {
-                    await navigator.clipboard.writeText(text);
+                if (await copyText(text)) {
                     ctx.ui.toast("BibTeX copied", { kind: "success" });
-                } catch {
+                } else {
                     ctx.ui.toast("The clipboard is not available", { kind: "warning" });
                 }
             }
@@ -183,12 +183,11 @@ const library: ContainerTypeImpl = {
                     return;
                 }
                 const text = rows.map((row) => toBibtex(row.source, row.title)).join("\n\n");
-                try {
-                    await navigator.clipboard.writeText(text);
+                if (await copyText(text)) {
                     ctx.ui.toast(`${rows.length} ${rows.length === 1 ? "entry" : "entries"} copied`, {
                         kind: "success"
                     });
-                } catch {
+                } else {
                     ctx.ui.toast("The clipboard is not available", { kind: "warning" });
                 }
             }

@@ -8,6 +8,7 @@ import { openMenu, type MenuItem } from "./menu.js";
 import { askForImagePreview } from "../preview.js";
 import { decodeEmbed, type EmbedRef } from "@note/editor-model";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
+import { copyText } from "@note/ui/lib/clipboard";
 
 /**
  * The rendered half of live preview: what stands in for source text when the cursor is elsewhere.
@@ -221,19 +222,18 @@ export class CodeBlockHeaderWidget extends WidgetType {
         showIcon(copy, "copy", "Copy");
         copy.addEventListener("click", (event) => {
             event.preventDefault();
-            void navigator.clipboard
-                .writeText(this.code)
-                .then(() => {
-                    showIcon(copy, "check", "Copied");
-                    copy.classList.add("cm-note-code-copied");
-                    setTimeout(() => {
-                        showIcon(copy, "copy", "Copy");
-                        copy.classList.remove("cm-note-code-copied");
-                    }, 1200);
-                })
-                .catch(() => {
+            void copyText(this.code).then((ok) => {
+                if (!ok) {
                     showIcon(copy, "x", "Copy failed");
-                });
+                    return;
+                }
+                showIcon(copy, "check", "Copied");
+                copy.classList.add("cm-note-code-copied");
+                setTimeout(() => {
+                    showIcon(copy, "copy", "Copy");
+                    copy.classList.remove("cm-note-code-copied");
+                }, 1200);
+            });
         });
         header.appendChild(copy);
         return header;

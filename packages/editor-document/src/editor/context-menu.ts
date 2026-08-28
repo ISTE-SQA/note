@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { FRAGMENT_MIME, readFragment } from "@note/editor-model";
 import type { IconName } from "./icons.js";
 import { openMenu } from "./menu.js";
+import { readClipboardFlavours } from "@note/ui/lib/clipboard";
 
 /**
  * The editor's own right-click menu: cut, copy, paste (§7.1).
@@ -57,25 +58,10 @@ const COMMANDS: Command[] = [
 ];
 
 async function paste(view: EditorView): Promise<void> {
-    const flavours: Record<string, string> = {};
-    try {
-        for (const item of await navigator.clipboard.read()) {
-            for (const type of [FRAGMENT_MIME, "text/html", "text/plain"]) {
-                if (item.types.includes(type)) {
-                    flavours[type] = await (await item.getType(type)).text();
-                }
-            }
-        }
-    } catch {
-        // Denied, or a browser without the async clipboard: fall back to text, and to nothing if the
-        // permission covers neither. A menu item that silently does nothing is bad; one that throws
-        // into the console is worse.
-        try {
-            flavours["text/plain"] = await navigator.clipboard.readText();
-        } catch {
-            return;
-        }
-    }
+    // Denied, a browser without the async clipboard, or a non-secure origin where there is no
+    // programmatic read at all: an empty set of flavours, and a menu item that does nothing rather
+    // than one that throws into the console. Ctrl+V is unaffected — it arrives with its own data.
+    const flavours = await readClipboardFlavours([FRAGMENT_MIME, "text/html", "text/plain"]);
     const source = readFragment(flavours);
     if (source === null) {
         return;

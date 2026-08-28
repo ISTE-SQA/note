@@ -17,6 +17,7 @@ export function highlightsSettled(): Promise<void> {
 <script setup lang="ts">
 import { iconPaths } from "../editor/icons.js";
 import { onMounted, ref, watch } from "vue";
+import { copyText } from "@note/ui/lib/clipboard";
 
 /**
  * A fenced code block in rendered markdown, highlighted.
@@ -121,15 +122,10 @@ let settle: ReturnType<typeof setTimeout> | undefined;
 
 async function copy(): Promise<void> {
     clearTimeout(settle);
-    try {
-        await navigator.clipboard.writeText(props.code);
-        copied.value = true;
-        failed.value = false;
-    } catch {
-        // The clipboard is the browser's to refuse. The text is on screen and selectable.
-        failed.value = true;
-        copied.value = false;
-    }
+    // The clipboard is the browser's to refuse. The text is on screen and selectable.
+    const ok = await copyText(props.code);
+    copied.value = ok;
+    failed.value = !ok;
     settle = setTimeout(() => {
         copied.value = false;
         failed.value = false;

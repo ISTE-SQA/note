@@ -1,5 +1,6 @@
 import { LoroMap, LoroMovableList, LoroText } from "loro-crdt";
 import type { LoroDoc } from "loro-crdt";
+import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * The `table@1` CRDT schema, and every operation that mutates it.
@@ -92,7 +93,7 @@ export function cellKey(rowId: string, columnId: string): string {
 }
 
 function newId(): string {
-    return crypto.randomUUID().slice(0, 8);
+    return randomUUID().slice(0, 8);
 }
 
 function columnList(doc: LoroDoc): LoroMovableList {

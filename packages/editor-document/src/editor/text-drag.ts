@@ -1,6 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { isContainerDrag } from "./containers.js";
+import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * **Dragging text from one editor to another moves it**, and lands it where the pointer is.
@@ -120,7 +121,7 @@ class TextDragPlugin implements PluginValue {
         if (range.empty || !event.dataTransfer || view.state.readOnly || isContainerDrag(event)) {
             return false;
         }
-        const id = crypto.randomUUID();
+        const id = randomUUID();
         event.dataTransfer.setData(TEXT_DRAG_TYPE, id);
         this.carried = { id, from: range.from, to: range.to };
         return false;

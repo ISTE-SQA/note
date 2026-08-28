@@ -196,6 +196,7 @@ resource "kubernetes_deployment" "server" {
   # a server that answers while the registry is empty reports "Unknown container type" for every
   # container in the instance.
   depends_on = [
+    kubernetes_job_v1.ensure_bucket,
     kubernetes_job_v1.migrate,
     kubernetes_job_v1.plugins_sync
   ]

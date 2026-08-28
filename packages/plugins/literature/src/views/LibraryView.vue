@@ -9,6 +9,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { registerShelf } from "../lib/shelves";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { copyText } from "@note/ui/lib/clipboard";
 
 /**
  * A library: the bibliography on the left, the source you are looking at on the right (§7.10).
@@ -92,12 +93,13 @@ async function copyBibtex(): Promise<void> {
     copying.value = true;
     try {
         const text = shown.value.map((row) => toBibtex(row.source, row.title)).join("\n\n");
-        await navigator.clipboard.writeText(text);
-        props.ctx.ui.toast(`${shown.value.length} ${shown.value.length === 1 ? "entry" : "entries"} copied`, {
-            kind: "success"
-        });
-    } catch {
-        props.ctx.ui.toast("The clipboard is not available", { kind: "warning" });
+        if (await copyText(text)) {
+            props.ctx.ui.toast(`${shown.value.length} ${shown.value.length === 1 ? "entry" : "entries"} copied`, {
+                kind: "success"
+            });
+        } else {
+            props.ctx.ui.toast("The clipboard is not available", { kind: "warning" });
+        }
     } finally {
         copying.value = false;
     }

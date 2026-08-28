@@ -18,15 +18,19 @@ locals {
     REDIS_URL    = local.redis_url
   }
 
-  server_env = merge(local.data_env, {
-    HOST          = "0.0.0.0"
-    PORT          = "8080"
-    PUBLIC_ORIGIN = local.public_origin
-
+  # The object store. Shared with the job that provisions the bucket, because a job pointed at a
+  # different endpoint or naming a different bucket would report success and provision nothing.
+  storage_env = {
     S3_ENDPOINT         = local.s3_endpoint
     S3_BUCKET           = var.s3_bucket
     S3_REGION           = "us-east-1"
     S3_FORCE_PATH_STYLE = "true"
+  }
+
+  server_env = merge(local.data_env, local.storage_env, {
+    HOST          = "0.0.0.0"
+    PORT          = "8080"
+    PUBLIC_ORIGIN = local.public_origin
 
     # One hop, the gateway. Higher and a client could spoof its own address by adding
     # X-Forwarded-For entries, which is what the login rate limit is keyed on.

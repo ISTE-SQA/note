@@ -21,6 +21,7 @@ import { appendAfter, between, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
 import { computed, reactive, ref, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
+import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * View groups and the pane layout inside the active one (Note.md §6.1, §6.3), as a module-scope
@@ -556,7 +557,7 @@ export function freshFolderName(base = "Folder"): string {
             return candidate;
         }
     }
-    return `${base} ${crypto.randomUUID().slice(0, 4)}`;
+    return `${base} ${randomUUID().slice(0, 4)}`;
 }
 
 /**

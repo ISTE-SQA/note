@@ -5,6 +5,7 @@ import type {
     CreateUploadRequest,
     UploadTicket
 } from "@note/protocol";
+import { sha256Hex } from "@note/ui/lib/sha256";
 
 /**
  * The client half of the upload protocol (ADR 0005, ADR 0007, Note.md §3.4).
@@ -63,11 +64,12 @@ export interface UploadOptions {
  * incremental alternative (a WASM hasher) would be a dependency and a second implementation of the
  * one thing the server also computes. That is affordable for the files a browser uploads by hand, and
  * it is the same buffer the PUT is about to send anyway.
+ *
+ * The digest comes from `@note/ui/lib/sha256` rather than from `crypto.subtle` directly because
+ * `crypto.subtle` does not exist outside a secure context, and an instance served over plain HTTP
+ * would otherwise fail every upload on a property of `undefined`.
  */
-export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
+export { sha256Hex };
 
 /**
  * Where the platform serves a blob's bytes. There is no other URL: the store is never addressed from

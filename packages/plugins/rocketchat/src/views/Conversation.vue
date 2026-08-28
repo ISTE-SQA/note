@@ -23,6 +23,7 @@ import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@no
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { copyText as writeToClipboard } from "@note/ui/lib/clipboard";
 
 /**
  * One room: its transcript, its threads and the box you write in (§7.7).
@@ -1141,11 +1142,9 @@ async function copyText(container: Container): Promise<void> {
     if (!body) {
         return;
     }
-    try {
-        await navigator.clipboard.writeText(body);
-    } catch (error) {
+    if (!(await writeToClipboard(body))) {
         // The one failure worth a word: a browser that refuses the clipboard leaves no other sign.
-        props.ctx.ui.toast("The clipboard would not take it", { kind: "error", description: String(error) });
+        props.ctx.ui.toast("The clipboard would not take it", { kind: "error" });
     }
 }
 

@@ -9,6 +9,7 @@ import {
     type ServerMessage
 } from "@note/protocol";
 import { ref, type Ref } from "vue";
+import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * The client half of the single multiplexed socket (D16). JSON frames are the control plane and reach
@@ -29,7 +30,7 @@ const maxDelayMs = 30_000;
 
 export class Connection {
     readonly state: Ref<ConnectionState> = ref("idle");
-    readonly clientId = crypto.randomUUID();
+    readonly clientId = randomUUID();
 
     private socket: WebSocket | undefined;
     private attempt = 0;

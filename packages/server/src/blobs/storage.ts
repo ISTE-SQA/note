@@ -2,6 +2,7 @@ import {
     CreateBucketCommand,
     DeleteObjectCommand,
     GetObjectCommand,
+    HeadBucketCommand,
     HeadObjectCommand,
     PutObjectCommand,
     S3Client
@@ -53,14 +54,47 @@ export class BlobStorage {
      */
     async ensureBucket(): Promise<void> {
         try {
+            if ((await this.createBucket()) === "created") {
+                this.log.info({ bucket: this.bucket }, "created the object storage bucket");
+            }
+        } catch (error) {
+            this.log.warn({ err: error, bucket: this.bucket }, "could not ensure the bucket exists");
+        }
+    }
+
+    /**
+     * The same thing, for a deployment that has to know whether it worked.
+     *
+     * `ensureBucket` above warns and carries on, which is right for a developer whose store is not up
+     * yet and wrong for a bootstrap step: a deployment whose bucket is missing does not fail at
+     * startup, it fails on the first upload, as a 500 from deep inside the SDK
+     * (`NoSuchBucket: The specified bucket does not exist`) with nothing pointing at provisioning.
+     * Every export, attachment and avatar is broken and the logs say nothing until somebody tries
+     * one. So this one throws, and `infra/tofu/jobs.tf` runs it as a Job before the server rolls out.
+     */
+    async createBucket(): Promise<"created" | "present"> {
+        // Asked first, because `CreateBucket` does not answer the question everywhere. S3 refuses a
+        // bucket that exists (`BucketAlreadyOwnedByYou`), and rustfs — what this deployment runs —
+        // simply succeeds, so a bootstrap that inferred "created" from a successful call reported
+        // creating the bucket on every single run. `HeadBucket` distinguishes them on both:
+        // measured against rustfs, it answers for a bucket that is there and throws `NotFound` for
+        // one that is not.
+        try {
+            await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+            return "present";
+        } catch {
+            // Missing, or the store cannot say. Creating settles it either way.
+        }
+        try {
             await this.client.send(new CreateBucketCommand({ Bucket: this.bucket }));
-            this.log.info({ bucket: this.bucket }, "created the object storage bucket");
+            return "created";
         } catch (error) {
             const name = (error as { name?: string }).name;
+            // Someone else won the race between the two calls above.
             if (name === "BucketAlreadyOwnedByYou" || name === "BucketAlreadyExists") {
-                return;
+                return "present";
             }
-            this.log.warn({ err: error, bucket: this.bucket }, "could not ensure the bucket exists");
+            throw error;
         }
     }
 

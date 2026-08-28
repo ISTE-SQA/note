@@ -221,10 +221,17 @@ are what guards a caller that really is inside the cluster.
 
 ## The bootstrap, and why it is Jobs
 
-Four things have to happen to an instance before it is usable, and they run as Jobs whose names carry
+Five things have to happen to an instance before it is usable, and they run as Jobs whose names carry
 the revision — so each is a fresh Job per deployment rather than a completed one Kubernetes would
 refuse to re-run:
 
+0. **`note-ensure-bucket-*`** — creates the object storage bucket. The server creates one only in
+   development, on the reasoning that a production bucket carries lifecycle and access rules the
+   application should not be inventing — which is right, and left nothing creating it here. An
+   instance without one is _completely healthy_: every probe green, every workload Running, the shell
+   and the API answering. It fails on the first byte anybody stores — an upload, an export's result,
+   an avatar — as a 500 whose cause (`NoSuchBucket: The specified bucket does not exist`) appears only
+   in the server's log.
 1. **`note-migrate-*`** — Drizzle migrations, once, rather than racing replicas against each other.
 2. **`note-plugins-sync-*`** — installs the fourteen first-party plugins and re-points every
    installed one at the build just pushed. **This is not optional on a redeploy.** A plugin build content-hashes
@@ -267,6 +274,15 @@ its own, and the two drifted the moment a backend was added.
   answers only outside the cluster gives `net::ERR_CONNECTION_REFUSED` on every export and nothing
   else at all. A self-signed certificate also fails here, and only here —
   `net::ERR_CERT_AUTHORITY_INVALID` — because Chromium checks the chain where `curl -k` does not.
+
+- **Pushing over a tag that a node has already pulled changes nothing.** Kubernetes defaults
+  `imagePullPolicy` to `IfNotPresent` for any tag that is not `latest`, so the node keeps serving the
+  image it cached and the new one is never fetched — the deployment runs old code that looks new, and
+  the only way to see it is to compare the registry's `Docker-Content-Digest` against
+  `crictl images --digests` on the node. This configuration is immune, because it deploys the
+  **digest** rather than the tag and a changed working tree produces a new revision anyway; a
+  `kubectl set image` or a hand-pushed tag during debugging is not. Clear it with
+  `crictl rmi <image>` on the node, or push a tag nothing has seen.
 
 - **`HOST` and `RENDER_HEALTH_HOST` both default to `127.0.0.1`.** Set to `0.0.0.0` here. Left alone,
   the process is up, the logs are clean, and every probe the kubelet makes is refused.

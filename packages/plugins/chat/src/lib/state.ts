@@ -14,6 +14,7 @@ import type {
 } from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
 import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
+import { randomUUID } from "@note/ui/lib/ids";
 
 let channel: PlatformChannel | undefined;
 
@@ -285,8 +286,8 @@ function createChatSession(chatId: string): ChatSession {
             context = options.context;
         }
 
-        const userNodeId = crypto.randomUUID();
-        const agentNodeId = crypto.randomUUID();
+        const userNodeId = randomUUID();
+        const agentNodeId = randomUUID();
 
         // Rendered before the server has heard about it. The `accepted` event replaces this node with
         // the stored one a moment later; until then the person sees what they just typed, which is the

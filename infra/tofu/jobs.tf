@@ -1,4 +1,4 @@
-# The four things that have to happen to a Note instance before it is usable, as Jobs.
+# The five things that have to happen to a Note instance before it is usable, as Jobs.
 #
 # Job names carry the revision, so each one is a new Job per deployed revision rather than a
 # completed Job that Kubernetes would refuse to re-run. That matters most for the plugin sync: a
@@ -12,6 +12,83 @@ locals {
   job_suffix = substr(replace(lower(local.revision), "/[^a-z0-9]+/", "-"), 0, 24)
 
   bootstrap_labels = merge(local.labels, { "app.kubernetes.io/component" = "bootstrap" })
+}
+
+# ---------------------------------------------------------------------------------------------
+# 0. The bucket. The server creates one only in development — a production bucket is provisioned
+#    with lifecycle and access rules the application has no business expressing, which is the right
+#    call and left nothing provisioning it here. The instance then comes up entirely healthy, every
+#    probe green, and fails on the first byte anybody stores:
+#
+#      NoSuchBucket: The specified bucket does not exist
+#
+#    as a 500 from inside the S3 SDK, on an upload, an export's result or an avatar — visible in the
+#    server's log and nowhere a user or an operator would look. So it happens here, once, first.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubernetes_job_v1" "ensure_bucket" {
+  metadata {
+    name      = "note-ensure-bucket-${local.job_suffix}"
+    namespace = local.namespace
+    labels    = local.bootstrap_labels
+  }
+
+  spec {
+    backoff_limit              = 6
+    ttl_seconds_after_finished = 3600
+
+    template {
+      metadata {
+        labels = local.bootstrap_labels
+      }
+
+      spec {
+        restart_policy = "OnFailure"
+
+        image_pull_secrets {
+          name = kubernetes_secret.registry_pull.metadata[0].name
+        }
+
+        container {
+          name    = "ensure-bucket"
+          image   = local.image.server
+          command = ["node", "packages/server/dist/cli/ensure-bucket.js"]
+
+          dynamic "env" {
+            for_each = merge(local.data_env, local.storage_env)
+            content {
+              name  = env.key
+              value = env.value
+            }
+          }
+
+          # The CLI loads the whole config, which insists on these whether or not it uses them.
+          dynamic "env" {
+            for_each = toset(["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"])
+            content {
+              name = env.value
+              value_from {
+                secret_key_ref {
+                  name = kubernetes_secret.app.metadata[0].name
+                  key  = env.value
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  wait_for_completion = true
+
+  timeouts {
+    create = "10m"
+  }
+
+  # The backoff is what waits for rustfs: a bucket cannot be created before the store answers, and
+  # `OnFailure` with six attempts outlasts a StatefulSet's first start.
+  depends_on = [kubernetes_stateful_set.rustfs]
 }
 
 # ---------------------------------------------------------------------------------------------

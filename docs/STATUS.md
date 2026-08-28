@@ -2,7 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): the deployment was applied to a real cluster for the first time, and four
+**2026-08-28 (last): the platform works without a secure context, and the deployment provisions its
+bucket.** Both came out of the first real apply, below. Three browser APIs are secure-context only
+and `undefined` rather than denied outside one, so each call was a synchronous `TypeError`:
+`crypto.randomUUID` (in a class-field initialiser, which is why the page was blank rather than
+degraded), `crypto.subtle` (the content address of every upload), and `navigator.clipboard`. They now
+go through `@note/ui/lib/{ids,sha256,clipboard}`, and an eslint rule refuses the raw APIs in browser
+packages — the failure is invisible in development, because `http://localhost` _is_ a secure context.
+
+The SHA-256 fallback is the one worth distrusting, so it is checked against the published vectors,
+against node across the block boundaries, against WebCrypto, and against a deliberately broken copy
+of itself. Reading the clipboard has no fallback anywhere and now answers with nothing rather than
+throwing; Ctrl+V never went through that path.
+
+Verified on the cluster over plain HTTP, not only in tests: the shell mounts with both crypto APIs
+still `undefined` and no page errors, sign-in works, a file uploaded through the UI is stored under
+the digest the browser computed and round-trips byte-for-byte, and a document exports to a real PDF.
+
+**2026-08-28: the deployment was applied to a real cluster for the first time, and four
 things were wrong with it.** Everything before this had been planned, validated and never run. A k3d
 cluster, the CNPG operator, Traefik's Gateway provider, `tofu apply`, and then the application driven
 through the gateway it publishes. What it found:
@@ -22,14 +39,14 @@ through the gateway it publishes. What it found:
 "x-icu"`. The Cluster sits in "Setting up primary" forever and the apply hangs on the wait with
   nothing that names the cause. It is `und` now, in both the tofu variable and
   `infra/docker-compose.yaml`; measured, the two produce an identical collation, where `C` does not.
-- **Over plain HTTP the shell does not start at all.** `crypto.randomUUID` is secure-context-only and
-  the client calls it in a class-field initialiser while constructing the sync connection, so the
-  bundle throws before the application mounts. `http://localhost` is a secure context, which is why
-  development never sees it. Measured in the renderer's Chromium against the deployed instance:
-  `isSecureContext=false, randomUUID=undefined` over http and `true`/`function` over https, same
-  build, same URL. **This is a client bug and is not fixed** — `packages/client/src/lib/connection.ts`
-  needs a fallback for a non-secure context, or the platform needs to refuse to serve over http. The
-  deployment docs now say TLS is required rather than advisable.
+- **Over plain HTTP the shell did not start at all.** `crypto.randomUUID` is secure-context-only and
+  the client called it in a class-field initialiser while constructing the sync connection, so the
+  bundle threw before the application mounted. `http://localhost` is a secure context, which is why
+  development never saw it. **Fixed** — see the entry below; the deployment no longer requires TLS to
+  function, though it is still the right thing to serve.
+- **Nothing created the object storage bucket.** The server creates one only in development. Every
+  upload, export result and avatar failed with a 500 (`NoSuchBucket`) on a deployment where every
+  probe was green. **Fixed**, as a fifth bootstrap Job.
 - **The renderer fetches the shell through `public_origin`**, so that name must resolve inside the
   cluster too. Not documented before; a split-horizon answer gives `ERR_CONNECTION_REFUSED` on every
   export and no other symptom.

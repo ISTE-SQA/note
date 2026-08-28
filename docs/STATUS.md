@@ -2,7 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): a cancelled event is drawn as not happening, and the passkey migration is gone.**
+**2026-08-28 (last): a mirror could not read back the file it had just sent.**
+
+Reported as "an invitation shows an `invite.ics` now, it used to show the event". It used to show a
+_link_ — until 2026-08-17 (`0a685ce`) an invitation carried a URL to its event and the chat
+renderer drew the embed from that. That link was removed on purpose (it is noise to somebody with no
+account here) and replaced by `InvitationCard`, which resolves the event from the `UID` in the `.ics`
+through `calendar.readInvitation`. The replacement was fine. Reading the `.ics` was not.
+
+- **`PluginServiceClient.uploadBlob` skipped the PUT whenever the ticket came back `ready`**, which
+  is the case where skipping it is fatal. The platform records an upload ticket's reference
+  **unverified** and promotes it only when the bytes arrive and match the stored object — a digest is
+  a claim about a file, not possession of one — and `openContent` serves no unverified reference to
+  anybody. So the mirror wrote a `content` reference on the file container and never earned it:
+  `GET /api/blobs/<id>/content?containerId=<file>` 404ed, `MessageBody` caught it and logged at debug,
+  `invitations` stayed empty, and what was left on screen was the attachment chip.
+- **It is the dedup case, so it fired on exactly the files this instance had just written.** An
+  invitation is uploaded here, posted to RocketChat and mirrored straight back byte-for-byte. Same for
+  a mail attachment or an HTML body the mailbox had delivered before: 24 unverified references in the
+  dev database, every one of them a plugin service's: 11 on files — `invite.ics` five times,
+  `logo.png`, `invoice-2026-08-114.pdf` — and 13 on mail messages, which are the HTML bodies.
+- **The browser's uploader never had the bug**: it branches on `ticket.upload`, which is what says
+  whether there is anything to send, and the wire type's own comment says the "nothing to send" answer
+  no longer arises. The service SDK branched on `blob.status`, which says whether _somebody_ has these
+  bytes. One line, and the same two tests both ways: with the old line the new test fails on exactly
+  the assertion it should.
+- **Every service upload went through it** — mail (attachments, bodies), chat (attachments, avatars),
+  mediawiki, literature — so the fix is in one place. Old references stay unverified; the messages
+  already sent keep showing the file until their bytes are re-sent.
+
+**2026-08-28: a cancelled event is drawn as not happening, and the passkey migration is gone.**
 
 Two small things, neither of which needed a decision made for it.
 

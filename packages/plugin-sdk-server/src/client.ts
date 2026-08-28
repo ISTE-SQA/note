@@ -358,9 +358,24 @@ export class PluginServiceClient {
      * Stores bytes against a container: a mail attachment, a mirrored file.
      *
      * Two steps, the same two a browser takes (ADR 0005/0007): claim the upload with the digest, then
-     * send the bytes — unless the instance already has them, in which case the first step is the whole
-     * upload and nothing crosses the wire twice. A service must pass `safety: "unsafe"` for anything a
-     * person did not choose, which is everything a mirror produces (§3.4).
+     * send the bytes. A service must pass `safety: "unsafe"` for anything a person did not choose,
+     * which is everything a mirror produces (§3.4).
+     *
+     * **The bytes are sent even when the instance already holds them**, and that is the half this got
+     * wrong. A digest is a claim about a file and not possession of one, so the platform records the
+     * ticket's reference *unverified* and promotes it only when the bytes arrive and match what is
+     * stored — and an unverified reference is served to nobody, for any reason. Returning early on a
+     * `ready` blob therefore left a container pointing at a file it could not read: the second step
+     * was skipped exactly in the case where the first step had proved nothing.
+     *
+     * It is not a rare case. A mirror re-uploads what this instance has just sent: an `invite.ics`
+     * posted to a chat room came back through the mirror byte-for-byte, its reference stayed a claim,
+     * and the message that should have drawn the appointment drew a file called `invite.ics` because
+     * reading those bytes 404ed. The same shape hit any mail attachment the instance had seen before.
+     *
+     * `upload` is what says whether there is anything to send — it is nullable for an older answer
+     * that no longer arises (`uploadTicketSchema`) — and the browser's own uploader has always read it
+     * that way. `blob.status` says something else entirely: whether *somebody* has these bytes.
      */
     async uploadBlob(
         containerId: string,
@@ -380,7 +395,7 @@ export class PluginServiceClient {
             },
             signal: options.signal
         });
-        if (ticket.blob.status === "ready") {
+        if (!ticket.upload) {
             return ticket.blob;
         }
         return this.request<BlobRecord>(

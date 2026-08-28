@@ -21,12 +21,10 @@ import { EditorView } from "@codemirror/view";
  * card with grey borders in the middle of the page.
  */
 const menuTheme = EditorView.theme({
+    // The card these are drawn on — border, background, shadow — is `lib/tooltips.ts`, which every
+    // tooltip in this editor shares. What is here is what a *completion* menu has and a diagnostic
+    // does not.
     ".cm-tooltip.cm-tooltip-autocomplete": {
-        border: "1px solid var(--border, #d4d4d8)",
-        borderRadius: "calc(var(--radius, 0.625rem) - 2px)",
-        background: "var(--popover, var(--background, #fff))",
-        color: "var(--popover-foreground, var(--foreground, inherit))",
-        boxShadow: "0 10px 24px -8px rgb(0 0 0 / 25%)",
         // **No `overflow: hidden`**, however much the rounded corners would like it. The
         // documentation panel is a *child* of this element, placed at `left: 100%` — outside its box
         // by construction — so clipping the corners clips the entire panel away. It was in the DOM at
@@ -93,11 +91,6 @@ const menuTheme = EditorView.theme({
      * function in the standard library documents its parameters and shows a snippet.
      */
     ".cm-tooltip.cm-completionInfo": {
-        border: "1px solid var(--border, #d4d4d8)",
-        borderRadius: "calc(var(--radius, 0.625rem) - 2px)",
-        background: "var(--popover, var(--background, #fff))",
-        color: "var(--popover-foreground, var(--foreground, inherit))",
-        boxShadow: "0 10px 24px -8px rgb(0 0 0 / 25%)",
         padding: "0.5rem 0.75rem",
         // Not the width: CodeMirror writes `max-width` into this element's `style` attribute as it
         // places it, capped at its own 400px, and an inline declaration beats any rule here. The
@@ -108,9 +101,6 @@ const menuTheme = EditorView.theme({
         // The base theme's `pre-line` is for documentation that arrives as plain text. This is
         // rendered Markdown, where the newlines between the tags are not content.
         whiteSpace: "normal",
-        fontFamily: "inherit",
-        fontSize: "0.8125rem",
-        lineHeight: 1.5,
 
         "& code": {
             fontFamily: "var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
@@ -120,25 +110,6 @@ const menuTheme = EditorView.theme({
         // `listStyle` because the shell's preflight takes the markers off every list in the product.
         "& ul": { margin: "0.35rem 0", paddingLeft: "1.1rem", listStyle: "disc" },
         "& strong": { fontWeight: 650 }
-    },
-
-    /** The same treatment for the panel a diagnostic is shown in, which has the same hard-coded white. */
-    ".cm-tooltip.cm-tooltip-lint": {
-        border: "1px solid var(--border, #d4d4d8)",
-        borderRadius: "calc(var(--radius, 0.625rem) - 2px)",
-        background: "var(--popover, var(--background, #fff))",
-        color: "var(--popover-foreground, var(--foreground, inherit))",
-        boxShadow: "0 10px 24px -8px rgb(0 0 0 / 25%)",
-
-        "& .cm-diagnostic": {
-            border: "none",
-            padding: "0.35rem 0.6rem",
-            fontFamily: "inherit",
-            fontSize: "0.8125rem"
-        },
-        "& .cm-diagnostic-error": {
-            borderLeft: "3px solid var(--destructive, #d11)"
-        }
     }
 });
 

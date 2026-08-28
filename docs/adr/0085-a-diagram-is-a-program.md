@@ -204,6 +204,15 @@ nothing. The dot now comes off unless the replaced range starts with one. The sa
 repeats the label for every item, and is dropped for the same reason it was ever noticed — the menu
 read `classclass`.
 
+**Every tooltip in the editor is drawn on one card, and CodeMirror's own light/dark flag is why.**
+`@codemirror/view` paints `.cm-tooltip` from `&light` and `&dark` — its theme's flag, which this
+editor never sets, taking the shell's custom properties instead — so the light branch always won and
+a diagnostic over a dark diagram was white text on a near-white card. `lib/tooltips.ts` paints it
+once for all of them. Two selectors are worth remembering from it: `.cm-tooltip-lint` is the `<ul>`
+_inside_ the card rather than the card, so `.cm-tooltip.cm-tooltip-lint` has no subject at all; and
+`&light .cm-tooltip` counts two classes on the editor, so a plain `.cm-tooltip` in a theme loses to
+the base theme it means to override.
+
 **The documentation panel was clipped by the menu's own rounded corners.** It is a _child_ of the
 completion tooltip placed at `left: 100%`, so an `overflow: hidden` put there to keep the list inside
 the radius removed the second panel entirely — present in the DOM at its full size, painted nowhere.

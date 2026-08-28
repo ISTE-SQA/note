@@ -25,6 +25,7 @@ import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
 import { completion } from "../lib/completion.js";
 import { syncScriptFolding } from "../lib/fold.js";
+import { tooltipTheme } from "../lib/tooltips.js";
 import { sourceText } from "../lib/source.js";
 import { syncScript } from "../lib/syncscript.js";
 
@@ -171,6 +172,12 @@ onMounted(() => {
              */
             syncScript(),
             completion(),
+            /**
+             * Every tooltip's card, and the diagnostic drawn on one (`lib/tooltips.ts`). The base
+             * theme's is `#f5f5f5` under CodeMirror's *own* light/dark flag, which this editor does
+             * not set — so a diagnostic on a dark diagram was white text on a white card.
+             */
+            tooltipTheme,
             // `plugin` is what opens the document on the server: it sends `textDocument/didOpen` and
             // carries the completion source, the diagnostics and the formatting command with it.
             props.server.client.plugin(props.uri, "syncscript"),

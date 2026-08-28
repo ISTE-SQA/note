@@ -7703,3 +7703,29 @@ which left the source cell holding a rule it had already been told to drop.
 Also: the panel is capped at `20rem` and scrolls (a standard-library function's docs measured 1467px
 and covered the window), and its lists get their markers back — the shell's preflight takes them off
 every `ul` in the product.
+
+**2026-08-28, still later: the tooltips.** The diagnostic that pops up over a squiggle was white text
+on a white card in dark mode, and the completion menu was the only tooltip in the editor that had
+been dressed at all.
+
+- **CodeMirror's tooltip colours come from `&light` / `&dark`, which is _its_ theme flag and not the
+  page's.** This editor sets neither — it takes its colours from the shell's custom properties, which
+  are already right for whichever theme is on — so the light branch always won: `#f5f5f5` with a
+  `#bbb` border under every diagram, dark or not. `lib/tooltips.ts` now paints the card once, for
+  every tooltip the editor has, and `lib/completion.ts` keeps only what a completion menu has that a
+  diagnostic does not.
+- **Two selector traps, both worth remembering.** `.cm-tooltip-lint` is the `<ul>` _inside_ the card,
+  not the card, so a rule written as `.cm-tooltip.cm-tooltip-lint` has never had a subject and styled
+  nothing. And `&light .cm-tooltip` is two classes on the editor plus one on the tooltip, so a plain
+  `.cm-tooltip` in a theme loses the cascade to the base theme it is meant to override — the rules
+  are written `&.cm-editor .cm-tooltip` to put the count back.
+- Measured, and re-run against the bug: the message and its card were **4.9** apart in luminance and
+  are now 190. `e2e/diagrams.spec.ts` has a `colorScheme: "dark"` block for it, which is the only way
+  this class of bug is ever going to be caught by a test.
+
+The completion panels' scrollbars were asked about in the same breath and turned out to be fine:
+`getComputedStyle(panel, "::-webkit-scrollbar")` reports 10px with a rounded `--border` thumb inside
+the plugin's shadow root, which is `@note/ui/base.css` reaching them exactly as it should — the same
+bar every non-`ScrollArea` scroller in the product wears, and the same 10px/`--border` the component
+draws. Headless Chromium renders no scrollbars at all (zero-width overlay), so this one cannot be
+photographed, only queried.

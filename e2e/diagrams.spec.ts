@@ -518,6 +518,60 @@ test.describe("a HyLiMo diagram", () => {
         expect(thrown, "converting a diagnostic must not throw").toEqual([]);
     });
 
+    /**
+     * The one thing about this editor that only shows up in the dark.
+     *
+     * CodeMirror paints its tooltips from `&light`/`&dark` — its *own* theme flag, not the page's —
+     * and this editor sets neither, taking its colours from the shell's custom properties instead.
+     * So the light branch always won, and every tooltip was a near-white card: unreadable under a
+     * dark theme, with the message present and invisible.
+     */
+    test.describe("in the dark", () => {
+        test.use({ colorScheme: "dark" });
+
+        test("puts a diagnostic on a card you can read", async ({ page }, testInfo) => {
+            const admin = await adminApi();
+            await resetLayout(admin);
+            const parent = await testsRootId(admin);
+            const title = `Dark diagram ${testInfo.workerIndex}`;
+            await createContainer(admin, parent, "hylimo", title);
+            await page.reload();
+            await open(page, title);
+
+            await start(page, "Empty diagram");
+            const editor = view(page).locator(".cm-content").first();
+            await expect(editor).toBeVisible();
+            await editor.click();
+            await page.keyboard.press("Control+a");
+            await page.keyboard.insertText('classDiagram {\n    Person = clazz("Person")\n}\n');
+            const underlined = view(page).locator(".cm-lintRange-error").first();
+            await expect(underlined).toBeVisible({ timeout: 30_000 });
+            await underlined.hover();
+
+            const tooltip = view(page).locator(".cm-tooltip-lint");
+            await expect(tooltip).toBeVisible();
+            const readable = await tooltip.evaluate((list) => {
+                const card = list.closest(".cm-tooltip")!;
+                const canvas = document.createElement("canvas");
+                const ctx = canvas.getContext("2d")!;
+                const lum = (colour: string, behind?: string) => {
+                    ctx.clearRect(0, 0, 1, 1);
+                    if (behind !== undefined) {
+                        ctx.fillStyle = behind;
+                        ctx.fillRect(0, 0, 1, 1);
+                    }
+                    ctx.fillStyle = colour;
+                    ctx.fillRect(0, 0, 1, 1);
+                    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+                    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+                };
+                const background = getComputedStyle(card).backgroundColor;
+                return Math.abs(lum(getComputedStyle(list).color, background) - lum(background));
+            });
+            expect(readable, "the message and the card it is on are not the same colour").toBeGreaterThan(80);
+        });
+    });
+
     test("takes the picture away with the text, and offers the shapes again", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

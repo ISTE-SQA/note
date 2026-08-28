@@ -25,8 +25,13 @@ services:
       POSTGRES_USER: note
       POSTGRES_PASSWORD: note
       POSTGRES_DB: note
-      # Deterministic collation so tsvector/GIN behaviour matches production.
-      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=und-x-icu --encoding=UTF8"
+      # Deterministic collation so tsvector/GIN behaviour matches production. `und` is the root
+      # locale; `und-x-icu` is the *name* PostgreSQL gives the collation built from it, and passing
+      # that back in is a collation name where a locale belongs. Alpine's ICU accepts it anyway,
+      # which is why this went unnoticed until a Debian-based image refused it — see
+      # `postgres_icu_locale` in infra/tofu/variables.tf. Both produce the same collation, so an
+      # existing dev volume needs no re-initialising.
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=und --encoding=UTF8"
     ports:
       - "127.0.0.1:5432:5432"
     volumes:

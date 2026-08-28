@@ -5,10 +5,11 @@
 # webhooks, and installing it per application is how you end up with two of them fighting. See the
 # README for the one command that installs it.
 #
-# The ICU collation is not decoration. `infra/docker-compose.yaml` initialises development's database
-# with `--locale-provider=icu --icu-locale=und-x-icu`, and full-text search behaviour — which
-# tsvector produces, how GIN orders — follows the collation. A production database initialised with
-# the libc provider would sort and match differently from every database the tests ever ran against.
+# The ICU collation is not decoration. Development initialises its database with
+# `--locale-provider=icu`, and full-text search behaviour — which tsvector produces, how GIN orders —
+# follows the collation. A production database initialised with the libc provider would sort and
+# match differently from every database the tests ever ran against. The locale itself is `und` and
+# the reason it is not `und-x-icu` is on `postgres_icu_locale` in variables.tf.
 # ---------------------------------------------------------------------------------------------
 
 resource "kubectl_manifest" "postgres" {

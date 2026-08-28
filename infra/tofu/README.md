@@ -244,6 +244,30 @@ its own, and the two drifted the moment a backend was added.
 
 ## Things that would otherwise be found the hard way
 
+- **Serve it over TLS or it does not work — not "is less private", does not work.** `crypto.randomUUID`
+  exists only in a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts),
+  and the shell calls it in a class-field initialiser (`packages/client/src/lib/connection.ts`) while
+  constructing the sync connection, so on a plain-HTTP origin the bundle throws before the
+  application mounts. Measured in the renderer's own Chromium against the deployed instance:
+
+  |                             | `isSecureContext` | `crypto.randomUUID` | page errors                           |
+  | --------------------------- | ----------------- | ------------------- | ------------------------------------- |
+  | `http://note.localtest.me`  | `false`           | `undefined`         | `crypto.randomUUID is not a function` |
+  | `https://note.localtest.me` | `true`            | `function`          | none, title `Note`                    |
+
+  `http://localhost` is a secure context, which is why development never sees this and why the first
+  symptom is an export that times out waiting for `[data-export-ready]` rather than anything that
+  names the cause. `tls_secret_name` is therefore effectively required for any host that is not
+  `localhost`, and a self-signed certificate is enough to get the shell running.
+
+- **The renderer loads the shell through `public_origin`, so that name has to resolve _inside_ the
+  cluster** and reach the gateway. It is a browser being driven, not an API client: `API_ORIGIN` is
+  the in-cluster Service and is used for the callbacks, but the page itself is fetched from the
+  public origin so that cookies and CSP match what a real browser gets. Split-horizon DNS that
+  answers only outside the cluster gives `net::ERR_CONNECTION_REFUSED` on every export and nothing
+  else at all. A self-signed certificate also fails here, and only here —
+  `net::ERR_CERT_AUTHORITY_INVALID` — because Chromium checks the chain where `curl -k` does not.
+
 - **`HOST` and `RENDER_HEALTH_HOST` both default to `127.0.0.1`.** Set to `0.0.0.0` here. Left alone,
   the process is up, the logs are clean, and every probe the kubelet makes is refused.
 - **A plugin service imports from its own `src/`** — the mail preview, the calendar model,
@@ -344,3 +368,25 @@ gateway_http_port  = 8000   # k3s's Traefik entryPoint; a listener on 80 is neve
 
 The shell comes up on `http://note.localhost:8088`. `kubectl -n note get gateway note` should show an
 address and `PROGRAMMED=True` before anything else is worth debugging.
+
+**Give even a scratch cluster a certificate** — a self-signed one is enough — or the shell will not
+boot at all. The reason is below, and it is not specific to k3d.
+
+### What a first apply on a 48 GB disk runs out of
+
+Not memory. The images are 2.97 GB, but an apply holds **three copies of them**: the build cache on
+the host (7.5 GB, and the largest single item), the images themselves, the compressed blobs in the
+registry's PVC, and then containerd's own copy inside the node. On a box with 15 GB free the kubelet
+crosses `nodefs.available<10%`, taints the node `DiskPressure`, and evicts — the registry among them,
+which is the one pod that must not go, since the images being pulled live in it. What that looks like
+is a plan that applied cleanly and a `Pending` pod with `untolerated taint`.
+
+`docker builder prune -af` between the build and the rollout is the whole fix, and the local images
+can go too once they are pushed (`build_images = false` then deploys the pushed revision without
+them). The node clears the taint about five minutes after the space comes back, not immediately —
+that delay is the kubelet's eviction transition period, not something still being wrong.
+
+**A working tree that changes under you rebuilds everything.** `local.revision` hashes uncommitted
+changes, so if anything else is editing the repository — another session, a watch task — each apply
+computes a new tag and rebuilds and re-pushes all twelve images. Pin it with `build_images = false`
+and `image_revision` when applying against a tree you are not the only writer of.

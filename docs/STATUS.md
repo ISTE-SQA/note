@@ -2,7 +2,53 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-27 (last): the deployment catches up with the plugins, and the Ingress becomes a Gateway.**
+**2026-08-28 (last): the deployment was applied to a real cluster for the first time, and four
+things were wrong with it.** Everything before this had been planned, validated and never run. A k3d
+cluster, the CNPG operator, Traefik's Gateway provider, `tofu apply`, and then the application driven
+through the gateway it publishes. What it found:
+
+- **Every push failed, after every image built.** `registry_insecure = true` sets
+  `insecure_skip_verify` on the resources, which skips certificate _verification_ — it does not make
+  the client speak HTTP. The push itself goes through the Docker daemon and succeeds (all twelve
+  repositories appear in the registry); the digest the resource reads back afterwards is fetched by
+  the provider's own client, which used HTTPS: `http: server gave HTTP response to HTTPS client`. The
+  scheme can only be stated in the provider's `registry_auth.address`, which now carries it. Isolated
+  with a two-resource probe: with the scheme, push and digest both succeed; without it, only the
+  digest fails.
+- **Postgres never initialised.** `postgres_icu_locale` was `und-x-icu`, and `-x-icu` is the suffix
+  PostgreSQL appends when it _names_ an ICU collation, not part of the locale. Alpine's ICU tolerates
+  it — development has run on it for months and `pg_database.datlocale` says `und-x-icu` — and the
+  ICU 67 in the CNPG operand image does not: `initdb: error: locale "x-icu" has unknown language
+"x-icu"`. The Cluster sits in "Setting up primary" forever and the apply hangs on the wait with
+  nothing that names the cause. It is `und` now, in both the tofu variable and
+  `infra/docker-compose.yaml`; measured, the two produce an identical collation, where `C` does not.
+- **Over plain HTTP the shell does not start at all.** `crypto.randomUUID` is secure-context-only and
+  the client calls it in a class-field initialiser while constructing the sync connection, so the
+  bundle throws before the application mounts. `http://localhost` is a secure context, which is why
+  development never sees it. Measured in the renderer's Chromium against the deployed instance:
+  `isSecureContext=false, randomUUID=undefined` over http and `true`/`function` over https, same
+  build, same URL. **This is a client bug and is not fixed** — `packages/client/src/lib/connection.ts`
+  needs a fallback for a non-secure context, or the platform needs to refuse to serve over http. The
+  deployment docs now say TLS is required rather than advisable.
+- **The renderer fetches the shell through `public_origin`**, so that name must resolve inside the
+  cluster too. Not documented before; a split-horizon answer gives `ERR_CONNECTION_REFUSED` on every
+  export and no other symptom.
+
+What was verified working, end to end, through the Gateway: the shell, `/api` including a WebSocket
+upgrade (101), `/api/internal` refused, the HTTP→HTTPS 301, migrations, the seeded admin logging in,
+all **fourteen** plugins installed with their bundles resolving through the platform proxy at their
+content-hashed names, **eight** service tokens issued one per backend, and every workload Running.
+The export pipeline is verified up to certificate trust: the renderer launches Chromium, resolves the
+origin, loads the shell and reports its console errors back through the queue; the last hop fails only
+because the test certificate is self-signed.
+
+Also found, and about the machine rather than the configuration: an apply holds three copies of every
+image (build cache, local images, registry blobs, containerd), so on a 48 GB disk the kubelet crosses
+its eviction threshold and evicts the registry — the one pod whose loss breaks the pull it is
+evicting for. And `local.revision` hashes uncommitted changes, so a tree another session is editing
+rebuilds all twelve images on every apply. Both are in the README now, with the way out.
+
+**2026-08-27: the deployment catches up with the plugins, and the Ingress becomes a Gateway.**
 `infra/` had drifted far enough that the images no longer built and the cluster config no longer said
 what it meant. What was found and fixed, in the order it hurts:
 

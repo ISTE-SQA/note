@@ -39,9 +39,13 @@ seed_admin_password = ""
 public_host        = "note.example.edu"
 gateway_class_name = "traefik"
 
-# Serve HTTPS by naming an existing TLS Secret, in the Gateway's namespace. Without one the refresh
-# cookie travels in clear — fine on a laptop, not fine anywhere else. Setting it also adds a 301 from
-# the plain-HTTP listener.
+# Serve HTTPS by naming an existing TLS Secret, in the Gateway's namespace. Setting it also adds a
+# 301 from the plain-HTTP listener.
+#
+# **Effectively required.** Not only for the refresh cookie: `crypto.randomUUID` exists only in a
+# secure context, the shell calls it while constructing the sync connection, and so over plain HTTP
+# on any host that is not `localhost` the bundle throws and the application never mounts. A
+# self-signed certificate is enough to avoid that. See the README.
 # tls_secret_name = "note-tls"
 
 # The Gateway's listener ports. 80/443 everywhere except k3s and k3d, whose bundled Traefik runs its

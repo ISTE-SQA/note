@@ -44,7 +44,17 @@ provider "kubectl" {
 # "Provider configuration not known". Set them in a tfvars file (see terraform.tfvars.example).
 provider "docker" {
   registry_auth {
-    address  = var.registry_push_address
+    # The scheme is not decoration. The push itself goes through the Docker daemon, which treats
+    # `localhost` as insecure and succeeds; the digest the resource then reads back is fetched by the
+    # provider's own HTTP client, which defaults to HTTPS and fails against a plain-HTTP registry:
+    #
+    #   Head "https://localhost:30500/v2/note/server/manifests/...":
+    #   http: server gave HTTP response to HTTPS client
+    #
+    # `insecure_skip_verify` on the resources does not help — it skips certificate *verification*,
+    # not TLS. So every image builds, every image pushes, and the apply fails at the last step of
+    # each. Prefixing the address here is the only place the scheme can be stated.
+    address  = "${var.registry_insecure ? "http://" : ""}${var.registry_push_address}"
     username = var.registry_username
     password = var.registry_password
   }

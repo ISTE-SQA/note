@@ -284,14 +284,30 @@ variable "postgres_image" {
 }
 
 variable "postgres_locale_provider" {
-  description = "initdb locale provider. ICU with und-x-icu is what infra/docker-compose.yaml uses, so tsvector and GIN behaviour matches development."
+  description = "initdb locale provider. ICU, so that tsvector and GIN behaviour matches development, which initialises its database the same way."
   type        = string
   default     = "icu"
 }
 
 variable "postgres_icu_locale" {
-  type    = string
-  default = "und-x-icu"
+  description = <<-EOT
+    The ICU locale initdb builds the default collation from. `und` is the root locale.
+
+    Not `und-x-icu`, which is what `pg_database.datlocale` reports and what
+    infra/docker-compose.yaml passes: `-x-icu` is the suffix PostgreSQL appends when it *names* an
+    ICU collation (`en-US-x-icu`, `de-DE-x-icu`, `und-x-icu`), so passing it back in is a collation
+    name where a locale belongs. Alpine's ICU tolerates it — development has run on it for months —
+    and the ICU 67 in the CloudNativePG operand image does not:
+
+        initdb: error: locale "x-icu" has unknown language "x-icu"
+
+    which fails the initdb job, leaves the Cluster in "Setting up primary" forever, and makes every
+    apply hang on the wait for Postgres rather than report anything. `und` and `und-x-icu` produce
+    the same collation — measured, sorting a mixed Latin/accented/numeric set through both gives an
+    identical order, where `C` gives a different one.
+  EOT
+  type        = string
+  default     = "und"
 }
 
 variable "redis_storage_size" {

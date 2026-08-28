@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { pickerCellClass } from "../lib/picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
@@ -177,14 +178,17 @@ async function focusActive(event: Event): Promise<void> {
             @open-auto-focus.prevent="focusActive($event)"
         >
             <div class="flex items-center justify-between gap-1.5">
+                <!-- `ghost` and `icon-sm`, which is what an arrow inside a popup is everywhere else:
+                     square, the height of the label it flanks, and no border of its own competing with
+                     the card's. -->
                 <Button
-                    variant="outline"
-                    size="sm"
+                    variant="ghost"
+                    size="icon-sm"
                     type="button"
                     :aria-label="pane === 'days' ? 'Previous month' : 'Previous year'"
                     @click="pane === 'days' ? stepMonth(-1) : goToYear(shown.getFullYear() - 1)"
                 >
-                    ‹
+                    <ChevronLeft />
                 </Button>
 
                 <input
@@ -220,13 +224,13 @@ async function focusActive(event: Event): Promise<void> {
                 </button>
 
                 <Button
-                    variant="outline"
-                    size="sm"
+                    variant="ghost"
+                    size="icon-sm"
                     type="button"
                     :aria-label="pane === 'days' ? 'Next month' : 'Next year'"
                     @click="pane === 'days' ? stepMonth(1) : goToYear(shown.getFullYear() + 1)"
                 >
-                    ›
+                    <ChevronRight />
                 </Button>
             </div>
 

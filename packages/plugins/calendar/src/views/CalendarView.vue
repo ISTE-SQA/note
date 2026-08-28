@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
 import QuickCreate from "../components/QuickCreate.vue";
@@ -26,7 +27,7 @@ import {
     weekDays,
     type EventFields
 } from "../lib/model";
-import { invitedAlready, tellInvitees } from "../lib/invitations";
+import { invitedAlready, sendOutcome, sendPending, tellInvitees } from "../lib/invitations";
 import { fileFor, periodOf, refile } from "../lib/periods";
 import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
@@ -430,23 +431,77 @@ async function fileInto(fields: EventFields): Promise<string> {
     }
 }
 
-/** Writes the draft: Save is the only thing in the popup that creates anything. */
+/**
+ * Writes the draft: Save is the only thing in the popup that creates anything — **and, when there are
+ * guests on it, the thing that invites them.**
+ *
+ * ADR 0080's rule is "notice on change, send on a click", and the reason it could not be "send on
+ * change" is that the event *editor* has no save button: it writes on a 400 ms debounce, so a send
+ * driven by the write would post half a typed title to everybody. This popup is the other case. It
+ * has an explicit Save, the button says what it is about to do before it is pressed, and a person who
+ * filled in a guest list has already asked for those people to be invited. Making them open the event
+ * afterwards and find a second button was a step with nothing in it (reported 2026-08-28).
+ *
+ * Sending is **after** the create and never instead of it: the appointment is the thing that must
+ * survive, an invitation carries the new container's id as its `UID`, and a chat server that is down
+ * must not cost anybody the entry they just made. So a failure here is a toast over an event that
+ * exists, with the rows saying who was missed — and the event's own send button retries exactly those.
+ */
 async function create(input: { title: string; fields: EventFields }): Promise<void> {
     draft.value = null;
     writing.value = { title: input.title, fields: input.fields };
     try {
-        await props.ctx.containers.create({
+        const created = await props.ctx.containers.create({
             type: "calendar-event",
             parentId: await fileInto(input.fields),
             title: input.title,
             config: eventConfig(input.fields)
         });
+        await invite(created.id, input);
         await load();
     } catch (error) {
         props.ctx.ui.toast("Could not create the event", { kind: "error", description: String(error) });
     } finally {
         // Handed over to the real entry, or given up on: either way it stops being drawn here.
         writing.value = null;
+    }
+}
+
+/**
+ * The invitations for an event this view has just written.
+ *
+ * `containerId` is passed explicitly because this context is the **calendar** and not the event: an
+ * invitation sent under the calendar's id would be a message about a meeting no other client has ever
+ * heard of, and the reply would have nothing here to land on (see `invitationFor`).
+ *
+ * Its own try/catch, so that nothing this does can undo the create above it.
+ */
+async function invite(containerId: string, input: { title: string; fields: EventFields }): Promise<void> {
+    if (input.fields.invitees.length === 0) {
+        return;
+    }
+    try {
+        const outcome = await sendPending({
+            ctx: props.ctx,
+            title: input.title,
+            fields: input.fields,
+            containerId,
+            // Written onto the event as each person is reached, exactly as the event screen does it —
+            // so a send that dies halfway leaves a list saying who got one.
+            persist: async (next) => {
+                await props.ctx.containers.update(containerId, { config: eventConfig(next) });
+            }
+        });
+        const said = sendOutcome(outcome.sent, outcome.failed);
+        props.ctx.ui.toast(said.message, {
+            kind: said.kind,
+            ...(outcome.failed > 0 ? { description: "Open the event to see which, and to try again." } : {})
+        });
+    } catch (error) {
+        props.ctx.ui.toast("The event was created, but the invitations did not go", {
+            kind: "error",
+            description: String(error)
+        });
     }
 }
 
@@ -685,9 +740,17 @@ function agendaDay(entry: CalendarEntry): string {
             class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5"
         >
             <div class="flex items-center gap-1">
-                <Button variant="outline" size="sm" type="button" aria-label="Previous" @click="step(-1)">‹</Button>
+                <!-- Square and the same height as `Today` between them: `icon-sm` is `size-8` and
+                     `sm` is `h-8`, which is the pairing the rest of the product uses for an arrow
+                     beside a word. They were text guillemets in a `sm` button before — a glyph in a
+                     wider-than-tall box, in whatever the body typeface draws for `‹`. -->
+                <Button variant="outline" size="icon-sm" type="button" aria-label="Previous" @click="step(-1)">
+                    <ChevronLeft />
+                </Button>
                 <Button variant="outline" size="sm" type="button" @click="goToday">Today</Button>
-                <Button variant="outline" size="sm" type="button" aria-label="Next" @click="step(1)">›</Button>
+                <Button variant="outline" size="icon-sm" type="button" aria-label="Next" @click="step(1)">
+                    <ChevronRight />
+                </Button>
             </div>
             <h2 class="text-[0.9375rem] font-semibold">
                 <button

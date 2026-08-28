@@ -323,6 +323,91 @@ export function invitedAlready(fields: EventFields): Invitee[] {
     return fields.invitees.filter((invitee) => invitee.sentAt);
 }
 
+/**
+ * Sends the first invitation to everybody who has not had one yet, and writes down what happened to
+ * each of them as it goes.
+ *
+ * The front half of RFC 5546 to {@link tellInvitees}'s back half, and split out here for the same
+ * reason that one was: it has **two callers**. The event screen's send button is one. Saving the
+ * quick-create popup is the other — a person who wrote a guest list into the "new event" card has
+ * asked for those people to be invited, and making them find the event afterwards and press a second
+ * button was a step with nothing in it. Both of them are a click (§8, D14); the agent still has no
+ * path to either.
+ *
+ * **Sequential, and persisted after every person.** Two people on two channels are two servers, and
+ * one of them being down is not a reason for the other's invitation to be lost or sent twice. Each
+ * result lands on its own row before the next is attempted, so pressing send again after a failure
+ * retries exactly the ones that failed.
+ *
+ * Anybody already carrying a `sentAt` is skipped — a second press is a retry, not a second invitation.
+ */
+export async function sendPending(input: {
+    ctx: ContainerContext;
+    title: string;
+    fields: EventFields;
+    persist: (fields: EventFields) => Promise<void>;
+    /** The event's container, when the caller's context is not it — see {@link invitationFor}. */
+    containerId?: string;
+    now?: Date;
+}): Promise<{ fields: EventFields; sent: number; failed: number }> {
+    let fields = input.fields;
+    const recipients = fields.invitees.filter((invitee) => !invitee.sentAt);
+    if (recipients.length === 0) {
+        return { fields, sent: 0, failed: 0 };
+    }
+
+    const invitation = invitationFor({
+        ctx: input.ctx,
+        title: input.title || "Untitled event",
+        fields,
+        invitees: fields.invitees,
+        now: input.now ?? new Date(),
+        ...(input.containerId ? { containerId: input.containerId } : {})
+    });
+
+    let sent = 0;
+    let failed = 0;
+    for (const invitee of recipients) {
+        try {
+            const answer = await sendInvitation(input.ctx, invitee, invitation);
+            fields = { ...fields, invitees: fields.invitees.map((row) => {
+                if (inviteeKey(row) !== inviteeKey(invitee)) {
+                    return row;
+                }
+                // Which plugin took it is worth writing down even when it was already known: for a
+                // typed address it is the only moment this is ever learned.
+                const next: Invitee = { ...row, sentAt: answer.sentAt, providerId: answer.providerId };
+                if (answer.containerId) {
+                    // The message that went, when the channel could name it: what the row opens.
+                    next.messageId = answer.containerId;
+                }
+                // Removed rather than set to `undefined`: a spread does not delete a key, and a
+                // failure left behind under a row that now says "invited" is a row contradicting itself.
+                delete next.error;
+                return next;
+            }) };
+            sent += 1;
+        } catch (error) {
+            fields = { ...fields, invitees: fields.invitees.map((row) =>
+                inviteeKey(row) === inviteeKey(invitee)
+                    ? { ...row, error: error instanceof Error ? error.message : String(error) }
+                    : row
+            ) };
+            failed += 1;
+        }
+        await input.persist(fields);
+    }
+    return { fields, sent, failed };
+}
+
+/** What a send says afterwards, so the two callers word it the same way. */
+export function sendOutcome(sent: number, failed: number): { message: string; kind: "success" | "error" } {
+    if (failed === 0) {
+        return { message: `${sent} invitation${sent === 1 ? "" : "s"} sent`, kind: "success" };
+    }
+    return { message: `${failed} invitation${failed === 1 ? "" : "s"} did not go`, kind: "error" };
+}
+
 /** Everybody holding an invitation that no longer says what the appointment says (ADR 0080). */
 export function staleInvitees(fields: EventFields): Invitee[] {
     return invitedAlready(fields).filter((invitee) => needsResending(invitee, fields.changedAt));

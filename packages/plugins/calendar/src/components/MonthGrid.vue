@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Plus } from "@lucide/vue";
+import { Button } from "@note/ui/button";
 import { entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, chipTimeClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -400,17 +402,23 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                                 >
                                     {{ dayNumber.format(day.getDate()) }}
                                 </button>
-                                <button
+                                <!-- A `+` typed into a hand-styled button was the one control in this
+                                     grid that is a *button* rather than a piece of the calendar, and it
+                                     had none of the skin one wears. `ghost` at `icon-xs`, which is the
+                                     size the shell uses for an action that lives inside a row. -->
+                                <Button
                                     v-if="canEdit"
-                                    class="invisible cursor-pointer border-0 bg-transparent px-1 font-[inherit] leading-none text-muted-foreground group-hover:visible focus-visible:visible"
+                                    variant="ghost"
+                                    size="icon-xs"
                                     type="button"
+                                    class="invisible text-muted-foreground group-hover:visible focus-visible:visible"
                                     :aria-label="`New event on ${day.toDateString()}`"
                                     data-tip="New event"
                                     @pointerdown.stop
                                     @click.stop="addOn(day, $event)"
                                 >
-                                    +
-                                </button>
+                                    <Plus />
+                                </Button>
                             </div>
                         </div>
                     </div>

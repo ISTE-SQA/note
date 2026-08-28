@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { X } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -38,9 +39,9 @@ const props = withDefaults(
         /**
          * Whether to offer the send button at all.
          *
-         * Off in the quick-create popup: the event does not exist yet, so there is nothing for an
-         * invitation to be *about* — no `UID` for the iCalendar, nothing for a reply to come back to.
-         * The list is written with the event, and sending is one button in one place, on the event.
+         * Off in the quick-create popup, where **Save is the send** — it says "Save & invite 2" and
+         * `CalendarView.create` sends the moment the container exists. A second button there would be
+         * a card with two ways out where the innocuous-looking one is the one that mails people.
          */
         canSend?: boolean;
     }>(),
@@ -321,17 +322,22 @@ function status(invitee: Invitee): string {
                     :class="invitee.error ? 'text-destructive' : 'text-muted-foreground'"
                     >{{ status(invitee) }}</span
                 >
-                <button
+                <!-- The shell's dismiss button, exactly: `ghost` at `icon-xs` with lucide's `X`. It
+                     was a `×` character in a hand-styled `<button>`, which has no hover fill, no focus
+                     ring and no fixed box — the glyph moved as the row's text did. -->
+                <Button
                     v-if="editable"
+                    variant="ghost"
+                    size="icon-xs"
                     type="button"
-                    class="shrink-0 cursor-pointer rounded-md border-0 bg-transparent px-1 text-muted-foreground hover:text-foreground"
+                    class="shrink-0 text-muted-foreground hover:text-foreground"
                     :aria-label="`Take ${invitee.name} off the list`"
                     data-tip="Take off the list"
                     data-testid="invitee-remove"
                     @click="emit('remove', invitee)"
                 >
-                    ×
-                </button>
+                    <X />
+                </Button>
             </li>
         </ul>
 

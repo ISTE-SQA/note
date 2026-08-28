@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Checkbox } from "@note/ui/checkbox";
+import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
@@ -115,12 +116,26 @@ function toggleAllDay(value: boolean): void {
 const summary = computed(() => formatWhen(fields.value, props.locale));
 
 /**
+ * What Save says, which has to be the whole truth when pressing it also mails people: "Save & invite
+ * 2". A button that quietly sent would be the one thing a calendar must never do to its owner.
+ */
+const saveLabel = computed(() => {
+    const count = fields.value.invitees.length;
+    return count === 0 ? "Save" : `Save & invite ${count}`;
+});
+
+/**
  * Who to ask, decided *here* rather than only after the event exists (§7.9).
  *
  * A meeting is made because of the people in it — deciding who is coming is not an afterthought to be
- * done in a second screen once the appointment has been filed. The guest list is written with the
- * event when it is saved, so nothing is sent from this popup and nothing has to be: sending stays one
- * button, on the event, where the list can also say what happened to each row.
+ * done in a second screen once the appointment has been filed. So the guest list is written with the
+ * event, and **saving invites them**: `CalendarView.create` sends as soon as the container exists.
+ *
+ * There is no send button in this card, and that is not the old reason (there was nothing yet for an
+ * invitation to be *about*). It is that Save is the send: one button, saying what it is about to do
+ * before it is pressed, which is ADR 0080's "send on a click" with the click being the one that files
+ * the appointment. Two buttons would be a card where the safe-looking one is the one that leaves the
+ * building.
  */
 function addInvitee(invitee: Invitee): void {
     if (!fields.value.invitees.some((existing) => inviteeKey(existing) === inviteeKey(invitee))) {
@@ -253,9 +268,13 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             @pointer-down-outside="insideANestedPopup"
             @focus-outside="insideANestedPopup"
         >
-            <input
+            <!-- `@note/ui`'s `Input`, like every other box in this card. It was a bare `<input>`
+                 wearing a hand-written underline: a different height, a different focus mark and a
+                 different border colour from the two date fields directly under it, in a popup whose
+                 whole content is four fields. `.quick-title` stays as the hook `ready()` focuses. -->
+            <Input
                 v-model="title"
-                class="quick-title border-0 border-b border-border bg-transparent px-0 py-0.5 text-[1rem] font-semibold text-foreground focus-visible:border-b-ring focus-visible:outline-none"
+                class="quick-title font-medium"
                 type="text"
                 aria-label="Title"
                 placeholder="Add a title"
@@ -307,8 +326,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             </div>
 
             <!-- The guest list, here rather than only in the editor: who is coming is part of deciding to
-                 have the meeting at all. Nothing is sent from this popup — the invitations go out from the
-                 event, with one button that says what it is about to do. -->
+                 have the meeting at all. No send button of its own — Save is the send, and says so. -->
             <Invitees
                 :ctx="ctx"
                 :invitees="fields.invitees"
@@ -320,7 +338,9 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
 
             <div class="flex items-center justify-end gap-1.5">
                 <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
-                <Button size="sm" type="button" data-testid="quick-save" @click="emit('save', draft())">Save</Button>
+                <Button size="sm" type="button" data-testid="quick-save" @click="emit('save', draft())">
+                    {{ saveLabel }}
+                </Button>
             </div>
         </PopoverContent>
     </Popover>

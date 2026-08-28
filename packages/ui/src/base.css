@@ -306,3 +306,31 @@
     border-radius: calc(var(--radius) - 4px);
     padding-inline: 0.125rem;
 }
+
+/**
+ * **A thing you can press says so under the pointer**, in the shell *and* in every plugin.
+ *
+ * Tailwind 4 dropped preflight's `cursor: pointer` on `button`, so shadcn's `Button` carries no
+ * cursor of its own and the browser's `default` arrow stands. The shell answered that in its own
+ * `index.css` — and `index.css` is never adopted into a shadow root, so the rule stopped at the
+ * plugin boundary. Inside a plugin the *same* `@note/ui` `Button` had the arrow, which is a difference
+ * with no cause a user could see: the calendar's Save and Cancel, its checkbox, and every icon button
+ * beside them read as decoration rather than as controls (reported 2026-08-28).
+ *
+ * What plugins did about it was write `cursor-pointer` onto each button by hand — five of them, some
+ * on every button and some on a few, which is how a "does this use the shared component?" question
+ * came to be answered by the cursor. So the rule moves here, to the one sheet that reaches both trees
+ * (see the top of this file), and a plugin's button needs nothing.
+ *
+ * `[role="button"]` for the elements that are pressable without being a `<button>` — and `:not([disabled])`
+ * on both, so a disabled control keeps whatever `disabled:cursor-*` its component asks for. Reka's
+ * `CheckboxRoot` and `SwitchRoot` render real `<button>`s, so they are covered by the first selector.
+ *
+ * In `@layer base`, so any `cursor-*` utility a component sets on itself still wins.
+ */
+@layer base {
+    button:not([disabled]),
+    [role="button"]:not([disabled]) {
+        cursor: pointer;
+    }
+}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { PICKER_FIELD } from "../lib/picker";
@@ -193,17 +194,19 @@ watch(
             @close-auto-focus.prevent
         >
             <div class="flex items-center justify-between gap-1.5">
-                <Button variant="outline" size="sm" type="button" aria-label="Previous month" @click="stepMonth(-1)">
-                    ‹
+                <!-- The same arrow as the go-to picker's: `ghost`, square, the height of the month
+                     it flanks. -->
+                <Button variant="ghost" size="icon-sm" type="button" aria-label="Previous month" @click="stepMonth(-1)">
+                    <ChevronLeft />
                 </Button>
                 <!-- A label here, not a control: this popup has no year pane to turn into. -->
                 <span
                     class="flex-1 px-2 py-[0.1875rem] text-center font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground"
                     >{{ monthLabel }}</span
                 >
-                <Button variant="outline" size="sm" type="button" aria-label="Next month" @click="stepMonth(1)"
-                    >›</Button
-                >
+                <Button variant="ghost" size="icon-sm" type="button" aria-label="Next month" @click="stepMonth(1)">
+                    <ChevronRight />
+                </Button>
             </div>
             <!-- One month tall: no year pane to leave room for. -->
             <div class="relative grid overflow-hidden">

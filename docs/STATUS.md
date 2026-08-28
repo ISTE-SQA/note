@@ -2,7 +2,34 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): the platform works without a secure context, and the deployment provisions its
+**2026-08-28 (last): saving a new event invites the people on it, and a button in a plugin looks
+pressable again.** Six things reported by eye in the calendar, and two of them are not the calendar's.
+
+- **`cursor: pointer` never reached a plugin.** Tailwind 4 dropped it from preflight and the shell put
+  it back in `packages/client/src/index.css` — which is never adopted into a shadow root. So the _same_
+  `@note/ui` `Button` had the arrow inside every plugin, and five plugins had been answering that by
+  writing `cursor-pointer` onto each button by hand. That is how "does this use the shared component?"
+  came to be a question the cursor answered wrongly. The rule is in `@note/ui/base.css` now, which the
+  shell imports **and** which is the sheet adopted into every plugin root, so both trees get it once.
+  It covers reka's `CheckboxRoot` and `SwitchRoot` too — they render real `<button>`s.
+- **Saving a new event now sends its invitations** ([ADR 0086](adr/0086-saving-a-new-event-invites-the-people-on-it.md)).
+  The quick-create popup asked who was coming and then filed the event without telling any of them; the
+  only send was a second button on a second screen. Save says `Save & invite 2` and does it. ADR 0080's
+  rule is unchanged — it is _send on a click_, not send on a timer, and this is a click. `sendPending`
+  is the one sender now, with `EventView`'s button as the retry for anyone a save-time send missed.
+- **The month arrows were text guillemets.** `‹` and `›` in a `sm` button — a glyph drawn by the body
+  typeface in a box wider than it is tall, beside `Today`. Lucide `ChevronLeft`/`ChevronRight` in
+  `size="icon-sm"`, which is `size-8` against `sm`'s `h-8`: square, and the same height as the word
+  between them. Same in both pickers, as `ghost`.
+- **The quick-create title was a hand-styled `<input>`**, a different height and a different focus mark
+  from the two date fields directly under it. It is `@note/ui`'s `Input`, like everything else in the
+  card. The `×` on an invitee row and the `+` on a month cell are `Button` at `icon-xs` with lucide's
+  `X` and `Plus` — the shell's own dismiss button, exactly.
+- Everything measured in a real browser: 32×32 chevrons against a 32-tall `Today`, `cursor=pointer` on
+  Save, Cancel, the checkbox and the remove button, and two invitations that actually left the building
+  on Save, with `sentAt` and a `messageId` written onto each row.
+
+**2026-08-28: the platform works without a secure context, and the deployment provisions its
 bucket.** Both came out of the first real apply, below. Three browser APIs are secure-context only
 and `undefined` rather than denied outside one, so each call was a synchronous `TypeError`:
 `crypto.randomUUID` (in a class-field initialiser, which is why the page was blank rather than

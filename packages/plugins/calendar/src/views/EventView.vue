@@ -10,10 +10,11 @@ import TimeField from "../components/TimeField.vue";
 import Invitees from "../components/Invitees.vue";
 import RepeatField from "../components/RepeatField.vue";
 import {
-    invitationFor,
     invitedAlready,
     replyFor,
     sendInvitation,
+    sendOutcome,
+    sendPending,
     staleInvitees,
     tellInvitees
 } from "../lib/invitations";
@@ -245,95 +246,44 @@ function removeInvitee(invitee: Invitee): void {
 }
 
 /**
- * Sends to everybody who has not been invited yet, one at a time, and writes down what happened to
- * each of them.
+ * Sends to everybody who has not been invited yet.
  *
- * **Sequential, and recorded as it goes.** Two people on two different channels are two different
- * servers, and one of them being down is not a reason for the other's invitation to be lost or sent
- * twice: each result lands on its own row before the next is attempted, so pressing the button again
- * after a failure retries exactly the ones that failed.
+ * The loop, the per-person write and the wording all live in `sendPending` now, because the
+ * quick-create popup's Save does the same thing (ADR 0080's "send on a click", with the click being
+ * the one that files the event). What stays here is what is local: this screen's `fields` ref and its
+ * debounced writer.
  *
- * This is also the only path that sends anything. The agent may write this list — it is `config`, and
- * `calendar.createEvent` takes it — and it cannot press this button (§8, D14).
+ * This is still a button and only a button. The agent may write the guest list — it is `config`, and
+ * `calendar.createEvent` takes it — and it cannot press this (§8, D14).
  */
 async function sendInvitations(): Promise<void> {
     if (sending.value || !canEdit.value) {
         return;
     }
     sending.value = true;
-    const invitation = invitationFor({
-        ctx: props.ctx,
-        title: title.value.trim() || "Untitled event",
-        fields: fields.value,
-        invitees: fields.value.invitees,
-        now: new Date()
-    });
-    let sent = 0;
-    let failed = 0;
     try {
-        for (const invitee of [...fields.value.invitees]) {
-            if (invitee.sentAt) {
-                continue;
+        const outcome = await sendPending({
+            ctx: props.ctx,
+            title: title.value.trim() || "Untitled event",
+            fields: fields.value,
+            persist: async (next) => {
+                fields.value = next;
+                await write();
             }
-            try {
-                const answer = await sendInvitation(props.ctx, invitee, invitation);
-                // Which plugin took it is worth writing down even when it was already known: for a
-                // typed address it is the only moment this is ever learned.
-                patchInvitee(invitee, {
-                    sentAt: answer.sentAt,
-                    providerId: answer.providerId,
-                    ...(answer.containerId ? { messageId: answer.containerId } : {})
-                });
-                sent++;
-            } catch (error) {
-                patchInvitee(invitee, { error: error instanceof Error ? error.message : String(error) });
-                failed++;
-            }
-            await write();
-        }
+        });
+        const said = sendOutcome(outcome.sent, outcome.failed);
+        props.ctx.ui.toast(said.message, {
+            kind: said.kind,
+            ...(outcome.failed > 0
+                ? {
+                      description:
+                          outcome.sent > 0 ? `${outcome.sent} of them did. The rows say which.` : "The rows say why."
+                  }
+                : {})
+        });
     } finally {
         sending.value = false;
     }
-    if (failed === 0) {
-        props.ctx.ui.toast(`${sent} invitation${sent === 1 ? "" : "s"} sent`, { kind: "success" });
-    } else {
-        props.ctx.ui.toast(`${failed} invitation${failed === 1 ? "" : "s"} did not go`, {
-            kind: "error",
-            description: sent > 0 ? `${sent} of them did. The rows say which.` : "The rows say why."
-        });
-    }
-}
-
-/**
- * Writes the outcome onto one row. `error` is *removed* rather than set to `undefined`, because a
- * spread does not delete a key and a failure left behind under a row that now says "invited" is a
- * row that contradicts itself.
- */
-function patchInvitee(
-    invitee: Invitee,
-    patch: { sentAt?: string; error?: string; providerId?: string; messageId?: string }
-): void {
-    fields.value.invitees = fields.value.invitees.map((existing) => {
-        if (inviteeKey(existing) !== inviteeKey(invitee)) {
-            return existing;
-        }
-        const next: Invitee = { ...existing };
-        if (patch.sentAt) {
-            next.sentAt = patch.sentAt;
-        }
-        if (patch.providerId) {
-            next.providerId = patch.providerId;
-        }
-        if (patch.messageId) {
-            next.messageId = patch.messageId;
-        }
-        if (patch.error) {
-            next.error = patch.error;
-        } else {
-            delete next.error;
-        }
-        return next;
-    });
 }
 
 // --- answering somebody else's invitation, and calling off one of ours (ADR 0071) -----------------

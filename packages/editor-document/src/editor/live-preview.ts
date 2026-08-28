@@ -420,6 +420,11 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         // it becomes the block's padding instead of a blank row of code. Revealed, it is a line of
         // source like any other.
         const collapsed = !lineIsActive(state, node.from);
+        // Whether the header will have anything to *say*. The strip above the first line of code is
+        // there to hold the language, and only the language — the copy button floats over the code,
+        // the way the rendered block's does. So a fence written as a bare ``` reserves nothing, and
+        // its block starts where a rendered one starts.
+        const labelled = codeInfo(node, state).length > 0;
         // The block is drawn as wide as its widest line and no wider (see `style.css`). Measured over
         // every line including the fences, so that revealing the source does not resize the block
         // under the pointer.
@@ -438,6 +443,9 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
             }
             if (collapsed && (number === first || number === last)) {
                 classes.push("cm-note-fence-hidden");
+            }
+            if (collapsed && number === first && labelled) {
+                classes.push("cm-note-code-labelled");
             }
             out.style(
                 Decoration.line({
@@ -609,6 +617,22 @@ function hideTo(state: EditorState, name: string, node: SyntaxNodeRef): number {
 }
 
 /**
+ * The language written after a block's opening fence, trimmed; empty when there is none.
+ *
+ * Read in one place because two decorations depend on it and they have to agree: the header widget
+ * shows it, and the opening line reserves the strip it shows it *in*. A block that reserved the strip
+ * and then had nothing to put there is the empty band this exists to prevent.
+ */
+function codeInfo(node: SyntaxNodeRef, state: EditorState): string {
+    for (let child = node.node.firstChild; child; child = child.nextSibling) {
+        if (child.name === "CodeInfo") {
+            return state.doc.sliceString(child.from, child.to).trim();
+        }
+    }
+    return "";
+}
+
+/**
  * The ``` lines of a fenced block, which are markup like any other and hide like any other.
  *
  * Per *line*, not per block: revealing the fences whenever the cursor is anywhere inside the code
@@ -620,11 +644,8 @@ function hideTo(state: EditorState, name: string, node: SyntaxNodeRef): number {
  */
 function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
     const marks: { from: number; to: number }[] = [];
-    let info = "";
     for (let child = node.node.firstChild; child; child = child.nextSibling) {
-        if (child.name === "CodeInfo") {
-            info = state.doc.sliceString(child.from, child.to);
-        } else if (child.name === "CodeMark") {
+        if (child.name === "CodeMark") {
             marks.push({ from: child.from, to: child.to });
         }
     }
@@ -641,7 +662,10 @@ function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
     if (!lineIsActive(state, open.from)) {
         const body = open.to < bodyEnd ? state.doc.sliceString(open.to + 1, bodyEnd) : "";
         out.solid(
-            Decoration.replace({ widget: new CodeBlockHeaderWidget(info.trim(), body) }).range(open.from, open.to)
+            Decoration.replace({ widget: new CodeBlockHeaderWidget(codeInfo(node, state), body) }).range(
+                open.from,
+                open.to
+            )
         );
     }
 

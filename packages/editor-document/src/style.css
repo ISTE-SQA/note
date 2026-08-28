@@ -349,15 +349,21 @@
 }
 
 /*
- * Deep enough for the **language label**, and nothing more.
+ * Deep enough for the **language label**, and only when there is one.
  *
- * It used to be `2.1rem`, sized so the copy button could stand in the strip whole — so every code
- * block in every document carried 33.6px of empty grey above its first line to hold a button that is
- * only there while the pointer is. The button floats over the code now, the way the *rendered* code
- * block's has always done (`.note-code-copy`), and the strip is back to the one line of small caps it
- * actually has to show: 21.6px, of which the label is 15.7.
+ * It used to be `2.1rem` unconditionally, sized so the copy button could stand in the strip whole —
+ * so every code block in every document carried 33.6px of empty grey above its first line to hold a
+ * button that is only there while the pointer is. The button floats over the code, the way the
+ * *rendered* block's has always done (`.note-code-copy`), so the strip has to hold nothing but the
+ * one line of small caps: 21.6px, of which the label is 15.7.
+ *
+ * And a fence written as a bare ``` has no label either, which is most of them in prose. Reserving
+ * the strip for it left an empty band above the code with the copy button as its only occupant —
+ * the button, back to costing space, one indirection further along. So the strip is conditional:
+ * `cm-note-code-labelled` is on the opening line exactly when the header will have a word to show,
+ * and without it the block starts where the rendered one starts.
  */
-.cm-note-host .cm-line.cm-note-codeblock-open.cm-note-fence-hidden {
+.cm-note-host .cm-line.cm-note-codeblock-open.cm-note-fence-hidden.cm-note-code-labelled {
     padding-top: 1.35rem;
 }
 
@@ -433,6 +439,15 @@
     background: var(--background, transparent);
     color: var(--muted-foreground, inherit);
     padding: 0;
+}
+
+/*
+ * With no label under it, the button has nothing to be centred *on* — so it takes the corner the
+ * rendered block's takes, 0.35rem in from the top and right edges of the block, and stands on the
+ * first line of code rather than above it.
+ */
+.cm-note-host .cm-line.cm-note-codeblock-open:not(.cm-note-code-labelled) .cm-note-code-copy {
+    top: 0.05rem;
 }
 
 .cm-note-code-copy svg {

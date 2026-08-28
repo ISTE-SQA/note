@@ -193,6 +193,18 @@ pith line: it runs 13% of the radius inside the rind, which at this size is half
 strokes half a stroke apart are one thick line. The three segment lines say the same thing and
 survive being drawn.
 
+**The source pane scrolls sideways rather than wrapping**, and three things follow from it. A wrapped
+line of prose is still one thought; a wrapped line of SyncScript loses the indentation that said which
+`{ }` it was inside, and the guides down each level then point at a line starting halfway across the
+pane. So `lineWrapping` is off, and both directions are the product's own `ScrollArea` rather than
+CodeMirror's — the vertical one already was. The line numbers, being `position: sticky`, needed an
+**opaque** background the moment anything could pass under them; and they keep their grip to the end
+of the longest line only because the editor's box grows with the text (reka's viewport wrapper is a
+shrink-to-fit `display: table`) instead of stopping at the pane's width. The fold arrows became
+**boxes** in the same pass: CodeMirror's are the characters `⌄` and `›`, and a character sits on
+the text baseline, so in a cell as tall as the line the open one lands along the bottom of it. They
+are lucide's chevrons now, centred in a target wide enough to hit without aiming.
+
 **Undo granularity is the CRDT's merge interval.** HyLiMo's own editors suppress Monaco's undo stops
 for the length of a drag; Loro's undo manager merges consecutive commits from this peer instead, and a
 drag's edits are one animation frame apart, so a drag is one step without being told to. What the

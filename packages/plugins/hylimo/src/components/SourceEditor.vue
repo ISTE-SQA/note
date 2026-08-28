@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, codeFolding, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
+import { bracketMatching, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintKeymap } from "@codemirror/lint";
 import { formatKeymap } from "@codemirror/lsp-client";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
@@ -19,7 +19,7 @@ import {
 import { indentationMarkers } from "@replit/codemirror-indentation-markers";
 import { loroCollabWith, type LoroCollab } from "@note/editor-document/collab";
 import { selectionTheme } from "@note/editor-document";
-import { ScrollArea } from "@note/ui/scroll-area";
+import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import type { DocumentHandle } from "@note/plugin-api";
 import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
@@ -153,16 +153,22 @@ onMounted(() => {
                 }
             }),
             /**
-             * Folding, by braces (`lib/fold.ts`).
+             * Folding, by braces (`lib/fold.ts`) — the state, the gutter and the ranges together.
              *
              * A `StreamLanguage` has no syntax tree for `foldNodeProp` to hang on, so the range comes
              * from reading the text — which for a language whose only block is `{ }` is both cheap
              * and exact.
              */
-            codeFolding(),
-            foldGutter(),
             syncScriptFolding(),
-            EditorView.lineWrapping,
+            /*
+             * No `lineWrapping`, and that is the decision rather than the omission.
+             *
+             * This is a program. A wrapped line of prose is still one thought, but a wrapped line of
+             * SyncScript loses the one thing its indentation was carrying — which level of `{ }` it
+             * is inside — and the guides down each level (above) then point at a line that starts
+             * halfway across the pane. Every code editor anybody reaches for scrolls instead, and the
+             * pane is narrow here by design: it is half of a split with a picture in the other half.
+             */
             syncScript(),
             completion(),
             // `plugin` is what opens the document on the server: it sends `textDocument/didOpen` and
@@ -225,10 +231,11 @@ onBeforeUnmount(() => {
 
 <template>
     <!--
-        One scroller, and it is the product's own (CLAUDE.md §3). The editor is mounted content-tall
-        with its own scroller turned off (`.hylimo-source` in `style.css`), so what scrolls is this
-        `ScrollArea` — CodeMirror measures its viewport against the nearest scrolling ancestor, keeps
-        virtualising, and keeps the caret in view. Lines wrap, so there is nothing to scroll sideways.
+        One scroller, and it is the product's own (CLAUDE.md §3) — in **both** directions. The editor
+        is mounted content-sized with its own scroller turned off (`.hylimo-source` in `style.css`),
+        so what scrolls is this `ScrollArea`: CodeMirror measures its viewport against the nearest
+        scrolling ancestor, keeps virtualising, and keeps the caret in view sideways as well as down.
+        The line numbers stay put because they are `position: sticky` against that same scroller.
     -->
     <ScrollArea class="scroll-area-fill h-full min-h-0">
         <!--
@@ -239,5 +246,6 @@ onBeforeUnmount(() => {
         <div class="flex min-h-0 flex-1 flex-col">
             <div ref="host" class="hylimo-source" />
         </div>
+        <ScrollBar orientation="horizontal" />
     </ScrollArea>
 </template>

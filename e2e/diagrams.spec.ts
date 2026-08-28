@@ -149,6 +149,86 @@ test.describe("a HyLiMo diagram", () => {
         await expect(canvas(page).getByText("Zebrafish", { exact: true })).toBeVisible({ timeout: 30_000 });
     });
 
+    test("scrolls a long line sideways under line numbers that stay put", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Scrolling diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Empty diagram");
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.press("Control+a");
+        await page.keyboard.insertText(
+            `classDiagram {\n${" ".repeat(4)}// ${"a line no pane this narrow will ever hold ".repeat(14)}\n}\n`
+        );
+
+        // A wrapped line would be two lines tall, and the indentation guides beside it would point at
+        // a line that starts halfway across the pane. Every rendered line is one line tall.
+        const heights = await view(page)
+            .locator(".cm-line")
+            .evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().height)));
+        expect(heights.length).toBeGreaterThan(1);
+        expect(new Set(heights).size, `every line is one line tall, got ${heights.join(", ")}`).toBe(1);
+
+        const pane = page.getByTestId("hylimo-source-pane").first();
+        const viewport = pane.locator("[data-slot='scroll-area-viewport']").first();
+
+        // The product's own scroller is the one that moves, in both directions.
+        const room = await viewport.evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(room, "the long line has somewhere to scroll to").toBeGreaterThan(0);
+        await expect(pane.locator("[data-slot='scroll-area-scrollbar'][data-orientation='horizontal']")).toBeAttached();
+
+        // And the line numbers survive the trip. They are `position: sticky` inside a scroller that
+        // has to be as wide as the text for stickiness to reach the far end of it — with the scroller
+        // left at the pane's width they slide away after one pane-width of scrolling.
+        const offset = await viewport.evaluate((el) => {
+            // All the way to the far end, which is the half that fails: sticky reaches only as far as
+            // the scroller's own box, so a scroller left at the pane's width lets them go after one
+            // pane-width. The line above is long enough that the far end is well past that.
+            el.scrollLeft = el.scrollWidth;
+            const gutters = el.querySelector(".cm-gutters");
+            return Math.round(gutters!.getBoundingClientRect().left - el.getBoundingClientRect().left);
+        });
+        expect(offset, "the line numbers stay against the left edge of the scrolled pane").toBeLessThanOrEqual(1);
+    });
+
+    test("hangs a fold arrow on every block, centred on its line", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Folding diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Empty diagram");
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        await page.keyboard.press("Control+a");
+        await page.keyboard.insertText(source);
+
+        // CodeMirror's own markers are characters, and a character sits on the text baseline: the
+        // open one lands along the bottom of a cell as tall as the line. These are boxes, so the
+        // measurement that matters is whether the box is in the middle of the cell it is in.
+        // Not `.first()`: the gutter's first cell is CodeMirror's hidden spacer, a zero-height copy of
+        // the widest marker it uses to reserve the column's width.
+        const marker = view(page).locator(".cm-foldGutter .cm-hyl-fold:visible").first();
+        await expect(marker).toBeVisible();
+        const gap = await marker.evaluate((el) => {
+            const cell = el.parentElement!.getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+            return { top: box.top - cell.top, bottom: cell.bottom - box.bottom, cell: cell.width };
+        });
+        expect(Math.abs(gap.top - gap.bottom), "the arrow is centred on its line").toBeLessThanOrEqual(1);
+        expect(gap.cell, "and its target is wide enough to hit without aiming").toBeGreaterThanOrEqual(16);
+    });
+
     test("rewrites the source when an element is dragged in the picture", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

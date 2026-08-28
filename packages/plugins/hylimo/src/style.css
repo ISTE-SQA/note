@@ -195,14 +195,31 @@
     color: var(--foreground);
 }
 
+/*
+ * The scroller does not scroll: `overflow: visible` hands both directions to the `ScrollArea`
+ * outside, which is the product's own and the only scrollbar anybody should meet here.
+ *
+ * What lets the *gutters* survive that is a property of the box rather than of this rule. The line
+ * numbers are `position: sticky; left: 0`, and a sticky box is held inside its containing block — so
+ * an editor that stopped at the pane's width while its lines ran past it would let them slide away
+ * after one pane-width of scrolling. It does not, because reka's viewport wrapper is a shrink-to-fit
+ * `display: table` box and the whole chain down to here is therefore as wide as the longest line.
+ * Measured, not assumed, and not defended with a `max-content` of its own: a redundant declaration
+ * would hide the day that stops being true. `e2e/diagrams.spec.ts` scrolls to the far end instead.
+ */
 .hylimo-source .cm-scroller {
     overflow: visible;
     font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
     line-height: 1.6;
 }
 
+/*
+ * Opaque, now that there is something to pass underneath. A transparent gutter was correct while the
+ * only movement was vertical and is a line of code drawn through the line numbers as soon as it is
+ * not: `--background` is what the pane is on (`--diagram-background`, above).
+ */
 .hylimo-source .cm-gutters {
-    background: transparent;
+    background: var(--background);
     border: none;
     color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
 }

@@ -1,4 +1,4 @@
-import { foldService } from "@codemirror/language";
+import { codeFolding, foldGutter, foldService } from "@codemirror/language";
 import type { Extension, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
@@ -149,10 +149,47 @@ function stateAt(doc: Text, position: number): State {
 }
 
 /**
+ * The arrow in the gutter, drawn rather than typed.
+ *
+ * CodeMirror's own markers are the characters `⌄` and `›` in a span, and a character sits on
+ * the text baseline — which in a gutter cell as tall as the line puts the open one along the bottom
+ * of it, a third of a line below the arrow it is supposed to line up with. Nothing about that is
+ * fixable with alignment: a glyph's ink is wherever its designer put it inside the em box.
+ *
+ * So the marker is lucide's `chevron-down` and `chevron-right`, the same two paths the sidebar's own
+ * disclosure arrow is, built here rather than imported because this package does not depend on the
+ * shell's icon set and a `d` attribute is the whole of what is needed. Being a *box* rather than a
+ * glyph, it centres in the cell the way a box does.
+ */
+const SVG = "http://www.w3.org/2000/svg";
+
+function markerDOM(open: boolean): HTMLElement {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", open ? "m6 9 6 6 6-6" : "m9 18 6-6-6-6");
+    svg.append(path);
+    const marker = document.createElement("span");
+    marker.className = "cm-hyl-fold";
+    marker.setAttribute("aria-hidden", "true");
+    marker.append(svg);
+    return marker;
+}
+
+/**
  * What a folded block is drawn as, and the arrows in the gutter.
  *
  * A theme rather than a stylesheet for the usual reason: `.cm-foldPlaceholder` comes with
  * `#eee` on `#ddd` from the base theme, which is a light-grey chip in the middle of a dark editor.
+ *
+ * The gutter cell is a **column as wide as the arrow needs plus room to miss**, in the manner of
+ * VS Code: the target is the whole height of the line and a comfortable 1.15rem across, rather than
+ * the width of one character, so folding a block is a click and not an aim.
  */
 const foldTheme = EditorView.theme({
     ".cm-foldPlaceholder": {
@@ -164,6 +201,11 @@ const foldTheme = EditorView.theme({
         margin: "0 0.15rem"
     },
     ".cm-foldGutter .cm-gutterElement": {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        inlineSize: "1.15rem",
+        padding: "0",
         color: "var(--muted-foreground, #888)",
         opacity: 0.55,
         cursor: "pointer",
@@ -171,10 +213,33 @@ const foldTheme = EditorView.theme({
     },
     ".cm-foldGutter .cm-gutterElement:hover": {
         opacity: 1
+    },
+    // The span the base theme would give `padding: 0 1px`, which off-centres a box the way it never
+    // did a glyph.
+    ".cm-hyl-fold": {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "0"
+    },
+    ".cm-hyl-fold svg": {
+        inlineSize: "0.9rem",
+        blockSize: "0.9rem"
     }
 });
 
-/** Folding for SyncScript: every brace block, and nothing else. */
+/**
+ * Folding for SyncScript: every brace block, and nothing else.
+ *
+ * The whole of it — the state field that hides the text, the gutter that offers to, and the service
+ * that says how far a block reaches — because a caller that had to remember three of these could
+ * remember two and get a gutter whose arrows fold nothing.
+ */
 export function syncScriptFolding(): Extension {
-    return [foldService.of((state, from, to) => blockEnd(state.doc, from, to)), foldTheme];
+    return [
+        codeFolding(),
+        foldGutter({ markerDOM }),
+        foldService.of((state, from, to) => blockEnd(state.doc, from, to)),
+        foldTheme
+    ];
 }

@@ -7503,3 +7503,26 @@ ADR 0085). Path data on lucide's grid, rendered by the shell; no markup crosses.
 is _stamped_ with its type's icon name at creation, so `container.icon` is not evidence that anybody
 chose one — `containerIcon` compares it with the type's default, and every place that used to resolve
 a glyph by hand now goes through that one function.
+
+**2026-08-28, the diagram's icon and its source pane.** Three follow-ups, all of them measurements
+rather than opinions.
+
+- **The traced HyLiMo glyph was drawn too small.** Lucide's canvas is 24×24 but the area its icons
+  fill is the 20×20 square from 2 to 22 — measured across the set with `getBBox`: 833 of 1760 stop at
+  exactly x = 2 and 849 at exactly x = 22. The trace was 18.6 × 17.4 inside that, which is invisible
+  on its own and a notch small beside `folder` in a row. One factor scales the whole trace until the
+  hexagon's widest point — the middle of a rounded corner, not the vertex it replaces — lands on 2 and 22. Width binds before height (a flat-topped hexagon is `cos 30°` as tall as it is wide), so the
+  drawing is 20 × 18.7 and cannot be bigger without bending the hexagon out of true.
+- **The source pane scrolls sideways instead of wrapping.** A wrapped line of SyncScript loses the
+  indentation that said which `{ }` it is inside, and the guides down each level then point at a line
+  starting halfway across the pane. Both directions are on the product's own `ScrollArea`. Two things
+  followed: the sticky line numbers needed an **opaque** background the moment anything could pass
+  under them, and they keep their grip to the end of the longest line only because the editor's box
+  grows with the text — reka's viewport wrapper is a shrink-to-fit `display: table` — rather than
+  stopping at the pane's width. That second one is not defended by CSS of this plugin's own; a
+  `max-content` here would have hidden the day it stops being true, so `e2e/diagrams.spec.ts` scrolls
+  to the far end and checks instead.
+- **The fold arrows are boxes now.** CodeMirror's markers are the characters `⌄` and `›`, and a
+  character sits on the text baseline: in a gutter cell as tall as the line, the open one lands along
+  the bottom of it, which no amount of alignment fixes. They are lucide's chevrons — the same two the
+  sidebar's disclosure arrow is — centred in a 1.15rem target, in the manner of VS Code.

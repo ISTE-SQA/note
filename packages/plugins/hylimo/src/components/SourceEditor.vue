@@ -23,6 +23,7 @@ import type { DocumentHandle } from "@note/plugin-api";
 import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
 import { completion } from "../lib/completion.js";
+import { bracketTheme } from "../lib/brackets.js";
 import { syncScriptFolding } from "../lib/fold.js";
 import { selectionLayers } from "../lib/selection.js";
 import { tooltipTheme } from "../lib/tooltips.js";
@@ -137,6 +138,11 @@ onMounted(() => {
             rectangularSelection(),
             highlightSelectionMatches(),
             bracketMatching(),
+            /**
+             * And the pair of them drawn in this product's colours and at this line's height
+             * (`lib/brackets.ts`) — the base theme's is a hard-coded teal on a text-tall box.
+             */
+            bracketTheme,
             closeBrackets(),
             indentOnInput(),
             indentUnit.of("    "),

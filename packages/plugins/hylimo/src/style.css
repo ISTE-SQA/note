@@ -186,6 +186,8 @@
     flex: 1 1 auto;
     min-block-size: 0;
     font-size: 0.85rem;
+    /* How far a line's text is inset from the left; see `.cm-activeLine` below. */
+    --hylimo-line-inset: 6px;
 }
 
 .hylimo-source .cm-editor {
@@ -224,8 +226,31 @@
     color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
 }
 
+/*
+ * **The current line's band starts where the line's text does.**
+ *
+ * A `.cm-line` is a block as wide as the whole document, and CodeMirror insets its text from the
+ * left with a padding on that block rather than on the content around it — so a background painted
+ * on the line begins 6px further left than column 0 does. Six pixels would be nothing anywhere else
+ * in this editor, and here there is something to compare them against: the indentation guide for the
+ * outermost level is drawn *at* column 0 and runs down the lines above and below, so the band pokes
+ * out to the left of a vertical rule it should be flush with. It reads as the highlight being adrift
+ * rather than as a padding.
+ *
+ * A hard stop in the background is the whole of the fix: the tint starts at the same inset the text
+ * does, and nothing about the layout, the caret or the guides moves. The inset is stated on the line
+ * as well, so the two are one number and not this file agreeing with CodeMirror's stylesheet.
+ */
+.hylimo-source .cm-line {
+    padding-inline: var(--hylimo-line-inset) 2px;
+}
+
 .hylimo-source .cm-activeLine {
-    background: color-mix(in oklch, var(--muted) 45%, transparent);
+    background: linear-gradient(
+        to right,
+        transparent 0 var(--hylimo-line-inset),
+        color-mix(in oklch, var(--muted) 45%, transparent) var(--hylimo-line-inset)
+    );
 }
 
 /*

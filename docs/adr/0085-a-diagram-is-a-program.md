@@ -215,6 +215,24 @@ the cursor layer is the other half of it. The current line is then highlighted o
 selected — a selection already says where the caret is, and two highlights disagreeing about it is
 what the second one looks like.
 
+**An inline mark is the height of the text, and every highlight in this editor had to be told
+otherwise.** A mark decoration is an inline box, so the marks on the other occurrences of a selected
+word and on the bracket pair the caret sits between came out 16px tall beside a 21.8px line — the same
+mismatch as the selection, from a different cause and with a different fix: `padding-block` paints
+outside an inline box without taking part in layout, so half the leading either side puts them on the
+line's own edges. The bracket pair needed its colour as well; `bracketMatching`'s base theme is one
+hard-coded teal (`#328c8252`) belonging to no theme this product has, and beating it takes a selector
+of equal specificity — `&.cm-focused .cm-matchingBracket`, which is exactly what upstream writes.
+
+**A line's background is not the line's text.** CodeMirror insets a line's text with a padding on the
+`.cm-line` block itself, so a background painted there starts six pixels to the left of column 0 —
+which is where the outermost indentation guide is drawn, running down the lines above and below. The
+current-line band poked out to the left of a vertical rule it should have been flush with, and six
+pixels with something to compare them against read as the highlight being adrift. The band is a hard
+stop in a gradient at the same inset now, so nothing about the caret, the layout or the guides moves;
+moving the padding onto `.cm-content` instead would have taken the guides with it, since the markers
+package positions them from the line's own padding box.
+
 **Every tooltip in the editor is drawn on one card, and CodeMirror's own light/dark flag is why.**
 `@codemirror/view` paints `.cm-tooltip` from `&light` and `&dark` — its theme's flag, which this
 editor never sets, taking the shell's custom properties instead — so the light branch always won and

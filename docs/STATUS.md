@@ -7788,3 +7788,26 @@ documentation panel are DOM CodeMirror creates and destroys itself. They wear th
 `getComputedStyle(panel, "::-webkit-scrollbar")` says 10px with a 9999px radius inside the plugin's
 shadow root. Headless Chromium renders zero-width overlay scrollbars, so this one can be queried but
 never photographed.
+
+**2026-08-28, still the diagram's editor: two highlights that did not line up with the line.** Both
+reported by eye, both measured before and after.
+
+- **A bracket pair was 16px tall on a 21.8px line, in a teal from no theme this product has.** An
+  inline mark takes its height from the text, which is the same mismatch the selection had and takes
+  the same fix as the selection-match marks did: `padding-block` of half the leading, which paints
+  outside an inline box without taking part in layout. The colour was `bracketMatching`'s base theme,
+  hard-coded `#328c8252`; beating a base theme needs a selector of _equal_ specificity, so
+  `lib/brackets.ts` writes `&.cm-focused .cm-matchingBracket` exactly as upstream does, and a
+  non-matching bracket now says what everything else in this product says about text that is wrong.
+- **The current-line band started six pixels left of the line's text.** CodeMirror insets the text
+  with a padding on the `.cm-line` block itself, so a background painted there begins before column
+  0 — where the outermost indentation guide is drawn, running down the lines above and below. Six
+  pixels with a vertical rule to compare them against read as the highlight being adrift. It is a
+  hard stop in a gradient at the same inset now (`--hylimo-line-inset`, stated once and used by both
+  rules), so the caret, the layout and the guides do not move. Moving the padding onto `.cm-content`
+  instead would have shifted the guides with it: `@replit/codemirror-indentation-markers` positions
+  them from the line's own padding box, and the guide sits on column 0 only because the 6px is there.
+
+`e2e/diagrams.spec.ts` covers both in one test, the band by sampling two points of a screenshot
+either side of the inset — one on the current line and one on its neighbour — because what is being
+asserted is what was painted. Both halves were re-run with the bug put back.

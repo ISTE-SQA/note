@@ -452,6 +452,89 @@ test.describe("a HyLiMo diagram", () => {
         ).toBeLessThan(4);
     });
 
+    test("starts the line's band at its text, and makes a bracket pair as tall as it", async ({ page }, testInfo) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Bracket diagram ${testInfo.workerIndex}`;
+        await createContainer(admin, parent, "hylimo", title);
+        await page.reload();
+        await open(page, title);
+
+        await start(page, "Class diagram");
+        const editor = view(page).locator(".cm-content").first();
+        await expect(editor).toBeVisible();
+        await editor.click();
+        // An indented line whose neighbour is indented too, and whose end is a closing bracket.
+        await page.keyboard.press("Control+Home");
+        for (let index = 0; index < 4; index += 1) {
+            await page.keyboard.press("ArrowDown");
+        }
+        await page.keyboard.press("End");
+
+        // The pair: `bracketMatching` marks both brackets and leaves the look to a base theme, whose
+        // one hard-coded value is a teal on a box the height of the *text*.
+        const brackets = await view(page).evaluate((root) => {
+            const line = root.querySelector(".cm-line")!.getBoundingClientRect().height;
+            return [...root.querySelectorAll(".cm-matchingBracket")].map((mark) => ({
+                height: Math.round(mark.getBoundingClientRect().height * 10) / 10,
+                line: Math.round(line * 10) / 10,
+                background: getComputedStyle(mark).backgroundColor
+            }));
+        });
+        expect(brackets.length, "the caret sits between a pair of brackets").toBe(2);
+        for (const mark of brackets) {
+            expect(Math.abs(mark.height - mark.line), "each drawn as tall as its line").toBeLessThan(0.5);
+            expect(mark.background, "and not in CodeMirror's teal").not.toContain("50, 140, 130");
+        }
+
+        // The band: a `.cm-line` is a block as wide as the document and CodeMirror insets its text
+        // with a padding on that block, so a background painted on the line begins further left than
+        // column 0 — beside the indentation guide, which is drawn *at* it. Two points either side of
+        // that inset, read from a screenshot, because what is being asserted is what was painted.
+        const spots = await view(page).evaluate((root) => {
+            const lines = [...root.querySelectorAll(".cm-line")];
+            const at = lines.findIndex((line) => line.classList.contains("cm-activeLine"));
+            const box = lines[at]!.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(lines[at]!);
+            const text = range.getBoundingClientRect();
+            return {
+                inset: Math.round(box.left + 2),
+                // Three pixels into the first column, which on an indented line is a space and clear
+                // of the guide drawn at its edge.
+                column: Math.round(text.left + 3),
+                gap: Math.round(text.left - box.left),
+                y: Math.round(box.top + box.height / 2),
+                plain: Math.round(lines[at - 1]!.getBoundingClientRect().top + box.height / 2)
+            };
+        });
+        expect(spots.gap, "the line's text is inset from its own box").toBeGreaterThan(3);
+        const painted = (await page.screenshot({ type: "png" })).toString("base64");
+        const band = await page.evaluate(
+            async ({ painted, spots }) => {
+                const image = new Image();
+                image.src = `data:image/png;base64,${painted}`;
+                await image.decode();
+                const canvas = document.createElement("canvas");
+                canvas.width = image.width;
+                canvas.height = image.height;
+                const ctx = canvas.getContext("2d")!;
+                ctx.drawImage(image, 0, 0);
+                const at = (x: number, y: number) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3).join();
+                return {
+                    insetOn: at(spots.inset, spots.y),
+                    insetOff: at(spots.inset, spots.plain),
+                    columnOn: at(spots.column, spots.y),
+                    columnOff: at(spots.column, spots.plain)
+                };
+            },
+            { painted, spots }
+        );
+        expect(band.columnOn, "the current line is tinted from its first column").not.toBe(band.columnOff);
+        expect(band.insetOn, "and not before it").toBe(band.insetOff);
+    });
+
     test("hangs a fold arrow on every block, centred on its line", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);

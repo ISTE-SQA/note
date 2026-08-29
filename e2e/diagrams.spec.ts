@@ -729,7 +729,7 @@ test.describe("a HyLiMo diagram", () => {
         await expect(canvas(page).getByText("Shop", { exact: true })).toBeVisible({ timeout: 30_000 });
     });
 
-    test("is live where it is embedded, with its source behind a button", async ({ page }, testInfo) => {
+    test("is live where it is embedded, and shows nothing but the picture", async ({ page }, testInfo) => {
         const admin = await adminApi();
         await resetLayout(admin);
         const parent = await testsRootId(admin);
@@ -751,13 +751,13 @@ test.describe("a HyLiMo diagram", () => {
         await editor.click();
         await page.keyboard.insertText(`!embed[${diagramId}]\n`);
 
-        // An embed is the diagram itself, not a picture of one: it draws, and the source is a drawer
-        // rather than a pane. The editor behind it is mounted all the same — it is what holds the
-        // document open on the language server — which is why the toggle reveals rather than starts.
+        // An embed is the diagram itself, not a picture of one: it draws, and it is live under the
+        // pointer. What it does not show is the program — nobody reading a page asked for code — so
+        // there is no source pane and no button offering one. The editor behind it is mounted all
+        // the same, because it is what holds the document open on the language server.
         await expect(view(page)).toBeVisible({ timeout: 30_000 });
-        await expect(view(page).getByTestId("hylimo-source-toggle")).toBeVisible();
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+        await expect(view(page).getByTestId("hylimo-source-toggle")).toHaveCount(0);
         await expect(view(page).getByTestId("hylimo-source-pane")).toBeHidden();
-        await view(page).getByTestId("hylimo-source-toggle").click();
-        await expect(view(page).getByTestId("hylimo-source-pane")).toBeVisible();
     });
 });

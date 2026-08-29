@@ -29,9 +29,10 @@ import { diagramConfig } from "../lib/theme.js";
  * what sends `textDocument/didOpen`, what syncs every change, and what a `workspace/applyEdit` from
  * a graphical edit is applied through. An embedded diagram with no editor would be a picture of a
  * document the server had never been told about — so outside a tab the editor is mounted and
- * collapsed rather than absent, and the toggle that shows it opens a pane rather than starting an
- * editor. It is also what makes dragging a box work in an embed, which is the right answer for a
- * diagram on a page: what is on the page is the diagram, not a screenshot of it.
+ * collapsed rather than absent, and where a toggle shows it, it opens a pane rather than starting an
+ * editor. In an embed nothing shows it at all and the editor is mounted regardless: it is what makes
+ * dragging a box work there, which is the right answer for a diagram on a page — what is on the page
+ * is the diagram, not a screenshot of it.
  */
 
 const props = defineProps<{ ctx: ContainerContext }>();
@@ -40,6 +41,14 @@ const server = shallowRef<HylimoLanguageServer>();
 const handle = shallowRef<DocumentHandle>();
 const failure = ref<string>();
 const empty = ref(false);
+/**
+ * Where the diagram is being shown, which is what decides whether there is a source pane at all.
+ *
+ * On a page there is not. An embed is a diagram somebody put in their prose to be *looked at*; the
+ * program behind it is the business of the tab it lives in, so the card shows the picture and
+ * nothing else — no drawer, and no button offering one.
+ */
+const isEmbed = props.ctx.mode === "embed";
 const showSource = ref(props.ctx.mode === "full");
 const editorRef = useTemplateRef<InstanceType<typeof SourceEditor>>("editor");
 const splitter = useTemplateRef<HTMLDivElement>("splitter");
@@ -83,9 +92,9 @@ const sourceShare = props.ctx.view.ref("sourceShare", 42);
  * clamped at both ends because a ratio is not a promise about scale — a single class is a wide flat
  * box, a long sequence diagram is a tall thin one, and neither should decide the height of the page
  * it was quoted on.
+ *
+ * 16:9 until the layout engine has said otherwise: a box to draw the first render into.
  */
-const isEmbed = props.ctx.mode === "embed";
-/** 16:9 until the layout engine has said otherwise: a box to draw the first render into. */
 const natural = ref({ width: 16, height: 9 });
 const embedBox = computed(() =>
     isEmbed
@@ -173,14 +182,16 @@ function listen(current: HylimoLanguageServer): void {
     /**
      * "Show me where this element is written" — a navigation from the picture into the text, which
      * the server answers with a range. It opens the source pane if it was closed, because a reveal
-     * that scrolled a hidden editor would be a click that did nothing.
+     * that scrolled a hidden editor would be a click that did nothing — and it is declined outright
+     * in an embed, where there is no pane to scroll and the request is to see code on somebody's
+     * page.
      */
     disposers.push(
         current.on(PublishDocumentRevealNotification.type, (message) => {
-            if (message.uri !== uri || editorView === undefined) {
+            if (message.uri !== uri || editorView === undefined || isEmbed) {
                 return;
             }
-            showSource.value = true;
+            revealSource();
             const view = editorView;
             const doc = view.state.doc;
             const at = (line: number, character: number): number => {
@@ -199,6 +210,20 @@ function listen(current: HylimoLanguageServer): void {
     );
 }
 
+/**
+ * Opens the source pane — everywhere it exists.
+ *
+ * Three things ask for it: a reveal from the picture, an undo over the picture, and picking a
+ * starter. All three happen in an embed too, and there the pane has no toggle to close it again, so
+ * a diagram somebody clicked would keep half a page of code they never asked to see.
+ */
+function revealSource(): void {
+    if (isEmbed) {
+        return;
+    }
+    showSource.value = true;
+}
+
 function onEditorReady(view: EditorView): void {
     editorView = view;
 }
@@ -209,7 +234,7 @@ function start(source: string): void {
     if (view === undefined) {
         return;
     }
-    showSource.value = true;
+    revealSource();
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
     view.focus();
 }
@@ -288,7 +313,7 @@ onBeforeUnmount(() => {
 const undo = (): boolean => editorRef.value?.undo() ?? false;
 const redo = (): boolean => editorRef.value?.redo() ?? false;
 const focusEditor = (): void => {
-    showSource.value = true;
+    revealSource();
     editorRef.value?.focus();
 };
 
@@ -395,9 +420,13 @@ const starting = computed(() => offers.value.length > 0);
                     </div>
                 </div>
 
-                <!-- Outside a tab the source is a drawer rather than a pane; this opens it. -->
+                <!--
+                    Outside a tab the source is a drawer rather than a pane; this opens it. Not on a
+                    page: an embed is the picture, and the code is a tab away for anybody who wants
+                    it.
+                -->
                 <Button
-                    v-if="ctx.mode !== 'full' && !starting"
+                    v-if="ctx.mode !== 'full' && !isEmbed && !starting"
                     variant="ghost"
                     size="sm"
                     class="absolute right-2 bottom-2"

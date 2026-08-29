@@ -156,6 +156,32 @@ test.describe("the workflow canvas", () => {
         await expect(page.locator('[data-testid^="workflow-node-"]').nth(notify)).toContainText("Tell me");
 
         /*
+         * How the notification will look (ADR 0099), set from inside the plugin.
+         *
+         * Two things only a browser can answer. The swatches are the shell's eight palette *names*
+         * drawn against `--note-label-*` tokens defined on `:root` — inherited across the shadow
+         * boundary, which is the sort of thing that either works or leaves eight colourless circles.
+         * And the icon grid is the **shell's**, reached through `ui.pickIcon`: it opens in the shell's
+         * DOM over a panel mounted in a shadow root, so a dialog that failed to portal out would be
+         * clipped inside the side panel with nothing to click.
+         */
+        await page.locator('[data-testid="workflow-notify-color"][data-color="amber"]').click();
+        await expect(page.locator('[data-testid="workflow-notify-color"][data-color="amber"]')).toHaveAttribute(
+            "aria-pressed",
+            "true"
+        );
+        await page.getByTestId("workflow-notify-icon").click();
+        await expect(page.getByTestId("icon-picker")).toBeVisible();
+        await page.getByTestId("icon-picker-filter").fill("triangle-alert");
+        await page.getByTestId("icon-picker-option").first().click();
+        // The button says which one, by name — the panel is not allowed to look as though nothing
+        // happened, which is what it did while the choice went somewhere the button did not read.
+        await expect(page.getByTestId("workflow-notify-icon")).toContainText("triangle-alert");
+        // Waited for, not assumed: a reka dialog holds `pointer-events: none` on the body until it has
+        // finished closing, and the very next thing this test does is click the canvas.
+        await expect(page.getByTestId("icon-picker")).toBeHidden();
+
+        /*
          * Clicking a box moved the panel to its properties, so clicking away has to move it back.
          *
          * The content already did — the picker returns the moment nothing is selected — and the *tab
@@ -198,6 +224,23 @@ test.describe("the workflow canvas", () => {
         await page.getByTestId("workflow-tab-runs").click();
         await expect(page.locator('[data-testid^="workflow-run-"]').first()).toBeVisible({ timeout: 15000 });
         await expect(page.locator('[data-testid^="workflow-run-"]').first()).toContainText(/finished|running/i);
+
+        // And the run's notification carries what was chosen in the panel — the far end of a value
+        // that travelled panel → CRDT → runner → row.
+        await expect
+            .poll(
+                async () => {
+                    const response = await admin.api.get("/api/notifications?limit=10", {
+                        headers: { authorization: `Bearer ${admin.token}` }
+                    });
+                    const { items } = (await response.json()) as {
+                        items: { icon: string | null; color: string | null }[];
+                    };
+                    return items.map((item) => `${item.icon}/${item.color}`);
+                },
+                { timeout: 15000 }
+            )
+            .toContain("triangle-alert/amber");
 
         // Selecting the run replays it onto the canvas: the boxes take their own outcomes.
         await page.locator('[data-testid^="workflow-run-"]').first().click();

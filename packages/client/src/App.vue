@@ -3,6 +3,7 @@ import ApprovalDialog from "@/components/ApprovalDialog.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue";
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";
+import IconPickerHost from "@/components/IconPickerHost.vue";
 import ImagePreview from "@/components/ImagePreview.vue";
 import PluginTooltip from "@/components/PluginTooltip.vue";
 import SearchPalette from "@/components/search/SearchPalette.vue";
@@ -55,6 +56,9 @@ onBeforeUnmount(() => {
              behind it is blocked wherever they happen to be looking (ADR 0035, ADR 0037). -->
         <ApprovalDialog />
         <ContainerPickerDialog />
+        <!-- The grid behind `ui.pickIcon`. Out here for the same reason the container picker is: it is
+             a dialog, and a dialog opened from inside a plugin's shadow root belongs to the shell. -->
+        <IconPickerHost />
         <ConfigureContainerDialog />
         <!-- The tooltip a plugin asks for. It is not reka's, because what it labels is inside a shadow
              root: there is no trigger element out here to wrap. -->

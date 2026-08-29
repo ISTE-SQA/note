@@ -6,6 +6,8 @@ import { Label } from "@note/ui/label";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Textarea } from "@note/ui/textarea";
+import { cn } from "@note/ui/lib/utils";
+import { labelColors, type LabelColor } from "@note/protocol";
 import type {
     AgentModel,
     WorkflowContainerType,
@@ -13,8 +15,8 @@ import type {
     WorkflowNodeTemplate,
     WorkflowPort
 } from "@note/protocol";
-import { Trash2 } from "@lucide/vue";
-import { computed, ref, watch } from "vue";
+import { Ban, Trash2 } from "@lucide/vue";
+import { computed, ref, watch, type Component } from "vue";
 import { SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
 
 /**
@@ -47,6 +49,10 @@ const props = defineProps<{
     problems: string[];
     /** How a container-valued field reaches the tree: the shell's picker, through `ctx`. */
     picking: ContainerPicking;
+    /** `ctx.ui.icon`: a glyph named here is resolved by the shell, which owns the icon set. */
+    icon: (name: string) => Component;
+    /** `ctx.ui.pickIcon`: the shell's grid. `undefined` back means cancelled, `null` means cleared. */
+    pickIcon: (options?: { icon?: string | null; subject?: string }) => Promise<string | null | undefined>;
 }>();
 
 const emit = defineEmits<{
@@ -93,13 +99,23 @@ const bindings = computed<Record<string, unknown>>(() => {
  */
 const guided = new Set(["type", "fields"]);
 
+/**
+ * The notify step's own two, drawn as a grid of glyphs and a row of swatches instead (see the
+ * template). They are ports so that they can be *wired* — a branch deciding how much a run's outcome
+ * matters is the whole reason a notification has a colour — but a text box asking somebody to spell
+ * `circle-alert` from memory is not a way to choose an icon, and a text box asking for a colour is a
+ * way to type `purple` and get nothing.
+ */
+const notifyAppearance = new Set(["icon", "color"]);
+
 const bindable = computed(() =>
     shape.value.inputs.filter(
         (port) =>
             port.type !== "control" &&
             port.type !== "container" &&
             !props.wiredInputs.has(port.id) &&
-            !(creating.value && guided.has(port.id))
+            !(creating.value && guided.has(port.id)) &&
+            !(props.node.kind === "notify" && notifyAppearance.has(port.id))
     )
 );
 
@@ -304,6 +320,40 @@ function pickType(value: unknown): void {
     const { fields: _dropped, ...rest } = bindings.value as Record<string, unknown> & { fields?: unknown };
     void _dropped;
     change({ bindings: { ...rest, type: String(value ?? "") } });
+}
+
+// --- the notify step's glyph and its colour ------------------------------------------------------
+
+/**
+ * What the notification will look like, as it is currently configured.
+ *
+ * Read from `bindings` and not from `config`, because these are input *ports*: a value set in this
+ * panel is a binding, exactly as a title typed here is, and the runner prefers a wire over either
+ * (`resolveInputs`). That also means the two controls stand aside when something is wired in, the
+ * same way the create form's type list does — see the template.
+ */
+const notifyIcon = computed(() => {
+    const value = bindings.value.icon;
+    return typeof value === "string" && value.length > 0 ? value : null;
+});
+
+/** The default the shell draws when nothing is chosen, shown here so the panel is not lying. */
+const notifyIconName = computed(() => notifyIcon.value ?? "workflow");
+
+const notifyColor = computed<LabelColor | null>(() => {
+    const value = bindings.value.color;
+    return typeof value === "string" && (labelColors as readonly string[]).includes(value)
+        ? (value as LabelColor)
+        : null;
+});
+
+async function chooseIcon(): Promise<void> {
+    const chosen = await props.pickIcon({ icon: notifyIcon.value, subject: "this notification" });
+    // `undefined` is a cancel and must change nothing; `null` is the grid's "no icon" tile, which
+    // here means "back to the default" — there is no way to have a notification with no glyph at all.
+    if (chosen !== undefined) {
+        bind("icon", chosen);
+    }
 }
 
 /** The two halves of an agent node's authority (ADR 0055). Both are drawn on the card. */
@@ -601,6 +651,103 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                     placeholder="File this in the day's note?"
                     @update:model-value="change({ question: String($event ?? '') })"
                 />
+            </section>
+
+            <!--
+                The notify step's appearance. Two ports, drawn as the controls they are about rather
+                than as the text boxes the generic binding section would give them.
+            -->
+            <section v-if="node.kind === 'notify'" class="flex flex-col gap-2">
+                <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">How it looks</h3>
+                <p class="text-muted-foreground text-xs">
+                    The glyph on the row in the notification centre, and what colour it is drawn in. Nothing here means
+                    anything on its own — use the colour for whatever “this one matters more” means in this workflow.
+                </p>
+
+                <Label class="text-xs">Icon</Label>
+                <!--
+                    A wired icon wins over anything chosen here, so the button stands aside rather
+                    than offering a choice the run would ignore — the same rule, and the same reason,
+                    as the create step's type list above.
+                -->
+                <p v-if="wiredInputs.has('icon')" class="text-muted-foreground text-xs">
+                    Wired in from the canvas: whatever reaches this input is used as a lucide icon name.
+                </p>
+                <div v-else class="flex items-center gap-2">
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        class="gap-2"
+                        data-testid="workflow-notify-icon"
+                        @click="chooseIcon()"
+                    >
+                        <component :is="props.icon(notifyIconName)" class="size-4" />
+                        {{ notifyIcon ?? "Default" }}
+                    </Button>
+                    <Button
+                        v-if="notifyIcon"
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        data-testid="workflow-notify-icon-clear"
+                        @click="bind('icon', undefined)"
+                    >
+                        Reset
+                    </Button>
+                </div>
+
+                <Label class="text-xs">Colour</Label>
+                <p v-if="wiredInputs.has('color')" class="text-muted-foreground text-xs">
+                    Wired in from the canvas: it has to arrive as one of
+                    <span class="text-foreground">{{ labelColors.join(", ") }}</span
+                    >, and anything else is ignored.
+                </p>
+                <!--
+                    The shell's own eight swatches, drawn here rather than imported: `ColorSwatches`
+                    lives in the client bundle and a plugin cannot reach it. The palette *names* are
+                    in `@note/protocol` and the tokens behind them are inherited into this shadow
+                    root, so the colours are the same eight a container is tagged with — which is the
+                    part that has to agree.
+                -->
+                <div v-else class="flex flex-wrap items-center gap-1" role="group" aria-label="Colour">
+                    <button
+                        type="button"
+                        :class="
+                            cn(
+                                'text-muted-foreground flex size-7 items-center justify-center rounded-md',
+                                'hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent',
+                                notifyColor === null && 'bg-accent text-accent-foreground'
+                            )
+                        "
+                        aria-label="No colour"
+                        data-tip="No colour"
+                        data-testid="workflow-notify-color-none"
+                        @click="bind('color', undefined)"
+                    >
+                        <Ban class="size-4" />
+                    </button>
+                    <button
+                        v-for="name in labelColors"
+                        :key="name"
+                        type="button"
+                        :class="
+                            cn(
+                                'flex size-7 items-center justify-center rounded-md',
+                                'hover:bg-accent focus-visible:bg-accent',
+                                notifyColor === name && 'ring-ring ring-offset-background ring-2 ring-offset-1'
+                            )
+                        "
+                        :aria-label="name"
+                        :aria-pressed="notifyColor === name"
+                        :data-tip="name"
+                        data-testid="workflow-notify-color"
+                        :data-color="name"
+                        @click="bind('color', name)"
+                    >
+                        <span class="size-4 rounded-full" :style="{ backgroundColor: `var(--note-label-${name})` }" />
+                    </button>
+                </div>
             </section>
 
             <!--

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { sourceName } from "@/components/notifications/source";
+import { notificationIcon, notificationTint } from "@/components/notifications/appearance";
 import { dismiss, openNotification, runAction } from "@/state/notifications";
 import { Badge } from "@note/ui/badge";
 import { Button } from "@note/ui/button";
@@ -32,6 +32,23 @@ import { computed, ref, useTemplateRef } from "vue";
  * `data-tip` hover (ADR 0018) and a layer over the top of it would swallow every pointer that
  * reached for it.
  *
+ * ### The glyph, and the line that used to be under the title
+ *
+ * Every row carried `Note itself · workflow.notify` as its last line. That is the mute key of §9 —
+ * the pair the settings dialog matches a rule against — and as a *label* it was a lie by the time it
+ * shipped: since ADR 0053 nothing notifies on its own initiative, so the source is `shell` and the
+ * kind is `workflow.notify` on very nearly every row there is. A line that says the same fourteen
+ * characters under every notification is a line nobody reads and everybody has to look past. It is
+ * gone; the mute key still lives in the settings dialog, which is where a person acts on it.
+ *
+ * What is in its place is a **glyph**, and the glyph is the emitter's to choose (`appearance.ts`):
+ * a lucide name and one of the eight palette colours, set on the workflow's Notify step or wired
+ * into it from a step that worked out how much this one matters. So the thing that distinguishes one
+ * row from another is now something somebody chose, rather than something the platform repeated.
+ *
+ * The time moved to the top right, where the eye goes for it, and where it no longer costs a line of
+ * its own.
+ *
  * ### The rest of the body, on hover
  *
  * A body is up to two thousand characters and a row shows two lines of it, so most of what a
@@ -48,8 +65,9 @@ const props = defineProps<{ notification: Notification }>();
 
 const unread = computed(() => props.notification.readAt === null);
 
-/** A plugin id is not a name. See `source.ts` — the registry knows what to call this. */
-const source = computed(() => sourceName(props.notification.source));
+/** The emitter's glyph, its default, and the colour to draw it in. See `appearance.ts`. */
+const icon = computed(() => notificationIcon(props.notification));
+const tint = computed(() => notificationTint(props.notification));
 
 /**
  * `updatedAt` rather than `createdAt`: a deduplicated row's interesting moment is the last emission
@@ -76,22 +94,39 @@ function act(action: NotificationAction): void {
 <template>
     <HoverCard :open-delay="400" :close-delay="100">
         <HoverCardTrigger as-child>
+            <!--
+                The unread mark is the **left edge of the row**, in the brand colour — the same colour
+                unread is on the rail's bell and in the tray's header, so one colour still means one
+                idea. A read row keeps the border and loses the colour, so nothing shifts when a row
+                is read under the pointer.
+
+                It was a dot, in the slot the glyph now occupies. Moving it to the edge is not only
+                for the room: a dot and an icon side by side are two marks competing to be the thing
+                you look at first, and only one of them says what the notification *is*. A tinted row
+                was the other candidate and is still wrong — every other list in this shell tints a
+                row to mean "selected".
+            -->
             <li
-                class="group relative flex items-start gap-2.5 border-b px-3 py-2.5 last:border-b-0 hover:bg-accent/50"
+                class="group relative flex items-start gap-2.5 border-b border-l-2 py-2.5 pr-3 pl-2.5 last:border-b-0 hover:bg-accent/50"
+                :class="unread ? 'border-l-brand' : 'border-l-transparent'"
                 data-testid="notification-row"
                 :data-notification-id="notification.id"
                 :data-unread="unread ? 'true' : 'false'"
             >
                 <!--
-                    The unread mark is a dot rather than a background wash: rows sit next to each other
-                    and a tinted row reads as "selected" in every other list in this shell.
-                    Brand-coloured, because that is what unread is on the rail's bell — one colour for
-                    one idea.
+                    `mt-0.5` puts the glyph on the title's cap height rather than on its box. A read
+                    row's icon is dimmed with the rest of it, colour and all — `opacity` and not a
+                    second set of colour tokens, because the colour is the emitter's and there is no
+                    honest "faded red" to swap in for red.
                 -->
-                <span
-                    class="mt-1.5 size-2 shrink-0 rounded-full"
-                    :class="unread ? 'bg-brand' : 'bg-transparent'"
-                    :aria-label="unread ? 'Unread' : undefined"
+                <component
+                    :is="icon"
+                    class="mt-0.5 size-4 shrink-0"
+                    :class="unread ? '' : 'opacity-60'"
+                    :style="tint"
+                    aria-hidden="true"
+                    data-testid="notification-icon"
+                    :data-icon-color="notification.color ?? ''"
                 />
 
                 <div class="min-w-0 flex-1">
@@ -108,18 +143,30 @@ function act(action: NotificationAction): void {
                             data-testid="notification-open"
                             @click="openNotification(notification)"
                         >
+                            <!-- The edge says "unread" to the eye and to nothing else. -->
+                            <span v-if="unread" class="sr-only">Unread. </span>
                             {{ notification.title }}
                         </button>
 
                         <Badge
                             v-if="notification.count > 1"
                             variant="secondary"
-                            class="relative z-10 px-1.5 py-0"
+                            class="relative z-10 shrink-0 px-1.5 py-0"
                             data-testid="notification-count"
                             :aria-label="`Raised ${notification.count} times`"
                         >
                             ×{{ notification.count }}
                         </Badge>
+
+                        <!--
+                            Top right, on the title's line. The dismiss button is further right again
+                            and holds its width whether or not it is showing, so arriving at a row
+                            with the pointer does not move the time out from under it.
+                        -->
+                        <RelativeTime
+                            :value="notification.updatedAt"
+                            class="relative z-10 mt-px shrink-0 text-xs text-muted-foreground"
+                        />
                     </div>
 
                     <p
@@ -130,18 +177,6 @@ function act(action: NotificationAction): void {
                         :data-clamped="clamped ? 'true' : 'false'"
                     >
                         {{ notification.body }}
-                    </p>
-
-                    <!--
-                        Who said it and when, under what they said. It was above the title — so the
-                        first thing read on every row was `dev.note.document · export.ready`, which is
-                        the mute key (§9) and not news. The kind stays because it is the other half of
-                        that key and the only classification a source gives, but it is the last thing
-                        on the row now.
-                    -->
-                    <p class="mt-1 flex items-baseline gap-1.5 text-xs text-muted-foreground">
-                        <span class="truncate">{{ source }} · {{ notification.kind }}</span>
-                        <RelativeTime :value="notification.updatedAt" class="relative z-10 ml-auto shrink-0" />
                     </p>
 
                     <div v-if="notification.actions.length > 0" class="relative z-10 mt-2 flex flex-wrap gap-2">
@@ -192,9 +227,11 @@ function act(action: NotificationAction): void {
             class="z-[60] w-96 p-0"
             data-testid="notification-preview"
         >
-            <div class="border-b px-3 py-2">
-                <p class="text-sm font-medium">{{ notification.title }}</p>
-                <p class="mt-0.5 text-xs text-muted-foreground">{{ source }} · {{ notification.kind }}</p>
+            <!-- The same glyph and the same colour as the row it was opened from, for the same reason
+                 a dialog opened from a row repeats its title: so it is plainly about that one. -->
+            <div class="flex items-start gap-2 border-b px-3 py-2">
+                <component :is="icon" class="mt-0.5 size-4 shrink-0" :style="tint" aria-hidden="true" />
+                <p class="min-w-0 flex-1 text-sm font-medium">{{ notification.title }}</p>
             </div>
             <!--
                 Bounded in a `vh`, and never in a percentage: a `ScrollArea` under a box sized by

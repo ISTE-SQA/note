@@ -27,6 +27,8 @@ function note(overrides: Partial<Notification> = {}): Notification {
         containerId,
         title: "New mail from Ada",
         body: "About the analytical engine",
+        icon: null,
+        color: null,
         actions: [{ id: "open", label: "Open", kind: "open" }],
         count: 1,
         readAt: null,

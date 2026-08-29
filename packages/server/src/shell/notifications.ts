@@ -85,6 +85,11 @@ export class NotificationService {
             containerId,
             title: request.title,
             body: request.body ?? null,
+            // Stored as given, resolved by the shell. Neither is validated against lucide here: the
+            // icon set lives in the browser and this process has no list to check a name against, so
+            // an unknown name is the client's problem to fall back from — which it does, by name.
+            icon: request.icon || null,
+            color: request.color ?? null,
             actions: request.actions ?? []
         };
 
@@ -307,6 +312,10 @@ function toDto(row: NotificationRow): Notification {
         containerId: row.containerId,
         title: row.title,
         body: row.body,
+        icon: row.icon,
+        // `text` in the table and an enum on the wire, the same pair `container.color` is, and cast
+        // the same way: the column is the palette name a validated request carried.
+        color: (row.color as Notification["color"]) ?? null,
         actions: (row.actions as Notification["actions"] | null) ?? [],
         count: row.count,
         readAt: row.readAt?.toISOString() ?? null,

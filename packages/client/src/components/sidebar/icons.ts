@@ -143,15 +143,28 @@ export function drawIcon(paths: readonly string[]): Component {
     return component;
 }
 
+/** The set's own answer, or `undefined` — the one place the shape of a lucide export is checked. */
+function lookup(name: string | null | undefined): Component | undefined {
+    const candidate = name ? registry.value?.[exportName(name)] : undefined;
+    return typeof candidate === "function" || (typeof candidate === "object" && candidate !== null)
+        ? (candidate as Component)
+        : undefined;
+}
+
+/**
+ * Whether the loaded set actually has this name, which is the question {@link resolveIcon} cannot be
+ * asked: its "no" is `fallbackIcon`, and `fallbackIcon` is itself the `file` icon — so a caller that
+ * compares the answer against it cannot tell an unknown name from somebody asking for `file`.
+ *
+ * False for every name until the chunk has landed. Callers are re-rendered when it does, because
+ * `registry` is reactive.
+ */
+export function knownIcon(name: string | null | undefined): boolean {
+    return lookup(name) !== undefined;
+}
+
 export function resolveIcon(name: string | null | undefined): Component {
-    if (!name) {
-        return fallbackIcon;
-    }
-    const candidate = registry.value?.[exportName(name)];
-    if (typeof candidate === "function" || (typeof candidate === "object" && candidate !== null)) {
-        return candidate as Component;
-    }
-    return fallbackIcon;
+    return lookup(name) ?? fallbackIcon;
 }
 
 /** As much of a container as picking its glyph depends on. A {@link Container} satisfies it. */

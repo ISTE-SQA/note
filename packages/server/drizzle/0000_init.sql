@@ -269,6 +269,8 @@ CREATE TABLE "notification" (
 	"container_id" uuid,
 	"title" text NOT NULL,
 	"body" text,
+	"icon" text,
+	"color" text,
 	"actions" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"dedupe_key" text,
 	"count" integer DEFAULT 1 NOT NULL,

@@ -2,7 +2,51 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): a drop lands where it was pointed, and says so first.**
+**2026-08-29 (last): a notification looks like what it is about.**
+
+ADR 0099. Reported: "there is this weird `Note itself · workflow.notify` below basically every one,
+which is completely useless, as all notifications except a few exceptions are from workflows now."
+
+That line is the mute key of §9. It was put on the row when a notification could plausibly come from
+several places; ADR 0053 then left exactly one emitter, and the runner emits through a _user_ actor —
+whose source is always `shell` — so every row said the same fourteen characters under the title
+somebody had actually written.
+
+- **It is gone**, and the timestamp is at the top right where it costs no line of its own. The mute
+  key still lives in the settings dialog, which is where anybody acts on it. `notifications/source.ts`
+  went with it; `sourceName` had no other caller.
+- **A row carries an icon and a colour the emitter chose.** A lucide name and one of the eight
+  `labelColors`, two nullable columns on `notification`, folded into `0000_init.sql` as usual (live
+  database migrated first, ledger rewritten to one row, `information_schema` diffed against a fresh
+  database from the baseline: 301 columns, 86 indexes, 80 constraints, identical).
+- **They are input ports on the notify node**, not plain configuration — which is the point: how much
+  something matters is what the step above just worked out, so a branch can wire `"red"` into one
+  notify node and `"green"` into another. They are answerable in the properties panel too, as a glyph
+  button and eight swatches. A colour outside the palette is dropped rather than failed on.
+- **The default is the shell's and comes from `kind`** (`notifications/appearance.ts`): `workflow.*`
+  gets the `workflow` glyph, anything else gets `bell`, and a name lucide does not know falls back the
+  same way. `knownIcon` is new in `sidebar/icons.ts` because `resolveIcon`'s "no" is the `file` glyph,
+  which cannot be told apart from somebody deliberately asking for `file`.
+- **Unread is the left edge of the row now**, in the brand colour, rather than a dot. The dot and the
+  glyph were two marks competing to be looked at first and only one of them says what the row is.
+- **`UiApi.pickIcon` is new**: the shell's icon grid as a promise, hosted once in `App.vue`. It
+  resolves to a name, `null` for "no icon", `undefined` for a cancel — a caller that cannot tell the
+  last two apart wipes an icon every time somebody presses Escape. It is what the workflow panel uses.
+
+Verified in a real browser against the dev stack, both themes: five fixtures covering a chosen glyph,
+the kind default, an unknown name and a system notice; then panel → CRDT → runner → row end to end,
+with `triangle-alert`/`amber` picked in the properties panel arriving on the row as
+`lucide-triangle-alert` in `oklch(0.62 0.145 75)`. Unit and e2e coverage added in
+`client/test/notification-appearance.test.ts`, `server/test/workflows.integration.test.ts` (both new
+server tests confirmed to fail with the change reverted), `e2e/shell.spec.ts` and `e2e/workflows.spec.ts`.
+
+`npm run check` in pieces, because the dev stack was up: build, lint, format, all unit groups green;
+the full e2e suite is 123 passed / 1 failed, and the one failure is `containers.spec.ts` → "walks by
+typing a path", the known whole-run flake, which passes alone.
+
+---
+
+**2026-08-29: a drop lands where it was pointed, and says so first.**
 
 ADR 0098. Reported: "when dropping of a container on the agent chatbox, it has the annoying bug that
 the cursor is shown when I enter the text field, but no longer when I move in there — documents had

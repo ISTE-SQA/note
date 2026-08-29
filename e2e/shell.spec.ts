@@ -934,7 +934,17 @@ test.describe("the shell", () => {
         const title = `Service notice ${Date.now()}`;
         const emitted = await api.post("/api/notifications", {
             headers: { authorization: `Bearer ${serviceToken}` },
-            data: { userId, containerId: target.id, kind: "e2e.notice", title, body: "Pushed over the socket" }
+            data: {
+                userId,
+                containerId: target.id,
+                kind: "e2e.notice",
+                title,
+                body: "Pushed over the socket",
+                // The emitter's own appearance (ADR 0099). A name and a palette colour, both resolved
+                // in this browser — which is the only place either of them means anything.
+                icon: "circle-alert",
+                color: "red"
+            }
         });
         expect(emitted.status(), "the service may notify a user who can read its container").toBe(201);
 
@@ -946,6 +956,23 @@ test.describe("the shell", () => {
         const notice = page.getByTestId("notification-row").filter({ hasText: title });
         await expect(notice).toBeVisible();
         await expect(notice).toHaveAttribute("data-unread", "true");
+
+        /*
+         * What the row is drawn with, and what it no longer says.
+         *
+         * The glyph is the *asked-for* one rather than the fallback, which is the whole of ADR 0099's
+         * client half: a name arrives over the socket and the shell resolves it against a lucide chunk
+         * loaded on demand. The colour is asserted as a resolved value and not as a class — a token
+         * that failed to resolve still leaves the class on the element.
+         */
+        const glyph = notice.getByTestId("notification-icon");
+        await expect(glyph).toHaveClass(/lucide-circle-alert/);
+        const tint = await glyph.evaluate((element) => getComputedStyle(element).color);
+        expect(tint, "the palette colour resolves to a real value, not to the token name").toMatch(/^(oklch|rgb)/);
+        expect(tint).not.toBe(await notice.getByTestId("notification-open").evaluate((e) => getComputedStyle(e).color));
+
+        // The mute key used to be the line under every title. It is the settings dialog's business now.
+        await expect(notice).not.toContainText("e2e.notice");
 
         await page.getByTestId("notification-mark-all").click();
         await expect(page.getByTestId("rail-unread-badge")).toHaveCount(0);

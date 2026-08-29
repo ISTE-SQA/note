@@ -9,7 +9,15 @@ import {
     type Plan,
     type PlannedNode
 } from "@note/container-model";
-import { emptyGraph, workflowGraphSchema, type Risk, type WorkflowGraph, type WorkflowNodeState } from "@note/protocol";
+import {
+    emptyGraph,
+    labelColors,
+    workflowGraphSchema,
+    type LabelColor,
+    type Risk,
+    type WorkflowGraph,
+    type WorkflowNodeState
+} from "@note/protocol";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { buildCatalogue, buildContainerTypes } from "./catalogue.js";
@@ -974,12 +982,19 @@ export class WorkflowRunner {
         const title = String(inputs.title ?? node.node.config.title ?? "Workflow");
         const body = inputs.body === undefined ? undefined : String(inputs.body);
         const containerId = typeof inputs.container === "string" ? inputs.container : null;
+        // A lucide name, trimmed and bounded and otherwise taken at its word — nothing on this side
+        // has the icon set to check it against, and the centre falls back to its default glyph for a
+        // name the browser cannot resolve.
+        const icon = typeof inputs.icon === "string" ? inputs.icon.trim().slice(0, 64) : "";
+        const color = paletteColour(inputs.color);
         await this.deps.notifications.emit(
             { kind: "user", userId },
             {
                 kind: "workflow.notify",
                 title: title.slice(0, 200),
                 ...(body && { body: body.slice(0, 2000) }),
+                ...(icon && { icon }),
+                ...(color && { color }),
                 containerId
             }
         );
@@ -1154,6 +1169,19 @@ export class WorkflowRunner {
 export const startingGraph = (): WorkflowGraph => emptyGraph();
 
 export { workflowSchemaName };
+
+/**
+ * A palette name, or nothing.
+ *
+ * Anything else is **dropped rather than failed on**. The value may have been computed by a transform
+ * or answered by a model — a graph that says `if (overdue) "red" else "grean"` is a typo, and losing
+ * the whole notification over it would hide the very thing somebody asked to be told about. The
+ * colour is the least important part of the row; the title is the point.
+ */
+function paletteColour(value: unknown): LabelColor | undefined {
+    const name = typeof value === "string" ? value.trim().toLowerCase() : "";
+    return (labelColors as readonly string[]).includes(name) ? (name as LabelColor) : undefined;
+}
 
 function preview(value: unknown): string {
     if (value === null || value === undefined) {

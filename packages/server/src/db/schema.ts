@@ -650,6 +650,18 @@ export const notifications = pgTable(
         containerId: uuid("container_id").references(() => containers.id, { onDelete: "cascade" }),
         title: text("title").notNull(),
         body: text("body"),
+        /**
+         * The glyph and its colour, as the emitter asked for them (ADR 0099). A lucide name and one
+         * of the eight palette names — the same pair a container carries, and stored the same way:
+         * names rather than markup or hex, so both stay resolvable per theme and neither can put
+         * anything into the DOM.
+         *
+         * Null in both means "unspecified", not "none": the shell picks a glyph from the kind and
+         * draws it in the ordinary foreground colour. There is no way to say "no icon at all",
+         * because a row with an empty box where every other row has a mark is worse than either.
+         */
+        icon: text("icon"),
+        color: text("color"),
         actions: jsonb("actions").notNull().default([]),
         dedupeKey: text("dedupe_key"),
         count: integer("count").notNull().default(1),

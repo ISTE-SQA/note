@@ -34,6 +34,7 @@ import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/ic
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
+import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
 import { requestContainer } from "@/state/picker";
 import { reserveSpace } from "@/state/reserved";
@@ -1142,6 +1143,7 @@ const ui: UiApi = {
         };
     },
     pickContainer: (options) => requestContainer(options),
+    pickIcon: (options) => requestIcon(options),
     containerIcon: (container) => containerIcon(container),
     icon: (name) => {
         // The chunk is loaded on demand and the component re-resolves when it lands, so this may be

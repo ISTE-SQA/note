@@ -257,6 +257,19 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
                     port("title", "Title", "text"),
                     port("body", "Body", "text"),
                     port("container", "About", "container"),
+                    // Ports rather than plain configuration, so that both can be *decided while the
+                    // workflow runs*: the whole point of colouring a notification is to say how much
+                    // it matters, and how much something matters is usually the thing a step further
+                    // up just worked out. A branch that sends an overdue invoice one way and a paid
+                    // one the other wires "red" into one notify node and "green" into the other; a
+                    // transform can compute either from what a model answered.
+                    //
+                    // They are `text` and not an enum type because the port system has no enum, and
+                    // an unknown value is harmless at the far end: an icon name lucide does not know
+                    // falls back to the default glyph, and a colour outside the palette is dropped
+                    // (`runNotify`). Neither is worth failing a run over.
+                    port("icon", "Icon", "text"),
+                    port("color", "Colour", "text"),
                     afterPort
                 ],
                 outputs: [donePort],

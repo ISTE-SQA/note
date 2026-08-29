@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { labelColorSchema } from "./containers.js";
 import { idSchema } from "./ids.js";
 
 /**
@@ -35,6 +36,22 @@ export const notificationSchema = z.object({
     containerId: idSchema.nullable(),
     title: z.string().min(1).max(200),
     body: z.string().max(2000).nullable(),
+    /**
+     * The glyph on the row: a lucide name, chosen by whoever emitted it. Null means "you pick one",
+     * and the shell does — see `notifications/appearance.ts`, which is where the default lives
+     * rather than here. A name this browser's icon set does not know resolves to the same default.
+     */
+    icon: z.string().max(64).nullable(),
+    /**
+     * What colour to draw that glyph, from the same eight-name palette a container is tagged with
+     * ({@link labelColorSchema}). A name and never a hex, for the reason stated there: the shell
+     * holds one token per name per theme, so a colour chosen in daylight is still legible at night.
+     *
+     * The platform attaches no meaning to any of them. A workflow that draws red for "this needs
+     * you now" and slate for "for the record" is *its author's* priority scheme, which is the only
+     * kind of priority scheme that survives contact with somebody else's inbox.
+     */
+    color: labelColorSchema.nullable(),
     actions: z.array(notificationActionSchema).max(4),
     /** How many emissions this row has absorbed through {@link notificationEmitRequestSchema.dedupeKey}. */
     count: z.number().int().min(1),
@@ -54,6 +71,10 @@ export const notificationEmitRequestSchema = z.object({
     kind: z.string().min(1).max(120),
     title: z.string().min(1).max(200),
     body: z.string().max(2000).optional(),
+    /** A lucide icon name. Absent, empty or unknown all mean "the default for this kind". */
+    icon: z.string().max(64).nullable().optional(),
+    /** A palette name. Absent means the row is drawn in the ordinary foreground colour. */
+    color: labelColorSchema.nullable().optional(),
     actions: z.array(notificationActionSchema).max(4).optional(),
     /**
      * The dedup key of §9. Two emissions with the same key for the same user are one row: the second

@@ -7,7 +7,15 @@ import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { aclGrants, identities, users, workflowRunNodes, workflowRuns, workflowTriggers } from "../src/db/schema.js";
+import {
+    aclGrants,
+    identities,
+    notifications,
+    users,
+    workflowRunNodes,
+    workflowRuns,
+    workflowTriggers
+} from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 import { readSpec } from "../src/agent/operations/workflows.js";
 import { platformSkills } from "../src/agent/skills/platform.js";
@@ -855,6 +863,63 @@ describe("a plugin's trigger starts the workflows that asked for it", () => {
         });
         await app.server.jobs.idle();
         expect(await runsOf(workflowId)).toHaveLength(0);
+    });
+});
+
+describe("a notify step decides how its notification looks", () => {
+    /**
+     * ADR 0099. The icon and the colour are **input ports**, so the two things worth proving are that
+     * a value fixed on the node reaches the stored row, and that a value a wire computed reaches it
+     * the same way — that is the whole reason they are ports rather than configuration.
+     */
+    it("stores the glyph and the palette colour it was given", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("n", "notify", {
+                    bindings: { title: `${prefix}-styled`, icon: "triangle-alert", color: "amber" }
+                })
+            ],
+            [{ from: "t", fromPort: "done", to: "n", toPort: "after" }]
+        );
+        expect((await run(workflowId)).state).toBe("done");
+
+        const [stored] = await db
+            .select()
+            .from(notifications)
+            .where(sql`user_id = ${owner.id} and title = ${`${prefix}-styled`}`);
+        expect(stored).toMatchObject({ icon: "triangle-alert", color: "amber", kind: "workflow.notify" });
+    });
+
+    it("takes a colour a step worked out, and ignores one that is not a colour", async () => {
+        // Two notify nodes off one trigger: a transform hands the first a real palette name and the
+        // second something that is not one. A misspelt colour must cost the colour and nothing else —
+        // losing the notification would hide the very thing somebody asked to be told about.
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("good", "transform", { expression: '"red"', inputs: [] }),
+                node("bad", "transform", { expression: '"grean"', inputs: [] }),
+                node("first", "notify", { bindings: { title: `${prefix}-wired` } }),
+                node("second", "notify", { bindings: { title: `${prefix}-misspelt` } })
+            ],
+            [
+                { from: "t", fromPort: "done", to: "good", toPort: "after" },
+                { from: "t", fromPort: "done", to: "bad", toPort: "after" },
+                { from: "good", fromPort: "value", to: "first", toPort: "color" },
+                { from: "bad", fromPort: "value", to: "second", toPort: "color" }
+            ]
+        );
+        expect((await run(workflowId)).state).toBe("done");
+
+        const stored = await db
+            .select()
+            .from(notifications)
+            .where(sql`user_id = ${owner.id} and title in (${`${prefix}-wired`}, ${`${prefix}-misspelt`})`);
+        expect(stored.find((row) => row.title === `${prefix}-wired`)?.color).toBe("red");
+        const misspelt = stored.find((row) => row.title === `${prefix}-misspelt`);
+        expect(misspelt, "a colour nobody can draw is not a reason to lose the notification").toBeDefined();
+        expect(misspelt?.color).toBeNull();
     });
 });
 

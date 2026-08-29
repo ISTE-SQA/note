@@ -137,3 +137,4 @@ Nothing outstanding.
 | [0096](0096-an-embed-draws-the-thing-not-the-editor.md)                    | An embed draws the thing, not the editor                                            | accepted   |
 | [0097](0097-an-answer-is-rendered-while-it-is-half-written.md)             | An answer is rendered while it is half-written                                      | accepted   |
 | [0098](0098-a-drop-lands-where-it-was-pointed.md)                          | A drop lands where it was pointed, and says so first                                | accepted   |
+| [0099](0099-a-notification-looks-like-what-it-is-about.md)                 | A notification looks like what it is about — an icon and a colour the emitter picks | accepted   |

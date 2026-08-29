@@ -459,6 +459,22 @@ export interface UiApi {
      */
     pickContainer(options?: { title?: string; types?: string[] }): Promise<string | null>;
     /**
+     * Asks the user to choose a lucide icon, resolving to its name — `null` if they chose "no icon",
+     * and `undefined` if they cancelled.
+     *
+     * Three outcomes and not two, deliberately: "clear it" and "leave it alone" are different
+     * answers, and a caller that treats a cancel as a clear wipes an icon somebody pressed Escape
+     * over.
+     *
+     * The grid is the shell's because the icon set is: the shell loads lucide once, into a chunk
+     * every glyph in the product shares, and it is the only thing that knows which of the sixteen
+     * hundred names resolve. A plugin's own grid would bundle them a second time, or offer a
+     * shortlist that the icon somebody wanted is not on.
+     *
+     * Resolve the name with {@link UiApi.icon} to draw it.
+     */
+    pickIcon(options?: { icon?: string | null; subject?: string }): Promise<string | null | undefined>;
+    /**
      * Labels one of the plugin's own elements with the shell's tooltip, and returns the detacher.
      *
      * **In a template, write `data-tip="Close"` instead** (ADR 0018) — the shell watches for it through

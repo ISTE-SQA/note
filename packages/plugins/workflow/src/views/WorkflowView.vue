@@ -1145,6 +1145,8 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     :node="selectedNode"
                     :templates="templates"
                     :models="models"
+                    :icon="ctx.ui.icon"
+                    :pick-icon="ctx.ui.pickIcon"
                     :container-types="containerTypes"
                     :wired-inputs="wiredInputs"
                     :problems="graph.problemsByNode.value.get(selectedNode.id) ?? []"

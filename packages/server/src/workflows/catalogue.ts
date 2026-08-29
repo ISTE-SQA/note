@@ -196,7 +196,10 @@ export async function buildCatalogue(
         id: "notify",
         kind: "notify",
         label: "Notify",
-        description: "Puts a line in the owner's notification centre.",
+        description:
+            "Puts a line in the owner's notification centre. The icon and its colour are yours to " +
+            "choose — set them here, or wire them in so a step further up decides how much this one " +
+            "matters.",
         icon: "bell",
         group: "Steps",
         config: {},

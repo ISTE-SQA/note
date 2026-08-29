@@ -46,8 +46,9 @@ import { computed, ref, useTemplateRef } from "vue";
  * into it from a step that worked out how much this one matters. So the thing that distinguishes one
  * row from another is now something somebody chose, rather than something the platform repeated.
  *
- * The time moved to the top right, where the eye goes for it, and where it no longer costs a line of
- * its own.
+ * The time went with it, to the bottom right corner — where it costs no line of its own and is flush
+ * with the row's edge. It is not in the *top* right because the dismiss button is, and a control that
+ * only appears on hover must not reserve a timestamp's width on every row that nobody is pointing at.
  *
  * ### The rest of the body, on hover
  *
@@ -77,6 +78,22 @@ const tint = computed(() => notificationTint(props.notification));
 
 const body = useTemplateRef<HTMLElement>("body");
 const clamped = ref(false);
+
+/**
+ * Whether this row is too short to show the dismiss button and the timestamp at once.
+ *
+ * They share the right-hand corner — the X at the top of it, the time at the bottom — and on a row
+ * with a body there is a line between them, so both stay visible while the pointer is on the row. A
+ * row that is only a title is *one line tall*, and there the two are the same place: the X is drawn
+ * over the time, and a 24px chip does not quite cover the word "now", so a stub of it sticks out
+ * beside the button. Measured at 4px for "now" and more for "5 min", which reads as a rendering
+ * fault rather than as a control.
+ *
+ * So on those rows the time steps aside instead of being half-covered. A row with neither a body nor
+ * actions is the one-line case; a title long enough to wrap makes it two lines and this then gives up
+ * the timestamp for the moment the pointer is on it, which is the whole cost of not measuring.
+ */
+const tight = computed(() => props.notification.body === null && props.notification.actions.length === 0);
 
 // Fires once when the element arrives, which is what makes this survive being mounted inside a
 // popover that is still animating open: a transform does not change either number, but a row that
@@ -157,16 +174,6 @@ function act(action: NotificationAction): void {
                         >
                             ×{{ notification.count }}
                         </Badge>
-
-                        <!--
-                            Top right, on the title's line. The dismiss button is further right again
-                            and holds its width whether or not it is showing, so arriving at a row
-                            with the pointer does not move the time out from under it.
-                        -->
-                        <RelativeTime
-                            :value="notification.updatedAt"
-                            class="relative z-10 mt-px shrink-0 text-xs text-muted-foreground"
-                        />
                     </div>
 
                     <p
@@ -195,14 +202,41 @@ function act(action: NotificationAction): void {
                 </div>
 
                 <!--
+                    The bottom right corner, which is where it is because of what is in the *top*
+                    right: the dismiss button.
+
+                    On the title's line, the time was pushed a button's width in from the edge — the
+                    dismiss holds its column whether or not it is showing, so the timestamp sat
+                    forty-odd pixels short of the row's edge and read as floating rather than as
+                    aligned to anything. `self-end` drops it to the bottom of whatever the row turned
+                    out to be, so it is flush right in both directions and the two never contend for
+                    the same corner.
+
+                    On a row with no body there is only one line, so bottom right and top right are
+                    the same place and the dismiss covers this while the pointer is on the row. That
+                    is the right way round: the time is what you want at rest, and the X is what you
+                    reached for.
+                -->
+                <RelativeTime
+                    :value="notification.updatedAt"
+                    class="relative z-10 shrink-0 self-end text-xs text-muted-foreground"
+                    :class="tight ? 'group-hover:opacity-0' : ''"
+                    :data-tight="tight ? 'true' : 'false'"
+                />
+
+                <!--
                     Ghost on a row that also lights up on hover: the row's wash is `accent/50` so that
                     the button's own `accent` still reads on top of it. At full strength the two were
                     the same colour and pointing at the dismiss showed nothing.
+
+                    **Out of the flow**, which is the fix: in it, this reserved its width on every row
+                    including the ones nobody is pointing at. On a row too short for both, the time
+                    steps aside for it instead of being half-covered — see {@link tight}.
                 -->
                 <Button
                     size="icon-xs"
                     variant="ghost"
-                    class="relative z-10 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                    class="absolute top-2 right-2 z-10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     aria-label="Dismiss"
                     data-tip="Dismiss"
                     data-testid="notification-dismiss"

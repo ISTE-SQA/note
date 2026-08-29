@@ -33,11 +33,6 @@
     border-bottom: 1px solid var(--border);
 }
 
-/* A wide table scrolls inside its own box rather than widening the reading column. */
-.wiki-table-scroll {
-    overflow-x: auto;
-}
-
 /*
  * A table drawn the way the table *container* is drawn (`plugins/table/src/style.css`), because in a
  * document that is what a table is — the same grid, the same header tint, the same corners. A

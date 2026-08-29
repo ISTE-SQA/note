@@ -5,6 +5,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { PICKER_FIELD } from "../lib/picker";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, formatDay, sameMonth } from "../lib/model";
+import { elementOf } from "@note/ui/lib/element";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -52,24 +53,8 @@ const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const showing = ref(false);
 const fieldRef = ref<unknown>();
 
-/**
- * The rendered element, not the component.
- *
- * `ref` on a component gives Vue the *instance*, and this control drives its popup from the real
- * node — `getBoundingClientRect` to place it, `focus` to hand focus back. Reading `$el` is what turns
- * one into the other. It cost a `getBoundingClientRect is not a function` at runtime, which nothing
- * typechecked: a template ref's declared type is not checked against what the template puts in it.
- */
-function elementOf(value: unknown): HTMLButtonElement | undefined {
-    if (value instanceof HTMLElement) {
-        return value as HTMLButtonElement;
-    }
-    const root = (value as { $el?: unknown } | null | undefined)?.$el;
-    return root instanceof HTMLElement ? (root as HTMLButtonElement) : undefined;
-}
-
 /** What every caller here wants: the `<button>` itself. */
-const field = computed(() => elementOf(fieldRef.value));
+const field = computed(() => elementOf<HTMLButtonElement>(fieldRef.value));
 
 const value = computed(() => {
     const [year, month, day] = props.modelValue.split("-").map(Number);
@@ -211,7 +196,7 @@ watch(
             <!-- One month tall: no year pane to leave room for. -->
             <div class="relative grid overflow-hidden">
                 <Transition :name="transition">
-                    <div :key="shown.getTime()" class="picker-pane">
+                    <div :key="shown.getTime()">
                         <MiniMonth
                             :month="shown"
                             :selected="value"

@@ -280,7 +280,7 @@ async function onDrop(event: DragEvent): Promise<void> {
              a short list that is not rooms. The search bar stays `sticky` — the viewport is the
              scroll container, so it pins against the same edge it always did. -->
         <ScrollArea
-            class="chat-rail scroll-area-fill min-w-0 flex-1"
+            class="scroll-area-fill min-w-0 flex-1"
             :style="canSplit ? { flex: `0 0 ${railWidth}px` } : undefined"
         >
             <nav class="flex flex-1 flex-col pb-3" aria-label="Rooms">

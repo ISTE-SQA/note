@@ -876,15 +876,22 @@ function agendaDay(entry: CalendarEntry): string {
                     <ChevronRight />
                 </Button>
             </div>
-            <h2 class="text-[0.9375rem] font-semibold">
-                <button
-                    class="cursor-pointer rounded-md border border-transparent bg-transparent px-2 py-0.5 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+            <h2>
+                <!-- A `ghost` `Button`, like the arrows either side of it are `outline` ones. It was a
+                     `<button>` with that variant's hover pair written out, which is the shape a control
+                     drifts in: the arrows gained a focus ring from the component and this did not. The
+                     type is stated here rather than on the `<h2>` because the component sets its own,
+                     and a size inherited through a wrapper is a size the button silently overrides. -->
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="px-2 text-[0.9375rem] font-semibold"
                     type="button"
                     data-tip="Go to month"
                     @click="openPicker"
                 >
                     {{ heading }}
-                </button>
+                </Button>
             </h2>
             <div class="flex items-center gap-1">
                 <!-- The view you are on is the button that is filled, which is what `secondary` is

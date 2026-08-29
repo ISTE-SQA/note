@@ -197,9 +197,7 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
                 reference, which has to come out the other end as the chip naming it rather than as
                 `!embed[019ff…]{mode=link}` in the middle of somebody's sentence.
             -->
-            <div
-                class="note-prompt max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground"
-            >
+            <div class="max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground">
                 <MarkdownView :source="body" :embed="embed" />
             </div>
 
@@ -244,25 +242,31 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
                 <!-- The version switcher stays put rather than appearing on hover: it is state, not
                      an action, and a turn with three versions should say so without being touched. -->
                 <div v-if="versionCount > 1" class="flex items-center gap-0.5 text-xs" data-testid="chat-versions">
-                    <button
+                    <!-- The same `ghost`/`icon-xs` pair as the actions in the row above, which these
+                         two spelled out by hand and got wrong in the one way a class list always does:
+                         a bare `<button>` has no focus ring, so the stepper could be tabbed to and gave
+                         no sign of it. -->
+                    <Button
                         type="button"
-                        class="rounded p-0.5 hover:text-foreground disabled:opacity-40"
+                        variant="ghost"
+                        size="icon-xs"
                         aria-label="Previous version"
                         :disabled="turn.version === 0"
                         @click="step(-1)"
                     >
                         <ChevronLeft class="size-3.5" />
-                    </button>
+                    </Button>
                     <span class="tabular-nums">{{ turn.version + 1 }}/{{ versionCount }}</span>
-                    <button
+                    <Button
                         type="button"
-                        class="rounded p-0.5 hover:text-foreground disabled:opacity-40"
+                        variant="ghost"
+                        size="icon-xs"
                         aria-label="Next version"
                         :disabled="turn.version === versionCount - 1"
                         @click="step(1)"
                     >
                         <ChevronRight class="size-3.5" />
-                    </button>
+                    </Button>
                 </div>
             </div>
         </template>

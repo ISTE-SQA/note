@@ -4,6 +4,7 @@ import { PICKER_FIELD } from "../lib/picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { usesTwelveHourClock } from "../lib/locale";
+import { elementOf } from "@note/ui/lib/element";
 import { computed, nextTick, ref, watch } from "vue";
 
 /**
@@ -38,24 +39,8 @@ const step = 15;
 const showing = ref(false);
 const fieldRef = ref<unknown>();
 
-/**
- * The rendered element, not the component.
- *
- * `ref` on a component gives Vue the *instance*, and this control drives its popup from the real
- * node — `getBoundingClientRect` to place it, `focus` to hand focus back. Reading `$el` is what turns
- * one into the other. It cost a `getBoundingClientRect is not a function` at runtime, which nothing
- * typechecked: a template ref's declared type is not checked against what the template puts in it.
- */
-function elementOf(value: unknown): HTMLInputElement | undefined {
-    if (value instanceof HTMLElement) {
-        return value as HTMLInputElement;
-    }
-    const root = (value as { $el?: unknown } | null | undefined)?.$el;
-    return root instanceof HTMLElement ? (root as HTMLInputElement) : undefined;
-}
-
 /** What every caller here wants: the `<input>` itself. */
-const field = computed(() => elementOf(fieldRef.value));
+const field = computed(() => elementOf<HTMLInputElement>(fieldRef.value));
 const list = ref<HTMLElement>();
 
 /** What is in the box while it is being typed into; the model only moves when it parses. */

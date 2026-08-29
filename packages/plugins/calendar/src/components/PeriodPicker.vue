@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight } from "@lucide/vue";
 import { Button } from "@note/ui/button";
+import { elementOf } from "@note/ui/lib/element";
+import { Input } from "@note/ui/input";
 import { pickerCellClass } from "../lib/picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
@@ -106,9 +108,15 @@ function showMonth(month: Date): void {
 
 // --- typing a year ---------------------------------------------------------------------------------
 
+/** The one shape the title wears in both panes, so they cannot drift apart. */
+const TITLE = "flex-1 px-2 py-[0.1875rem] font-semibold tabular-nums";
+
 const editing = ref(false);
 const typed = ref("");
-const field = ref<HTMLInputElement>();
+const fieldRef = ref<unknown>();
+
+/** What both callers here want: the `<input>` itself, not the component ({@link elementOf}). */
+const field = computed(() => elementOf<HTMLInputElement>(fieldRef.value));
 
 /**
  * Set while Escape is throwing an edit away, and read by the blur it causes.
@@ -191,11 +199,11 @@ async function focusActive(event: Event): Promise<void> {
                     <ChevronLeft />
                 </Button>
 
-                <input
+                <Input
                     v-if="editing"
-                    ref="field"
+                    ref="fieldRef"
                     v-model="typed"
-                    class="w-full min-w-0 flex-1 rounded-[calc(var(--radius)-2px)] border border-border bg-background px-2 py-[0.1875rem] text-center font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                    class="h-8 flex-1 px-2 py-[0.1875rem] text-center font-semibold tabular-nums"
                     type="text"
                     inputmode="numeric"
                     maxlength="4"
@@ -203,25 +211,35 @@ async function focusActive(event: Event): Promise<void> {
                     @keydown.enter.prevent="commit"
                     @blur="commit"
                 />
-                <button
+                <!--
+                    The title between the arrows is a `Button` like the arrows are, and was a
+                    `<button>` with their look spelled out — twice, once per pane, so the two copies
+                    could drift apart without either one looking wrong. `ghost` is what those forty
+                    characters were saying; the overrides are what this one genuinely differs on.
+                -->
+                <Button
                     v-else-if="pane === 'days'"
-                    class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    variant="ghost"
+                    size="sm"
+                    :class="TITLE"
                     type="button"
                     data-tip="Pick a month"
                     @click="openMonths"
                 >
                     {{ monthLabel }}
-                </button>
-                <button
+                </Button>
+                <Button
                     v-else
-                    class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    variant="ghost"
+                    size="sm"
+                    :class="TITLE"
                     type="button"
                     data-tip="Type a year"
                     aria-label="Year, press to type one"
                     @click="startEditing"
                 >
                     {{ shown.getFullYear() }}
-                </button>
+                </Button>
 
                 <Button
                     variant="ghost"
@@ -238,7 +256,7 @@ async function focusActive(event: Event): Promise<void> {
                  months does not make the card jump under the pointer that flipped it. -->
             <div class="relative grid min-h-48 overflow-hidden">
                 <Transition :name="transition">
-                    <div :key="stageKey" class="picker-pane">
+                    <div :key="stageKey">
                         <MiniMonth
                             v-if="pane === 'days'"
                             :month="shown"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
 import { entryBox, sideForBox, type Anchor } from "../lib/interaction";
@@ -142,9 +143,11 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
                 The glyph is mail's, chat's and the library's own "open in a tab", because it is the
                 same act: a person who has learned it once in a mailbox has learned it here.
             -->
-            <button
+            <Button
                 type="button"
-                class="absolute top-2.5 right-2.5 z-10 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                variant="ghost"
+                size="icon-sm"
+                class="absolute top-2.5 right-2.5 z-10 size-7 text-muted-foreground"
                 aria-label="Open this event in a tab"
                 data-tip="Open in a tab"
                 data-testid="event-card-open"
@@ -160,7 +163,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
                         stroke-linejoin="round"
                     />
                 </svg>
-            </button>
+            </Button>
 
             <!--
                 The event, in a box that grows to it and stops.

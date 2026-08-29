@@ -2,6 +2,7 @@
 import { normaliseTitle, titleFromUrl } from "../lib/config";
 import { pipeTable, type PipeTable } from "../lib/pipe-table";
 import { renderBlocks } from "@note/editor-document/render";
+import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import type { EmbedRenderer } from "@note/editor-document";
 import { toAst, type Block } from "@note/editor-model";
 import { computed, h, nextTick, ref, watch, type VNode } from "vue";
@@ -68,13 +69,29 @@ function tableNode(table: PipeTable, key: number): VNode {
     // the body and rounded a corner in the middle of the grid. The table container draws its header
     // the same way, as a row of the body that is marked rather than sectioned off, and a copy out of
     // here reads the same either way — the first row is the header row.
-    return h("div", { key, class: "wiki-table-scroll" }, [
+    /*
+     * A wide table scrolls inside its own box rather than widening the reading column — in reka's
+     * `ScrollArea`, like every other scroller in this product (CLAUDE.md §3), and not the
+     * `overflow-x: auto` div it was. The same arrangement the table *container* uses for the same
+     * case: the component draws the bar, and a horizontal one is asked for by name.
+     *
+     * **The viewport is `h-auto`, and without it this is worse than what it replaces.** reka's
+     * viewport is `height: 100%`, which every other `ScrollArea` in the product resolves against a
+     * flex parent that has a definite height. A table sits in the *flow* of a page, where nothing in
+     * the chain has one — and the percentage does not fall back to the content's height here, it
+     * takes the window's: measured at 520px of box for an 87px table, with the horizontal bar pinned
+     * 430px below the thing it scrolls. Auto is the height a box in flow should have had all along,
+     * and it costs nothing: a table can only overflow sideways, so the direction that is given up was
+     * never going to be used.
+     */
+    return h(ScrollArea, { key, class: "max-w-full [&>[data-slot=scroll-area-viewport]]:h-auto" }, () => [
         h("table", { class: "wiki-table" }, [
             h("tbody", [
                 ...(table.header.length > 0 ? [row(table.header, "th", -1)] : []),
                 ...table.rows.map((cells, index) => row(cells, "td", index))
             ])
-        ])
+        ]),
+        h(ScrollBar, { orientation: "horizontal" })
     ]);
 }
 

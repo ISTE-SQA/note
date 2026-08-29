@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import StatusDot from "./StatusDot.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
 import type { ContainerContext } from "@note/plugin-api";
@@ -134,22 +135,25 @@ async function startChat(): Promise<void> {
             <p v-if="failure" class="text-destructive">{{ failure }}</p>
 
             <div class="flex items-center gap-1.5">
-                <button
+                <Button
                     v-if="!self"
                     type="button"
-                    class="inline-flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md bg-primary px-2 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                    size="sm"
+                    class="h-7 flex-1"
                     :disabled="busy"
                     data-testid="card-start-chat"
                     @click="startChat"
                 >
                     {{ busy ? "Opening…" : "Message" }}
-                </button>
+                </Button>
                 <!-- The way to the whole profile, which is a tab like everything else in this product —
                      and the same glyph mail puts on its own "open in a tab", because it is the same act.
                      A person who has learned it once in a mailbox has learned it here. -->
-                <button
+                <Button
                     type="button"
-                    class="ml-auto inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                    variant="outline"
+                    size="icon-sm"
+                    class="ml-auto size-7 text-muted-foreground"
                     aria-label="Open this person in a tab"
                     data-tip="Open in a tab"
                     data-testid="card-open"
@@ -165,7 +169,7 @@ async function startChat(): Promise<void> {
                             stroke-linejoin="round"
                         />
                     </svg>
-                </button>
+                </Button>
             </div>
         </PopoverContent>
     </Popover>

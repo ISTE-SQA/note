@@ -154,115 +154,12 @@
 }
 
 /*
- * The search panel's row for a chat message (ADR 0059).
+ * The search panel's row for a chat message (ADR 0059) is **not here**, and this note is what is left
+ * of it.
  *
- * Deliberately close to a line of the transcript rather than to the shell's own hit row: somebody
- * scanning results for "what did Anna say about the deploy" is reading faces and names, and a result
- * list that shapes chat like a list of documents makes them read every row to find that out.
- *
- * The rules live here rather than in the component because this row is mounted in a shadow root of its
- * own with only this plugin's sheet adopted, which is the same reason a scoped block would work and
- * this is the file that already holds the plugin's own shapes.
+ * Nine rules used to sit at this spot, kept on the reasoning that the row is mounted in a shadow root
+ * of its own with only this plugin's sheet adopted — which is true and is not a reason: a utility in
+ * `ChatHitRow.vue` compiles into that same sheet, and the calendar's equivalent row had been written
+ * that way all along. So the three hit rows in this product now say the same thing the same way, and
+ * the shape of a result is beside the markup that draws it.
  */
-
-.chat-hit {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-    min-width: 0;
-}
-
-.chat-hit-avatar {
-    flex: none;
-    width: 1.5rem;
-    height: 1.5rem;
-    border-radius: 999px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.625rem;
-    font-weight: 600;
-    overflow: hidden;
-    /* The face is decoration in this row — the name beside it is the answer — so it never grows. */
-    line-height: 1;
-}
-
-.chat-hit-avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-/*
- * **The body takes the rest of the row**, which is the whole of what makes the line above it work.
- *
- * Its default was `flex: 0 1 auto` — as wide as its content — so a short message left the column
- * hugging the avatar in the left third of a 646px panel, and the `margin-left: auto` below pushed the
- * time to the far edge of *that* rather than of the row. The two things the line does, ellipsing the
- * location and parking the time on the right, are both statements about the width of the panel, and
- * neither is true until the body is the width of the panel.
- */
-
-.chat-hit-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 0.05rem;
-    min-width: 0;
-}
-
-.chat-hit-head {
-    display: flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    min-width: 0;
-    font-size: 0.75rem;
-}
-
-.chat-hit-name {
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/*
- * Where it was said, which is the line's first thing to go (ADR 0064). It is context beside a name
- * that is the answer, so it gives up its width first and ellipses rather than pushing the speaker
- * out of a 340px panel.
- */
-
-.chat-hit-where {
-    color: var(--muted-foreground);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-    flex: 0 9 auto;
-}
-
-/* At the far edge, where a chat client puts it and where it is out of the way of the two things
- * being read together. */
-
-.chat-hit-when {
-    color: var(--muted-foreground);
-    white-space: nowrap;
-    flex: none;
-    margin-left: auto;
-    padding-left: 0.4rem;
-}
-
-/*
- * Two lines and then an ellipsis. A chat message has no length limit and a result list has twenty
- * rows: one person's paragraph must not be the whole panel.
- */
-
-.chat-hit-text {
-    font-size: 0.8125rem;
-    line-height: 1.35;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-}

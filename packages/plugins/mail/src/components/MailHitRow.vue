@@ -81,18 +81,31 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
 </script>
 
 <template>
-    <div class="mail-hit" data-testid="mail-hit">
+    <div class="flex min-w-0 items-start gap-2" data-testid="mail-hit">
         <MailAvatar :info="info ?? null" />
-        <span class="mail-hit-body">
+        <!--
+            **The body takes the rest of the row**, which is the whole of what makes the line below it
+            work. Its default is `flex: 0 1 auto` — as wide as its content — so a short message left the
+            column hugging the avatar in the left third of a 646px panel, and the date's `ml-auto` pushed
+            it to the far edge of *that* rather than of the row.
+        -->
+        <span class="flex min-w-0 flex-1 flex-col gap-[0.05rem]">
             <!--
                 Who, and where — and "where" shrinks to nothing as the reader gets closer to it
                 (ADR 0064): "Personal / INBOX" in the palette, "INBOX" in the account, nothing inside
                 the folder itself. The date goes to the far edge, where a mail client puts it.
             -->
-            <span class="mail-hit-head">
-                <span v-if="sender" class="mail-hit-sender">{{ sender }}</span>
-                <span v-if="place" class="mail-hit-where">{{ place }}</span>
-                <RelativeTime v-if="when" :value="when" class="mail-hit-when" />
+            <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
+                <span v-if="sender" class="truncate font-semibold">{{ sender }}</span>
+                <!-- Which account and which mailbox is the line's first thing to go (ADR 0064): it is
+                     context beside a name that is the answer, so it ellipses rather than pushing the
+                     sender out of the panel. -->
+                <span v-if="place" class="min-w-0 shrink-[9] truncate text-muted-foreground">{{ place }}</span>
+                <RelativeTime
+                    v-if="when"
+                    :value="when"
+                    class="ml-auto flex-none pl-[0.4rem] whitespace-nowrap text-muted-foreground"
+                />
             </span>
             <!--
                 The subject and the words that matched on **one** line, in that order, the way every
@@ -100,10 +113,34 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
                 stack of three, and a result list of those is a wall — the subject is a heading for the
                 quote rather than a thing of its own.
             -->
-            <span class="mail-hit-line">
-                <span class="mail-hit-subject">{{ hit.title || "(no subject)" }}</span>
-                <MarkedText v-if="hit.snippet" :text="hit.snippet" class="mail-hit-text" />
+            <!--
+                Two lines rather than one, because of where the match is: a `ts_headline` snippet is
+                built around the words that matched, not from the beginning of the mail, so one line
+                regularly cut the highlight off the end and left a row quoting the sentence *before* the
+                reason it is in the list.
+            -->
+            <span class="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere]">
+                <!-- Not bold: the sender above it is what the eye lands on, and two weights in three
+                     lines is a row with no shape. -->
+                <span class="text-foreground">{{ hit.title || "(no subject)" }}</span>
+                <MarkedText
+                    v-if="hit.snippet"
+                    :text="hit.snippet"
+                    class="mail-hit-quote text-[0.75rem] text-muted-foreground"
+                />
             </span>
         </span>
     </div>
 </template>
+
+<!--
+    The gap between the subject and the quote, drawn rather than typed so that a mail with no snippet
+    does not end in a dangling dash. A rule because it is content in a pseudo-element, which is the one
+    thing a class list cannot carry — and scoped, because `MarkedText` is a child of this template and a
+    parent's scope id lands on a child component's root element.
+-->
+<style scoped>
+.mail-hit-quote::before {
+    content: " — ";
+}
+</style>

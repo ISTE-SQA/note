@@ -3,6 +3,7 @@ import { inlineReferences, renderableDocument, sanitiseMailHtml, withImages, wit
 import { text } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
+import { Button } from "@note/ui/button";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /**
@@ -351,15 +352,22 @@ watch(dark, draw);
             <span class="min-w-48 flex-1 text-[0.8125rem] text-muted-foreground">
                 {{ blocked.length }} remote {{ blocked.length === 1 ? "image" : "images" }} not loaded
             </span>
-            <button
-                class="mail-button"
+            <!--
+                `@note/ui`'s `Button`, not a `<button>` wearing `.mail-button`: that class went when this
+                plugin's stylesheet became utilities, and nothing removed it from here — so the one
+                control in the reader was drawn by the user agent, a grey system button in a themed
+                banner, with no focus ring and no disabled state but the browser's own.
+            -->
+            <Button
+                variant="outline"
+                size="sm"
                 type="button"
                 :disabled="loadingImages"
                 data-tip="Loading them tells the sender you opened this."
                 @click="loadImages"
             >
                 {{ loadingImages ? "Loading…" : "Load images" }}
-            </button>
+            </Button>
         </div>
         <p v-if="imageFailure" class="px-[0.1rem] py-2 text-destructive">{{ imageFailure }}</p>
 

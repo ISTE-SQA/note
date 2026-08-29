@@ -192,115 +192,12 @@
     min-block-size: 0;
 }
 
-/* On a row it sits in front of the sender, and must not stretch the line. */
-
-.mail-row-from .mail-draft-badge {
-    margin-right: 0.35rem;
-}
-
 /*
- * The search panel's row for a mail (ADR 0059).
+ * The search panel's row for a mail (ADR 0059) is **not here**, and this note is what is left of it.
  *
- * Shaped like a row of the list rather than like the shell's own hit row, for the reason the component
- * gives: somebody searching a mailbox is very often searching for a *person*, and sender and date are
- * what a mail client puts first everywhere else in this product.
- *
- * Here rather than in the component because the row is mounted in a shadow root of its own with only
- * this plugin's sheet adopted, and because this is the file that already holds the list's shapes.
+ * Nine rules used to sit at this spot, kept on the reasoning that the row is mounted in a shadow root
+ * of its own with only this plugin's sheet adopted — which is true and is not a reason: a utility in
+ * `MailHitRow.vue` compiles into that same sheet, and the calendar's equivalent row had been written
+ * that way all along. The one thing that could not go with them is the dash between the subject and
+ * the quote, which is content in a pseudo-element; it is a `<style scoped>` block in that component.
  */
-
-.mail-hit {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-    min-width: 0;
-}
-
-/*
- * **The body takes the rest of the row**, which is the whole of what makes the line above it work.
- *
- * Its default was `flex: 0 1 auto` — as wide as its content — so a short message left the column
- * hugging the avatar in the left third of a 646px panel, and the `margin-left: auto` below pushed the
- * time to the far edge of *that* rather than of the row. The two things the line does, ellipsing the
- * location and parking the time on the right, are both statements about the width of the panel, and
- * neither is true until the body is the width of the panel.
- */
-
-.mail-hit-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 0.05rem;
-    min-width: 0;
-}
-
-.mail-hit-head {
-    display: flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    min-width: 0;
-    font-size: 0.75rem;
-}
-
-.mail-hit-sender {
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/*
- * Which account and which mailbox, which is the line's first thing to go (ADR 0064): it is context
- * beside a name that is the answer, so it ellipses rather than pushing the sender out of the panel.
- */
-
-.mail-hit-where {
-    color: var(--muted-foreground);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-    flex: 0 9 auto;
-}
-
-.mail-hit-when {
-    color: var(--muted-foreground);
-    white-space: nowrap;
-    flex: none;
-    margin-left: auto;
-    padding-left: 0.4rem;
-}
-
-/*
- * Subject then quote, on one line that wraps to two — and two rather than one because of where the
- * match is. A `ts_headline` snippet is built around the words that matched, not from the beginning of
- * the mail, so one line regularly cut the highlight off the end and left a row quoting the sentence
- * *before* the reason it is in the list.
- */
-
-.mail-hit-line {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    font-size: 0.8125rem;
-}
-
-.mail-hit-subject {
-    /* Not bold: the sender above it is what the eye lands on, and two weights in three lines is a
-     * row with no shape. */
-    color: var(--foreground);
-}
-
-.mail-hit-text {
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-}
-
-/* The gap between the subject and the quote, drawn rather than typed so that a mail with no snippet
- * does not end in a dangling dash. */
-
-.mail-hit-text::before {
-    content: " — ";
-}

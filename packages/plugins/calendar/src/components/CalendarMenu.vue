@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
+import { Separator } from "@note/ui/separator";
 import { anchorAt } from "@note/ui/lib/anchor";
 import { type Anchor } from "../lib/interaction";
 import { nextTick } from "vue";
@@ -69,7 +70,12 @@ async function focusFirst(event: Event): Promise<void> {
                  dialog. -->
             <div class="flex flex-col" role="menu">
                 <template v-for="item in props.items" :key="item.id">
-                    <div v-if="item.danger" class="my-1 h-px bg-border"></div>
+                    <!-- `@note/ui`'s `Separator`, and **not decorative**: the wrapper defaults to
+                         `decorative`, which renders `role="none"` — exactly what the `<div>` this
+                         replaces already was. Inside a `role="menu"` the line is a real divider, so it
+                         says `role="separator"` and a screen reader announces where the destructive
+                         item begins. -->
+                    <Separator v-if="item.danger" :decorative="false" class="my-1" />
                     <button
                         class="cursor-pointer rounded-[calc(var(--radius)/2)] border-0 bg-none px-[0.45rem] py-[0.3rem] text-left font-[inherit] text-[0.8125rem] text-inherit not-disabled:hover:bg-accent not-disabled:hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40 data-[danger]:text-destructive"
                         :data-danger="item.danger ? '' : undefined"

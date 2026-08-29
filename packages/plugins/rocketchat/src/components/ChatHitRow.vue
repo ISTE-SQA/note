@@ -101,29 +101,54 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
 </script>
 
 <template>
-    <div class="chat-hit" data-testid="chat-hit">
+    <div class="flex min-w-0 items-start gap-2" data-testid="chat-hit">
+        <!-- The face is decoration in this row — the name beside it is the answer — so it never grows,
+             and `leading-none` keeps it a circle rather than a line box with a face in it. -->
         <span
-            class="chat-hit-avatar"
+            class="inline-flex size-6 flex-none items-center justify-center overflow-hidden rounded-full text-[0.625rem] leading-none font-semibold"
             :style="{ background: colours.background, color: colours.foreground }"
             aria-hidden="true"
         >
-            <img v-if="avatarUrl" :src="avatarUrl" alt="" />
+            <img v-if="avatarUrl" :src="avatarUrl" alt="" class="size-full object-cover" />
             <template v-else>{{ initialsOf(name, info?.username ?? "") }}</template>
         </span>
-        <span class="chat-hit-body">
+        <!--
+            **The body takes the rest of the row**, which is the whole of what makes the line below it
+            work. Its default is `flex: 0 1 auto` — as wide as its content — so a short message left the
+            column hugging the avatar in the left third of a 646px panel, and the time's `ml-auto` pushed
+            it to the far edge of *that* rather than of the row.
+        -->
+        <span class="flex min-w-0 flex-1 flex-col gap-[0.05rem]">
             <!--
                 Who, and where — and "where" shrinks to nothing as the reader gets closer to it
                 (ADR 0064), so the same row reads "Anna · Rocket.Chat / #backlog" in the palette and
                 "Anna" inside the room. The time goes to the far edge, where every chat client puts it
                 and where it stops sitting between the two things being read together.
             -->
-            <span class="chat-hit-head">
-                <span v-if="name" class="chat-hit-name">{{ name }}</span>
-                <span v-if="place" class="chat-hit-where">{{ place }}</span>
-                <RelativeTime v-if="when" :value="when" class="chat-hit-when" />
+            <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
+                <span v-if="name" class="truncate font-semibold">{{ name }}</span>
+                <!-- Where it was said gives up its width first (ADR 0064): it is context beside a name
+                     that is the answer, so it ellipses rather than pushing the speaker out of a 340px
+                     panel. -->
+                <span v-if="place" class="min-w-0 shrink-[9] truncate text-muted-foreground">{{ place }}</span>
+                <!-- At the far edge, where a chat client puts it and where it is out of the way of the
+                     two things being read together. -->
+                <RelativeTime
+                    v-if="when"
+                    :value="when"
+                    class="ml-auto flex-none pl-[0.4rem] whitespace-nowrap text-muted-foreground"
+                />
             </span>
-            <MarkedText v-if="hit.snippet" :text="hit.snippet" class="chat-hit-text" />
-            <span v-else class="chat-hit-text">{{ hit.title }}</span>
+            <!-- Two lines and then an ellipsis. A chat message has no length limit and a result list
+                 has twenty rows: one person's paragraph must not be the whole panel. -->
+            <MarkedText
+                v-if="hit.snippet"
+                :text="hit.snippet"
+                class="line-clamp-2 text-[0.8125rem] leading-[1.35] [overflow-wrap:anywhere]"
+            />
+            <span v-else class="line-clamp-2 text-[0.8125rem] leading-[1.35] [overflow-wrap:anywhere]">{{
+                hit.title
+            }}</span>
         </span>
     </div>
 </template>

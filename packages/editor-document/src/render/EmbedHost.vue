@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { EmbedRenderer } from "../editor/widgets";
 import type { EmbedMode } from "@note/editor-model";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /**
  * An embedded container inside rendered (non-editable) markdown.
@@ -75,19 +75,52 @@ const style = computed(() =>
     props.width === undefined ? undefined : { inlineSize: `${props.width}%`, maxInlineSize: `${props.width}%` }
 );
 let dispose: (() => void) | undefined;
+/**
+ * Which drawing is the current one, so a mount that finishes after it stopped being wanted is thrown
+ * away rather than left on screen. `props.render` is asynchronous — the shell loads a plugin behind
+ * it — and two of them can be in flight at once when the source changes twice quickly.
+ */
+let generation = 0;
 
-onMounted(async () => {
-    if (!props.render || !host.value) {
+/**
+ * Draws the container, again if it has already been drawn once.
+ *
+ * **It has to be redrawable.** This used to mount in `onMounted` and never look again, on the
+ * assumption that markdown is rendered from a finished string. The agent's answers are not finished
+ * strings: they are rendered token by token as they stream, so `!embed[019ff…]{mode=link}` exists for
+ * a moment as `!embed[019ff…]` — a complete, valid embed with no options, which means *mode embed*.
+ * The whole container mounted there, the `{mode=link}` arrived a token later, and nothing re-ran: the
+ * answer kept a full-width card where the sentence had asked for a chip, until the page was reloaded
+ * and the same text rendered correctly from the start. That is one bug with two renderings of one
+ * document, which is the thing this component exists to prevent.
+ */
+async function draw(): Promise<void> {
+    const mine = ++generation;
+    dispose?.();
+    dispose = undefined;
+    failed.value = false;
+    missing.value = false;
+    chrome.value = undefined;
+    size.value = undefined;
+    // `missing` puts the link where the mount point was, so the element to draw into only exists
+    // again once the reset above has been rendered.
+    await nextTick();
+    if (!props.render || !host.value || mine !== generation) {
         return;
     }
     try {
         // `readonly` because *this* renderer is the read-only one: rendered markdown is a reading
         // surface, and a container mounted inside it is being read too. The editor's widget passes
         // no such flag, which is what keeps a table editable in place in a document (§7.1).
-        dispose = await props.render(props.containerId, host.value, {
+        const drawn = await props.render(props.containerId, host.value, {
             mode: reference.value ? "reference" : "embed",
             readonly: true
         });
+        if (mine !== generation) {
+            drawn?.();
+            return;
+        }
+        dispose = drawn;
         chrome.value = host.value.dataset.noteEmbedChrome;
         size.value = host.value.dataset.noteEmbedSize;
         if (props.fallbackHref && host.value.dataset.noteEmbedState === "unavailable") {
@@ -98,11 +131,24 @@ onMounted(async () => {
             missing.value = true;
         }
     } catch {
-        failed.value = true;
+        if (mine === generation) {
+            failed.value = true;
+        }
     }
-});
+}
 
-onBeforeUnmount(() => dispose?.());
+onMounted(draw);
+
+/**
+ * What is drawn, and how. Not `render`: callers build that function in a `setup`, and a caller that
+ * builds a new one on every parent render would remount the world for no change at all.
+ */
+watch([() => props.containerId, () => props.mode], () => void draw());
+
+onBeforeUnmount(() => {
+    generation++;
+    dispose?.();
+});
 </script>
 
 <template>
@@ -115,7 +161,16 @@ onBeforeUnmount(() => dispose?.());
         :style="missing ? undefined : style"
     >
         <a v-if="missing" class="note-embed-missing" :href="fallbackHref">{{ label ?? fallbackHref }}</a>
-        <div v-else-if="render && !failed" ref="host" class="note-embed-host"></div>
+        <!--
+            Keyed by what is being drawn, so a redraw gets a *fresh* element to draw into.
+
+            It has to be fresh. The shell mounts an embed into a shadow root it attaches to this
+            element, and a shadow root cannot be taken off again — so a chip mounted into the same
+            element afterwards would be light DOM under a root with no slot, which is to say
+            invisible. The dataset the mount point carries back (`chrome`, `size`, `state`) is the
+            previous drawing's for the same reason.
+        -->
+        <div v-else-if="render && !failed" :key="`${containerId}:${mode}`" ref="host" class="note-embed-host"></div>
         <span v-else-if="failed" class="note-embed-failed">This container could not be loaded.</span>
         <span v-else class="note-embed-unmounted">{{ label ?? (reference ? "Reference" : "Embedded container") }}</span>
     </div>

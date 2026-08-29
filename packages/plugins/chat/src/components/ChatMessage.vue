@@ -9,6 +9,7 @@ import { Textarea } from "@note/ui/textarea";
 import type { ApprovalRequest } from "@note/protocol";
 import type { ChatTurn } from "../lib/state.js";
 import { messageBody } from "../lib/message-documents.js";
+import { asFarAsItIsWritten } from "../lib/streaming-markdown.js";
 import type { EmbedRenderer } from "@note/editor-document";
 import { MarkdownView } from "@note/editor-document/render";
 import { platform } from "../lib/context.js";
@@ -65,8 +66,14 @@ const isUser = computed(() => node.value.role === "user");
  */
 const body = computed(() => messageBody(node.value.containerId) ?? node.value.content);
 
-/** Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1). */
-const answer = computed(() => body.value);
+/**
+ * Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1).
+ *
+ * While the answer is arriving it is cut back to what is finished — see `asFarAsItIsWritten`. The
+ * only thing that costs is that a reference appears a token after the id does, and what it buys is
+ * that it never appears as the whole container first.
+ */
+const answer = computed(() => (props.turn.streaming ? asFarAsItIsWritten(body.value) : body.value));
 
 /**
  * The timeline rows.

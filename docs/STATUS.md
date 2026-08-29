@@ -2,7 +2,34 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): a turn is legible while it is happening, and a quoted workflow is a workflow.**
+**2026-08-29 (last): an answer is rendered while it is half-written.**
+
+ADR 0097. Two screenshots of one answer, the second taken after a reload: the live one had a whole
+workflow canvas between two sentences, the reloaded one had the chip the sentence had asked for.
+
+`!embed[019ff…]{mode=link}` is a reference. Halfway through it is `!embed[019ff…]` — to the parser a
+_complete_ embed with no options, which means the container itself, full width — and `EmbedHost`
+mounted once in `onMounted` and never looked again, so the first reading was the final one. A reload
+parsed the finished string and drew the chip, which is why the bug looked like a mystery rather than
+like a race.
+
+- **Rendered markdown redraws.** An embed is drawn again when its container or mode changes, into a
+  fresh element (the shell attaches a shadow root to the one it is handed, and a chip mounted into
+  the same element afterwards is light DOM under a root with no slot: invisible). Generation-counted,
+  because drawing is asynchronous.
+- **A streaming source holds back its unfinished tail.** The renderer cannot know a string is still
+  growing; the chat does, and cuts a trailing embed off the answer while the turn streams. So the
+  container is never mounted for the space of a frame and taken away again.
+- **The mock provider streams a long word in twelve-character pieces**, and names what it creates the
+  way the system prompt asks a model to. Without both, no test below the browser could produce the
+  intermediate state, and the whole thing was invisible to 2200 green tests.
+
+Verified by putting the bug back: with the two fixes stashed, a browser probe watching every frame
+saw a mounted container 162px tall while the answer streamed and a 16px chip after a reload — the
+report exactly. With them restored, the chip and nothing else, from the first frame through the
+reload.
+
+**2026-08-29: a turn is legible while it is happening, and a quoted workflow is a workflow.**
 
 Five reports from the running instance, four of them about the same screen.
 

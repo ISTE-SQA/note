@@ -379,6 +379,22 @@ test.describe("the agent", () => {
         await expect(page.getByRole("treeitem", { name: refused, exact: true })).toHaveCount(0);
 
         /*
+         * And it is *named* in the answer the way the prompt asks a model to name what it made: a
+         * chip in the sentence, not the container itself.
+         *
+         * The reference arrives in pieces, because `mock.ts` streams a long word the way a model
+         * does — so for a moment the answer holds `!embed[019ff…]`, which is a complete embed with
+         * no options and therefore means the whole container, full width. That drawing used to stay
+         * on screen until the page was reloaded, at which point the same text rendered as the chip:
+         * one answer with two renderings, which is what this asserts is gone.
+         */
+        const named = panel(page).getByTestId("agent-embed").last();
+        await expect(named).toBeVisible({ timeout: 30_000 });
+        await expect(named).toContainText(made);
+        await expect(panel(page).locator('.note-embed[data-note-mode="embed"]')).toHaveCount(0);
+        await expect(panel(page).getByTestId("chat-message").last()).not.toContainText("!embed[");
+
+        /*
          * And it is taken away again.
          *
          * The mock's `create` puts the container in the account's **root** — it reads the root id out

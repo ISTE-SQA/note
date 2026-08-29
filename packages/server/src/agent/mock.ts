@@ -125,13 +125,24 @@ export class MockProvider implements LlmProvider {
         }
 
         const found = results.map((message) => message.content).join("\n");
+        /*
+         * The id of what was just created, read back out of the tool's own result — the only way the
+         * mock can learn one, as with the root above.
+         *
+         * It is named the way `prompt.ts` asks a model to name what it made: a reference, in the
+         * middle of a sentence. That construct is the one whose *half-written* form means something
+         * else — `!embed[019ff…]` with no options yet is the whole container, drawn full width — so a
+         * mock that never wrote one left the path that has to survive being rendered token by token
+         * with nothing exercising it.
+         */
+        const made = create ? /with id ([0-9a-f-]{36})/i.exec(found)?.[1] : undefined;
         // "Here is what the search found" is wrong for a round that did not search — an approval that
         // was declined, or a container that was created — and a mock that misreports what it just did
         // is a mock that makes a screenshot of a real bug look normal.
         const body = !found.trim()
             ? `Nothing in your containers matched **${keywords(prompt)}**.\n`
             : create || remember
-              ? `${found}\n`
+              ? `${found}\n${made ? `\nIt is here: !embed[${made}]{mode=link}, in your own root.\n` : ""}`
               : `Here is what the search found for **${keywords(prompt)}**:\n\n${found}\n`;
         yield* words(`${body}\n_Answered by the mock provider — no language model was involved._`, "text");
     }
@@ -146,9 +157,27 @@ function keywords(prompt: string): string {
 /** Streams a string the way a model would, so the client's incremental rendering is exercised. */
 function* words(text: string, type: "text" | "reasoning"): Generator<ProviderEvent> {
     for (const chunk of text.split(/(?<=\s)/)) {
-        if (chunk) {
-            yield type === "text" ? { type: "text", delta: chunk } : { type: "reasoning", delta: chunk };
+        for (const piece of pieces(chunk)) {
+            yield type === "text" ? { type: "text", delta: piece } : { type: "reasoning", delta: piece };
         }
+    }
+}
+
+/** How much of a long word arrives at once. A model's tokens are shorter than its words. */
+const tokenish = 12;
+
+/**
+ * A word, in the pieces a model would send it in.
+ *
+ * Whole words were close enough until the mock started writing embeds. `!embed[019ff…]{mode=link}`
+ * has no space in it, so a mock that emitted it in one delta never produced the state the renderer
+ * has to survive — `!embed[019ff…]`, a *complete* embed with no options, which means the container
+ * itself rather than a chip. That is the state that put a whole workflow canvas in the middle of an
+ * answer until the page was reloaded, and nothing below the browser could see it happen.
+ */
+function* pieces(chunk: string): Generator<string> {
+    for (let at = 0; at < chunk.length; at += tokenish) {
+        yield chunk.slice(at, at + tokenish);
     }
 }
 

@@ -49,9 +49,24 @@ const TEXT_DRAG_TYPE = "application/x-note-text-drag";
 /** Fired on `document` by the editor that inserted the text; the one that lost it deletes its range. */
 const TAKEN_EVENT = "note-text-taken";
 
-/** Whether a drag carries text at all — a Note editor's, another application's, or a task item's. */
+/**
+ * Whether a drag carries text at all — a Note editor's, another application's, or a task item's.
+ *
+ * **And is not a container**, which is the whole of the second clause. A container dragged out of the
+ * sidebar carries `text/plain` as well, so that it can be dropped into other applications, and that
+ * made every container drag look like a text drag out here. Over the *content* it did not show: the
+ * container handler runs first and `marginText` steps aside for anything already claimed. In the
+ * margin beside the text the two race, and this one was winning — so a container held over the empty
+ * strip beside a page drew the text caret (a bar at the nearest card's edge) instead of the rule that
+ * says which two blocks it would land between, and the drop it was offering would have inserted the
+ * container's *title* as a word. Reported 2026-08-29: "there should be the blue line and not the
+ * cursor there ... when I do not drag over the main editor area, but the empty space left of it".
+ *
+ * `dragstart` already drew this line for the same reason (a grip fills `dataTransfer` with a
+ * container before it runs); this is that rule, on the receiving side.
+ */
 export function isTextDrag(event: DragEvent): boolean {
-    return event.dataTransfer?.types.includes("text/plain") === true;
+    return event.dataTransfer?.types.includes("text/plain") === true && !isContainerDrag(event);
 }
 
 /** Whether it is *ours*, which is the part that can be moved rather than copied. */

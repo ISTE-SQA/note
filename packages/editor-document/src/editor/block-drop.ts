@@ -35,11 +35,15 @@ const setBlockDropLine = StateEffect.define<number | null>();
  * point under the last line is the end of the document, which is where somebody pointing there means.
  */
 export function insertionLineAt(view: EditorView, event: { clientX: number; clientY: number }): number | null {
-    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
-    if (pos == null) {
-        return null;
-    }
-    const line = view.state.doc.lineAt(pos);
+    // **By height, not by position.** Which two blocks a block lands between is a question about the
+    // pointer's y and nothing else, and `posAtCoords` — even the imprecise form, which is meant never
+    // to answer null — does answer null for a point level with a **card**: the line there is replaced
+    // by a widget, so there is no text to estimate a column in. Every such point is in the margin
+    // beside a card, which is where the answer was `null`, the rule was taken down, and a container
+    // held out there promised nothing at all. Reported 2026-08-29 as "there should be the blue line".
+    const y = event.clientY - view.documentTop;
+    const block = view.lineBlockAtHeight(y);
+    const line = view.state.doc.lineAt(block.from);
     // **An empty line is one gap, not two.** Above it and below it are the same place — the same
     // character position, the same result — so offering both draws two rules for one outcome and asks
     // a question with one answer. It is most obvious in an empty table cell, which is nothing *but* an
@@ -48,9 +52,7 @@ export function insertionLineAt(view: EditorView, event: { clientX: number; clie
     if (line.text.trim() === "") {
         return line.number;
     }
-    const block = view.lineBlockAt(line.from);
-    const middle = view.documentTop + (block.top + block.bottom) / 2;
-    return event.clientY < middle ? line.number : line.number + 1;
+    return y < (block.top + block.bottom) / 2 ? line.number : line.number + 1;
 }
 
 /** Where that line number puts the text: the start of the line, or the end of the document. */

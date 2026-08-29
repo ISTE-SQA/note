@@ -11,6 +11,9 @@ import { afterEach, describe, expect, it } from "vitest";
  * drawn while a drag is over the editor and taken away when it goes, and a hop between two elements
  * inside the content is not "it went".
  */
+/** One block embed, which is a whole card on screen and one line of source in here. */
+const EMBED = "!embed[019ff718-3a5e-7524-b39a-4ff21aeeb9d8]{mode=embed}";
+
 let view: EditorView | undefined;
 
 afterEach(() => {
@@ -82,6 +85,54 @@ describe("the drop caret", () => {
         expect(caret(view)).not.toBeNull();
 
         drag("dragleave", view.contentDOM, document.body);
+        expect(caret(view)).toBeNull();
+    });
+
+    /**
+     * The two halves of the report on 2026-08-29 — a screenshot of a two-pixel bar down the side of a
+     * card, with the drag long over. A card is one line of source drawn as a page-high object, so a
+     * point anywhere on it resolves *inside* `!embed[…]`: the caret drawn there is as tall as the card,
+     * and the drop taken there splices text into a uuid.
+     */
+    it("answers at the edge of a card, never inside its markup", () => {
+        const view = editor(`${EMBED}\nA paragraph`);
+        const card = view.state.doc.line(1);
+        // `posAtCoords` is stubbed because jsdom has no `getClientRects` on a text range and throws
+        // inside it. What is under test is what this file does with the answer, not how CodeMirror
+        // arrives at one: a point anywhere on a card resolves to a position inside `!embed[…]`, and
+        // text put *there* is text spliced into a uuid.
+        view.posAtCoords = () => Math.round((card.from + card.to) / 2);
+        const at = dropPointAt(view, { clientX: 4, clientY: 20 });
+        expect([card.from, card.to]).toContain(at);
+
+        showDropCaret(view, { clientX: 4, clientY: 20 });
+        // Drawn, and the placement caps it at one line: a bar the height of the card is the bug.
+        expect(caret(view)).not.toBeNull();
+    });
+
+    it("keeps the edge for a page that is one card and nothing else", () => {
+        const view = editor(EMBED);
+        const card = view.state.doc.line(1);
+        view.posAtCoords = () => Math.round(card.to / 2);
+        expect([card.from, card.to]).toContain(dropPointAt(view, { clientX: 4, clientY: 20 }));
+    });
+
+    it("comes down when the drag ends somewhere this editor never hears about", () => {
+        const view = editor("a line of text");
+        showDropCaret(view, { clientX: 4, clientY: 20 });
+        expect(caret(view)).not.toBeNull();
+
+        // A drag released on a card, in another editor or on the shell's pane: CodeMirror discards
+        // the `drop` and the `dragend` before any observer of this editor's runs, and the bar used to
+        // be left on screen for the rest of the session.
+        drag("dragend", document.body);
+        expect(caret(view)).toBeNull();
+    });
+
+    it("comes down when the drop itself lands somewhere else", () => {
+        const view = editor("a line of text");
+        showDropCaret(view, { clientX: 4, clientY: 20 });
+        drag("drop", document.body);
         expect(caret(view)).toBeNull();
     });
 

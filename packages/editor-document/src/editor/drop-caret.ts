@@ -1,5 +1,6 @@
 import { EditorView, ViewPlugin, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
+import { blockEmbedLine } from "./embed-select.js";
 
 /**
  * The caret that says where a drop will land, and it is **this package's** rather than CodeMirror's.
@@ -55,7 +56,41 @@ const dropCaretPos = StateField.define<number | null>({
  * somewhere the person had not pointed at, and did it silently.
  */
 export function dropPointAt(view: EditorView, event: { clientX: number; clientY: number }): number {
-    return view.posAtCoords({ x: event.clientX, y: event.clientY }, false) ?? view.state.selection.main.head;
+    const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false) ?? view.state.selection.main.head;
+    return besideACard(view, at, event.clientY) ?? at;
+}
+
+/**
+ * The nearest position **outside** the card, for a point that resolved onto one — and null for a
+ * point that did not, which is nearly every point.
+ *
+ * A card is a page-high object drawn for one line of source, so `posAtCoords` answers with a position
+ * *inside* `!embed[<uuid>]{mode=embed}` for anything aimed anywhere on it — the room to the right of a
+ * narrow table, the strip beside it, the middle of the card. Two things then went wrong with one
+ * cause. The caret drawn there is as tall as the position it points at, which is the whole card: a
+ * two-pixel bar down its left edge, reported 2026-08-29 as "I would not call this fixed". And a drop
+ * taken there splices text into the middle of a uuid, which is the card silently becoming a paragraph
+ * of markup — the hazard `placeEmbed` has a guard of its own for.
+ *
+ * Both stop being possible if the *point* is never inside a card. Above the middle of it means before
+ * it and below means after it, which is what a person dragging something at a card means and what the
+ * block rule (ADR 0081) has always promised for the same gesture.
+ */
+function besideACard(view: EditorView, pos: number, clientY: number): number | null {
+    const line = blockEmbedLine(view.state.doc, pos);
+    if (!line) {
+        return null;
+    }
+    const block = view.lineBlockAt(line.from);
+    // In the editor's own coordinates: `lineBlockAt` measures from the top of the document and the
+    // pointer is in the window, and the space above the text is not small.
+    const below = clientY - view.documentTop > (block.top + block.bottom) / 2;
+    // The **edge** of the card rather than the line beyond it. A position between two blocks belongs
+    // to both, and whoever inserts there is the one that knows whether a newline goes with it
+    // (`placeEmbed` does, and so does `textLanding`); walking on to the next line of prose would send
+    // a drop aimed between two cards past the second of them.
+    const edge = below ? line.to : line.from;
+    return edge === pos ? null : edge;
 }
 
 /**
@@ -117,15 +152,41 @@ class DropCaret implements PluginValue {
     private placement(): Placement | null {
         const pos = this.view.state.field(dropCaretPos);
         const rect = pos === null ? null : this.view.coordsAtPos(pos);
-        if (!rect) {
+        if (!rect || pos === null) {
             return null;
         }
         const outer = this.view.scrollDOM.getBoundingClientRect();
+        const bar = this.bar(pos, rect);
         return {
-            left: rect.left - outer.left + this.view.scrollDOM.scrollLeft * this.view.scaleX,
-            top: rect.top - outer.top + this.view.scrollDOM.scrollTop * this.view.scaleY,
-            height: rect.bottom - rect.top
+            left: bar.left - outer.left + this.view.scrollDOM.scrollLeft * this.view.scaleX,
+            top: bar.top - outer.top + this.view.scrollDOM.scrollTop * this.view.scaleY,
+            height: bar.height
         };
+    }
+
+    /**
+     * How tall the bar is, which is **a line** even where the position it points at is a page.
+     *
+     * A position on a card's line measures as the whole card, because the card is what is drawn
+     * there — so the caret was a two-pixel line down the entire left edge of an embedded document,
+     * reported on 2026-08-29 with a screenshot of one. {@link besideACard} keeps the position out of
+     * the middle of a card, and this keeps its two edges honest as well: a promise between two blocks
+     * looks like every other promise between two blocks, at the top or the bottom of the card
+     * depending which edge of it is being pointed at.
+     */
+    private bar(pos: number, rect: { left: number; top: number; bottom: number }): Bar {
+        const line = blockEmbedLine(this.view.state.doc, pos);
+        const full = rect.bottom - rect.top;
+        if (!line || full <= this.view.defaultLineHeight) {
+            return { left: rect.left, top: rect.top, height: full };
+        }
+        const height = this.view.defaultLineHeight;
+        const after = pos === line.to;
+        // Down the same edge either way. The *end* of a card's line measures at the far right of the
+        // card, because that is where the line ends on screen, and a bar in the bottom-right corner
+        // is not where anybody reads "it goes here" — the top-left and the bottom-left are.
+        const start = after ? this.view.coordsAtPos(line.from) : null;
+        return { left: start?.left ?? rect.left, top: after ? rect.bottom - height : rect.top, height };
     }
 
     /** Write: and there it is. Off the side of the world when the position cannot be measured. */
@@ -142,6 +203,12 @@ class DropCaret implements PluginValue {
         this.caret.style.top = `${at.top / scaleY}px`;
         this.caret.style.height = `${at.height / scaleY}px`;
     }
+}
+
+interface Bar {
+    left: number;
+    top: number;
+    height: number;
 }
 
 interface Placement {
@@ -176,6 +243,37 @@ const follow = EditorView.domEventObservers({
     }
 });
 
+/**
+ * **The drag is over, wherever it ended** — and where it ended is very often somewhere this editor is
+ * never told about.
+ *
+ * `follow` above is a set of `domEventObservers`, which CodeMirror runs only for events it considers
+ * its own: `eventBelongsToEditor` walks up from the target and drops anything that came out of a
+ * widget that ignores events. A card is exactly that (`EmbedWidget.ignoreEvent`), so a drag released
+ * *on* a card — or on another editor, or on the shell's pane, or cancelled with Escape while the
+ * pointer stood over one — fires a `drop` and a `dragend` that this editor never hears. The bar was
+ * then left on screen with the drag long over: 2026-08-29, a container dropped near a card, and a
+ * two-pixel line down that card's side for the rest of the session.
+ *
+ * A drag can only end once, so the end is arbitrated where every drag can be seen. Capture, because a
+ * handler in a shadow root may stop the event before it bubbles this far, and taking a caret down
+ * cannot affect what anybody else does with the drop — the landing is read from the pointer, not
+ * from here.
+ */
+function endsAnywhere(): Extension {
+    return ViewPlugin.define((view) => {
+        const clear = (): void => hideDropCaret(view);
+        window.addEventListener("drop", clear, true);
+        window.addEventListener("dragend", clear, true);
+        return {
+            destroy(): void {
+                window.removeEventListener("drop", clear, true);
+                window.removeEventListener("dragend", clear, true);
+            }
+        };
+    });
+}
+
 export function dropCaret(): Extension {
-    return [dropCaretPos, ViewPlugin.define((view) => new DropCaret(view)), follow];
+    return [dropCaretPos, ViewPlugin.define((view) => new DropCaret(view)), follow, endsAnywhere()];
 }

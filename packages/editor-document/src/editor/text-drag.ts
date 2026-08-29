@@ -1,6 +1,7 @@
-import type { Extension } from "@codemirror/state";
+import type { EditorState, Extension } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { isContainerDrag } from "./containers.js";
+import { blockEmbedLine } from "./embed-select.js";
 import { dropPointAt, hideDropCaret, showDropCaret } from "./drop-caret.js";
 import { randomUUID } from "@note/ui/lib/ids";
 
@@ -178,14 +179,14 @@ class TextDragPlugin implements PluginValue {
         // and insert in one transaction, as CodeMirror does), out of another Note editor (insert, and
         // tell that one to delete), or out of nothing this product owns (insert, and that is all).
         const own = id && this.carried?.id === id ? this.carried : null;
-        const at = dropPointAt(view, event);
+        const { at, insert } = textLanding(view.state, dropPointAt(view, event), text);
         const changes = view.state.changes(
             own && moves
                 ? [
                       { from: own.from, to: own.to },
-                      { from: at, insert: text }
+                      { from: at, insert }
                   ]
-                : { from: at, insert: text }
+                : { from: at, insert }
         );
         this.carried = null;
 
@@ -202,6 +203,26 @@ class TextDragPlugin implements PluginValue {
         }
         return true;
     }
+}
+
+/**
+ * Where dropped text goes, and what goes with it.
+ *
+ * A card is one line of source drawn as a page-high object, so a pointer aimed at one resolves to a
+ * position on that line — `dropPointAt` answers with the card's nearest **edge**, which is a position
+ * between two blocks rather than a place in a sentence. Text put there as-is is text spliced into
+ * `!embed[<uuid>]{mode=embed}`, and a card that becomes a paragraph of markup reads as the embed
+ * having vanished. So text dropped at a card's edge takes a line of its own, which is what dropping
+ * something between two blocks means everywhere else in this editor (ADR 0081).
+ */
+function textLanding(state: EditorState, at: number, text: string): { at: number; insert: string } {
+    const line = blockEmbedLine(state.doc, at);
+    if (!line) {
+        return { at, insert: text };
+    }
+    // Before the card, so the card is pushed down; otherwise after it, from wherever on that line the
+    // point ended up.
+    return at === line.from ? { at, insert: `${text}\n` } : { at: line.to, insert: `\n${text}` };
 }
 
 /** Marks the event as taken and says which way, so the pointer draws the right badge. */

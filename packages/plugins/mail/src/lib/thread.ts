@@ -1,0 +1,145 @@
+import type { Container } from "@note/protocol";
+import { readMessage, type MessageInfo } from "./config";
+
+/**
+ * The row a conversation draws, stored on the conversation (ADR 0090).
+ *
+ * A thread's row used to be summarised by listing its messages, which was affordable while most rows
+ * were lone mails whose whole row was in their own `config`. Now that every mail is a conversation
+ * (ADR 0090) that is one listing per mail to draw a folder — a hundred and one requests for a
+ * hundred mails, which is exactly the cost the mirror stores `preview` and `seen` on a message to
+ * avoid. So the same trick, one level up.
+ *
+ * **Derived state, and it says so.** Everything here can be recomputed from the messages in the
+ * thread, and {@link summarise} is what recomputes it. A thread mirrored before this carries none,
+ * and a reader that finds none counts for itself rather than drawing a blank row — which is also
+ * what makes this safe to be wrong: the worst a stale summary does is show yesterday's sender on a
+ * row until the next message lands.
+ */
+export interface ThreadSummary {
+    /** How many messages the conversation holds. The count badge appears when it is more than one. */
+    count: number;
+    /** Whether any of them is unread — which is what makes the row bold. */
+    unread: boolean;
+    /** How many unsent replies are waiting in it, for the row's **Draft** mark. */
+    drafts: number;
+    /**
+     * The most recent message, which is the line the row actually shows: who it is from, when, and
+     * its opening words. Absent for a conversation with no messages in it at all, which is a thread
+     * holding nothing but a draft somebody has started.
+     */
+    latest?: {
+        id: string;
+        from: string;
+        fromName: string;
+        date: string;
+        preview: string;
+    };
+}
+
+function configOf(container: Container): Record<string, unknown> {
+    return (container.config as Record<string, unknown> | null) ?? {};
+}
+
+/**
+ * What a thread says about itself, or nothing.
+ *
+ * Nothing rather than a default, because the two states a caller has to tell apart are "this
+ * conversation is empty" and "nobody has written a summary for it yet". A default of zero would draw
+ * the first for the second, and every conversation mirrored before ADR 0090 would list as blank.
+ */
+export function readSummary(container: Container): ThreadSummary | undefined {
+    const raw = configOf(container).summary;
+    if (!raw || typeof raw !== "object") {
+        return undefined;
+    }
+    const record = raw as Record<string, unknown>;
+    if (typeof record.count !== "number") {
+        return undefined;
+    }
+    const latest = record.latest as Record<string, unknown> | undefined;
+    return {
+        count: record.count,
+        unread: record.unread === true,
+        drafts: typeof record.drafts === "number" ? record.drafts : 0,
+        latest:
+            latest && typeof latest.id === "string"
+                ? {
+                      id: latest.id,
+                      from: typeof latest.from === "string" ? latest.from : "",
+                      fromName: typeof latest.fromName === "string" ? latest.fromName : "",
+                      date: typeof latest.date === "string" ? latest.date : "",
+                      preview: typeof latest.preview === "string" ? latest.preview : ""
+                  }
+                : undefined
+    };
+}
+
+/** One message, as the summary keeps it. */
+function entryOf(container: Container, info: MessageInfo): NonNullable<ThreadSummary["latest"]> {
+    return {
+        id: container.id,
+        from: info.from,
+        fromName: info.fromName,
+        date: info.date,
+        preview: info.preview
+    };
+}
+
+/**
+ * The summary of a conversation, counted from everything in it.
+ *
+ * The authority the incremental path is checked against, and what runs whenever a count can have gone
+ * *down* — a flag read back from the server, a draft thrown away — which is the one thing adding a
+ * message cannot tell you.
+ *
+ * "Most recent" is by the message's own `Date`, not by the order they were mirrored: a history import
+ * walks a mailbox backwards, so the last message to arrive here is routinely the oldest one there.
+ */
+export function summarise(children: Container[]): ThreadSummary {
+    const messages = children.filter((child) => child.type === "mail-message");
+    let latest: NonNullable<ThreadSummary["latest"]> | undefined;
+    let latestAt = Number.NEGATIVE_INFINITY;
+    let unread = false;
+    for (const container of messages) {
+        const info = readMessage(container);
+        unread ||= !info.seen;
+        const at = Date.parse(info.date);
+        if (!latest || (Number.isFinite(at) && at >= latestAt)) {
+            latest = entryOf(container, info);
+            latestAt = Number.isFinite(at) ? at : latestAt;
+        }
+    }
+    return {
+        count: messages.length,
+        unread,
+        drafts: children.filter((child) => child.type === "mail-draft").length,
+        latest
+    };
+}
+
+/**
+ * The summary after one more message, without listing the conversation again.
+ *
+ * The mirror stores mail one message at a time and holds the container it has just written, so the
+ * common case — a mail arriving in a conversation — costs no request at all. Only the two answers
+ * that can move backwards are recomputed the expensive way.
+ */
+export function withMessage(previous: ThreadSummary | undefined, container: Container): ThreadSummary {
+    const info = readMessage(container);
+    const base = previous ?? { count: 0, unread: false, drafts: 0 };
+    const at = Date.parse(info.date);
+    const previousAt = base.latest ? Date.parse(base.latest.date) : Number.NEGATIVE_INFINITY;
+    const newer = !base.latest || !Number.isFinite(previousAt) || (Number.isFinite(at) && at >= previousAt);
+    return {
+        count: base.count + 1,
+        unread: base.unread || !info.seen,
+        drafts: base.drafts,
+        latest: newer ? entryOf(container, info) : base.latest
+    };
+}
+
+/** The summary as it goes into `config`, merged over whatever else the thread carries. */
+export function withSummary(container: Container, summary: ThreadSummary): Record<string, unknown> {
+    return { ...configOf(container), summary };
+}

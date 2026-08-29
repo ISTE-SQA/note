@@ -2,7 +2,6 @@
 import MailActions from "../components/MailActions.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { revealIn } from "@note/ui/lib/reveal";
-import { inReadingPane } from "../lib/host";
 import MailDraft from "../components/MailDraft.vue";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "../components/MailEntry.vue";
@@ -16,10 +15,15 @@ import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "
 /**
  * A conversation: its messages in the order they happened, and a composer under them.
  *
- * A thread only exists once a mail has been answered (`mirror.ts`) — a single message sits in its
- * folder as itself and is drawn by `MailMessage.vue`. So this view can assume what it always wanted to
- * assume: that there is more than one thing here, and that the last of them is the state of the
- * conversation.
+ * **A conversation of one is drawn as a mail** (ADR 0090). Every mirrored message is inside a thread
+ * now, including the receipt nobody will ever answer, so this is the view for most mail as well as
+ * for a long exchange. The difference is one line of template: with a single message there is nothing
+ * to collapse it *to*, so it is not collapsible and its header stops being a control. What is left is
+ * what `MailMessage.vue` draws, which was always the intention — one mail and a conversation are the
+ * same thing on screen, differing only in how many of them there are.
+ *
+ * The last message is the state of the conversation, which is what the composer answers and what the
+ * view opens expanded.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -188,19 +192,12 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
 }
 
 /**
- * The reply was thrown away — and with it, sometimes, this conversation.
+ * The reply was thrown away. The conversation stays, because it is the mail (ADR 0090).
  *
- * A thread that existed only because somebody started a reply is un-made when the reply goes
- * (`demote`), so this view is looking at a container that no longer exists and the mail it held is
- * back in its folder. Following it is the same move as the promotion that created it, in reverse:
- * this tab becomes the mail. In the folder's split the reader is already there — `MailList` moves its
- * own selection when the listing changes — so nothing is opened.
+ * This used to have to follow a thread that un-made itself when the reply that created it went. It
+ * is now a redraw: one fewer composer at the foot of the pane, and the messages above it untouched.
  */
-function discarded(mail: string | undefined): void {
-    if (mail && !inReadingPane(props.ctx)) {
-        props.ctx.ui.open(mail, { replace: true, exact: true });
-        return;
-    }
+function discarded(): void {
     void load({ quiet: true });
 }
 
@@ -314,6 +311,10 @@ async function onDrop(event: DragEvent): Promise<void> {
                 <!--
                 The same mail as `MailMessage.vue` draws, several times over: a conversation is a stack
                 of messages, not a stack of boxes. Unopened ones are a line each.
+
+                `collapsible` only when there is something to collapse *past*. A conversation of one is
+                a mail (ADR 0090), and a mail whose header folds it away to a single line — leaving an
+                empty pane with one row in it — is a control that can only ever make the view worse.
             -->
                 <MailEntry
                     v-for="entry in entries"
@@ -322,7 +323,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                     :container="entry.container"
                     :info="entry.info"
                     :open="entry.open"
-                    collapsible
+                    :collapsible="entries.length > 1"
                     detailed
                     @toggle="toggle(entry)"
                 />

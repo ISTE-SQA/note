@@ -18,10 +18,10 @@ import { CONTENT } from "@note/editor-document";
  * also what makes it the **one thing the agent may do with mail** (§8, CLAUDE.md §4.5) — it creates
  * and edits containers, and there is no send tool anywhere for it to reach.
  *
- * **Answering a lone mail promotes it into a thread first.** A conversation is something that happens
- * to a mail, and it happens the moment somebody replies — the mirror does exactly this when a reply
- * arrives from the far end (`mirror.ts`), and a reply written here is the same event seen from the
- * other side. Without it a draft would have to hang off a message that is about to be moved.
+ * **A reply goes into the conversation the mail is already in** (ADR 0090), which since every mirrored
+ * message is inside one is a read of `parentId`. The exception, and the only reason `wrap` below still
+ * exists, is a mail mirrored before that and not yet repaired: answering it must work, and must leave
+ * the same shape the mirror would.
  */
 
 export interface DraftFields {
@@ -103,13 +103,16 @@ async function ownAddress(ctx: ContainerContext, from: Container): Promise<strin
 }
 
 /**
- * A mail turning into a conversation: the thread it should have been in, with the mail moved inside.
+ * A mail from before conversations were made up front, put into the one it always belonged to.
  *
- * The same shape the mirror's own `promote` builds, and keyed the same way — `threadKey` is how a
- * reply arriving from the far end finds this conversation rather than starting a second one beside
- * it. The thread takes the mail's subject, because a later "Re:" does not rename a conversation.
+ * **The repair path, not the rule.** Since ADR 0090 the mirror creates a message inside a
+ * `mail-thread` and nothing else ever holds one, so `conversationFor` below is a read of `parentId`.
+ * This exists for the minute between an upgrade and the pass that repairs a folder, and for the mail
+ * of a folder no pass has reached yet: pressing Reply in that window must work, and it must produce
+ * the same shape the mirror would, keyed the same way — `threadKey` is how a reply arriving from the
+ * far end finds this conversation rather than starting a second one beside it.
  */
-async function promote(ctx: ContainerContext, message: Container): Promise<Container> {
+async function wrap(ctx: ContainerContext, message: Container): Promise<Container> {
     const folderId = message.parentId;
     if (!folderId) {
         throw new Error("That message is not in a folder");
@@ -125,48 +128,18 @@ async function promote(ctx: ContainerContext, message: Container): Promise<Conta
     return thread;
 }
 
-/**
- * The other direction: a conversation that was only ever one, and has just stopped being it.
- *
- * Answering a lone mail promotes it into a thread. Throwing that reply away should leave the mailbox
- * as it was found — a mail on its own in its folder — rather than a conversation of one message that
- * nobody ever had, sitting in the tree with a chevron and one thing under it.
- *
- * Deliberately narrow, because the shape it is looking for is exactly the shape `promote` leaves and
- * nothing else has it: **one message, nothing else**. Two messages is a conversation somebody really
- * had, and a second draft is a forward still being written. A thread the mirror built always has at
- * least two messages in it, so the only way to reach this state is through the promotion above.
- *
- * Returns where the reader should be looking afterwards: the mail, now back in its folder.
- */
-export async function demote(ctx: ContainerContext, threadId: string): Promise<string | undefined> {
-    const thread = await ctx.containers.get(threadId).catch(() => undefined);
-    if (!thread || thread.type !== "mail-thread" || !thread.parentId) {
-        return undefined;
-    }
-    const children = await ctx.containers.children(threadId, { limit: 50 });
-    const [message] = children.items;
-    if (children.items.length !== 1 || message?.type !== "mail-message") {
-        return undefined;
-    }
-    await ctx.containers.move(message.id, { parentId: thread.parentId });
-    // The thread is empty now, and an empty conversation is not a record of anything.
-    await ctx.containers.remove(threadId);
-    return message.id;
-}
-
-/** The conversation a reply to `message` belongs in — promoting the mail into one if it is on its own. */
+/** The conversation a reply to `message` belongs in, which is the container holding it (ADR 0090). */
 export async function conversationFor(ctx: ContainerContext, message: Container): Promise<Container> {
     const parent = message.parentId ? await ctx.containers.get(message.parentId).catch(() => undefined) : undefined;
     if (parent?.type === "mail-thread") {
         return parent;
     }
-    return promote(ctx, message);
+    return wrap(ctx, message);
 }
 
 export interface StartedDraft {
     draft: Container;
-    /** The conversation it went into — worth opening, when answering a mail promoted a moment ago. */
+    /** The conversation it went into — worth opening, when answering wrapped a loose mail just now. */
     thread: Container;
 }
 

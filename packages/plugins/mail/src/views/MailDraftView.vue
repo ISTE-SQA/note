@@ -16,15 +16,12 @@ const props = defineProps<{ ctx: ContainerContext }>();
  * Sent or discarded from here, there is nothing left to draw: the shell drops a deleted container and
  * this view with it.
  *
- * Discarding can take the conversation as well — a thread that existed only to hold this reply is
- * un-made when it goes (`demote`) — and then there is somewhere to go: the mail, back in its folder.
- * Without that this tab would be left on a container that has stopped existing.
+ * Discarding used to be able to take the conversation with it as well, and this had somewhere to send
+ * the reader. Since ADR 0090 it cannot: a thread holding one message is a mail, and throwing away a
+ * reply written in it leaves it standing.
  */
-function gone(mail?: string): void {
+function gone(): void {
     props.ctx.log.debug("the draft is gone", { containerId: props.ctx.containerId });
-    if (mail) {
-        props.ctx.ui.open(mail, { replace: true, exact: true });
-    }
 }
 </script>
 

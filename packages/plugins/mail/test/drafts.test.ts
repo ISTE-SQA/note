@@ -2,6 +2,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { DraftIndex } from "../service/drafts.js";
 import { fakePlatform, ofType, silent } from "./platform.js";
+import { readSummary } from "../src/lib/thread.js";
 
 /**
  * The drafts folder, and the links that make it complete.
@@ -47,6 +48,24 @@ describe("the drafts folder", () => {
         // The draft has not moved: it is still in the conversation it answers, which is where it is
         // written and where it will be sent from.
         expect(platform.containers.get(draft.id)!.parentId).toBe(thread.id);
+    });
+
+    it("marks the conversation as having a reply waiting, and unmarks it", async () => {
+        // The row a folder draws comes from the conversation's own summary (ADR 0090), and this
+        // handler is the one place that sees a draft appear or go — including the agent's.
+        const platform = fakePlatform();
+        const { inbox } = accountWithFolder(platform);
+        const thread = platform.make({ type: "mail-thread", parentId: inbox.id, title: "Lunch?" });
+        platform.make({ type: "mail-message", parentId: thread.id, title: "Lunch?", config: { seen: true } });
+        const draft = platform.make({ type: "mail-draft", parentId: thread.id, title: "Re: Lunch?" });
+        const index = indexFor(platform);
+
+        await index.follow({ containerId: draft.id, change: "created" });
+        expect(readSummary(platform.containers.get(thread.id)!)).toMatchObject({ count: 1, drafts: 1 });
+
+        await platform.client.deleteContainer(draft.id);
+        await index.follow({ containerId: draft.id, change: "deleted" });
+        expect(readSummary(platform.containers.get(thread.id)!)?.drafts).toBe(0);
     });
 
     it("leaves a draft written straight into the folder alone", async () => {

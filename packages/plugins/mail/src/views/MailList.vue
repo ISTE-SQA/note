@@ -7,6 +7,7 @@ import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
+import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -15,14 +16,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 /**
  * A folder, as the searchable list §7.6 asks for: one row per conversation, newest activity first.
  *
- * A row is a mail or a thread, because that is what a folder holds (`mirror.ts`): a message nobody has
- * replied to sits in the folder as itself, and becomes a thread when somebody does. The row looks the
- * same either way — one line of who, what and when — and the only difference the reader sees is the
- * count badge, which is the honest one: it appears exactly when there is more than one message.
+ * A row is a conversation, because that is what a folder holds (`mirror.ts`, ADR 0090). One line of
+ * who, what and when, whether the conversation is one mail or fifteen — the only difference the
+ * reader sees is the count badge, which is the honest one: it appears exactly when there is more than
+ * one message.
  *
  * A row is drawn from `config` — sender, date, preview, whether anything is unread — which is why the
- * mirror writes those. Reading the bodies to draw a list would mean opening every mail in the folder
- * to show you that they exist.
+ * mirror writes those, on the message *and* on the conversation above it. Reading the bodies to draw
+ * a list would mean opening every mail in the folder to show you that they exist, and listing every
+ * conversation would mean a request per row for the same reason one level up.
  *
  * **A row can also be a link** (ADR 0027). A conversation belongs to the account rather than to a
  * folder, so the reply you sent lives in the thread it answers and `Sent` holds a pointer to it. The
@@ -45,8 +47,16 @@ interface Row {
      * Distinct from {@link Row.container} only for a link, and it is what the row is keyed by.
      */
     id: string;
-    /** The container this row is about: a `mail-thread`, or a `mail-message` that is still on its own. */
+    /** The container this row is about: a conversation, or what a link in this folder points at. */
     container: Container;
+    /**
+     * What a **reference** to this row points at — the conversation, not the message (ADR 0090).
+     *
+     * Dragging a mail into a project folder is a request to keep an eye on the exchange, and a
+     * pointer at one message of it stops being that the moment somebody answers. It is the same
+     * container {@link openThread} lands on, which is the rule: what you drag is what you would open.
+     */
+    reference: string;
     /** True when the folder holds a pointer rather than the mail — see {@link openThread}. */
     linked: boolean;
     subject: string;
@@ -61,8 +71,6 @@ interface Row {
     /** An unsent reply is waiting here — in this conversation, or as a mail on its own. */
     draft: boolean;
     count: number;
-    /** The message the preview would come from, if it has to be read. */
-    lastMessageId: string | undefined;
 }
 
 const rows = shallowRef<Row[]>([]);
@@ -146,7 +154,12 @@ async function describe(child: Container): Promise<Row | undefined> {
  * Drawn as whatever it points at — a link has no sender, no date and no preview of its own, and a
  * `Sent` folder listing the word "link" forty times would be a folder that had forgotten what it was
  * for. The cost is one read per link, which is why the mirror links to the **message** and not to its
- * conversation: describing a thread costs a listing on top of that.
+ * conversation: a folder is a record of what the server put in it, and a `Sent` whose rows were
+ * conversations would show you the last thing the *other* person said.
+ *
+ * What the link *records* is the conversation it points into (`fileHere`), so a reference made from
+ * one of these rows is about the exchange without costing a second read to find it. A link made
+ * before that is resolved on the click instead — see {@link openThread}.
  *
  * A link that will not resolve is dropped rather than drawn as a broken row. The platform deletes a
  * link whose target is purged, so the state this covers is a target the reader may not see — and the
@@ -160,7 +173,9 @@ async function describeLink(link: Container): Promise<Row | undefined> {
         // Never itself a link: the platform collapses a chain to what it ends at when the link is
         // made, so one hop is all there ever is.
         const row = await describe(await props.ctx.containers.get(link.linkTo));
-        return row ? { ...row, id: link.id, linked: true } : undefined;
+        return row
+            ? { ...row, id: link.id, linked: true, reference: text(link, "conversation") || row.reference }
+            : undefined;
     } catch {
         return undefined;
     }
@@ -177,6 +192,9 @@ function describeDraft(container: Container): Row {
     return {
         id: container.id,
         container,
+        // An unsent mail is the thing itself: there is no conversation to point at that is any more
+        // what somebody filing it means than the draft they are writing.
+        reference: container.id,
         linked: false,
         subject: fields.subject || container.title,
         from: fields.to.join(", "),
@@ -189,21 +207,28 @@ function describeDraft(container: Container): Row {
         at: Date.parse(container.updatedAt) || 0,
         unread: false,
         draft: true,
-        count: 1,
-        lastMessageId: undefined
+        count: 1
     };
 }
 
 /**
- * A mail on its own. Everything the row needs is already in this container's own `config`, so unlike a
- * thread it costs **no** request at all — which is most of the folder, and most of the reason a folder
- * of a hundred mails now draws in one listing rather than a hundred and one.
+ * One message, drawn as a row.
+ *
+ * Two callers, and neither of them is an ordinary folder listing any more: what a link in `Sent`
+ * points at, and a mail still sitting loose in a folder no mirror pass has repaired since ADR 0090.
+ * Everything the row needs is in the container's own `config`, so it costs no request at all.
+ *
+ * `reference` is the container itself rather than its parent, because from here the parent's *type*
+ * is unknown — a loose mail's is the folder, and filing a reference to somebody's whole `INBOX` when
+ * they dragged one mail out of it is a worse answer than filing the mail. The link that points at a
+ * message carries the conversation instead, and says so.
  */
 function describeMessage(container: Container): Row {
     const info = readMessage(container);
     return {
         id: container.id,
         container,
+        reference: container.id,
         linked: false,
         subject: container.title,
         from: senderLabel(info),
@@ -214,34 +239,59 @@ function describeMessage(container: Container): Row {
         at: Date.parse(info.date) || 0,
         unread: !info.seen,
         draft: false,
-        count: 1,
-        lastMessageId: container.id
+        count: 1
     };
 }
 
-/** A conversation, summarised by its most recent message. A thread with none is still listed. */
+/**
+ * A conversation, summarised by its most recent message.
+ *
+ * **From the conversation's own `config` when it has one** (ADR 0090). Every mail is a thread now, so
+ * listing each one to find out who it is from would be a request per row — a hundred and one for a
+ * hundred mails, which is exactly the cost the mirror stores a message's `preview` and `seen` to
+ * avoid. The mirror keeps the same answer one level up as it files each mail.
+ *
+ * The listing is the fallback, not the path: a conversation mirrored before summaries existed has
+ * none, and drawing it blank would be a folder of empty rows. It gains one with its next message.
+ */
 async function describeThread(thread: Container): Promise<Row> {
+    const stored = readSummary(thread);
+    if (stored) {
+        return rowFor(thread, stored);
+    }
     const page = await props.ctx.containers.children(thread.id, { limit: 200 });
-    const items = page.items.filter((child) => child.type === "mail-message");
-    const unsent = page.items.some((child) => child.type === "mail-draft");
-    const messages = items.map(readMessage);
-    const last = messages.at(-1);
-    const lastContainer = items.at(-1);
+    return rowFor(thread, summarise(page.items));
+}
+
+/** One conversation's row, out of the summary — however that summary was arrived at. */
+function rowFor(thread: Container, summary: ThreadSummary): Row {
+    const latest = summary.latest;
+    // Enough of a message for the avatar and the sender line, which is all a row draws of one.
+    const info: MessageInfo | undefined = latest
+        ? {
+              ...readMessage(thread),
+              from: latest.from,
+              fromName: latest.fromName,
+              date: latest.date,
+              preview: latest.preview,
+              seen: !summary.unread
+          }
+        : undefined;
     return {
         id: thread.id,
         container: thread,
+        reference: thread.id,
         linked: false,
         subject: thread.title,
-        from: last ? senderLabel(last) : "",
-        info: last,
-        preview: last?.preview ?? "",
-        when: last ? whenLabel(last.date) : "",
-        fullWhen: last?.date ? new Date(last.date).toLocaleString() : "",
-        at: last ? Date.parse(last.date) || 0 : 0,
-        unread: messages.some((message) => !message.seen),
-        draft: unsent,
-        count: messages.length,
-        lastMessageId: lastContainer?.id
+        from: info ? senderLabel(info) : "",
+        info,
+        preview: latest?.preview ?? "",
+        when: latest ? whenLabel(latest.date) : "",
+        fullWhen: latest?.date ? new Date(latest.date).toLocaleString() : "",
+        at: latest ? Date.parse(latest.date) || 0 : 0,
+        unread: summary.unread,
+        draft: summary.drafts > 0,
+        count: summary.count
     };
 }
 
@@ -299,8 +349,9 @@ async function refreshRow(containerId: string): Promise<void> {
             return;
         }
         // The row keeps its own identity: for a link, that is the link's id and not the mail's, and
-        // re-describing the target must not turn the row into the thing it points at.
-        const replacement = { ...described, id: existing.id, linked: existing.linked };
+        // re-describing the target must not turn the row into the thing it points at — nor into a
+        // reference to it, which is the link's own record and not the target's.
+        const replacement = { ...described, id: existing.id, linked: existing.linked, reference: existing.reference };
         rows.value = rows.value.map((row) => (row.container.id === containerId ? replacement : row));
     } catch {
         // Gone, or no longer readable. The row stays as it was until the folder is listed again,
@@ -472,11 +523,11 @@ const readingSubject = computed(() => readingRow.value?.subject ?? selectedSubje
 const readingCount = computed(() => readingRow.value?.count ?? 0);
 
 /**
- * The mail being read has become a conversation: read the conversation.
+ * The mail being read has moved into a conversation: read the conversation.
  *
- * Answering a mail that was sitting on its own in a folder promotes it into a thread (`draft.ts`), so
- * the row this pane was showing is now one level inside a row that has just appeared. The reader
- * follows it here rather than the reply opening a tab — a split pane *is* where the reader is, and
+ * Answering a mail still sitting loose in a folder — one mirrored before ADR 0090 — puts it into the
+ * conversation it belongs to (`draft.ts`), so the row this pane was showing is now one level inside a
+ * row that has just appeared. The reader follows it here rather than the reply opening a tab — a split pane *is* where the reader is, and
  * sending them somewhere else to finish a reply they started in front of them is the shell answering
  * a question nobody asked. `MailActions` therefore leaves the navigation alone when it is drawn in
  * here, and this is the other half of that.
@@ -496,10 +547,10 @@ async function follow(): Promise<void> {
             return;
         }
         /**
-         * And the same thing in reverse: a conversation that existed only to hold a reply is un-made
-         * when the reply is thrown away (`demote`), so this pane is reading a thread that has been
-         * deleted and the mail that was in it is a row again. It is found by its `threadKey`, which
-         * is what the thread was keyed by and what the mail still carries.
+         * What was being read has been deleted under the reader — a conversation trashed from the
+         * tree, a draft thrown away. Any row of this folder for the same conversation is the honest
+         * place to land, found by `threadKey`, which is what a thread is keyed by and what every mail
+         * in it also carries; nothing matching closes the reader, which is the truth.
          */
         if (container.deletedAt) {
             const key = text(container, "threadKey");
@@ -515,21 +566,20 @@ async function follow(): Promise<void> {
 }
 
 /**
- * What a row opens.
+ * What a row opens: the conversation, which is what {@link Row.reference} already names.
  *
- * For a mail this folder holds, itself. For a **link** — the reply filed into its conversation, the
- * draft being written in one — the *conversation*, because a mail you sent read on its own is half of
- * an exchange with no sign of the other half, and the conversation is the thing that answers "what was
- * this about". That is the whole of what the user asked for when they said the sent mail is sometimes
- * a thread.
+ * For a row this folder holds, that is the row. For a **link** — the reply filed into its
+ * conversation, the draft being written in one — it is the conversation, because a mail you sent read
+ * on its own is half of an exchange with no sign of the other half, and the conversation is the thing
+ * that answers "what was this about".
  *
- * The lookup happens here rather than while the list is drawn: it is one request on a click instead of
+ * A link made before it recorded that is looked up here instead: one request on a click rather than
  * one per row on every listing, and a `Sent` folder of fifty rows is fifty conversations nobody has
  * asked about yet.
  */
 async function openThread(row: Row): Promise<void> {
-    let target = row.container.id;
-    if (row.linked && row.container.parentId) {
+    let target = row.reference;
+    if (row.linked && target === row.container.id && row.container.parentId) {
         const parent = await props.ctx.containers.get(row.container.parentId).catch(() => undefined);
         if (parent?.type === "mail-thread") {
             target = parent.id;
@@ -686,10 +736,10 @@ onMounted(() => {
      * 1. **inside a conversation on screen** — a mail marked read, a reply mirrored into a thread.
      *    A thread's messages are children of the *thread*, so this folder used to hear nothing at all
      *    about them and drew a row that stayed bold after it had been read.
-     * 2. **a row's own container**, renamed or marked read: the same, for a mail still sitting on its
-     *    own in the folder.
-     * 3. **anything else in the folder** — a mail arriving, a conversation deleted, a mail promoted
-     *    into a thread. Only then is the folder listed again.
+     * 2. **a row's own container**, renamed or re-summarised: which since ADR 0090 is how most of
+     *    the first kind arrives as well, because the row a conversation draws is written on it.
+     * 3. **anything else in the folder** — a mail arriving, a conversation deleted. Only then is the
+     *    folder listed again.
      *
      * Both of the first two redraw one row (see {@link refreshRow}) and neither touches the scroll.
      * Coalesced, because they arrive in bursts: reading a conversation of fifteen writes fifteen
@@ -843,7 +893,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                             :data-selected="row.container.id === reading || undefined"
                             :aria-current="row.container.id === reading ? 'true' : undefined"
                             @click="openThread(row)"
-                            @dragstart="startMailDrag($event, row.container.id, row.subject)"
+                            @dragstart="startMailDrag($event, row.reference, row.subject)"
                         >
                             <MailAvatar :info="row.info" />
 

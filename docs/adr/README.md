@@ -128,3 +128,4 @@ Nothing outstanding.
 | [0087](0087-opening-is-a-gesture-a-container-can-capture.md)               | Opening is a gesture, and a container can capture it                                | accepted   |
 | [0088](0088-a-search-finds-the-page-and-lands-on-the-words.md)             | A search finds the page, and lands on the words                                     | accepted   |
 | [0089](0089-the-editor-holds-the-readers-place.md)                         | The editor holds the reader's place                                                 | accepted   |
+| [0090](0090-a-mail-is-a-conversation-from-the-first-one.md)                | A mail is a conversation from the first one                                         | accepted   |

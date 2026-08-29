@@ -2,6 +2,7 @@ import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { MailMirror } from "../service/mirror.js";
 import { fakePlatform, ofType, silent } from "./platform.js";
+import { readSummary } from "../src/lib/thread.js";
 import type { MailFolderRole, MailMessage, MailProvider } from "../service/provider.js";
 
 /**
@@ -188,7 +189,7 @@ function fakeJob(stopAfter = Number.POSITIVE_INFINITY) {
 }
 
 describe("mirroring a mailbox", () => {
-    it("puts a mail nobody has answered straight in the folder, and writes the body", async () => {
+    it("puts a mail nobody has answered into a conversation of its own, and writes the body", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);
         const { provider } = fakeProvider([message(1, "Quokka sighting")]);
@@ -196,22 +197,49 @@ describe("mirroring a mailbox", () => {
         await mirrorFor(platform, provider).syncAccount(account.id);
 
         const folder = ofType(platform, "mail-folder")[0]!;
+        const threads = ofType(platform, "mail-thread");
         const messages = ofType(platform, "mail-message");
-        // No thread at all. One mail is a mail; a level of tree containing exactly one thing for ever
-        // is what this shape is for avoiding.
-        expect(ofType(platform, "mail-thread")).toHaveLength(0);
+        // A conversation from the first mail (ADR 0090), so a reference filed against it now keeps
+        // working when somebody answers.
+        expect(threads).toHaveLength(1);
+        expect(threads[0]!.parentId).toBe(folder.id);
         expect(messages).toHaveLength(1);
-        expect(messages[0]!.parentId).toBe(folder.id);
+        expect(messages[0]!.parentId).toBe(threads[0]!.id);
         expect([...platform.content.values()]).toEqual(["body of 1"]);
     });
 
-    it("builds the thread when the reply arrives, and moves the original into it", async () => {
+    it("draws the row from the conversation, so a folder lists without opening one", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeProvider([message(1, "Quokka sighting")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const first = readSummary(ofType(platform, "mail-thread")[0]!);
+        expect(first).toMatchObject({ count: 1, unread: true, drafts: 0 });
+        expect(first!.latest).toMatchObject({ fromName: "Bob", preview: "body of 1" });
+
+        state.messages = [
+            ...state.messages,
+            message(2, "Re: Quokka sighting", { references: ["<1@note.test>"], inReplyTo: "<1@note.test>" })
+        ];
+        await mirror.syncAccount(account.id);
+
+        // Counted forward as the reply is filed, and pointing at the newest message: the row a folder
+        // draws is the state of the conversation, not the mail that started it.
+        const second = readSummary(ofType(platform, "mail-thread")[0]!);
+        expect(second?.count).toBe(2);
+        expect(second?.latest?.id).toBe(ofType(platform, "mail-message")[1]!.id);
+    });
+
+    it("files the reply into the conversation the mail it answers is already in", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);
         const { provider, state } = fakeProvider([message(1, "Quokka sighting")]);
         const mirror = mirrorFor(platform, provider);
 
         await mirror.syncAccount(account.id);
+        const thread = ofType(platform, "mail-thread")[0]!;
         const first = ofType(platform, "mail-message")[0]!;
 
         state.messages = [
@@ -220,15 +248,15 @@ describe("mirroring a mailbox", () => {
         ];
         await mirror.syncAccount(account.id);
 
+        // The same conversation container, not a second one: everything already pointing at it —
+        // an embed in somebody's notes, a link in a project folder — goes on pointing at it.
         const threads = ofType(platform, "mail-thread");
-        expect(threads).toHaveLength(1);
-        // The thread keeps the *first* subject, and the original mail is the same container it was —
-        // moved, not copied, so an embed or a search hit pointing at it still points at it.
+        expect(threads.map((entry) => entry.id)).toEqual([thread.id]);
         expect(threads[0]!.title).toBe("Quokka sighting");
         const messages = ofType(platform, "mail-message");
         expect(messages).toHaveLength(2);
-        expect(messages.map((entry) => entry.parentId)).toEqual([threads[0]!.id, threads[0]!.id]);
-        expect(platform.containers.get(first.id)!.parentId).toBe(threads[0]!.id);
+        expect(messages.map((entry) => entry.parentId)).toEqual([thread.id, thread.id]);
+        expect(platform.containers.get(first.id)!.parentId).toBe(thread.id);
     });
 
     it("keeps two conversations apart when they share a subject", async () => {
@@ -243,38 +271,33 @@ describe("mirroring a mailbox", () => {
 
         await mirrorFor(platform, provider).syncAccount(account.id);
 
-        const folder = ofType(platform, "mail-folder")[0]!;
         const threads = ofType(platform, "mail-thread");
-        expect(threads).toHaveLength(1);
+        // Two conversations, not one of three: merging them by their first line is how a mail client
+        // loses somebody's reply.
+        expect(threads).toHaveLength(2);
         const messages = ofType(platform, "mail-message");
         expect(messages.filter((entry) => entry.parentId === threads[0]!.id)).toHaveLength(2);
-        // The third is nobody's reply, so it stays a mail of its own in the folder.
-        expect(messages.filter((entry) => entry.parentId === folder.id)).toHaveLength(1);
+        expect(messages.filter((entry) => entry.parentId === threads[1]!.id)).toHaveLength(1);
     });
 
-    it("unwraps the single-message threads a previous version left behind, once", async () => {
+    it("puts the loose mail a previous version left behind into conversations, once", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);
         const { provider } = fakeProvider([]);
 
-        // A folder as the old mirror wrote it: a thread per mail, whether or not anybody answered.
+        // A folder as the old mirror wrote it: a mail nobody answered, sitting in the folder itself,
+        // and beside it a conversation the same mail's answer would have gone into.
         const folder = platform.make({
             type: "mail-folder",
             parentId: account.id,
             title: "INBOX",
             config: { path: "INBOX" }
         });
-        const lonely = platform.make({
-            type: "mail-thread",
+        const loose = platform.make({
+            type: "mail-message",
             parentId: folder.id,
             title: "Receipt",
-            config: { threadKey: "<r@note.test>" }
-        });
-        const inside = platform.make({
-            type: "mail-message",
-            parentId: lonely.id,
-            title: "Receipt",
-            config: { messageId: "<r@note.test>" }
+            config: { messageId: "<r@note.test>", threadKey: "<r@note.test>", date: "2026-08-01T00:00:00.000Z" }
         });
         const real = platform.make({
             type: "mail-thread",
@@ -287,16 +310,51 @@ describe("mirroring a mailbox", () => {
 
         await mirrorFor(platform, provider).syncAccount(account.id);
 
-        // The thread of one is gone and its mail is in the folder, carrying the key a future reply
-        // will be matched against. The real conversation is untouched.
-        expect(platform.containers.has(lonely.id)).toBe(false);
-        expect(platform.containers.get(inside.id)!.parentId).toBe(folder.id);
-        expect((platform.containers.get(inside.id)!.config as Record<string, unknown>).threadKey).toBe("<r@note.test>");
-        expect(platform.containers.has(real.id)).toBe(true);
+        // The loose mail is in a conversation of its own, keyed the way a reply arriving tomorrow
+        // will be matched. The real conversation is untouched, and neither has moved folder.
+        const wrapped = platform.containers.get(platform.containers.get(loose.id)!.parentId!)!;
+        expect(wrapped.type).toBe("mail-thread");
+        expect(wrapped.parentId).toBe(folder.id);
+        expect((wrapped.config as Record<string, unknown>).threadKey).toBe("<r@note.test>");
+        expect(readSummary(wrapped)?.count).toBe(1);
+        expect(platform.containers.get(real.id)!.parentId).toBe(folder.id);
 
         // And it is a migration, not a rule: the folder records that it has been done, so the next
-        // poll is not a listing per thread all over again.
-        expect((platform.containers.get(folder.id)!.config as Record<string, unknown>).singlesCollapsed).toBe(true);
+        // poll is not a listing all over again.
+        expect((platform.containers.get(folder.id)!.config as Record<string, unknown>).singlesWrapped).toBe(true);
+    });
+
+    it("puts a loose mail into the conversation its key already has, rather than beside it", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeProvider([]);
+
+        // The state a mailbox mirrored under both rules is in: half the exchange wrapped, half loose.
+        const folder = platform.make({
+            type: "mail-folder",
+            parentId: account.id,
+            title: "INBOX",
+            config: { path: "INBOX" }
+        });
+        const thread = platform.make({
+            type: "mail-thread",
+            parentId: folder.id,
+            title: "Lunch",
+            config: { threadKey: "<l@note.test>" }
+        });
+        platform.make({ type: "mail-message", parentId: thread.id, title: "Re: Lunch", config: {} });
+        const loose = platform.make({
+            type: "mail-message",
+            parentId: folder.id,
+            title: "Lunch",
+            config: { messageId: "<l@note.test>", threadKey: "<l@note.test>" }
+        });
+
+        await mirrorFor(platform, provider).syncAccount(account.id);
+
+        expect(ofType(platform, "mail-thread")).toHaveLength(1);
+        expect(platform.containers.get(loose.id)!.parentId).toBe(thread.id);
+        expect(readSummary(platform.containers.get(thread.id)!)?.count).toBe(2);
     });
 
     it("asks only for what is new the second time, and creates nothing twice", async () => {
@@ -420,8 +478,12 @@ describe("a conversation across folders", () => {
         await mirror.syncAccount(account.id);
         const sent = ofType(platform, "mail-folder").find((folder) => folder.title === "Sent")!;
         const inbox = ofType(platform, "mail-folder").find((folder) => folder.title === "INBOX")!;
-        // Nobody has answered it yet, so it is a mail on its own — in Sent, where the server put it.
-        expect(ofType(platform, "mail-message").map((entry) => entry.parentId)).toEqual([sent.id]);
+        // Nobody has answered it yet, and it is a conversation all the same — in Sent, where the
+        // server put it. This is the whole of ADR 0090: filing a reference to it now is filing a
+        // reference to the exchange.
+        const started = ofType(platform, "mail-thread");
+        expect(started).toHaveLength(1);
+        expect(started[0]!.parentId).toBe(sent.id);
 
         // Bob answers. It arrives in INBOX, and it belongs to the conversation that started in Sent.
         state.set("INBOX", [
@@ -430,18 +492,20 @@ describe("a conversation across folders", () => {
         await mirror.syncAccount(account.id);
 
         const threads = ofType(platform, "mail-thread");
-        expect(threads).toHaveLength(1);
-        // The conversation is where it started, and holds both halves of itself.
+        // The same conversation, not a second one beside it.
+        expect(threads.map((entry) => entry.id)).toEqual([started[0]!.id]);
         expect(threads[0]!.parentId).toBe(sent.id);
         const messages = ofType(platform, "mail-message");
         expect(messages).toHaveLength(2);
         expect(messages.every((entry) => entry.parentId === threads[0]!.id)).toBe(true);
 
-        // And INBOX — where the reply actually arrived — points at it rather than keeping a copy.
+        // And INBOX — where the reply actually arrived — points at it rather than keeping a copy,
+        // recording the conversation so the list does not have to read the message's parent for it.
         const links = ofType(platform, "link");
         expect(links).toHaveLength(1);
         expect(links[0]!.parentId).toBe(inbox.id);
         expect(links[0]!.linkTo).toBe(messages.find((entry) => entry.title === "Re: Lunch?")!.id);
+        expect((links[0]!.config as Record<string, unknown>).conversation).toBe(threads[0]!.id);
     });
 
     it("does not stack up a second link when the same window is read again", async () => {
@@ -514,7 +578,10 @@ describe("storing one message on demand", () => {
             (entry) => (entry.config as Record<string, unknown>).path === "Archive/2019"
         );
         expect(folder).toBeDefined();
-        expect(message88?.parentId).toBe(folder!.id);
+        // In a conversation of its own, in that folder (ADR 0090) — the same shape a pass would file.
+        const conversation = platform.containers.get(message88!.parentId!);
+        expect(conversation?.type).toBe("mail-thread");
+        expect(conversation?.parentId).toBe(folder!.id);
     });
 
     /**
@@ -580,7 +647,7 @@ describe("storing one message on demand", () => {
         expect((platform.containers.get(inbox.id)!.config as Record<string, unknown>).lastUid).toBe(markBefore);
     });
 
-    it("threads a mail into the conversation it belongs to, exactly as a pass would", async () => {
+    it("files a mail into the conversation it belongs to, exactly as a pass would", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);
         const reply = message(9, "Re: Plans", { inReplyTo: "<4@note.test>", references: ["<4@note.test>"] });
@@ -627,6 +694,24 @@ describe("storing one message on demand", () => {
         expect((ofType(platform, "mail-message")[0]!.config as { seen: boolean }).seen).toBe(true);
     });
 
+    it("puts the conversation's row back in step when a flag comes back", async () => {
+        // The one thing that cannot be counted forward: a mail becoming read does not mean the
+        // conversation has nothing unread left, and one becoming unread again has to go bold.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeProvider([message(1, "One"), message(2, "Two")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        // Two conversations of one, both unread.
+        expect(ofType(platform, "mail-thread").map((thread) => readSummary(thread)?.unread)).toEqual([true, true]);
+
+        state.messages[0]!.seen = true;
+        state.modseq += 1;
+        await mirror.syncAccount(account.id);
+
+        expect(ofType(platform, "mail-thread").map((thread) => readSummary(thread)?.unread)).toEqual([false, true]);
+    });
+
     it("reads back a mail somebody marked *unread* again", async () => {
         // Both directions, which is the half a "mark it read here too" implementation leaves out.
         const platform = fakePlatform();
@@ -662,6 +747,26 @@ describe("storing one message on demand", () => {
         // The account's own children are listed — that is how folders are found — and the mail
         // inside them is not touched at all.
         expect(during).not.toContain(folder.id);
+    });
+
+    it("does not list a conversation to file a mail into a new one", async () => {
+        // What ADR 0090 had to buy back: with a conversation per mail, an index built by walking
+        // every thread in the account is a listing per mail, on every pass that finds anything.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeProvider([message(1, "One"), message(2, "Two"), message(3, "Three")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const threads = ofType(platform, "mail-thread").map((thread) => thread.id);
+        expect(threads).toHaveLength(3);
+
+        state.messages = [...state.messages, message(4, "Four")];
+        const before = platform.listings.length;
+        await mirror.syncAccount(account.id);
+
+        // The folders are listed, which is how the conversations are found. The conversations are not.
+        const during = platform.listings.slice(before);
+        expect(during.filter((id) => threads.includes(id))).toEqual([]);
     });
 
     it("imports a folder's whole past, backwards, a page at a time", async () => {

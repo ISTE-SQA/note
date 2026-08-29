@@ -8145,3 +8145,34 @@ reported by eye, both measured before and after.
 `e2e/diagrams.spec.ts` covers both in one test, the band by sampling two points of a screenshot
 either side of the inset — one on the current line and one on its neighbour — because what is being
 asserted is what was painted. Both halves were re-run with the bug put back.
+
+**2026-08-29, mail: a conversation is what a mail is (ADR 0090).** Reversal of ADR 0023's rule that a
+thread is built only when somebody replies. That rule made the identity of a conversation
+_retroactive_ — a reference filed against a mail before the reply arrived went on pointing at one
+message and never saw the answer — and it was reported from exactly that use: file the mail you have
+just sent somewhere you will look for it, and watch the reply land somewhere else.
+
+`MailMirror.promote` is gone, and so are the client's `promote`/`demote` and the ADR 0025 rule that
+discarding a reply un-made the conversation it had created. `mail-message` is now
+`creatableIn: ["mail-thread"]`, which is what lets the folder list resolve a conversation from
+`parentId` with no request — and what makes **a drag out of a folder produce the conversation**, which
+is the half of the fix the ask actually needed. A link the mirror files also records the conversation
+it points into, so a `Sent` row references the exchange without a second read.
+
+Two costs were paid rather than accepted:
+
+- **A folder still lists in one request.** A thread's row used to be summarised by listing its
+  messages, which was fine while most rows were lone mails and is a request per row once every mail
+  is a thread. The row is now stored on the conversation (`config.summary`, `src/lib/thread.ts`),
+  written forward by the mirror as it files each message, recounted by the two writers that change
+  `seen` and by the drafts index. A thread with no summary is listed the old way.
+- **The account index stopped walking every thread.** It listed the children of every conversation to
+  answer one question for the flag pass; it is now one paged `containers/by-type` scan, built only
+  when something asks for it. A pass that finds new mail lists one level per folder and no
+  conversations at all — pinned by a test.
+
+Verified in a browser through a throwaway harness rather than the dev stack (another session owned
+it): the folder list draws a conversation of one with no count badge, the fallback row for an
+unsummarised thread is correct, every row drags its conversation — including the link row, which
+carries the thread and not the message — and `MailThread` with one message draws it expanded with no
+collapse control, which is what `MailMessage.vue` draws.

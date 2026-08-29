@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
-import { ancestorOfType, demote, draftConfig, readDraft } from "../lib/draft";
+import { ancestorOfType, draftConfig, readDraft } from "../lib/draft";
 import { parseAddresses } from "../lib/compose";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -71,13 +71,14 @@ const props = defineProps<{
 }>();
 
 /**
- * `discarded` carries where the reader should be looking now.
+ * The draft has left, one way or the other, and the host has to stop drawing it.
  *
- * Throwing away the reply that *made* a conversation un-makes it (`demote`), so the container this
- * composer was drawn inside can be gone by the time the host hears about it — with the mail it held
- * back in its folder. The id is that mail; absent means the conversation is still there.
+ * Discarding used to be able to take the *conversation* with it — a thread that existed only because
+ * somebody had started a reply was un-made when the reply went — and the event carried the mail to go
+ * to instead. Since ADR 0090 a conversation of one message is what a mail is, so throwing away a
+ * reply leaves the thread exactly where it was and there is nowhere else to be.
  */
-const emit = defineEmits<{ sent: []; discarded: [string | undefined] }>();
+const emit = defineEmits<{ sent: []; discarded: [] }>();
 
 const handle = shallowRef<DocumentHandle>();
 
@@ -333,12 +334,8 @@ async function discard(): Promise<void> {
         return;
     }
     try {
-        const threadId = props.draft.parentId;
         await props.ctx.containers.remove(props.draft.id);
-        // Only after the draft is actually gone: `demote` counts what is left in the conversation,
-        // and a draft still in it is a reply somebody is in the middle of writing.
-        const mail = threadId ? await demote(props.ctx, threadId) : undefined;
-        emit("discarded", mail);
+        emit("discarded");
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     }

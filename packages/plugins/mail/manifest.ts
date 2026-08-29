@@ -281,7 +281,9 @@ export const manifest = {
             // And a **link**, which is how a folder holds mail that is filed elsewhere (ADR 0027): the
             // reply you sent lives in the conversation it answers, and `Sent` says so by pointing at
             // it rather than by keeping a second copy that drifts.
-            contains: ["mail-folder", "mail-thread", "mail-message", "mail-draft", "link"],
+            // No `mail-message`: a mail is a conversation from the first one (ADR 0090), so what a
+            // folder holds is conversations, the drafts written straight into it, and links.
+            contains: ["mail-folder", "mail-thread", "mail-draft", "link"],
             offered: false,
             // Not structural: opening a folder shows its messages (§7.6). It has children *and* a view.
             structural: false,
@@ -305,7 +307,10 @@ export const manifest = {
             type: "mail-message",
             name: "Mail message",
             icon: "mail",
-            creatableIn: ["mail-thread", "mail-folder"],
+            // A conversation and nothing else (ADR 0090). A message's parent *is* the conversation
+            // holding it, which is what lets a folder's list resolve one without a request, and what
+            // makes a reference somebody files keep working as the exchange grows.
+            creatableIn: ["mail-thread"],
             // Attachments, as File containers flagged unsafe (§7.6).
             contains: ["file"],
             offered: false,

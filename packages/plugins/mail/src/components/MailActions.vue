@@ -13,9 +13,8 @@ import { computed, ref } from "vue";
  * Reply, reply all, forward — the three buttons, and nothing else.
  *
  * They used to open a box. They now make a **container**: answering a mail creates a `mail-draft`
- * where the reply will go, and if the mail was sitting on its own in a folder it is promoted into a
- * conversation first (`draft.ts`). That is the whole of what "starting a reply makes a thread" means,
- * and it is the same event the mirror creates when the reply arrives from the other end.
+ * inside the conversation the mail is in, which since ADR 0090 is every mail. The exception is one
+ * mirrored before that and not yet repaired — it is put into its conversation first (`draft.ts`).
  *
  * Which is why the thread is opened afterwards when there was not one before: the mail this was
  * clicked on has just moved, and leaving the reader looking at a message that is now one level deeper
@@ -70,6 +69,8 @@ async function begin(mode: ComposeMode): Promise<void> {
             failure.value = "This mail is no longer in the mailbox. Reload to see what is there now.";
             return;
         }
+        // A mail still sitting loose in its folder, from before ADR 0090 and not yet repaired.
+        // Answering it wraps it into the conversation it belongs to, and the reader has to follow.
         const wasLoose = parent ? parent.type !== "mail-thread" : false;
         const started = await startDraft(props.ctx, {
             message: props.container,
@@ -83,9 +84,8 @@ async function begin(mode: ComposeMode): Promise<void> {
         // its own selection, and opening a tab would take somebody out of the pane they are reading in.
         if (wasLoose && !inReadingPane(props.ctx)) {
             // The mail has just been moved into the conversation this draft is in. Follow it — *in
-            // this tab*, because the mail that was in it is what became the conversation, and a
-            // second tab with the same subject beside the first one is the shell losing track of
-            // what is on screen rather than the mail turning into a thread.
+            // this tab*, because the mail that was in it is what it became, and a second tab with the
+            // same subject beside the first one is the shell losing track of what is on screen.
             props.ctx.ui.open(started.thread.id, { replace: true, exact: true });
         }
     } catch (error) {

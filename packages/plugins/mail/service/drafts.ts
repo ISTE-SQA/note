@@ -1,5 +1,6 @@
 import type { Container } from "@note/protocol";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
+import { summarise, withSummary } from "../src/lib/thread.js";
 
 /**
  * The account's **Drafts** folder, and the links that keep it complete (ADR 0027).
@@ -62,6 +63,9 @@ export class DraftIndex {
             } else {
                 await this.unlink(container);
             }
+            // The row the conversation draws says whether a reply is waiting in it (ADR 0090), and
+            // this handler is the one place that knows a draft has appeared or gone.
+            await this.countInto(container);
         } catch (error) {
             // A drafts folder that is one row out of date is worth strictly less than a service that
             // stops mirroring mail, which is what raising here would risk.
@@ -165,6 +169,31 @@ export class DraftIndex {
         }
     }
 
+    /**
+     * The conversation's stored row, counted again because a draft in it has appeared or gone.
+     *
+     * Here rather than in the composer that made the draft: the agent writes drafts too (§8), and so
+     * does a second browser, and a row that is only right when a particular window did the writing is
+     * a row that is usually wrong. This handler already sees every one of them.
+     *
+     * Nothing for a draft written straight into a folder — the `Write` button's — because a folder
+     * draws its own row from the draft's own config and has no summary to keep.
+     */
+    private async countInto(draft: Container): Promise<void> {
+        if (!draft.parentId) {
+            return;
+        }
+        const thread = await this.deps.client.getContainer(draft.parentId).catch(() => undefined);
+        if (thread?.type !== "mail-thread") {
+            return;
+        }
+        const children: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(thread.id)) {
+            children.push(child);
+        }
+        await this.deps.client.updateContainer(thread.id, { config: withSummary(thread, summarise(children)) });
+    }
+
     private async createLink(folder: Container, targetId: string): Promise<void> {
         // No title: a link's title is its target's (§2.3), so a copy taken here would be the subject
         // as it stood before the person finished typing it.
@@ -196,9 +225,9 @@ export class DraftIndex {
     }
 
     /**
-     * The account a draft belongs to, walked rather than counted: a draft sits in a folder, in a
-     * conversation, or — after the reply it answers was promoted — one level deeper than it was when
-     * the event was emitted.
+     * The account a draft belongs to, walked rather than counted: a draft sits in a conversation, or
+     * in a folder when it is a new mail to somebody there is no conversation with yet — and, for a
+     * mail mirrored before ADR 0090, one level deeper than it was when the event was emitted.
      */
     private async accountOf(from: Container): Promise<Container | undefined> {
         let current: Container | undefined = from;

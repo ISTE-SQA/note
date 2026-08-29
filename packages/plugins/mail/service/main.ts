@@ -16,6 +16,7 @@ import { ImapMailProvider } from "./imap.js";
 import { searchContacts } from "./contacts.js";
 import { MailMirror } from "./mirror.js";
 import { readSettings, type MailAttachment } from "./provider.js";
+import { summarise, withSummary } from "../src/lib/thread.js";
 
 /**
  * The mail plugin's backend service (D9) — the first one in this repository, and the reason
@@ -312,8 +313,8 @@ async function ancestorOfType(from: Container, type: string): Promise<Container>
  * exact match rather than a guess at a subject. What it is *for* is the guest list on an event: a row
  * that says an invitation went at 09:12 should open the invitation, not merely assert it.
  *
- * Two levels, because a folder holds both shapes: a mail sits directly in it until somebody replies,
- * and inside a `mail-thread` afterwards. Bounded, because the mirror keeps a window of a folder's
+ * Two levels: the conversation the copy was filed into (ADR 0090), and the folder itself for a mail
+ * mirrored before that and not yet repaired. Bounded, because the mirror keeps a window of a folder's
  * history and not the whole of it — past that, "not found" is the truthful answer and costs a link,
  * never the send.
  */
@@ -864,9 +865,29 @@ const rpc = serveRpc({
             // Only the ones the server was actually told about: a mail we call read and the server
             // still calls new is the one state nothing will ever correct, because nothing will ever
             // tell us about it again.
+            const touched = new Set<string>();
             for (const message of upstream) {
                 await service.client.updateContainer(message.id, {
                     config: { ...configOf(message), seen: true }
+                });
+                if (message.parentId) {
+                    touched.add(message.parentId);
+                }
+            }
+            // The row each conversation draws goes with it (ADR 0090): a folder listing reads
+            // `summary.unread` rather than counting, so a thread whose last unread mail has just been
+            // read here would otherwise stay bold in the list beside it.
+            for (const threadId of touched) {
+                const thread = await service.client.getContainer(threadId).catch(() => undefined);
+                if (thread?.type !== "mail-thread") {
+                    continue;
+                }
+                const children: Container[] = [];
+                for await (const child of service.client.iterateChildren(threadId)) {
+                    children.push(child);
+                }
+                await service.client.updateContainer(threadId, {
+                    config: withSummary(thread, summarise(children))
                 });
             }
             logger.info(`marked ${upstream.length} message(s) read in ${[...byPath.keys()].join(", ")}`);

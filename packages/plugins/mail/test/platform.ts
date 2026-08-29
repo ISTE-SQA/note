@@ -54,7 +54,10 @@ export function fakePlatform() {
         async *iterateChildren(parentId: string) {
             listings.push(parentId);
             for (const container of containers.values()) {
-                if (container.parentId === parentId) {
+                // Deleted children are left out, as the platform's own listing leaves them out. It
+                // matters: a draft that has just been thrown away is still *fetchable* by id — which
+                // is how the service hears about it at all — and must not still be counted.
+                if (container.parentId === parentId && !container.deletedAt) {
                     yield container;
                 }
             }
@@ -81,7 +84,10 @@ export function fakePlatform() {
             return moved;
         },
         async deleteContainer(id: string) {
-            containers.delete(id);
+            const existing = containers.get(id);
+            if (existing) {
+                containers.set(id, { ...existing, deletedAt: new Date(0).toISOString() });
+            }
         },
         async writeContent(id: string, text: string) {
             content.set(id, text);
@@ -98,7 +104,7 @@ export function fakePlatform() {
 
 export const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
-/** Containers of one type, in insertion order. */
+/** Containers of one type, in insertion order. Deleted ones are gone, as they are in a listing. */
 export function ofType(platform: ReturnType<typeof fakePlatform>, type: string): Container[] {
-    return [...platform.containers.values()].filter((container) => container.type === type);
+    return [...platform.containers.values()].filter((container) => container.type === type && !container.deletedAt);
 }

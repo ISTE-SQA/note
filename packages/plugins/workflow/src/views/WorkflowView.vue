@@ -1006,20 +1006,23 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 </Button>
 
                 <!--
-                    The one button on this bar that *makes a decision for you*, so it is the one
-                    button that is not grey. ELK re-columns the graph and re-routes every wire, which
-                    is nearer to what the assistant does elsewhere in the product than to what the
-                    Fit button beside it does — and `sparkles` is already this product's word for
-                    that (`ChatBlurb`, the agent's own icon, the `agent` node's own glyph). A grid
-                    icon in the same weight as the two neighbours said "align to a grid", which is
-                    both the wrong promise and the wrong prominence for the only destructive control
-                    on the bar.
+                    `sparkles` because ELK re-columns the graph and re-routes every wire, which is
+                    nearer to what the assistant does elsewhere in the product than to what the Fit
+                    button beside it does — and that is already this product's word for it
+                    (`ChatBlurb`, the agent's own icon, the `agent` node's own glyph). A grid icon
+                    would say "align to a grid", which is the wrong promise.
+
+                    **The glyph carries that, and the colour does not.** It was drawn in the brand
+                    blue on the argument that it is the one control here that decides something for
+                    you, and the result was a bar of three buttons with one of them lit: on a
+                    toolbar this small, colour reads as "this is the thing to press" rather than as
+                    "this one is different", and the thing to press is Run. Grey, like its
+                    neighbours.
                 -->
                 <Button
                     type="button"
                     size="icon"
                     variant="ghost"
-                    class="text-brand hover:text-brand hover:bg-brand/10"
                     aria-label="Tidy the layout"
                     data-tip="Tidy the layout"
                     data-tip-side="bottom"

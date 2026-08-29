@@ -327,6 +327,46 @@ test.describe("the agent", () => {
     });
 
     /**
+     * The promise, before the mouse comes up: a caret in the box, at the point the reference will go.
+     *
+     * Asserted **mid-drag**, because that is the only moment the bug was ever visible. CodeMirror's
+     * `dropCursor` asks the precise `posAtCoords`, which answers `null` for a point on a line with no
+     * text under it — every point in an *empty* composer, which is what somebody dragging a container
+     * in to ask about it is looking at. So the caret appeared on the four pixels of padding above the
+     * line, on the way in, and went out again the moment the pointer was inside the field. Reported
+     * on 2026-08-29; `drop-caret.ts` asks the imprecise form, the same one the drop inserts at.
+     *
+     * `page.mouse` rather than `dragTo`, which cannot be stopped halfway.
+     */
+    test("says where a dropped container will land while it is still in the air", async ({ page }) => {
+        const target = `Pointed at ${Date.now()}`;
+        await createContainer(admin, fixtureParent, "document", target);
+
+        await signIn(page);
+        await openAgent(page);
+        await expandRow(page, testsRoot);
+        await expect(row(page, target)).toBeVisible();
+
+        const box = await composer(page).boundingBox();
+        if (!box) {
+            throw new Error("the composer has no box");
+        }
+        const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        await row(page, target).hover();
+        await page.mouse.down();
+        // One long move to start the drag, then a short one inside the box: the caret is drawn from
+        // the second, and the empty line under it is what used to answer "nowhere".
+        await page.mouse.move(middle.x, middle.y, { steps: 12 });
+        await page.mouse.move(middle.x + 4, middle.y);
+        await expect(panel(page).locator(".cm-dropCursor")).toBeVisible();
+
+        // And letting go leaves the reference, in this conversation of this test's own.
+        await page.mouse.up();
+        await expect(panel(page).getByTestId("note-reference")).toHaveCount(1);
+        await expect(panel(page).locator(".cm-dropCursor")).toHaveCount(0);
+    });
+
+    /**
      * ADR 0035's whole point, from the outside: a call that would change something stops, a person is
      * asked, and what they answer is what happens. The question is drawn in the conversation now
      * (ADR 0091), which changes where it is looked for and nothing about what it does.

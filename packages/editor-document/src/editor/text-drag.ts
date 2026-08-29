@@ -1,6 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { isContainerDrag } from "./containers.js";
+import { dropPointAt, hideDropCaret, showDropCaret } from "./drop-caret.js";
 import { randomUUID } from "@note/ui/lib/ids";
 
 /**
@@ -177,7 +178,7 @@ class TextDragPlugin implements PluginValue {
         // and insert in one transaction, as CodeMirror does), out of another Note editor (insert, and
         // tell that one to delete), or out of nothing this product owns (insert, and that is all).
         const own = id && this.carried?.id === id ? this.carried : null;
-        const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+        const at = dropPointAt(view, event);
         const changes = view.state.changes(
             own && moves
                 ? [
@@ -209,27 +210,6 @@ function offer(event: DragEvent): void {
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = movesRatherThanCopies(event) ? "move" : "copy";
     }
-}
-
-/**
- * The drop cursor, for a pointer that is inside the host's box but outside the editor's.
- *
- * CodeMirror's `dropCursor` keeps its position in a state field this package cannot reach — nothing
- * but the extension itself is exported — and it moves that field from a `dragover` **observer** on
- * the content. So the way to tell it where the pointer is, is to tell it in the language it already
- * listens to: a `dragover` of our own, dispatched on the content with the real coordinates.
- *
- * `bubbles: false` keeps it from climbing back out to the host that sent it, and is also what makes
- * CodeMirror take it at all: an event that does not bubble belongs to the editor by definition
- * (`eventBelongsToEditor`), where one that arrives from a widget's DOM would be discarded. No
- * `dataTransfer` travels with it, because nothing that reads this needs one — the drop cursor asks
- * only where the pointer is, and the handlers that would want a payload check for theirs and find
- * none.
- */
-function showDropCursor(view: EditorView, event: DragEvent): void {
-    view.contentDOM.dispatchEvent(
-        new DragEvent("dragover", { bubbles: false, cancelable: true, clientX: event.clientX, clientY: event.clientY })
-    );
 }
 
 const textDragPlugin = ViewPlugin.define((view) => new TextDragPlugin(view), {
@@ -305,13 +285,13 @@ export function offerTextDrag(view: EditorView, event: DragEvent): boolean {
         return false;
     }
     offer(event);
-    showDropCursor(view, event);
+    showDropCaret(view, event);
     return true;
 }
 
-/** The drag has gone somewhere else: the box that offered itself puts its drop cursor away. */
+/** The drag has gone somewhere else: the box that offered itself puts its drop caret away. */
 export function endTextDrag(view: EditorView): void {
-    view.contentDOM.dispatchEvent(new DragEvent("dragleave", { bubbles: false }));
+    hideDropCaret(view);
 }
 
 /** Puts a text drag into this editor at the pointer, wherever in the host's box it was dropped. */

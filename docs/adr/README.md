@@ -136,3 +136,4 @@ Nothing outstanding.
 | [0095](0095-a-turn-says-things-before-it-answers.md)                       | A turn says things before it answers, and they belong where it said them            | accepted   |
 | [0096](0096-an-embed-draws-the-thing-not-the-editor.md)                    | An embed draws the thing, not the editor                                            | accepted   |
 | [0097](0097-an-answer-is-rendered-while-it-is-half-written.md)             | An answer is rendered while it is half-written                                      | accepted   |
+| [0098](0098-a-drop-lands-where-it-was-pointed.md)                          | A drop lands where it was pointed, and says so first                                | accepted   |

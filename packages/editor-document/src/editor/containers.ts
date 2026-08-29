@@ -6,6 +6,7 @@ import { EditorView, ViewPlugin } from "@codemirror/view";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import { draggingABlock } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
+import { dropPointAt } from "./drop-caret.js";
 import type { SlashCommand, SlashResult } from "./slash.js";
 import { CONTENT } from "./collab.js";
 
@@ -637,7 +638,9 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
 
         // Read now, used after the await below: the pointer is gone by the time the platform has
         // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
-        const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+        // `dropPointAt` rather than the precise `posAtCoords`, which answers `null` for a point on a
+        // line with no text under it and sent a shift-held reference to wherever the *cursor* was.
+        const at = dropPointAt(view, event);
         const requested: EmbedMode = event.shiftKey ? "link" : "embed";
         // The line the rule was drawn on, read before it is taken away: the drop lands where the drag
         // said it would, and not one line off because the pointer moved between the last `dragover`

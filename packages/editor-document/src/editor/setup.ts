@@ -1,6 +1,7 @@
 import { trackFocus } from "./active.js";
 import { clipboard } from "./clipboard.js";
 import { contextMenu } from "./context-menu.js";
+import { dropCaret } from "./drop-caret.js";
 import { codeHover } from "./code-hover.js";
 import { embedNavigation } from "./embed-nav.js";
 import { embedResize } from "./embed-resize.js";
@@ -21,7 +22,6 @@ import { EditorState, type Extension } from "@codemirror/state";
 import {
     EditorView,
     drawSelection,
-    dropCursor,
     highlightSpecialChars,
     keymap,
     placeholder as placeholderExtension,
@@ -98,7 +98,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         trackFocus(),
         drawSelection(),
         selectionTheme,
-        dropCursor(),
+        dropCaret(),
         rectangularSelection(),
         highlightSpecialChars(),
         EditorView.lineWrapping,

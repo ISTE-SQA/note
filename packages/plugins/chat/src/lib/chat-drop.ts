@@ -1,6 +1,7 @@
 import { platform } from "./context.js";
 import { encodeEmbed } from "@note/editor-model";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag } from "@note/protocol";
+import { dropPointAt } from "@note/editor-document";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 import { ref, type Ref } from "vue";
@@ -56,7 +57,11 @@ export function chatDrop(): Extension {
             event.stopPropagation();
             platform().ui.drag.end();
 
-            const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+            // `dropPointAt`, which is what the caret over the box was drawn from: the precise
+            // `posAtCoords` answers `null` for a point on a line with no text under it — which is
+            // every point in an empty composer, and an empty composer is what somebody dragging a
+            // container in to ask about it is looking at.
+            const at = dropPointAt(view, event);
             // A space after it, because a reference is a word in a sentence and the next thing typed
             // is the rest of that sentence.
             const text = `${encodeEmbed({ containerId, mode: "link" })} `;

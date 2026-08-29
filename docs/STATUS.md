@@ -2,7 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): an answer is rendered while it is half-written.**
+**2026-08-29 (last): a drop lands where it was pointed, and says so first.**
+
+ADR 0098. Reported: "when dropping of a container on the agent chatbox, it has the annoying bug that
+the cursor is shown when I enter the text field, but no longer when I move in there — documents had
+this in the past, too."
+
+CodeMirror's `dropCursor` asks `posAtCoords(coords, true)`, the **precise** form, which answers `null`
+for a point on a line with no characters under it. A line with no characters on it is an empty
+composer — which is exactly what somebody dragging a container in to ask about it is looking at.
+Measured across the box on 2026-08-29: precise `null` at every x, imprecise `0` at every one of them.
+The caret appeared on the four pixels of padding above the line, because a point _above_ the text
+short-circuits to position 0, and went out again the moment the pointer was properly inside the field.
+
+- **`dropPointAt` is the one call**, and it never answers nothing. The caret and the insert are both
+  made from it, so what is promised and what happens cannot disagree — two drop handlers used to fall
+  back to `state.selection.main.head` when the answer was null, which is to say they put the thing
+  where the cursor was rather than where it was pointed, silently.
+- **The caret is ours now** (`drop-caret.ts`), replacing `dropCursor()` in `editorSetup`: same class,
+  so the base theme and the rule that hides it under a block promise (ADR 0081) still apply. It can be
+  placed from outside an event the editor sees, which is what the margins need — `text-drag.ts` used
+  to do that by dispatching a synthetic non-bubbling `dragover`, and that trick is gone. A `dragleave`
+  between two elements inside the content is no longer treated as a departure, so it stops blinking.
+
+Measured in a browser on the second stack, dragging a document over the agent's empty composer: before,
+`.cm-dropCursor` absent at all sixteen sample points across the line; after, present at every one. With
+text in the box, unchanged — it follows the pointer and clamps to the end of the text. Over a document
+the plain drag still draws the block rule with the caret hidden, and shift still draws the caret alone.
+Dropping at 1/16 of the width into "hello there" lands the chip between "he" and "llo".
+
+**2026-08-29: an answer is rendered while it is half-written.**
 
 ADR 0097. Two screenshots of one answer, the second taken after a reload: the live one had a whole
 workflow canvas between two sentences, the reloaded one had the chip the sentence had asked for.

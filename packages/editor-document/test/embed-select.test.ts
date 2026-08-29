@@ -289,3 +289,92 @@ describe("removing an embed", () => {
         expect(next.selection.main.head).toBe(0);
     });
 });
+
+/**
+ * The invariant, which is the thing the two rules above are for: **no caret is ever left standing on
+ * a card's line with nothing selected.** There is no position on that line — it is one atomic block
+ * widget — so what the browser draws for such a caret is a two-pixel bar the height of the whole card
+ * down its left edge, which is what both reports on 2026-08-29 were.
+ *
+ * The tests below are the ways a caret gets there without anybody dispatching one: an edit that moves
+ * the document out from under it, and a deletion whose perfectly reasonable caret lands on the next
+ * card. Each pairs the ring (the state field's half) with where the caret ends up once the parked
+ * caret has run (the view plugin's half, which is a microtask later).
+ */
+describe("a caret left on a card's line", () => {
+    /** The parked caret is dispatched from a microtask, so a test that asks about it waits one. */
+    const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it("selects the card a block drag has just moved under it", async () => {
+        const view = open("Above\nBelow");
+        const at = view.state.doc.line(2).from;
+        view.dispatch({ selection: EditorSelection.cursor(at), userEvent: "select" });
+        // What `moveLines` dispatches: changes and nothing else. The caret keeps the offset it had,
+        // and the line at that offset is now a card.
+        view.dispatch({ changes: { from: at, insert: `${EMBED}\n` }, userEvent: "move.block" });
+        expect(selectedEmbed(view.state)?.number).toBe(2);
+        await settled();
+        // And the caret itself is off the card, on the line below it, where the DOM can hold it.
+        expect(view.state.selection.main.head).toBe(view.state.doc.line(3).from);
+        expect(selectedEmbed(view.state)?.number).toBe(2);
+    });
+
+    it("selects the next card when the one in front of it is deleted", async () => {
+        const view = open(`${EMBED}\n${EMBED}\nBelow`);
+        selectEmbed(view, view.state.doc.line(1));
+        view.dispatch(removeEmbed(view.state, view.state.doc.line(1)));
+        expect(view.state.doc.toString()).toBe(`${EMBED}\nBelow`);
+        // `removeEmbed` clears the selection and puts the caret where the line it took used to start
+        // — which is the second card's line. The ring goes to that card rather than to nobody.
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+        await settled();
+        expect(view.state.selection.main.head).toBe(view.state.doc.line(2).from);
+    });
+
+    it("parks the caret off a card that was selected with one left on its line", async () => {
+        const view = open(`${EMBED}\nBelow`);
+        const line = view.state.doc.line(1);
+        // A caller that selects the card without parking anything — which is every caller that does
+        // not go through `selectEmbed`.
+        view.dispatch({ selection: EditorSelection.cursor(line.from), effects: [] });
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+        await settled();
+        expect(view.state.selection.main.head).toBe(view.state.doc.line(2).from);
+    });
+
+    it("leaves the caret alone on a page that is one card, because there is nowhere to park", async () => {
+        const view = open(EMBED);
+        selectEmbed(view, view.state.doc.line(1));
+        await settled();
+        expect(view.state.selection.main.head).toBe(0);
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+    });
+
+    it("stays out of the way of somebody typing the source by hand", () => {
+        const view = open("!embed[019ff718-3a5e-7524-b39a-4ff21aeeb9d");
+        // The last character of the uuid, and the closing bracket the auto-close put there: the line
+        // is a complete embed with the caret still in the middle of being written.
+        view.dispatch({
+            changes: { from: view.state.doc.length, insert: "8]" },
+            selection: EditorSelection.cursor(view.state.doc.length + 1),
+            userEvent: "input.type"
+        });
+        expect(blockEmbedLine(view.state.doc, 0)).not.toBeNull();
+        expect(selectedEmbed(view.state)).toBeNull();
+    });
+
+    it("does not take back a ring another editor has claimed", () => {
+        // Two cards and nothing else, so the caret is parked on a card's own line and stays there.
+        const view = open(`${EMBED}\n${EMBED}`);
+        selectEmbed(view, view.state.doc.line(1));
+        expect(view.state.selection.main.head).toBe(0);
+        // Another editor on the page takes the focus, and every other one drops its ring
+        // (`onlySelectionOnThePage`). The claim is a plain event on `document`, so a test can be the
+        // editor next door without building one.
+        document.dispatchEvent(new CustomEvent("note-embed-claim", { detail: document.body }));
+        expect(selectedEmbed(view.state)).toBeNull();
+        // And a collaborator typing at the far end of the document is not a reason to take it back.
+        view.dispatch({ changes: { from: view.state.doc.length, insert: "\ntyping" } });
+        expect(selectedEmbed(view.state)).toBeNull();
+    });
+});

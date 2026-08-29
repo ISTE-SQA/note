@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { freemem } from "node:os";
 
 /**
  * End-to-end tests run against the real stack: the real Fastify server, the real Postgres, the real
@@ -38,6 +39,20 @@ const clientUrl = process.env.CLIENT_URL ?? `http://127.0.0.1:${process.env.CLIE
  * asserting against its database. `CLIENT_URL` already existed for the client half of exactly this
  * problem; these three complete it, and default to the values a single checkout has always used.
  */
+/**
+ * Eight workers, or as many as there is memory for — whichever is smaller.
+ *
+ * `freemem()` rather than `totalmem()`: what matters is what is left after whatever else this machine
+ * is running, and a dev stack is fourteen build watchers and a dozen services. Roughly 1.5 GB a
+ * worker, which is a Chromium with a few pages open plus its share of the server it is hammering, and
+ * never fewer than two — below that the suite takes long enough that somebody stops running it, which
+ * is a worse failure than a slow one.
+ */
+function workersForThisMachine(): number {
+    const free = freemem() / 1024 ** 3;
+    return Math.max(2, Math.min(8, Math.floor(free / 1.5)));
+}
+
 const apiPort = process.env.PORT ?? "8080";
 const pluginPort = process.env.PLUGIN_ORIGIN_PORT ?? "4310";
 const renderPort = process.env.RENDER_HEALTH_PORT ?? "8090";
@@ -58,9 +73,17 @@ export default defineConfig({
      *
      * The number is capped near the file count on purpose: extra workers past that are browsers with
      * nothing to do, and every one of them is a Chromium against one Fastify and one Postgres.
+     *
+     * **And capped again by what the machine actually has free**, because eight of them is about
+     * 4 GB and the box this runs on is also holding a dev stack. On 2026-08-29 a run was OOM-killed
+     * partway through with the swap full — the cause was ten leaked build watchers holding 10 GB
+     * (`npm run dev:doctor`, and `scripts/plugin-dev.mjs` for why they leaked), and the run was what
+     * fell over rather than what was wrong. That leak is fixed; this is the seatbelt, because the
+     * failure it prevents is expensive and indiscriminate. A run that is killed halfway reports
+     * "N did not run" **with exit code 0**, which reads exactly like a suite that passed.
      */
     fullyParallel: false,
-    workers: process.env.CI ? 2 : 8,
+    workers: process.env.CI ? 2 : workersForThisMachine(),
     forbidOnly: Boolean(process.env.CI),
     retries: process.env.CI ? 1 : 0,
     reporter: process.env.CI ? "github" : "list",

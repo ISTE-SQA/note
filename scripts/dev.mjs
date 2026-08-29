@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { reap } from "./strays.mjs";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -120,8 +121,16 @@ function prefix(name, color, chunk) {
     }
 }
 
+// Anything the last run left behind, before adding fourteen more watchers to it. A stray is a build
+// watcher of this checkout that no live supervisor owns; see `scripts/strays.mjs` for why it is not
+// simply "its parent is init".
+await reap({ log: (line) => process.stdout.write(`${"[36m"}[dev]${reset} ${line}\n`) });
+
 for (const { name, color, command, args, optional } of processes) {
-    const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    // Its own process group, so `shutdown` can signal the whole tree. A plugin's watcher is four
+    // levels down — npm, then `plugin-dev.mjs`, then vite — and a SIGTERM to the npm at the top of
+    // that reaches none of them (see `scripts/plugin-dev.mjs`, and `npm run dev:doctor`).
+    const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false, detached: true });
     child.stdout.on("data", (chunk) => prefix(name, color, chunk));
     child.stderr.on("data", (chunk) => prefix(name, color, chunk));
     child.on("exit", (code) => {
@@ -141,15 +150,44 @@ for (const { name, color, command, args, optional } of processes) {
     children.push(child);
 }
 
+/** Signals a child's whole group, falling back to the process alone if it has already lost one. */
+function signal(child, sig) {
+    if (!child?.pid) {
+        return;
+    }
+    try {
+        process.kill(-child.pid, sig);
+    } catch {
+        try {
+            child.kill(sig);
+        } catch {
+            // Already gone.
+        }
+    }
+}
+
+/**
+ * SIGTERM the groups, then SIGKILL whatever is still there.
+ *
+ * It used to be one SIGTERM to each direct child and a 500 ms wait, which killed the npm wrappers and
+ * left every plugin's `vite build --watch` running — a gigabyte apiece, until the machine was
+ * rebooted. Two seconds is long enough for a server to close its sockets and short enough that
+ * nobody waits for it; a build watcher that has not gone by then has nothing worth waiting for.
+ */
 function shutdown(code) {
     if (shuttingDown) {
         return;
     }
     shuttingDown = true;
     for (const child of children) {
-        child.kill("SIGTERM");
+        signal(child, "SIGTERM");
     }
-    setTimeout(() => process.exit(code), 500).unref();
+    setTimeout(() => {
+        for (const child of children) {
+            signal(child, "SIGKILL");
+        }
+        process.exit(code);
+    }, 2000).unref();
 }
 
 process.on("SIGINT", () => shutdown(0));

@@ -19,6 +19,7 @@
         "dev:client": "npm run -w @note/client dev",
         "dev:plugins": "node scripts/serve-plugins.mjs",
         "dev:render": "npm run -w @note/render-service dev",
+        "dev:doctor": "node scripts/strays.mjs",
         "desktop:dev": "npm run -w @note/desktop dev",
         "desktop:package": "npm run -w @note/desktop package --",
         "desktop:build": "node scripts/build-desktop.mjs",

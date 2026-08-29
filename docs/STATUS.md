@@ -2,7 +2,102 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): approvals moved to where the decision was made, and a turn ends with its answer.**
+**2026-08-29 (last): the e2e suite was not what was running out of memory.**
+
+Reported: "OOM crash again in the e2e tests, this happens all the time." It was not the tests.
+
+`ps` found **39 `vite build --watch` processes holding 22 GB**, ten of them abandoned, with the swap
+full and about 4 GB left on a 34 GB machine. A plugin's build watcher holds roughly a gigabyte; a
+running dev stack legitimately has fourteen. The rest had accumulated over the session.
+
+**Where they came from.** `scripts/plugin-dev.mjs` restarts a plugin's build when its manifest
+changes, and did it by sending SIGTERM to the `npx` it had spawned — which killed the wrapper and left
+the `vite` underneath it reparented to init. **Every manifest edit leaked a gigabyte.** This session
+edited four manifests, several times each.
+
+**And they were not idle.** An orphan goes on watching and goes on writing `dist/`, including the
+`plugin.json` it read at startup — which is the "a plugin does not declare its own type" failure that
+has been chased three times and never explained. `plugin-dev.mjs` exists to prevent exactly that, and
+its own restart was causing it.
+
+Three changes:
+
+- **`plugin-dev.mjs` spawns vite directly** from `node_modules/.bin`, in its own process group, and
+  signals the **group** — SIGTERM, then SIGKILL two seconds later. So the thing it holds a handle to
+  is the thing doing the work, and whatever that spawns for itself goes with it.
+- **`dev.mjs` does the same for every child**, and reaps strays before it starts fourteen more. Its
+  shutdown used to SIGTERM the npm wrappers and wait 500 ms, which left every plugin's watcher running
+  until the machine was rebooted — so Ctrl-C on the dev stack leaked fourteen at a time.
+- **`scripts/strays.mjs`, `npm run dev:doctor`** lists them and `-- --kill` ends them. A stray is
+  defined as a build watcher of this checkout that **no live supervisor owns**, computed from the
+  process tree — not "its parent is init", which is wrong here because the dev stack is deliberately
+  started detached. The first version matched a regex against the whole command line and listed the
+  shell that was running it; it matches argv tokens now.
+
+**Reaped 10 processes, ~10 GB**: available went from 4.2 GB to 14.4 GB.
+
+****The suite afterwards: 122 passed, 9 skipped, 2 failed, all 133 accounted for**, with 13.6 GB free at
+the end and no strays. The two — `passkeys.spec.ts:97` and `workflows.spec.ts:94`, each the first test
+in its file — pass on a re-run (8/8), so they are flakes on a loaded machine rather than regressions.
+
+Playwright's worker count is now capped by free memory** (`freemem() / 1.5 GB`, floor 2, ceiling 8).
+That is a seatbelt rather than the fix, and it is there because of how this failure presents: a run
+killed partway through reports **"N did not run" with exit code 0**, which reads exactly like a suite
+that passed. Two runs today reported 86 and 27 passed out of 133, both exit 0, and the second was also
+disturbed by editing a watched source file mid-run — which restarts the server under the tests.
+
+**2026-08-29: a plugin can teach the assistant how.**
+
+Reported: the agent "had considerable issues with e.g. creating a workflow, as it first needed to look
+at examples to understand how stuff works". A proposal
+([`docs/proposals/a-skill-is-how-and-the-plugin-writes-it.md`](proposals/a-skill-is-how-and-the-plugin-writes-it.md))
+and then [ADR 0093](adr/0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md).
+
+- **The system prompt already had skills — two of them, hard-coded.** `instructions` in `prompt.ts`
+  was 4,236 characters and eight lines of it were a workflow recipe, with `Remembering:` beneath it
+  doing the same for `remember`. Both were sent to every conversation in the product, and no plugin
+  could add a third. They are skills now, and `instructions` is 3,067 characters.
+- **A skill is `skills[]` on a plugin manifest**, beside `triggers`: an id, a name, a one-line
+  description saying _when_ to use it, and a markdown body capped at 8 KB. The platform declares its
+  own in `agent/skills/platform.ts`, through the same registry, so it is not a special case.
+- **Two levels.** `skillsBlock` puts one line per skill in the system message — a skill nobody knows
+  exists is never read, which is the trade `rootsBlock` already makes — and `read_skill` hands over
+  the body as an ordinary `read`. Measured on the running instance with seven skills: the index is
+  1,306 characters (~327 tokens) against the ~293 tokens that left `instructions`, so a conversation
+  pays about **34 tokens more** and has ~15 KB of instructions one call away.
+- **It teaches and does not permit.** Nothing in a body reaches the gate. Bodies are fenced and
+  attributed when handed over, and `manifests.test.ts` fails a body that restates a class — that is a
+  fact with one home, and the second copy is the one that goes stale.
+- **`Operation.platformOnly`**, read by `scope.ts` and nothing else. A confined `agent` step drops any
+  operation with no container argument, because there is nothing to check — right for `remember`,
+  wrong for `read_skill` and `list_workflow_steps`, which answer about the instance rather than about
+  anybody's containers. A confined step is the one with nobody watching it and the one that most needs
+  to look something up.
+- **The `agent` step's prompt gets the index too.** `agentSystemPrompt` had no roots block, no memory
+  and no context; it is the caller with a fixed number of rounds and nobody to ask.
+
+**Writing the rot check found two real defects, before a model ever saw any of it.** A skill fails
+silently — a body naming a renamed step produces a refusal about the step, hours later, never
+mentioning the page that sent the model there — so `manifests.test.ts` checks that every `trigger:` a
+body names is declared and that every worked example is valid JSON, and
+`workflows.integration.test.ts` feeds the platform examples through `readSpec` and `build`, the same
+two functions `write_workflow` calls, against a real catalogue.
+
+1. The mail skill's worked draft was **not parseable JSON**: a template literal turned `\n` into real
+   newlines inside a string.
+2. The workflow example wired an operation's constant into `config`, where it is **stored and never
+   read**. A port constant lives in `config.bindings`. `write_workflow`'s own description has said
+   "`config` fills in … an operation's arguments" since ADR 0057 and was wrong; it and the skill now
+   say `config.bindings`, and the example plans with no problems at all.
+
+Seven skills ship: build a workflow, keep something for later (platform); write a reply, when a mail
+arrives (mail); put something in the calendar; put a table on a page; read a wiki page.
+
+**Not built:** a skill a _person_ writes. A `skill` container in their own tree has different trust,
+different versioning and different failure modes, and should be argued on its own. Nor can a
+deployment override a plugin's page.
+
+**2026-08-29: approvals moved to where the decision was made, and a turn ends with its answer.**
 
 Seven reports in one session — three on the workflow canvas, four on the chat. Two ADRs came out of
 them ([0091](adr/0091-an-approval-belongs-where-the-decision-was-made.md),

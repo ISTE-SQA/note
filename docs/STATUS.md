@@ -2,7 +2,58 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): the notification centre is a tray beside the bell, drawn with the components
+**2026-08-29 (last): approvals moved to where the decision was made, and a turn ends with its answer.**
+
+Seven reports in one session — three on the workflow canvas, four on the chat. Two ADRs came out of
+them ([0091](adr/0091-an-approval-belongs-where-the-decision-was-made.md),
+[0092](adr/0092-a-turn-ends-when-the-answer-does.md)) and one bug turned out to reach eleven plugins.
+
+- **A `confirm` step in a graph runs now** (ADR 0091). It parked and raised an approval, which for a
+  workflow on a schedule meant a question nobody was awake to answer, a ten-minute lapse, and a run
+  that came back refused — "tidy the drafts every Sunday" could not work. The person picked the
+  operation out of the picker, wired it, and turned the workflow on; that is the approval. `never` is
+  still refused. The `agent` node does **not** change: nobody wrote down in advance what it would
+  call, so `scope.ts` goes on refusing `confirm` outright (ADR 0055). The one thing left that parks a
+  run is the `ask` node, which is somebody having drawn "put this to me".
+- **A chat's approval is a row on the turn's rail, not a modal over everything** (ADR 0091). The
+  dialog covered the transcript that answers its own question, and people dismissed it to read
+  what the agent had said — which the dialog takes as a no. The shell's `ApprovalDialog` now draws
+  only requests with `chatId === null`, which after the change above is the `ask` node alone. The chat
+  plugin owns its own list over the `agent` channel it already declares; `ShellEventMap` gained
+  `shell.reconnected` so a plugin holding pushed state has the refetch hook the shell has.
+- **`* { border-color: var(--border) }` never reached a shadow root.** It was in the shell's
+  `index.css`, which is not the sheet adopted into plugin roots — the same story as the `cursor:
+pointer` rule, one property along. Tailwind 4's default border colour is `currentColor`, so every
+  bare `border`/`border-t` in eleven plugins drew a hairline in the _text_ colour. Reported as "the
+  divider above the message box is far too bright"; it was never that component's. The rule is in
+  `@note/ui/base.css` now.
+- **`ScrollArea` under a `max-height` box, a third time** (after the palette and the notification
+  tray). The chat's expanded tool output was `max-h-64` on the `ScrollArea` root, so the viewport took
+  its content's height: measured, a 3591px viewport in a 3591px box that did not scroll, with a
+  `list_workflow_steps` output running down over the conversation. `scroll-area-bounded` with
+  `[--scroll-area-bound:16rem]` gives 256px and `scrollHeight` 3591. Putting the bug back reproduced
+  it exactly.
+- **A turn no longer ends with a settlement** (ADR 0092). ADR 0074's closing row restated what the
+  answer had already said, in a slightly different voice, plus a "Left undone" line that reads as a
+  to-do list handed back. It cost a second provider call per turn that changed anything; that call is
+  gone. The `settled` step kind stays in the protocol so stored turns still parse, and
+  `ChatMessage.vue` filters it out.
+- **The thinking row shows no reasoning while collapsed.** It ran the last line the model had thought
+  along the row, which changes on nearly every token — the calm version of the thinking was the most
+  restless thing on screen. A spinner while it thinks, a brain when it has, and the text behind the
+  chevron.
+- **The canvas's tidy button is a sparkle**, in the brand colour, because it is the one control on
+  that bar that makes a decision for you — and picking a step out of a replayed run now drops the run,
+  so the panel and the canvas cannot describe two different moments at once.
+- **Stale plugin manifests read as three unrelated e2e failures.** Two workflow specs and a plugin
+  load failed in ways that pointed at the canvas; `npm run build:plugins` + `npm run plugins:sync`
+  fixed all of them. Worth remembering that a spec failure naming a plugin you did not touch is a
+  manifest before it is a bug.
+- **Known failure, not from this work:** `e2e/agent.spec.ts` › "imports a markdown table in a message
+  into a table container" fails against the mock stack. Confirmed pre-existing — it fails identically
+  with these changes stashed and the chat plugin rebuilt from `main`.
+
+**2026-08-29: the notification centre is a tray beside the bell, drawn with the components
 everything else is.**
 
 - **It was a `Dialog` wearing a panel's clothes.** Thirteen utility classes undid the component —

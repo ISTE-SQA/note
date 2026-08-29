@@ -334,3 +334,31 @@
         cursor: pointer;
     }
 }
+
+/**
+ * **A border with no colour on it is `--border`**, in the shell *and* in every plugin.
+ *
+ * Tailwind 4 changed the default border colour from a grey to `currentColor`, so a bare `border-t`
+ * draws a line in the **text** colour. shadcn's answer is one rule — `* { @apply border-border }` —
+ * and the shell has had it since the beginning, in `index.css`. Which is the file that is never
+ * adopted into a shadow root: exactly the `cursor: pointer` story above, one property along.
+ *
+ * Inside a plugin the same `border-t` was therefore a near-black hairline in the light theme and a
+ * near-white one in the dark, four or five times the contrast of every other divider on the screen.
+ * Reported against the chat composer on 2026-08-29 — the rule above its box is the widest bare border
+ * in the product, so it is the one that looks broken — but it was never that component's: the card
+ * around the composer, and every unqualified `border` in eleven plugins, drew the same way.
+ *
+ * What plugins did about it is what plugins did about the cursor: write `border-border` out by hand,
+ * on some elements and not others, so "does this divider look right" came to depend on whether
+ * somebody remembered. The rule moves here, to the one sheet that reaches both trees, and a plugin's
+ * border needs nothing.
+ *
+ * In `@layer base`, below the utilities, so `border-destructive` and friends still win.
+ */
+@layer base {
+    * {
+        border-color: var(--border);
+        outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+    }
+}

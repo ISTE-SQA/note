@@ -112,7 +112,7 @@ Nothing outstanding.
 | [0071](0071-an-appointment-repeats-and-answers-back.md)                    | An appointment repeats, and answers back                                            | accepted   |
 | [0072](0072-a-table-cell-is-a-page.md)                                     | A table cell is a page                                                              | accepted   |
 | [0073](0073-a-lookup-fills-the-gaps.md)                                    | A lookup fills the gaps, and a title is a question                                  | accepted   |
-| [0074](0074-a-settled-turn-says-what-it-did.md)                            | A settled turn says what it did                                                     | accepted   |
+| [0074](0074-a-settled-turn-says-what-it-did.md)                            | A settled turn says what it did                                                     | superseded |
 | [0075](0075-a-new-subscriber-is-told-who-is-here.md)                       | A new subscriber is told who is already here                                        | accepted   |
 | [0076](0076-a-cell-is-a-box.md)                                            | A cell is a box, and a card in one needs a width                                    | accepted   |
 | [0077](0077-one-page-many-editors.md)                                      | One page, many editors, one selected card                                           | accepted   |
@@ -129,3 +129,5 @@ Nothing outstanding.
 | [0088](0088-a-search-finds-the-page-and-lands-on-the-words.md)             | A search finds the page, and lands on the words                                     | accepted   |
 | [0089](0089-the-editor-holds-the-readers-place.md)                         | The editor holds the reader's place                                                 | accepted   |
 | [0090](0090-a-mail-is-a-conversation-from-the-first-one.md)                | A mail is a conversation from the first one                                         | accepted   |
+| [0091](0091-an-approval-belongs-where-the-decision-was-made.md)            | An approval belongs where the decision was made                                     | accepted   |
+| [0092](0092-a-turn-ends-when-the-answer-does.md)                           | A turn ends when the answer does                                                    | accepted   |

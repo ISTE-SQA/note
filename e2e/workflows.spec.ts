@@ -203,9 +203,26 @@ test.describe("the workflow canvas", () => {
         await page.locator('[data-testid^="workflow-run-"]').first().click();
         await expect(page.locator('[data-node-kind="notify"]')).toContainText(/Tell me|\d{4}-\d{2}-\d{2}|:/);
 
-        // And leaving the tab lets go of it. Both selections are *drawn on the canvas*, so a tab that
-        // kept its selection after being left meant a canvas showing an hour-old run to somebody who
-        // had no way of asking it to stop — the only way out was to find the row and click it again.
+        /*
+         * And clicking a box lets go of it too.
+         *
+         * Clicking a step moves the panel to `Step`, which is leaving the `Runs` tab by another door
+         * — and it used to leave the *canvas* dressed as the run: green rings on every box, an old
+         * summary under each label, while the panel beside them described the step as it is now.
+         * Nothing on screen said which of the two you were reading.
+         */
+        await page.locator('[data-node-kind="notify"]').click();
+        await expect(page.getByTestId("workflow-tab-step")).toHaveAttribute("data-state", "active");
+        await expect(page.locator(".vue-flow__node .ring-chart-2")).toHaveCount(0);
+
+        // And so does leaving the tab. Both selections are *drawn on the canvas*, so a tab that kept
+        // its selection after being left meant a canvas showing an hour-old run to somebody who had
+        // no way of asking it to stop — the only way out was to find the row and click it again.
+        await page.getByTestId("workflow-tab-runs").click();
+        await page.locator('[data-testid^="workflow-run-"]').first().click();
+        // Re-selected, so the next assertion is about the tab and not about a canvas that was already
+        // bare. Not a fixed count: how many boxes ran is this graph's business, not this rule's.
+        await expect(page.locator(".vue-flow__node .ring-chart-2")).not.toHaveCount(0);
         await page.getByTestId("workflow-tab-add").click();
         await expect(page.locator(".vue-flow__node .ring-chart-2")).toHaveCount(0);
         // Add lets go of the step too, so the tab that needs one is disabled again.
@@ -490,7 +507,8 @@ test.describe("the workflow canvas", () => {
         await expect(remove).toBeVisible();
         await remove.click();
         // A `confirm` operation says so on the box, because ADR 0037's promise is that a graph's
-        // authority is readable without running it.
-        await expect(page.locator('[data-node-kind="operate"]')).toContainText("asks first");
+        // authority is readable without running it — and since ADR 0091 what it says is that it will
+        // go ahead, which is the fact somebody drawing a graph most needs off the picture.
+        await expect(page.locator('[data-node-kind="operate"]')).toContainText("runs without asking");
     });
 });

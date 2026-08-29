@@ -695,6 +695,18 @@ export interface ShellEventMap {
      */
     "blob.safetyChanged": { blobId: string; safety: BlobSafety };
     "shell.themeChanged": { theme: "light" | "dark" };
+    /**
+     * The platform's socket came up — on load, and after every drop.
+     *
+     * A plugin holding state that arrives by **push** has a gap the shell does not: the push only
+     * reaches sockets that were listening when it happened, so a laptop that slept through one, or a
+     * tab restored an hour later, holds a list that is quietly wrong with nothing to say so. The shell
+     * closes its own gaps by refetching here; this is how a plugin closes the same one.
+     *
+     * Not the whole connection state, on purpose. "It is down" is the shell's to draw — one banner for
+     * the page, not eleven — and a plugin that rendered its own would be racing it.
+     */
+    "shell.reconnected": Record<string, never>;
     "shell.beforeUnload": Record<string, never>;
 }
 

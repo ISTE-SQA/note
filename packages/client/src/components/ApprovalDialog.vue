@@ -13,14 +13,19 @@ import { ShieldAlert } from "@lucide/vue";
 import { computed } from "vue";
 
 /**
- * "The assistant would like to…" (ADR 0035).
+ * A question with **no conversation to ask it in** (ADR 0035, narrowed by ADR 0091).
  *
- * Mounted once in the shell, not inside the chat panel, and that is the point rather than a detail:
- * an approval is addressed to a **person**, not to a conversation. The turn behind it is blocked; if
- * the question only appeared where the turn started, then closing that tab — or a workflow with no
- * tab at all (ADR 0037) — would leave something waiting where nobody can see it.
+ * This used to draw every approval, over everything, and the argument was that one is addressed to a
+ * person rather than to a chat. What has changed is not that argument but the population: a graph's
+ * operate steps no longer ask (ADR 0091), and a tool call in a chat is now drawn on that turn's own
+ * rail, over the transcript that explains why it is being made. What is left here is the `ask` node —
+ * somebody drew "put this to me" into a workflow that runs on a schedule — and for that there is
+ * genuinely nowhere else: no tab, no transcript, nothing on screen the question belongs beside.
  *
- * One at a time. Approvals queue behind each other because two of these on screen together is two
+ * Which is also why it stays a modal rather than becoming a toast. It is the one case where the thing
+ * being interrupted is the person's whole session, because nothing they can see is what it is about.
+ *
+ * One at a time. They queue behind each other because two of these on screen together is two
  * questions nobody reads carefully, and the whole value of the dialog is that it is read.
  */
 const open = computed({
@@ -38,17 +43,18 @@ const open = computed({
     }
 });
 
-/** What the class means, in the sentence the person is reading rather than in the vocabulary. */
-const note = computed(() => {
-    if (!currentApproval.value) {
-        return "";
-    }
-    return currentApproval.value.risk === "confirm"
-        ? "This one always asks, whichever mode the conversation is in."
-        : "This conversation is in ask mode, so changes are offered rather than made.";
-});
+/**
+ * Where it came from, since nothing on screen says so.
+ *
+ * The chat's own rows can lean on the transcript above them; this one cannot lean on anything, so it
+ * has to name the thing that asked.
+ */
+const note = computed(() =>
+    currentApproval.value ? "A workflow stopped here to ask you, and it is waiting for the answer." : ""
+);
 
-const queued = computed(() => Math.max(0, pendingApprovals.value.length - 1));
+/** The rest of *this* queue — the chat's questions are drawn in the chat and are not counted here. */
+const queued = computed(() => Math.max(0, pendingApprovals.value.filter((request) => !request.chatId).length - 1));
 </script>
 
 <template>

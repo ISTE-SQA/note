@@ -54,10 +54,15 @@ import type { NotificationService } from "../shell/notifications.js";
  *
  * ### Authority
  *
- * Every operation runs as the workflow's **owner**, through the same registry and the same gate as
- * the agent's (ADR 0035). There is no workflow mode: `read` and `write` run, `confirm` asks, and
- * `never` is refused — which is stricter than the chat's `auto`, deliberately, because nobody is
- * watching. A graph is therefore not a way to launder authority; it is the same gate, asked earlier.
+ * Every operation runs as the workflow's **owner**, through the same registry as the agent's
+ * (ADR 0035) — and the gate is asked at a different **time** (ADR 0091). A step somebody dropped on
+ * the canvas, named, wired up and switched on is an operation approved in advance: `read`, `write`
+ * and `confirm` all run, and `never` is refused. An `agent` node is the opposite case and keeps the
+ * strict rule, because nobody wrote down in advance what it would call: `scope.ts` refuses `confirm`
+ * outright rather than asking (ADR 0055).
+ *
+ * The one thing that still stops a run on a person is the **`ask` node**, which is somebody having
+ * drawn "put this to me" into the graph. See {@link WorkflowRunner.runAsk}.
  */
 
 /** How long a parked run may wait before the answer is presumed to be no. Matches the approval's. */
@@ -137,7 +142,12 @@ interface NodeOutcome {
     error?: string;
     operation?: string;
     risk?: Risk;
-    /** Set when the node stopped to ask somebody. The run parks and resumes on the answer. */
+    /**
+     * Set when the node stopped to ask somebody. The run parks and resumes on the answer.
+     *
+     * Only an `ask` node sets it, since ADR 0091. A `confirm`-class operation on an operate node used
+     * to as well, and that was the thing that made a schedule unusable.
+     */
     park?: { approvalId: string; question: string; tool: string; risk: Risk; args: Record<string, unknown> };
 }
 
@@ -315,10 +325,11 @@ export class WorkflowRunner {
                 continue;
             }
 
-            // A node that has already been asked about arrives here with its answer in hand — read
-            // from the approval row, so a run parked before a restart is answerable after one. A
-            // question that is still pending leaves `answered` undefined and the node parks again,
-            // which is what an approval this run has not been given yet should do.
+            // An `ask` node that has already been put to the owner arrives here with its answer in
+            // hand — read from the approval row, so a run parked before a restart is answerable after
+            // one. A question that is still pending leaves `answered` undefined and the node parks
+            // again, which is what a question nobody has answered yet should do. Since ADR 0091 the
+            // `ask` node is the only thing that reaches this.
             const answered =
                 existing?.state === "awaiting" && run.awaitingApprovalId
                     ? (await this.deps.approvals.outcomeOf(run.awaitingApprovalId))?.approved
@@ -815,12 +826,20 @@ export class WorkflowRunner {
     }
 
     /**
-     * One operation from the registry, through the same gate the agent goes through (ADR 0035).
+     * One operation from the registry, named by the graph (ADR 0035, ADR 0091).
      *
-     * The gate is **stricter** here than in a chat's `auto` mode, and only in one direction: there is
-     * no mode to relax it with, so `confirm` always asks. Nobody is at the keyboard when a schedule
-     * fires, and "it ran while I was asleep and I would have said no" is the outcome the class exists
-     * to prevent.
+     * **`confirm` does not ask here, and that is the whole of ADR 0091.** The class means "a person
+     * has to have decided this", and on an operate node a person did: they picked the operation out
+     * of the catalogue, wired its arguments, gave the workflow a trigger and turned it on. Asking
+     * again at three in the morning re-poses a question that was already answered on the canvas, to
+     * somebody who is asleep — and the run then sat parked for ten minutes and came back refused,
+     * which is how "delete the drafts older than a week" became a workflow that never worked.
+     *
+     * `never` is still refused, and refused *here* rather than at authoring time, because the class
+     * of a call can be a fact about its arguments.
+     *
+     * The `agent` node is not this case and keeps the strict rule: nobody wrote down in advance what
+     * it would call, so `scope.ts` refuses `confirm` rather than asking (ADR 0055).
      */
     private async runOperate(
         node: PlannedNode,
@@ -829,7 +848,6 @@ export class WorkflowRunner {
             run: typeof workflowRuns.$inferSelect;
             ctx: { node: NodeContext; registry: OperationRegistry };
             operationContext: OperationContext;
-            answered: boolean | undefined;
         }
     ): Promise<NodeOutcome> {
         const name = String(node.node.config.operation ?? "");
@@ -855,30 +873,6 @@ export class WorkflowRunner {
                 risk,
                 error: `${name} is not something a workflow may do. It reaches outside this system, or a person has to be the one who did it.`
             };
-        }
-
-        if (risk === "confirm") {
-            if (context.answered === undefined) {
-                const question = (await operation.describe?.(context.operationContext, args)) ?? `Run ${name}`;
-                return {
-                    state: "awaiting",
-                    summary: question,
-                    outputs: {},
-                    operation: name,
-                    risk,
-                    park: { approvalId: uuidv7(), question, tool: name, risk, args }
-                };
-            }
-            if (!context.answered) {
-                return {
-                    state: "error",
-                    summary: "declined",
-                    outputs: {},
-                    operation: name,
-                    risk,
-                    error: "The owner declined this step."
-                };
-            }
         }
 
         const result = await operation.run(context.operationContext, args);
@@ -933,6 +927,13 @@ export class WorkflowRunner {
         }
     }
 
+    /**
+     * The one step that stops a run on a person, and the only one left (ADR 0091).
+     *
+     * It asks because somebody drew "put this to me before carrying on" into the graph, which is a
+     * different thing from the platform second-guessing an operation the same person picked out of
+     * the catalogue three boxes earlier. A run with no `ask` node in it never parks.
+     */
     private runAsk(node: PlannedNode, inputs: Record<string, unknown>, answered: boolean | undefined): NodeOutcome {
         const question = String(node.node.config.question ?? "Continue?");
         const value = inputs.value ?? null;

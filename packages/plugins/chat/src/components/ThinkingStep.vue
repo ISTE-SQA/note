@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import StepRow from "./StepRow.vue";
 import type { ChatStep } from "@note/protocol";
-import { Brain, ChevronRight } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { Brain, ChevronRight, LoaderCircle } from "@lucide/vue";
+import { ref } from "vue";
 
 /**
  * The model's reasoning (Note.md §8.1 asks for visible thinking).
@@ -14,12 +14,18 @@ import { computed, ref } from "vue";
  * **Collapsed while it streams, too** (2026-08-20). It used to open itself for the duration of the
  * thinking and shut again when the answer arrived, on the grounds that a box saying "thinking…" for
  * eight seconds tells you nothing. But a paragraph growing under the prompt for twenty seconds and
- * then vanishing is not a calmer thing to watch, and it moves everything below it twice. The row
- * already carries the evidence that something is happening: the brain pulses, the seconds count, and
- * the last line the model thought runs along it. What is open stays open — this only decides how it
- * starts.
+ * then vanishing is not a calmer thing to watch, and it moves everything below it twice. What is open
+ * stays open — this only decides how it starts.
+ *
+ * **And a collapsed row shows no reasoning at all** (2026-08-29). It used to run the last line the
+ * model had thought along the row, truncated, as a summary. That is the same paragraph put back a
+ * clause at a time: the line changes on nearly every token, so the one row that is meant to be the
+ * calm version of the thinking was the most restless thing on the screen — and a sentence cut off
+ * mid-clause reads as a claim rather than as a sample, which is a bad way to show reasoning nobody
+ * asked to see. A spinner says the one thing the row is for: it is still going. The seconds say how
+ * long, and the chevron says the text is there for anybody who wants it.
  */
-const props = defineProps<{
+defineProps<{
     step: Extract<ChatStep, { kind: "thinking" }>;
     streaming: boolean;
     first: boolean;
@@ -27,18 +33,15 @@ const props = defineProps<{
 }>();
 
 const open = ref(false);
-
-/** The last line, as the collapsed summary: it is the most recent thing the model was thinking. */
-const tail = computed(() => {
-    const lines = props.step.text.trim().split("\n").filter(Boolean);
-    return lines.at(-1) ?? "";
-});
 </script>
 
 <template>
     <StepRow :first="first" :last="last" :expanded="open">
+        <!-- Spinning while it thinks, a brain once it has: the two are the same row in two states,
+             and the spinner is the only thing on it that has to say "still going". -->
         <template #icon>
-            <Brain :class="streaming && 'animate-pulse'" />
+            <LoaderCircle v-if="streaming" class="animate-spin" />
+            <Brain v-else />
         </template>
 
         <!-- The chevron is the last thing in the row, not the first. It is the row's *control*, and a
@@ -53,8 +56,7 @@ const tail = computed(() => {
         >
             <span class="shrink-0 font-medium">{{ streaming ? "Thinking" : "Thought" }}</span>
             <span v-if="step.seconds" class="shrink-0 tabular-nums">· {{ step.seconds }}s</span>
-            <span v-if="!open && tail" class="min-w-0 flex-1 truncate opacity-70">{{ tail }}</span>
-            <span v-else class="flex-1" />
+            <span class="flex-1" />
             <ChevronRight class="size-3.5 shrink-0 transition-transform" :class="open && 'rotate-90'" />
         </button>
 

@@ -7,21 +7,36 @@ import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 /**
  * What is waiting for a person to say yes (ADR 0035, ADR 0037).
  *
- * **The one part of the agent that is not the chat plugin's** (ADR 0052), and deliberately: an
- * approval is addressed to the *person*, and the job behind it is blocked wherever they happen to be
- * looking. It is asked by the platform's operation registry, it is answered from a dialog the shell
- * mounts over everything, and a **workflow** raises one with no conversation anywhere near it. The
- * chat is where most of them start; it is not what they are about.
+ * **The questions with no conversation to draw them in**, and since ADR 0091 that is all this is for.
  *
- * Held here rather than in a conversation, so a request that arrives while the panel is closed is not
- * lost — the turn behind it is blocked either way, and a question nobody can see is how a blocked
- * turn becomes "the agent stopped". The dialog shows the oldest and the rest queue behind it, because
- * two questions on screen at once is two questions nobody reads.
+ * ADR 0035 gave every approval to the shell, on the argument that one is addressed to the *person*
+ * rather than to a chat: the job behind it is blocked wherever they happen to be looking, and a
+ * workflow raised one with no chat anywhere near it. Both halves were true and only one still is.
+ * ADR 0091 stopped a graph's operate steps from asking — a step somebody drew, wired and switched on
+ * is approved in advance — so what is left asking is a tool call in a turn somebody is watching, and
+ * the chat plugin draws those on the turn's own rail, over the transcript that explains them
+ * (`plugins/chat/src/lib/approvals.ts`).
+ *
+ * What still arrives with nowhere to go is the **`ask` node**: somebody drew "put this to me" into a
+ * graph that runs on a schedule, and there is no conversation to put it in. That is what the dialog
+ * is for now, and it is the reason this state is still the shell's.
+ *
+ * The list holds everything the socket says — filtering here rather than at the server, because the
+ * server is answering the same question for both readers and neither wants a second route. The rest
+ * queue behind the first, because two questions on screen at once is two questions nobody reads.
  */
 export const pendingApprovals: Ref<ApprovalRequest[]> = ref([]);
 
-/** The one being asked. The rest wait; a queue of dialogs is a queue nobody answers carefully. */
-export const currentApproval: ComputedRef<ApprovalRequest | undefined> = computed(() => pendingApprovals.value[0]);
+/**
+ * The one being asked, of the ones the shell is responsible for.
+ *
+ * `chatId === null` is the whole filter, and it is the same field ADR 0037 called expensive to get
+ * wrong. A request that names a chat belongs to that chat's transcript; showing it here as well would
+ * be the same question in two places, one of which covers the other.
+ */
+export const currentApproval: ComputedRef<ApprovalRequest | undefined> = computed(() =>
+    pendingApprovals.value.find((request) => request.chatId === null)
+);
 
 export function answerApproval(requestId: string, answer: ApprovalAnswer): void {
     // Removed optimistically. The server confirms with `approvalAnswered`, and a second window that

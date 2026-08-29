@@ -214,15 +214,13 @@
 }
 
 @layer base {
-    * {
-        @apply border-border outline-ring/50;
-    }
     body {
         @apply bg-background text-foreground;
     }
-    /* The pressable-things cursor used to be here. It is in `@note/ui/base.css` now, which this file
-       imports and which is also the sheet adopted into every plugin's shadow root — the rule was
-       correct and simply never reached them. */
+    /* The pressable-things cursor used to be here, and so did `* { border-border outline-ring/50 }`.
+       Both are in `@note/ui/base.css` now, which this file imports and which is also the sheet
+       adopted into every plugin's shadow root — the rules were correct and simply never reached
+       them, so a bare `border-t` inside a plugin was drawn in `currentColor`. */
 }
 
 /**

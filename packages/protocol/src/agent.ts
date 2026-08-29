@@ -78,16 +78,14 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
         seconds: z.number().nonnegative().optional()
     }),
     /**
-     * The last row of a turn that did something: what it did, and to what (ADR 0074).
+     * **Legacy.** The last row of a turn that did something (ADR 0074), withdrawn by ADR 0091.
      *
-     * A step rather than a field on the node, because that is what it is — the final row of the
-     * timeline, in the place the reader is already looking — and because a step needs no migration to
-     * carry a new shape.
+     * Nothing writes one any more and nothing draws one. The kind stays in the union because chats
+     * written while it existed hold these rows in `chat_node.steps`, and a discriminated union that
+     * has lost a member does not parse them — the transcript would fail to load rather than quietly
+     * skip a row. `ChatMessage.vue` filters them out.
      *
-     * `touched` is the platform's answer, not the model's: the ids come from what the turn actually
-     * created and called, so a settlement cannot name a container that was never involved. The
-     * `summary` and `left` are the model's, produced under a JSON schema so that what comes back is a
-     * sentence rather than a paragraph with a preamble.
+     * Removing it means a migration over every stored turn, which is the day this can go.
      */
     z.object({
         kind: z.literal("settled"),

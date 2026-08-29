@@ -18,7 +18,7 @@ import {
 } from "@note/protocol";
 import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
-import { LayoutGrid, Maximize, Play } from "@lucide/vue";
+import { Maximize, Play, Sparkles } from "@lucide/vue";
 import type { ContainerContext } from "@note/plugin-api";
 import type { ContainerPicking } from "@note/ui/schema-form";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -133,6 +133,28 @@ function show(next: Panel): void {
         selectedNodeId.value = undefined;
     }
     panel.value = next;
+}
+
+/**
+ * Clicking a box on the canvas, which is the panel following the canvas rather than the reverse.
+ *
+ * It drops the run as well, and that is the correction: a replayed run paints every box with its
+ * outcome — the green ring, the summary under the label — and picking a step out of one moved the
+ * panel to `Step` while leaving the whole canvas dressed as the run. The properties then described
+ * the step *as it is now* over a picture of what it did an hour ago, with no way to tell the two
+ * apart and nothing on screen offering to stop.
+ *
+ * The strip already said so: `show` clears the run for every tab that is not `runs`, because leaving
+ * a tab has to put the canvas back. Clicking a box leaves the `runs` tab exactly as clicking `Step`
+ * does, so it does the same thing. Selecting a run and then a step is "what does this step do",
+ * which is a question about the graph.
+ */
+function selectNode(nodeId: string): void {
+    selectedNodeId.value = nodeId;
+    selectedEdgeId.value = undefined;
+    selectedRunId.value = undefined;
+    panel.value = "step";
+    focusCanvas();
 }
 
 const starting = ref(false);
@@ -907,12 +929,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 :is-valid-connection="isValidConnection"
                 class="h-full w-full"
                 @node-drag-stop="onNodeDragStop"
-                @node-click="
-                    selectedNodeId = $event.node.id;
-                    selectedEdgeId = undefined;
-                    panel = 'step';
-                    focusCanvas();
-                "
+                @node-click="selectNode($event.node.id)"
                 @pane-click="
                     selectedNodeId = undefined;
                     selectedEdgeId = undefined;
@@ -988,10 +1005,21 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     Run
                 </Button>
 
+                <!--
+                    The one button on this bar that *makes a decision for you*, so it is the one
+                    button that is not grey. ELK re-columns the graph and re-routes every wire, which
+                    is nearer to what the assistant does elsewhere in the product than to what the
+                    Fit button beside it does — and `sparkles` is already this product's word for
+                    that (`ChatBlurb`, the agent's own icon, the `agent` node's own glyph). A grid
+                    icon in the same weight as the two neighbours said "align to a grid", which is
+                    both the wrong promise and the wrong prominence for the only destructive control
+                    on the bar.
+                -->
                 <Button
                     type="button"
                     size="icon"
                     variant="ghost"
+                    class="text-brand hover:text-brand hover:bg-brand/10"
                     aria-label="Tidy the layout"
                     data-tip="Tidy the layout"
                     data-tip-side="bottom"
@@ -999,7 +1027,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     :disabled="graph.graph.value.nodes.length === 0 || arranging"
                     @click="arrange"
                 >
-                    <LayoutGrid class="size-4" />
+                    <Sparkles class="size-4" :class="arranging && 'animate-pulse'" />
                 </Button>
 
                 <Button

@@ -104,11 +104,24 @@ const outcomeRing = computed(() => {
     }
 });
 
-/** A node says what class it runs at. `confirm` is the one that stops the run to ask a person. */
+/**
+ * A node says what class it runs at.
+ *
+ * `confirm` no longer means "stops the run to ask" (ADR 0091): a step somebody picked, wired and
+ * switched on is approved by having been drawn, so it runs unattended like the rest. The badge stays
+ * — in the heavier colour — because that is exactly when a reader wants to know: this is the class
+ * the chat always stops for, and here it will not.
+ *
+ * The `ask` node is the exception, and its own kind is what says so. It is the one step left that
+ * puts a question to the owner.
+ */
 const riskLabel = computed(() => {
+    if (props.data.kind === "ask") {
+        return "asks the owner";
+    }
     switch (props.data.risk) {
         case "confirm":
-            return "asks first";
+            return "runs without asking";
         case "write":
             return "changes things";
         case "read":

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import ApprovalRow from "./ApprovalRow.vue";
 import EmbedChip from "./EmbedChip.vue";
 import StepRow from "./StepRow.vue";
 import ThinkingStep from "./ThinkingStep.vue";
 import ToolStep from "./ToolStep.vue";
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
+import type { ApprovalRequest } from "@note/protocol";
 import type { ChatTurn } from "../lib/state.js";
 import { messageBody } from "../lib/message-documents.js";
 import type { EmbedRenderer } from "@note/editor-document";
@@ -37,7 +39,20 @@ import { copyText } from "@note/ui/lib/clipboard";
  * the conversation is the path through the tree and its versions are branches of it. Nothing is lost
  * by editing, which is what makes editing worth offering.
  */
-const props = defineProps<{ turn: ChatTurn; busy: boolean }>();
+const props = withDefaults(
+    defineProps<{
+        turn: ChatTurn;
+        busy: boolean;
+        /**
+         * The questions this turn has stopped on (ADR 0091). Drawn at the end of the rail, where the
+         * call that raised them would have been — see `ApprovalRow`. Empty for every turn but the one
+         * that is parked, which the view decides because "which turn is waiting" is a fact about the
+         * conversation and not about a message.
+         */
+        approvals?: ApprovalRequest[];
+    }>(),
+    { approvals: () => [] }
+);
 
 const emit = defineEmits<{
     edit: [nodeId: string, text: string];
@@ -64,21 +79,20 @@ const body = computed(() => messageBody(node.value.containerId) ?? node.value.co
 const answer = computed(() => body.value);
 
 /**
- * The timeline rows: everything except the settlement, which is drawn under the answer rather than
- * above it (ADR 0074) — it is what the turn *did*, and it belongs after what it said.
+ * The timeline rows.
+ *
+ * `settled` steps are filtered out and nothing draws them any more (ADR 0091 withdraws ADR 0074). The
+ * kind stays in the protocol so that chats written while it existed still parse; this is what keeps
+ * one of those old rows from falling through to the tool branch below and being drawn as a call that
+ * never happened.
  */
 const thinkingSteps = computed(() => node.value.steps.filter((step) => step.kind !== "settled"));
 
-/** What this turn did, when it did anything. The last one wins; there is only ever one. */
-const settlement = computed(() => [...node.value.steps].reverse().find((step) => step.kind === "settled"));
-
-/** The chip's own word for what happened to that container. */
-function verb(how: "created" | "changed" | "read"): string {
-    return { created: "Made", changed: "Changed", read: "Read" }[how];
-}
-
 /** The trailing "working" row: a turn that has started but has produced nothing to show yet. */
 const working = computed(() => props.turn.streaming && node.value.steps.length === 0 && !answer.value);
+
+/** Whether a step is the bottom of the rail — the working row and the questions come after it. */
+const lastRow = computed(() => !working.value && props.approvals.length === 0);
 
 // --- editing a prompt ---------------------------------------------------------------------------
 
@@ -274,26 +288,28 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
 
     <!-- An answer ----------------------------------------------------------------------------- -->
     <div v-else class="group min-w-0 space-y-1" data-testid="chat-message" data-role="agent">
-        <div v-if="thinkingSteps.length || working">
+        <div v-if="thinkingSteps.length || working || approvals.length">
             <template v-for="(entry, index) in thinkingSteps" :key="index">
                 <ThinkingStep
                     v-if="entry.kind === 'thinking'"
                     :step="entry"
                     :streaming="turn.streaming && index === thinkingSteps.length - 1 && !answer"
                     :first="index === 0"
-                    :last="!working && index === thinkingSteps.length - 1"
+                    :last="lastRow && index === thinkingSteps.length - 1"
                 />
                 <ToolStep
                     v-else
                     :step="entry"
                     :first="index === 0"
-                    :last="!working && index === thinkingSteps.length - 1"
+                    :last="lastRow && index === thinkingSteps.length - 1"
                 />
             </template>
-            <StepRow v-if="working" :first="thinkingSteps.length === 0" :last="true">
+            <StepRow v-if="working" :first="thinkingSteps.length === 0" :last="approvals.length === 0">
                 <template #icon><LoaderCircle class="animate-spin" /></template>
                 <p class="px-1.5 py-1 text-xs text-muted-foreground">Working…</p>
             </StepRow>
+            <!-- The question, on the rail rather than over the whole application (ADR 0091). -->
+            <ApprovalRow v-for="request in approvals" :key="request.id" :request="request" />
         </div>
 
         <!-- Wrapped rather than classed directly: `MarkdownView` renders through an inner component,
@@ -302,40 +318,19 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
             <MarkdownView :source="answer" :embed="embed" />
         </div>
 
-        <!--
-            What the turn did, and to what (ADR 0074). Under the answer, quietly: the sentence is the
-            model's, and every chip is a container the platform recorded the turn touching — so a row
-            here can always be opened, and never names something that was not involved.
-        -->
-        <div
-            v-if="settlement && (settlement.summary || settlement.touched.length)"
-            class="flex flex-col gap-1 border-t border-border pt-1.5 text-xs text-muted-foreground"
-            data-testid="chat-settlement"
-        >
-            <p v-if="settlement.summary" class="m-0">{{ settlement.summary }}</p>
-            <p v-if="settlement.left" class="m-0 italic">Left undone: {{ settlement.left }}</p>
-            <ul v-if="settlement.touched.length" class="m-0 flex list-none flex-wrap gap-1 p-0">
-                <li v-for="entry in settlement.touched" :key="entry.containerId">
-                    <button
-                        class="cursor-pointer rounded-full border border-border bg-background px-2 py-[0.0625rem] font-[inherit] text-xs hover:bg-accent hover:text-accent-foreground"
-                        type="button"
-                        :data-how="entry.how"
-                        @click="platform().ui.open(entry.containerId)"
-                    >
-                        {{ verb(entry.how) }} {{ entry.title || "a container" }}
-                    </button>
-                </li>
-            </ul>
-        </div>
-
         <p v-if="node.status === 'error'" class="flex items-center gap-1.5 text-xs text-destructive">
             <CircleAlert class="size-3.5 shrink-0" />
             {{ node.error || "The agent could not finish this turn." }}
         </p>
         <p v-else-if="node.status === 'aborted'" class="text-xs text-muted-foreground italic">Stopped.</p>
-        <!-- Parked on a question (ADR 0049). The dialog is elsewhere — this is so the conversation
-             says why nothing is happening, including in a window that was not open when it asked. -->
-        <p v-else-if="node.status === 'awaiting'" class="text-xs text-muted-foreground italic">
+        <!-- Parked on a question this window has not got hold of yet (ADR 0049): the request is
+             fetched over its own route and pushed over the socket, and neither has necessarily
+             arrived by the time the node says it is waiting. With the question on screen the row
+             above says all of this, so the sentence would be saying it twice. -->
+        <p
+            v-else-if="node.status === 'awaiting' && approvals.length === 0"
+            class="text-xs text-muted-foreground italic"
+        >
             Waiting for you to answer.
         </p>
 

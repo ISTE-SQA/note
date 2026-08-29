@@ -7,6 +7,7 @@ import { useChatDropTarget } from "../lib/chat-drop.js";
 import { Skeleton } from "@note/ui/skeleton";
 import { agentContext } from "../lib/agent-context.js";
 import { agentRequests, chatSession } from "../lib/state.js";
+import { approvalsFor } from "../lib/approvals.js";
 import { loadMessageBodies } from "../lib/message-documents.js";
 import { platform } from "../lib/context.js";
 import type { ViewStateApi } from "@note/plugin-api";
@@ -33,6 +34,15 @@ const props = defineProps<{
 }>();
 
 const session = computed(() => chatSession(props.chatId));
+
+/**
+ * What this conversation has stopped to ask (ADR 0091), and which turn wears it.
+ *
+ * There is at most one turn in flight per chat, so the parked one is the turn that is `awaiting` —
+ * a fact about the conversation rather than about a message, which is why it is decided here and
+ * handed down rather than looked up per row.
+ */
+const approvals = approvalsFor(() => props.chatId);
 
 /**
  * The documents the messages were written into (ADR 0051), read in one request for the whole
@@ -236,6 +246,7 @@ defineExpose({ focusComposer });
                         :key="turn.node.id"
                         :turn="turn"
                         :busy="session.streaming.value"
+                        :approvals="turn.node.status === 'awaiting' ? approvals : []"
                         @edit="session.edit"
                         @retry="session.retry"
                         @fork="fork"

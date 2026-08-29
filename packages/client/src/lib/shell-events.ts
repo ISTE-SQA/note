@@ -1,3 +1,4 @@
+import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
 import type { EventBus, ShellEventMap } from "@note/plugin-api";
@@ -46,6 +47,19 @@ export const shellEvents: EventBus = {
 
 watch(theme, (value) => {
     shellEvents.emit("shell.themeChanged", { theme: value });
+});
+
+/**
+ * The socket coming up, for the plugins that hold pushed state (`shell.reconnected`).
+ *
+ * On every transition into `open`, including the first: a plugin activated before the socket
+ * connected and one activated after it must see the same thing, or the case that works is decided by
+ * a race.
+ */
+watch(connection.state, (state) => {
+    if (state === "open") {
+        shellEvents.emit("shell.reconnected", {});
+    }
 });
 
 window.addEventListener("beforeunload", () => {

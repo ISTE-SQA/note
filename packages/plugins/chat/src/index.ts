@@ -2,6 +2,7 @@ import ChatContainerView from "./views/ChatContainerView.vue";
 import DraftChat from "./views/DraftChat.vue";
 import { bindChat } from "./lib/context.js";
 import { agentBlank, agentButtonLabel, ensureAgentModelsLoaded, listenForTurns, openAgent } from "./lib/state.js";
+import { listenForApprovals } from "./lib/approvals.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-api";
@@ -66,6 +67,8 @@ const plugin: NotePlugin = {
         bindChat(ctx);
         void ensureAgentModelsLoaded();
         listenForTurns(ctx);
+        // Approvals that name a chat are drawn in it (ADR 0091). The shell keeps the ones that do not.
+        listenForApprovals(ctx);
 
         ctx.ui.corner({
             id: "agent",

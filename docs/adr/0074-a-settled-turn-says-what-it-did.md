@@ -1,6 +1,6 @@
 # ADR 0074 — A settled turn says what it did
 
-- **Status:** accepted
+- **Status:** superseded by [ADR 0092](0092-a-turn-ends-when-the-answer-does.md)
 - **Date:** 2026-08-26
 - **Closes:** `PLAN.md` M10 item 8's last sentence — "the chat's own use of it (a settled turn that
   names what it touched) is still open" — and [ADR 0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)

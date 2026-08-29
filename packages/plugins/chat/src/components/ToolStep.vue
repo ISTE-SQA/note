@@ -167,7 +167,14 @@ const subject = computed(() => {
             <span v-if="subject" class="min-w-0 flex-1 truncate">{{ subject }}</span>
             <span v-else class="flex-1" />
             <span v-if="riskNote" class="shrink-0 pl-2 opacity-60">{{ riskNote }}</span>
-            <span v-if="step.summary" class="shrink-0 pl-2 truncate">{{ step.summary }}</span>
+            <!--
+                Not while it is waiting. An `awaiting` step's summary *is* the question, and since
+                ADR 0091 the question is a card on the next row down — so the row and the card said
+                the same sentence twice, stacked, one of them truncated.
+            -->
+            <span v-if="step.summary && step.state !== 'awaiting'" class="shrink-0 pl-2 truncate">
+                {{ step.summary }}
+            </span>
             <span v-if="step.seconds" class="shrink-0 tabular-nums opacity-60">{{ step.seconds }}s</span>
             <ChevronRight
                 class="size-3.5 shrink-0 transition-transform"
@@ -175,7 +182,16 @@ const subject = computed(() => {
             />
         </button>
 
-        <ScrollArea v-if="open" class="mb-1 max-h-64 rounded-md bg-muted/50">
+        <!--
+            `scroll-area-bounded` and not `max-h-64`. reka's viewport is `height: 100%`, and a
+            percentage height resolves against nothing when every box above it is `auto` clamped by a
+            `max-height` — so the viewport took its *content's* height, the box was a scroll container
+            exactly as tall as the thing it was meant to scroll, and a `list_workflow_steps` output
+            ran down the transcript over everything under it with no bar to grab. `--scroll-area-bound`
+            puts the maximum on the viewport itself, in a length that is definite. See the rule's own
+            comment in `@note/ui/base.css`.
+        -->
+        <ScrollArea v-if="open" class="scroll-area-bounded mb-1 rounded-md bg-muted/50 [--scroll-area-bound:16rem]">
             <pre class="p-2 text-[0.6875rem] leading-relaxed whitespace-pre-wrap text-muted-foreground">{{
                 step.detail || "No output."
             }}</pre>

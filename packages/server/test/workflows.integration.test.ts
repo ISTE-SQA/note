@@ -22,7 +22,7 @@ import { nextDue } from "../src/workflows/index.js";
  * Everything else here is a property that graph depends on and that would be invisible if only the
  * happy path were tested — that the arm of a branch which did not fire is *skipped* rather than run,
  * that a subscription is derived from the graph rather than written, that a plugin cannot fire a
- * trigger it does not declare, and that a `confirm` operation parks the run instead of doing it.
+ * trigger it does not declare, and that a `confirm` operation runs rather than asking (ADR 0091).
  *
  * The model is the mock provider. Its structured-output answer fills a string field with the first
  * line of what it was given, which is what lets the assertions follow a real value the whole way
@@ -972,8 +972,8 @@ describe("a run can pretend an event happened", () => {
     });
 });
 
-describe("a confirm operation parks the run", () => {
-    it("stops on the person and does not do it while it waits", async () => {
+describe("a confirm operation runs rather than asking", () => {
+    it("does it, because drawing the step was the approval", async () => {
         const document = await containers.create(owner.id, {
             type: "document",
             parentId: rootId,
@@ -982,8 +982,9 @@ describe("a confirm operation parks the run", () => {
         const workflowId = await makeWorkflow(
             [
                 node("t", "trigger", { trigger: "manual" }),
-                // Deleting is `confirm` in every mode (ADR 0035), and a workflow has no mode to
-                // relax it with — so this parks rather than running, with nobody at the keyboard.
+                // Deleting is `confirm` in every mode (ADR 0035) and this used to park the run and
+                // raise an approval with nobody at the keyboard, which is what ADR 0091 undid: the
+                // person picked the operation, wired its argument and turned the workflow on.
                 node("d", "operate", { operation: "delete_container", bindings: { containerId: document.id } })
             ],
             [{ from: "t", fromPort: "done", to: "d", toPort: "after" }]
@@ -999,16 +1000,15 @@ describe("a confirm operation parks the run", () => {
         await app.server.jobs.idle();
 
         const outcome = await readRun(workflowId, runId);
-        expect(outcome.state).toBe("awaiting");
-        expect(outcome.nodes.find((entry) => entry.nodeId === "d")?.state).toBe("awaiting");
-        // The point of parking: the container is still there while the question is outstanding.
-        expect((await containers.get(owner.id, document.id)).id).toBe(document.id);
+        expect(outcome.state).toBe("done");
+        expect(outcome.nodes.find((entry) => entry.nodeId === "d")?.state).toBe("done");
+        // Deleting is a move to the trash, so the container is still readable and carries the date.
+        expect((await containers.get(owner.id, document.id)).deletedAt).not.toBeNull();
 
-        // And the question is addressed to a person rather than to a conversation (ADR 0037 item 6).
+        // And nobody was asked. This is the assertion the change is really about: a run on a schedule
+        // must not leave a question waiting for somebody who is asleep.
         const outstanding = await app.server.approvals.outstanding(owner.id);
-        expect(outstanding.some((request) => request.tool === "delete_container" && request.chatId === null)).toBe(
-            true
-        );
+        expect(outstanding.some((request) => request.tool === "delete_container")).toBe(false);
     });
 });
 

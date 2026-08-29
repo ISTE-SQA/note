@@ -17,9 +17,13 @@ import type { PluginManifestInput } from "@note/protocol";
  * - `channels` — `agent`, which carries a turn *as it is written*. A transcript that showed an answer
  *   only once it had finished would be a worse product, and there is no polling that fixes it.
  *
- * Approvals are **not** here (ADR 0035). One is addressed to the person and blocks a job wherever
- * they happen to be looking — a workflow raises one with no conversation anywhere near it — so the
- * shell keeps them, and the dialog it draws over everything.
+ * Approvals **are** here now, for the ones that name a chat (ADR 0091). ADR 0035 gave them all to the
+ * shell because a workflow could raise one with no conversation anywhere near it; a graph's steps run
+ * unattended since ADR 0091, so what is left asking is a tool call in a turn somebody is watching, and
+ * it is drawn on that turn's rail. Both halves are already declared above and neither is new reach:
+ * the request rides the `agent` channel, the answer goes back on it, and `/api/agent/approvals` is
+ * what a window that missed the push refetches. The shell keeps the dialog for a question with no
+ * chat to draw it in — the `ask` node, which is the only one left.
  */
 export const manifest = {
     id: "dev.note.chat",

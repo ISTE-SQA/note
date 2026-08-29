@@ -322,10 +322,11 @@ test.describe("the agent", () => {
 
     /**
      * ADR 0035's whole point, from the outside: a call that would change something stops, a person is
-     * asked, and what they answer is what happens.
+     * asked, and what they answer is what happens. The question is drawn in the conversation now
+     * (ADR 0091), which changes where it is looked for and nothing about what it does.
      *
      * Both answers are exercised in one test rather than two, because the *second* half is the one
-     * that is easy to get wrong — a dialog that refuses correctly but leaves the turn hung, or one
+     * that is easy to get wrong — a surface that refuses correctly but leaves the turn hung, or one
      * whose "no" is recorded after the primitive has already closed it and answered "yes" (which is
      * exactly what `ConfirmDialog.vue` cost a day to find).
      */
@@ -340,15 +341,17 @@ test.describe("the agent", () => {
         await page.keyboard.type(`create ${refused}`);
         await page.keyboard.press("Enter");
 
-        // The dialog names the container, not the operation. "Run create_container" is not a question
-        // anybody can answer.
-        const dialog = page.getByTestId("agent-approval");
+        // The question names the container, not the operation. "Run create_container" is not a
+        // question anybody can answer. Since ADR 0091 it is a row on the turn's own rail rather than
+        // a dialog over the application — same test id, and it is found inside the plugin's shadow
+        // root because Playwright's selectors pierce an open one.
+        const dialog = panel(page).getByTestId("agent-approval");
         await expect(dialog).toBeVisible({ timeout: 30_000 });
         await expect(dialog).toContainText(refused);
         // Creating is a `write`, and `write` is the one class where this is offered at all.
-        await expect(page.getByTestId("agent-approval-always")).toBeVisible();
+        await expect(panel(page).getByTestId("agent-approval-always")).toBeVisible();
 
-        await page.getByTestId("agent-approval-reject").click();
+        await panel(page).getByTestId("agent-approval-reject").click();
         await expect(dialog).toHaveCount(0);
         // The turn *settles* after a refusal rather than hanging or failing: a declined call is an
         // outcome the model reads and carries on from.
@@ -360,7 +363,7 @@ test.describe("the agent", () => {
         await page.keyboard.type(`create ${made}`);
         await page.keyboard.press("Enter");
         await expect(dialog).toBeVisible({ timeout: 30_000 });
-        await page.getByTestId("agent-approval-approve").click();
+        await panel(page).getByTestId("agent-approval-approve").click();
         await expect(dialog).toHaveCount(0);
         await expect(panel(page).getByTestId("agent-stop")).toHaveCount(0, { timeout: 30_000 });
 

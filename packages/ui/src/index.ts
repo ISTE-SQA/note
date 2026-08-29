@@ -19,6 +19,7 @@ export * from "@note/ui/command";
 export * from "@note/ui/context-menu";
 export * from "@note/ui/dialog";
 export * from "@note/ui/dropdown-menu";
+export * from "@note/ui/hover-card";
 export * from "@note/ui/input";
 export * from "@note/ui/label";
 export * from "@note/ui/popover";

@@ -13,6 +13,19 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
  * `aria-hidden`, and with no `role="tooltip"`: the element being described is behind a shadow boundary
  * and cannot point at this with `aria-describedby`, so a screen reader would announce a label with
  * nothing to attach it to. Plugins label their controls with `aria-label`; this is for eyes.
+ *
+ * ### It is `z-[90]`, above everything
+ *
+ * The shell's ladder is 50 for a popup or a dialog, 60 for a picker opened over one
+ * (`ContainerPickerDialog`, `IconPickerDialog`) and 80 for the lightbox. This sat at 50 with them,
+ * and it is mounted in `App.vue` — *inside* `#app` — while every one of those portals to the end of
+ * the body. Equal `z-index` is settled by document order, so it lost to all of them: a `data-tip`
+ * inside the notification tray drew underneath the tray, which is where it was reported.
+ *
+ * A tooltip is the one thing that is never wrong to have on top. It is `pointer-events-none`, so
+ * being topmost costs nothing — it cannot take a click off whatever it is labelling — and it is
+ * always describing something that is already above everything else, which is exactly why it was
+ * asked for from there.
  */
 const box = ref<HTMLElement>();
 /** Undefined until the label has been measured, which is what the first frame is for. */
@@ -105,7 +118,7 @@ onBeforeUnmount(() => {
     <div
         v-if="activeTooltip"
         ref="box"
-        class="animate-in fade-in-0 zoom-in-95 pointer-events-none fixed z-50 w-fit max-w-64 rounded-md bg-foreground px-3 py-1.5 text-xs text-balance text-background"
+        class="animate-in fade-in-0 zoom-in-95 pointer-events-none fixed z-[90] w-fit max-w-64 rounded-md bg-foreground px-3 py-1.5 text-xs text-balance text-background"
         :style="style"
         aria-hidden="true"
         data-testid="plugin-tooltip"

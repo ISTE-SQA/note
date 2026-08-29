@@ -41,6 +41,23 @@ size="icon-xs"` like every other close in the shell. Measured after: 24×24, a h
   `aria-expanded` flipped, and the tray parked at `translate(0, -200%)`, 1598px above the window. The
   bell's label is `data-tip` (ADR 0018) for that reason, and only that one.
 
+- **A `data-tip` inside the tray drew underneath it.** The shell's own tooltip
+  (`PluginTooltip`) sat at `z-50` with every popup and dialog, and it is mounted in `App.vue`
+  — _inside_ `#app` — while all of those portal to the end of the body. Equal `z-index` is settled by
+  document order, so it lost to all of them: hovering a notification's timestamp put the exact-moment
+  label behind the tray, with only the few pixels past the tray's right edge showing. It is `z-[90]`
+  now, above the whole ladder (50 popups, 60 a picker over a dialog, 80 the lightbox); a tooltip is
+  `pointer-events-none` and always describes something that is already on top, so being topmost costs
+  nothing. Verified by putting the bug back with an injected `z-index: 50` and screenshotting both.
+- **Hovering a notification shows the rest of its body** (`hover-card`, added with the CLI). A body is
+  up to two thousand characters and a row shows two lines. Un-clamping the paragraph in place would
+  push every row below it down while the pointer rests on one, so the rest is a card to the right of
+  the tray instead — where there is nothing but empty shell. It opens **only when there is more to
+  show**: `clamped` is measured (`scrollHeight > clientHeight` on the clamped paragraph, re-asked on
+  resize) rather than assumed, so a short body gets no card. Paragraph breaks survive
+  (`whitespace-pre-line`), and the card's own `ScrollArea` is bounded in `vh` for the same reason the
+  tray's is.
+
 **2026-08-28: the reader keeps their place while the page around them arrives.**
 
 - **Scrolling up past a card no longer throws the reader back down** (ADR 0089, `scroll-anchor.ts`).

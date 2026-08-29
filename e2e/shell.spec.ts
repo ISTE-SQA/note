@@ -977,7 +977,7 @@ test.describe("the shell", () => {
      * page arrives by scrolling to it, and "clear all" empties the whole thing rather than the rows
      * this tab has scrolled to. Both are only true in a browser — the first is an `IntersectionObserver`
      * against the `ScrollArea`'s viewport rather than the window, and the second has to survive a
-     * confirmation dialog opened on top of a dialog.
+     * confirmation dialog opened on top of the tray.
      *
      * Runs last in this file: it deletes this account's notifications, which is also how the fixtures
      * the tests above left behind stop accumulating.
@@ -1013,7 +1013,7 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("notification-load-more")).toHaveCount(0);
         await expect(page.getByTestId("notification-more")).toHaveCount(1);
 
-        // Scrolling the panel's own viewport, not the window: the list is inside a dialog.
+        // Scrolling the tray's own viewport, not the window: the list is inside a popover.
         const viewport = page.getByTestId("notification-centre").locator("[data-slot=scroll-area-viewport]");
         await viewport.evaluate((element) => {
             element.scrollTop = element.scrollHeight;

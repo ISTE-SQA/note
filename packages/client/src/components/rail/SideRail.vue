@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
+import NotificationBell from "@/components/notifications/NotificationBell.vue";
 import RailFolder from "@/components/rail/RailFolder.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
 import { ensureIcons } from "@/components/sidebar/icons";
@@ -27,11 +28,10 @@ import {
     type RailDropSide,
     type RailItem
 } from "@/state/rail";
-import { centreOpen, ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
 import { openSettings } from "@/state/settings";
 import { sidebarVisible, toggleSidebar } from "@/state/shell";
 import type { ViewGroup } from "@note/protocol";
-import { Bell, Moon, Plus, Settings, Sun } from "@lucide/vue";
+import { Moon, Plus, Settings, Sun } from "@lucide/vue";
 import { computed, onMounted } from "vue";
 
 /**
@@ -65,7 +65,6 @@ const railButton = cn(
 
 onMounted(() => {
     void ensureViewGroupsLoaded();
-    void ensureNotificationsLoaded();
     // View group icons are lucide names resolved at runtime; the icon chunk is lazy.
     ensureIcons();
 });
@@ -233,13 +232,6 @@ function newGroup(): void {
 
 /** With no workspace open, the `+` is where the window is, and is drawn as such. */
 const onNewPage = computed(() => activeGroupId.value === undefined);
-
-/** Capped visually: past nine the exact number stops being information a badge can carry. */
-const badgeLabel = computed(() => (unreadCount.value > 9 ? "9+" : String(unreadCount.value)));
-
-function toggleNotifications(): void {
-    centreOpen.value = !centreOpen.value;
-}
 </script>
 
 <template>
@@ -355,31 +347,12 @@ function toggleNotifications(): void {
             </div>
         </ScrollArea>
 
-        <Tooltip>
-            <TooltipTrigger as-child>
-                <button
-                    type="button"
-                    :class="cn(railButton, 'relative')"
-                    :aria-label="unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'"
-                    :aria-expanded="centreOpen"
-                    data-testid="rail-notifications"
-                    @click="toggleNotifications"
-                >
-                    <Bell class="size-5" />
-                    <span
-                        v-if="unreadCount > 0"
-                        class="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[0.625rem] leading-none font-semibold text-brand-foreground"
-                        aria-hidden="true"
-                        data-testid="rail-unread-badge"
-                    >
-                        {{ badgeLabel }}
-                    </span>
-                </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-                {{ unreadCount > 0 ? `Notifications (${badgeLabel})` : "Notifications" }}
-            </TooltipContent>
-        </Tooltip>
+        <!--
+            The bell and the tray behind it are one component (`NotificationBell`), because a popover
+            needs its trigger. The rail says where it goes and hands it the tile's class; it knows
+            nothing about notifications any more.
+        -->
+        <NotificationBell :class="railButton" />
 
         <!--
             The theme, one tap away, because it is the one setting people change by time of day rather

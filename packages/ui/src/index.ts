@@ -11,6 +11,7 @@ export { cn } from "@note/ui/lib/utils";
 export * from "@note/ui/schema-form";
 export * from "@note/ui/time";
 export * from "@note/ui/alert-dialog";
+export * from "@note/ui/badge";
 export * from "@note/ui/button";
 export * from "@note/ui/card";
 export * from "@note/ui/checkbox";

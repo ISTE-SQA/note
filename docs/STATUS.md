@@ -2,7 +2,46 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-28 (last): the reader keeps their place while the page around them arrives.**
+**2026-08-29 (last): the notification centre is a tray beside the bell, drawn with the components
+everything else is.**
+
+- **It was a `Dialog` wearing a panel's clothes.** Thirteen utility classes undid the component —
+  `top-0 bottom-0 left-0 translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 p-0` — and a
+  `DialogHeader` was forced from `flex-col` to `flex-row`. Three things followed that nobody chose:
+  the whole shell went to 80% black behind a list of notices; the panel started at x=0, so it covered
+  the rail _including the bell that opened it_ — measured, `elementFromPoint` at the bell returned the
+  tray's own list, so the toggle its `aria-expanded` advertised could not be clicked and pressing
+  there opened a notification; and the close control was reka's raw `DialogClose`, a bare 16×16 glyph
+  at `opacity-70` with no hover surface, `absolute top-4 right-4`, 4px off the header's other buttons
+  — which is why the header carried an `mr-6` to dodge it. It is a `Popover` now (`NotificationBell`),
+  beside the rail, no overlay, no focus trap, and the close is a `Button variant="ghost"
+size="icon-xs"` like every other close in the shell. Measured after: 24×24, a hover surface, 0.00px
+  off its neighbours, and the bell on top and toggling.
+- **The reason recorded for not using a popover was untrue on both counts.** The comment said
+  `popover` was not installed and that only the project owner runs the shadcn CLI; it is installed and
+  exported from the barrel, and CLAUDE.md §3 says to run the CLI. `badge` was added with it, and the
+  three hand-rolled pills in this feature (the header count, the rail's, the row's `×N`) are one
+  component now, brand-coloured wherever unread is counted.
+- **A row is one button, not a button inside a button.** It was a `div` with `role="button"` and a
+  `tabindex` containing the dismiss and up to four actions, each `@click.stop`-ing its way out of the
+  outer handler. The title is the button now and stretches over the row with an `::after`, which is
+  also where the focus ring is drawn; the actions are siblings lifted over it with `z-10`. The
+  timestamp is lifted too, because its exact-moment label is a `data-tip` hover and a layer over it
+  swallows every pointer. And `dev.note.document · export.ready` — the mute key — was the first thing
+  read on every row; it is under the title now, with the plugin's _name_ rather than its id.
+- **`ScrollArea` under a `max-height` box again** (`scroll-area-in-a-max-height-box`, the palette,
+  2026-08-25). The tray is bounded by floating-ui's available height, so every height in the chain is
+  `auto` and reka's `height: 100%` viewport took its content's: an 841px box holding a 2744px
+  viewport, no scrolling, and — because the paging sentinel was inside the visible part of it — all 45
+  notifications loaded at once, which is what the e2e caught. `scroll-area-bounded` with
+  `calc(var(--reka-popover-content-available-height) - 2.5rem - 3px)` fixes it; the header is `h-10`
+  so that subtraction is checkable.
+- **One element cannot be both a `TooltipTrigger` and a `PopoverTrigger`.** Wrapped either way round
+  the outer one wins the element reference and the inner is left holding nothing — the bell opened,
+  `aria-expanded` flipped, and the tray parked at `translate(0, -200%)`, 1598px above the window. The
+  bell's label is `data-tip` (ADR 0018) for that reason, and only that one.
+
+**2026-08-28: the reader keeps their place while the page around them arrives.**
 
 - **Scrolling up past a card no longer throws the reader back down** (ADR 0089, `scroll-anchor.ts`).
   Reported as the position resetting while scrolling up a page of embeds, and measured at about a

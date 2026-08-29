@@ -1,9 +1,5 @@
 <script setup lang="ts">
 import NotificationRow from "@/components/notifications/NotificationRow.vue";
-import { Button } from "@note/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
-import { ScrollArea } from "@note/ui/scroll-area";
-import { Skeleton } from "@note/ui/skeleton";
 import { requestConfirmation } from "@/state/confirm";
 import {
     centreOpen,
@@ -16,37 +12,45 @@ import {
     notifications,
     unreadCount
 } from "@/state/notifications";
-import { BellOff, Loader2 } from "@lucide/vue";
+import { Badge } from "@note/ui/badge";
+import { Button } from "@note/ui/button";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { Skeleton } from "@note/ui/skeleton";
+import { BellOff, Loader2, X } from "@lucide/vue";
 import { useIntersectionObserver } from "@vueuse/core";
-import { computed, onMounted, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
+import { computed, onMounted, useTemplateRef, type ComponentPublicInstance } from "vue";
 
 /**
- * The in-app notification centre (Note.md §9): a panel anchored to the side rail's bell.
+ * The in-app notification centre (Note.md §9): the tray behind the side rail's bell.
  *
- * It is a `Dialog` positioned as a left-hand panel rather than a popover, for two reasons. The first
- * is that `popover` is not among the shadcn-vue components installed in this project and only the
- * project owner runs the CLI (CLAUDE.md §3), so hand-writing one is not an option. The second is that
- * this component does not own the bell: the rail mounts it, and a component that anchors itself to an
- * element it cannot see would depend on the rail's stacking context and its overflow. A dialog is
- * self-positioning, brings its own focus trap, escape handling and outside-click, and can be mounted
- * anywhere in the shell.
+ * It is only the panel. The bell, and the `Popover` that anchors this to it, are
+ * {@link NotificationBell} — which is what makes the button and the thing it opens one component
+ * with one open state, rather than two that have to find each other across the shell.
  *
- * Nothing is passed in. `centreOpen` is the store's, because the rail's bell toggles it and so does
- * opening a notification.
+ * ### It used to be a `Dialog`
+ *
+ * A modal one, positioned to the left edge with thirteen utility classes undoing the component:
+ * `top-0 bottom-0 left-0 translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 p-0`, plus a
+ * `DialogHeader` forced from `flex-col` to `flex-row`. Using a component and then removing what makes
+ * it that component is not using the component, and three things followed from it that nobody chose:
+ * the whole shell went to 80% black behind a list of notices; the panel started at x=0, so it covered
+ * the rail — including the bell that opened it, which its own `aria-expanded` claimed was a toggle
+ * and which could not be clicked while open; and the close control was reka's raw `DialogClose`, a
+ * bare 16×16 glyph at `opacity-70` with no hover surface, sitting `absolute top-4 right-4` — four
+ * pixels off the header's other buttons, which is why the header carried an `mr-6` to dodge it.
+ *
+ * A popover is the shape this always was: `PopoverContent` brings the collision-aware placement, the
+ * Escape stack and the click-outside, and brings no overlay and no focus trap, so the shell behind it
+ * stays readable and the bell stays a toggle. The reason recorded for not using one — that `popover`
+ * was not installed and only the project owner runs the shadcn CLI — was untrue on both counts
+ * (`packages/ui/src/components/ui/popover`, and CLAUDE.md §3 says to run the CLI).
  */
 
 onMounted(() => {
-    // The rail's badge is a lie until the first page has been fetched, and the rail should not have
-    // to know that. One fetch per tab; the socket keeps it current afterwards.
+    // Retries a first load that failed, which is the only thing `ensureNotificationsLoaded` still
+    // does after it has succeeded once. The tray is mounted by the popover, so this runs on every
+    // open; the fetch that keeps the *badge* honest is the bell's, because the bell is always here.
     void ensureNotificationsLoaded();
-});
-
-// Retries a first load that failed, which is the only thing `ensureNotificationsLoaded` still does
-// after it has succeeded once.
-watch(centreOpen, (open) => {
-    if (open) {
-        void ensureNotificationsLoaded();
-    }
 });
 
 // --- the next page ------------------------------------------------------------------------------
@@ -57,8 +61,8 @@ watch(centreOpen, (open) => {
  * further problem of being the thing at the end of the list — so reaching the last notification meant
  * reaching a button rather than more notifications.
  *
- * `root` is the panel's own scroller rather than the viewport: this list is inside a dialog, and a
- * dialog is not the window.
+ * `root` is the tray's own scroller rather than the viewport: this list is inside a popover, and a
+ * popover is not the window.
  */
 const listArea = useTemplateRef<ComponentPublicInstance>("listArea");
 const sentinel = useTemplateRef<HTMLElement>("sentinel");
@@ -93,93 +97,125 @@ async function confirmClear(): Promise<void> {
 
 /** Nothing loaded and nothing further to load: there is nothing for either button to act on. */
 const empty = computed(() => notifications.value.length === 0 && !hasMore.value);
+
+function close(): void {
+    centreOpen.value = false;
+}
 </script>
 
 <template>
-    <Dialog v-model:open="centreOpen">
-        <DialogContent
-            class="top-0 bottom-0 left-0 flex h-full w-full max-w-[calc(100%-2rem)] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 sm:max-w-96"
-            data-testid="notification-centre"
-        >
-            <DialogHeader class="flex-row items-center gap-2 border-b px-4 py-3 text-left">
-                <DialogTitle class="text-base">Notifications</DialogTitle>
-                <span
-                    v-if="unreadCount > 0"
-                    class="rounded-full bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground"
-                    data-testid="notification-unread-badge"
+    <div class="flex min-h-0 flex-col" data-testid="notification-panel">
+        <!-- `h-10` is not decoration: the list's bound below is the popover's available height less
+             this row, and a header of a stated height is what makes that subtraction checkable. -->
+        <header class="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+            <h2 class="text-sm font-semibold">Notifications</h2>
+            <!--
+                Unread is brand-coloured wherever it is counted — here and on the bell — so the number
+                in the header and the number on the tile are plainly the same number. It is the `Badge`
+                component rather than the fourth hand-rolled pill in this feature.
+            -->
+            <Badge
+                v-if="unreadCount > 0"
+                class="border-transparent bg-brand px-1.5 py-0 text-brand-foreground"
+                data-testid="notification-unread-badge"
+            >
+                {{ unreadCount }}
+            </Badge>
+
+            <div class="ml-auto flex items-center gap-1">
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    :disabled="unreadCount === 0"
+                    data-testid="notification-mark-all"
+                    @click="markAllRead()"
                 >
-                    {{ unreadCount }}
-                </span>
-                <DialogDescription class="sr-only">
-                    What your workflows have told you about, newest first.
-                </DialogDescription>
+                    Mark all read
+                </Button>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    :disabled="empty"
+                    data-testid="notification-clear-all"
+                    @click="confirmClear()"
+                >
+                    Clear all
+                </Button>
+                <!--
+                    The close control, as every other close control in this shell is drawn: the
+                    `Button` component, ghost, an icon size — a real hit area with a hover surface and
+                    the project's focus ring. Compare `ContainerSearchPanel`, which closes the same way.
+                -->
+                <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    class="ml-1"
+                    aria-label="Close notifications"
+                    data-tip="Close"
+                    data-testid="notification-close"
+                    @click="close"
+                >
+                    <X />
+                </Button>
+            </div>
+        </header>
 
-                <!-- `mr-6` keeps the pair clear of the dialog's own close button. -->
-                <div class="mr-6 ml-auto flex items-center gap-1">
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        class="px-2"
-                        :disabled="unreadCount === 0"
-                        data-testid="notification-mark-all"
-                        @click="markAllRead()"
-                    >
-                        Mark all read
-                    </Button>
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        class="px-2"
-                        :disabled="empty"
-                        data-testid="notification-clear-all"
-                        @click="confirmClear()"
-                    >
-                        Clear all
-                    </Button>
-                </div>
-            </DialogHeader>
+        <!--
+            `scroll-area-bounded` (`@note/ui/base.css`), because a `ScrollArea` under a box sized by
+            `max-height` does not scroll: reka's viewport is `height: 100%`, a percentage resolves only
+            against a definite height, and a `max-h` chain has none — so the viewport takes its
+            *content's* height and `overflow-hidden` above it clips the rest away silently. Measured
+            here at 45 notifications: an 841px box holding a 2744px viewport, `scrollHeight` equal to
+            `clientHeight`, nothing to scroll and every row loaded at once because the paging sentinel
+            was inside the visible part of it.
 
-            <ScrollArea ref="listArea" class="min-h-0 flex-1">
-                <div data-testid="notification-list">
-                    <template v-if="loading && notifications.length === 0">
-                        <Skeleton v-for="index in 3" :key="index" class="mx-4 my-3 h-14" />
-                    </template>
+            The bound has to be a definite length, and floating-ui hands us one: the height it decided
+            this popover may have, less what is not the list — the `h-10` header, its bottom border,
+            and the popover's own border top and bottom, which the available height is measured over.
+        -->
+        <ScrollArea
+            ref="listArea"
+            class="scroll-area-bounded min-h-0 flex-1"
+            style="--scroll-area-bound: calc(var(--reka-popover-content-available-height) - 2.5rem - 3px)"
+        >
+            <ul data-testid="notification-list">
+                <template v-if="loading && notifications.length === 0">
+                    <li v-for="index in 3" :key="index"><Skeleton class="mx-3 my-2.5 h-14" /></li>
+                </template>
 
-                    <div
-                        v-else-if="notifications.length === 0"
-                        class="flex flex-col items-center gap-2 px-6 py-16 text-center"
-                        data-testid="notification-empty"
-                    >
-                        <BellOff class="size-6 text-muted-foreground" />
-                        <p class="text-sm text-muted-foreground">Nothing here yet.</p>
-                        <p class="max-w-60 text-xs text-muted-foreground">
-                            Nothing notifies you on its own. Add a <em>Notify</em> step to a workflow and this is where
-                            it lands.
-                        </p>
-                    </div>
+                <li
+                    v-else-if="notifications.length === 0"
+                    class="flex flex-col items-center gap-2 px-6 py-12 text-center"
+                    data-testid="notification-empty"
+                >
+                    <BellOff class="size-6 text-muted-foreground" />
+                    <p class="text-sm text-muted-foreground">Nothing here yet.</p>
+                    <p class="max-w-60 text-xs text-muted-foreground">
+                        Nothing notifies you on its own. Add a <em>Notify</em> step to a workflow and this is where it
+                        lands.
+                    </p>
+                </li>
 
-                    <NotificationRow
-                        v-for="notification in notifications"
-                        :key="notification.id"
-                        :notification="notification"
-                    />
+                <NotificationRow
+                    v-for="notification in notifications"
+                    :key="notification.id"
+                    :notification="notification"
+                />
 
-                    <!--
-                        The next page, asked for by arriving at it rather than by pressing a button
-                        that says so. The sentinel sits a screenful below the last row (`rootMargin`),
-                        so the request is already in flight by the time the end of the list is on
-                        screen.
-                    -->
-                    <div
-                        v-if="hasMore"
-                        ref="sentinel"
-                        class="flex justify-center py-4 text-xs text-muted-foreground"
-                        data-testid="notification-more"
-                    >
-                        <Loader2 v-if="loading" class="size-4 animate-spin" />
-                    </div>
-                </div>
-            </ScrollArea>
-        </DialogContent>
-    </Dialog>
+                <!--
+                    The next page, asked for by arriving at it rather than by pressing a button that
+                    says so. The sentinel sits a screenful below the last row (`rootMargin`), so the
+                    request is already in flight by the time the end of the list is on screen.
+                -->
+                <li
+                    v-if="hasMore"
+                    ref="sentinel"
+                    class="flex justify-center py-4 text-xs text-muted-foreground"
+                    data-testid="notification-more"
+                >
+                    <Loader2 v-if="loading" class="size-4 animate-spin" />
+                </li>
+            </ul>
+        </ScrollArea>
+    </div>
 </template>

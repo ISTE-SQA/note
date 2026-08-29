@@ -4,7 +4,6 @@ import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue";
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";
 import ImagePreview from "@/components/ImagePreview.vue";
-import NotificationCentre from "@/components/notifications/NotificationCentre.vue";
 import PluginTooltip from "@/components/PluginTooltip.vue";
 import SearchPalette from "@/components/search/SearchPalette.vue";
 import { Toaster } from "@note/ui/sonner";
@@ -44,7 +43,7 @@ onBeforeUnmount(() => {
 <template>
     <!--
         Everything is inside the provider, not just the router view. The dialogs below hold rows that
-        use `components/ui/tooltip` too — a search hit's timestamp, a notification's — and reka's
+        use `components/ui/tooltip` too — a search hit's timestamp — and reka's
         trigger injects this context rather than defaulting: outside it, the component throws while
         rendering and takes the whole list down with it.
     -->
@@ -63,9 +62,10 @@ onBeforeUnmount(() => {
         <!-- A picture at the size of the window, from anywhere in the product. Here rather than in a
              pane because a pane is exactly what it has to cover. -->
         <ImagePreview />
-        <!-- Mounted next to the other shell dialogs, and for the same reason: they are opened from a
-             global shortcut that no single view owns, and must survive whichever view is on screen. -->
+        <!-- Mounted next to the other shell dialogs, and for the same reason: it is opened from a
+             global shortcut that no single view owns, and must survive whichever view is on screen.
+             The notification centre used to sit here too and no longer does — it is a popover now,
+             and a popover belongs to its trigger, which is the rail's bell. -->
         <SearchPalette />
-        <NotificationCentre />
     </TooltipProvider>
 </template>

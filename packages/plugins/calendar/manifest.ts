@@ -113,6 +113,68 @@ export const manifest = {
         events: []
     },
     triggers: [],
+    /**
+     * How an appointment is actually made (ADR 0093).
+     *
+     * The page exists for two facts that this file states correctly and that nothing carries to a
+     * model: that an event is filed **in the calendar** and never in one of the period folders the
+     * plugin makes for it, and that there are two doors into an event with deliberately different
+     * shapes — the container type, which has no guest list, and the capability, which has one and is
+     * shown to a person first.
+     */
+    skills: [
+        {
+            id: "put-something-in-the-calendar",
+            name: "Put something in the calendar",
+            description: "Making an appointment: where it goes, how a time is written, and who may be told about it.",
+            when: { containerTypes: ["calendar", "calendar-event", "calendar-period"] },
+            body: `# Making an appointment
+
+\`create_container\` with type \`calendar-event\`, and \`parentId\` set to the **calendar**.
+
+Not to a period. \`August 2026\` and the year above it are shelves this plugin makes as entries land;
+filing an event into one by hand puts it where the plugin was about to put it anyway, and gets it
+wrong the moment the date changes.
+
+\`\`\`json
+{
+    "parentId": "<the calendar>",
+    "type": "calendar-event",
+    "title": "Coffee with Bob",
+    "fields": {
+        "start": "2026-09-03T14:00:00Z",
+        "end": "2026-09-03T15:00:00Z",
+        "location": "Café Central",
+        "notes": "Bring the printed draft."
+    }
+}
+\`\`\`
+
+\`start\` and \`end\` are ISO instants, or \`YYYY-MM-DD\` with \`allDay: true\`. \`end\` defaults to an hour
+after \`start\`. \`notes\` is prose and becomes a document under the event, so an agenda or a list of
+what to bring belongs there rather than in the title.
+
+## Guests
+
+**You can write down who should be at a meeting. You cannot tell them.** The event you create with
+\`create_container\` has no guest list field at all; adding people is \`invoke_capability\` with
+\`calendar.createEvent\`, whose \`invitees\` is the one argument that puts the question to the user
+before it runs — because a guest list is what turns into messages later. Delivering is a separate
+thing that only a person does.
+
+So: make the appointment, say who the user mentioned should be there, and leave the inviting to them.
+
+## An invitation that arrived
+
+When a mail carries an invitation, \`calendar.readInvitation\` reads the iCalendar part — or finds a
+date written in prose when there is no iCalendar — and answers with what it found. It creates
+nothing, so you still make the event yourself from what came back.
+
+\`calendar.applyResponse\` is for the message *after* that: somebody's answer, or the organiser
+calling it off, recorded onto an event this instance already has. It creates nothing either; if there
+is no such event, there is nothing to apply.`
+        }
+    ],
     containerTypes: [
         {
             type: "calendar",

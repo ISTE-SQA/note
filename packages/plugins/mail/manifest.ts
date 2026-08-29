@@ -77,6 +77,135 @@ export const manifest = {
             }
         }
     ],
+    /**
+     * How a mailbox is actually used (ADR 0093).
+     *
+     * All of this was already written down in this file, in the doc comments — that a mail is a
+     * conversation from the first one, that a draft is where recipients live, that `text` is the
+     * projection and not the MIME — and every word of it was addressed to us. The measurement in
+     * `mail-draft` below is what a model does without it: eight tool calls looking for a door, and
+     * then `To: bob@example.com` written as the first line of the body.
+     *
+     * Two pages, because they are two jobs. Writing one mail is a thing somebody asks for in a
+     * conversation; acting on mail as it arrives is a graph, and its worked example is the one place
+     * this trigger's ports are shown assembled.
+     */
+    skills: [
+        {
+            id: "write-a-reply",
+            name: "Write a reply",
+            description: "Drafting a reply or a new mail: where the draft goes, and where the recipients go.",
+            when: { containerTypes: ["mail-account", "mail-folder", "mail-thread", "mail-message", "mail-draft"] },
+            body: `# Drafting a mail
+
+You write drafts. Nothing here sends anything, and there is no tool that does — a person presses
+Send, and they see the addresses before they do.
+
+## Where a draft goes
+
+A mail is a **conversation from the first one**. Every message lives in a \`mail-thread\`, and a thread
+lives in a \`mail-folder\`.
+
+- **Replying** — create the \`mail-draft\` inside the \`mail-thread\` you are replying to. That is what
+  makes it a reply: it is in the exchange, next to what it answers.
+- **A new mail to somebody you have no conversation with** — create it in a \`mail-folder\`.
+
+## What goes in which field
+
+\`\`\`json
+{
+    "parentId": "<the thread, or the folder>",
+    "type": "mail-draft",
+    "title": "Re: the budget",
+    "fields": {
+        "to": ["bob@example.org"],
+        "cc": [],
+        "content": "Bob,\\n\\nThursday works.\\n\\nBest,"
+    }
+}
+\`\`\`
+
+\`title\` **is** the subject line. \`to\` and \`cc\` are lists of bare addresses. \`content\` is the body
+and nothing else: no \`To:\` line, no \`Subject:\` line, no quoted original unless the user asked for
+one. Writing an address into the body leaves the composer's To field empty and the message beginning
+by naming its own addressee.
+
+To attach or point at something in the tree, put \`!embed[<container-id>]\` on a line of its own in
+\`content\`. It is rendered and attached when the person sends.
+
+## Finding what you are replying to
+
+\`search_containers\` with \`type: ["mail-message", "mail-thread"]\`. Only what has been mirrored is in
+the index — the recent part of the mailbox, not all of it — so if it is not there, \`search_upstream\`
+on the **account** container asks the server itself, and \`mirror_upstream\` brings one result here so
+you can read it.
+
+\`read_container\` on a message gives you the body as text, already decoded. Do not try to parse a raw
+message; there isn't one to parse.
+
+Looking for an address you half know: \`invoke_capability\` with \`contacts.search\` on the
+\`mail-account\` container. It reads who this account has corresponded with, and contacts nobody.
+
+## Finishing
+
+Say where the draft is and that it is not sent. That is the whole of your part.`
+        },
+        {
+            id: "when-a-mail-arrives",
+            name: "When a mail arrives",
+            description:
+                "Building a workflow that runs on incoming mail — what the trigger hands you, and what it does not.",
+            when: { containerTypes: ["mail-account", "mail-folder"], operations: ["write_workflow"] },
+            body: `# A workflow that runs on incoming mail
+
+Read \`note.core/build-a-workflow\` first if you have not: this is only what is particular to mail.
+
+The trigger is \`trigger:mail.received\`. Narrow it in \`config\` — \`from\` and \`subject\` both match on
+**substring**, case-insensitively, and a blank one matches everything.
+
+Its output ports are the payload it fires with, and they are the small fields: \`container\` (the
+message itself), \`from\`, \`fromName\`, \`to\`, \`subject\`, \`text\`, \`receivedAt\`, \`folder\`,
+\`hasAttachments\`.
+
+\`text\` is the body, already projected to plain text — wire it straight into an \`analyze\` step. Use
+\`container\` when you need the message as a container: to read its thread (a \`read\` step on its
+parent), to notify *about* it, or to file something beside it.
+
+A worked one — "when the supervisor writes, summarise it and tell me":
+
+\`\`\`json
+{
+    "containerId": "<the workflow>",
+    "steps": [
+        {
+            "id": "arrived",
+            "step": "trigger:mail.received",
+            "config": { "from": "supervisor@example.org" }
+        },
+        {
+            "id": "summarise",
+            "step": "analyze",
+            "config": {
+                "prompt": "Summarise this mail in two sentences.",
+                "schema": { "type": "object", "properties": { "summary": { "type": "string" } } }
+            }
+        },
+        { "id": "tell-me", "step": "notify" }
+    ],
+    "wires": [
+        { "from": "arrived", "fromPort": "text", "to": "summarise", "toPort": "text" },
+        { "from": "arrived", "fromPort": "subject", "to": "tell-me", "toPort": "title" },
+        { "from": "summarise", "fromPort": "summary", "to": "tell-me", "toPort": "body" },
+        { "from": "arrived", "fromPort": "container", "to": "tell-me", "toPort": "container" }
+    ]
+}
+\`\`\`
+
+**A graph cannot answer a mail.** It can draft one — \`operate:create_container\` with type
+\`mail-draft\` in the thread — and the person still presses Send. A step that tried to send would not
+run: there is no such operation, in a graph or anywhere else.`
+        }
+    ],
     containerTypes: [
         {
             type: "mail-account",

@@ -40,6 +40,47 @@ export const manifest = {
         baseUrl: process.env.MEDIAWIKI_SERVICE_URL ?? "http://127.0.0.1:4313",
         events: ["container.changed"]
     },
+    /**
+     * Reading a wiki that is only half here (ADR 0093).
+     *
+     * The fact worth a page is the one this manifest states twice without ever putting the two halves
+     * together: `refresh` mirrors the page **list** and no text, and `fetchAllPages` — which mirrors
+     * the text — is `confirm`. So the ordinary state of a connected wiki is thousands of pages in the
+     * tree with nothing in them, and a search that finds a title and no words. That reads exactly like
+     * a broken mirror, and it is the mirror working as designed.
+     */
+    skills: [
+        {
+            id: "read-a-wiki-page",
+            name: "Read a wiki page",
+            description: "Finding something on a connected wiki when the page is in the tree and its text is not.",
+            when: { containerTypes: ["mediawiki-site", "mediawiki-page"] },
+            body: `# Reading a connected wiki
+
+A wiki is mirrored in two stages, and the ordinary state is halfway through.
+
+The **page list** arrives on its own, every few minutes: titles, ids, revisions, **no text**. So the
+tree holds every page and \`search_containers\` matches only titles, and a page you open may be empty.
+That is not a broken mirror. The text is fetched on request.
+
+What to do, in order:
+
+1. \`search_containers\` with \`type: ["mediawiki-page"]\`. If a title matches and the body is empty,
+   the page is listed and not yet fetched.
+2. \`search_upstream\` on the **site** container asks the wiki itself, which searches the full text of
+   everything — including pages nobody here has ever fetched.
+3. \`mirror_upstream\` with the hit's locator copies that one page here, and then \`read_container\`
+   reads it. Both are pulls and both count against this turn's budget, so fetch the page you need
+   rather than a shortlist.
+
+Do not offer to mirror the whole wiki. \`fetchAllPages\` and \`fetchEverything\` exist as actions on the
+site and both stop to ask, because "the whole wiki, with pictures" is megabytes and minutes. If
+somebody genuinely wants that, tell them the action is in the site's menu.
+
+You read a wiki and never write to one. There is no edit, no talk-page reply, no upload — not in any
+mode, and not through any action here.`
+        }
+    ],
     containerTypes: [
         {
             type: "mediawiki-site",

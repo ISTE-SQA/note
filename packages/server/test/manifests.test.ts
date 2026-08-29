@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { containerTypeManifestSchema, resolveRisk, type Risk } from "@note/protocol";
+import { containerTypeManifestSchema, pluginManifestSchema, resolveRisk, type Risk } from "@note/protocol";
+import { platformTriggers } from "../src/workflows/triggers.js";
 import { manifest as calendar } from "../../plugins/calendar/manifest.js";
 import { manifest as chat } from "../../plugins/chat/manifest.js";
 import { manifest as directory } from "../../plugins/directory/manifest.js";
@@ -275,3 +276,91 @@ describe("text that summarises a subtree", () => {
         }
     });
 });
+
+/**
+ * The pages the first-party plugins teach the agent from (ADR 0093).
+ *
+ * A skill fails **silently**: a body naming a step that has been renamed produces a graph the writer
+ * refuses, in a turn nobody is watching, with an error about the step rather than about the page that
+ * sent it there. There is no way to notice from the product. So the ids a body names are checked
+ * here, in a diff, which is the same argument the risk-class test above makes about a capability
+ * nobody classified.
+ *
+ * What can be checked purely is what a plugin says about **itself** plus what the platform declares.
+ * An `operate:` id names an operation whose existence depends on what is installed, so those are
+ * checked against a real registry in `workflows.integration.test.ts` — for the platform's own skills,
+ * which are the ones that ship with every deployment.
+ */
+describe("a skill teaches something that exists", () => {
+    const platformTriggerIds = new Set(platformTriggers.map((trigger) => trigger.id));
+
+    /** Every constraint on a skill is a zod one — lengths, the id's shape — and `satisfies` checks none of them. */
+    it("is a valid declaration in every first-party manifest", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            const parsed = pluginManifestSchema.safeParse(manifest);
+            expect(parsed.success, `${name}: ${parsed.error?.message ?? ""}`).toBe(true);
+        }
+    });
+
+    it("has an id no other plugin claims once it is namespaced", () => {
+        const ids = Object.values(manifests).flatMap((manifest) =>
+            (manifest.skills ?? []).map((skill) => `${manifest.id}/${skill.id}`)
+        );
+        expect(new Set(ids).size).toBe(ids.length);
+    });
+
+    /**
+     * A worked example is the half of a skill a reference cannot have, and a JSON block with a comma
+     * missing is a worked example that teaches a model to write invalid arguments.
+     */
+    it("has worked examples that are at least valid JSON", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            for (const skill of manifest.skills ?? []) {
+                for (const [at, block] of fences(skill.body).entries()) {
+                    expect(() => JSON.parse(block), `${name}/${skill.id}: json block ${at + 1}`).not.toThrow();
+                }
+            }
+        }
+    });
+
+    it("names only triggers that exist — its own, or the platform's", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            const own = new Set((manifest.triggers ?? []).map((trigger) => trigger.id));
+            for (const skill of manifest.skills ?? []) {
+                for (const id of mentioned(skill.body, "trigger")) {
+                    expect(
+                        own.has(id) || platformTriggerIds.has(id),
+                        `${name}/${skill.id} names trigger:${id}, which nothing declares`
+                    ).toBe(true);
+                }
+            }
+        }
+    });
+
+    /**
+     * The one rule about a body's *content* that can be checked mechanically, and the one worth
+     * checking: a skill says how, and what a caller may do is decided by the risk classes. A page
+     * that restates a class is a second copy of a fact with one home, and it is the copy that will be
+     * wrong after somebody changes the manifest.
+     */
+    it("does not restate what the classes decide", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            for (const skill of manifest.skills ?? []) {
+                expect(
+                    /\bwithout asking\b|\bruns without approval\b|\byou are allowed to\b/i.test(skill.body),
+                    `${name}/${skill.id} states an operation's class; that is the manifest's job, not the page's`
+                ).toBe(false);
+            }
+        }
+    });
+});
+
+/** The fenced ```json blocks of a body, which is where a worked example lives. */
+function fences(body: string): string[] {
+    return [...body.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1]!);
+}
+
+/** Every `trigger:x` or `operate:x` named in a body, backticked or not. */
+function mentioned(body: string, kind: "trigger" | "operate"): string[] {
+    return [...body.matchAll(new RegExp(`${kind}:([A-Za-z0-9_.-]+)`, "g"))].map((match) => match[1]!);
+}

@@ -90,6 +90,18 @@ source replied and whether it was cut.
 it embeds and the containers that embed it. The path stops where your access stops, so it never names
 a folder you cannot open.
 
+**`read_skill`** — one page of instructions for doing a thing here: the order, the choice that is easy
+to get wrong, and a worked example, written by whoever built the feature (ADR 0093). It reads no
+container and nobody's data — the page is the same page for everybody — which is why it is the one
+`read` here with no permission check behind it. What pages there are is listed in the system message,
+one line each; the bodies are only sent when one is asked for. The platform declares its own in
+`packages/server/src/agent/skills/platform.ts` and a plugin declares its own in its manifest's
+`skills`.
+
+A skill **teaches and does not permit**. Nothing in a body reaches the gate: the classes in this
+document are what decide every call, and a page that claimed otherwise would be a second copy of a
+fact that lives here.
+
 ### Changing — 🔵 unless escalated
 
 **`create_container`** — makes a container of a given `type` under a given `parentId`, with a `title`

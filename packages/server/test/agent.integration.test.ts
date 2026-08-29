@@ -8,6 +8,8 @@ import { AgentTurns } from "../src/agent/turns.js";
 import { ApprovalService } from "../src/agent/approvals.js";
 import { InlineJobs } from "../src/jobs/queue.js";
 import { buildRegistry, PullBudget, type OperationContext, type OperationDeps } from "../src/agent/operations/index.js";
+import { skillsBlock } from "../src/agent/prompt.js";
+import { allSkills } from "../src/agent/skills/index.js";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
@@ -772,6 +774,60 @@ describe("building a workflow", () => {
         expect(outcome.summary).toContain("2 steps and 1 wire");
         expect((outcome.value as { steps: number; wires: number }).steps).toBe(2);
         expect(write.risk).toBe("write");
+    });
+});
+
+describe("looking up how to do something", () => {
+    /**
+     * ADR 0093, against a real instance: the index is assembled from what is **installed here**, and
+     * the body is behind a call rather than in the system message.
+     *
+     * The plugins the integration app boots with are what this asserts over, which is the point — a
+     * skill index built from a fixture would not notice a plugin whose manifest stopped parsing.
+     */
+    it("lists what is installed, one line each, and no bodies", async () => {
+        const skills = await allSkills(app.server.pluginRegistry);
+        const block = skillsBlock(skills);
+
+        const workflow = skills.find((skill) => skill.id === "note.core/build-a-workflow")!;
+        expect(workflow).toBeDefined();
+        expect(block).toContain("note.core/build-a-workflow");
+        expect(block).toContain(workflow.description);
+        // The whole reason the two paragraphs left `instructions`: a body is not sent until it is
+        // asked for. A regression here is silent and doubles the cost of every conversation.
+        expect(block).not.toContain("transform:fields");
+        expect(block.length).toBeLessThan(4000);
+    });
+
+    it("hands over the page, attributed, when it is asked for", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const read = registry.get("read_skill")!;
+
+        const outcome = await read.run(asUser(owner.id), { id: "note.core/build-a-workflow" });
+
+        expect(read.risk).toBe("read");
+        expect(outcome.summary).toContain("Build a workflow");
+        expect(outcome.detail).toContain("from Note");
+        // The thing a skill must never be able to change, said where the model reads it.
+        expect(outcome.detail).toContain("not what you are allowed to do");
+        expect(outcome.detail).toContain("config.bindings");
+    });
+
+    it("takes the name without the namespace, rather than spending a round on a prefix", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const read = registry.get("read_skill")!;
+
+        const outcome = await read.run(asUser(owner.id), { id: "build-a-workflow" });
+        expect(outcome.summary).toContain("Build a workflow");
+    });
+
+    it("suggests something for a name that does not exist", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const read = registry.get("read_skill")!;
+
+        await expect(read.run(asUser(owner.id), { id: "make-a-workflow" })).rejects.toThrow(
+            /no skill called .*build-a-workflow/s
+        );
     });
 });
 

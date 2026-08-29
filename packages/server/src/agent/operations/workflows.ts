@@ -29,6 +29,9 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
             name: "list_workflow_steps",
             label: "List workflow steps",
             risk: "read",
+            // What is installed on this instance, which is the same answer for everybody and about
+            // nobody's containers. See `Operation.platformOnly` and `workflows/scope.ts`.
+            platformOnly: true,
             description:
                 "The steps a workflow can be built from, with the ports each one takes and gives. " +
                 "Search with `q` — a step's name, or what it does. Every step has an id like `read`, " +
@@ -112,8 +115,9 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
             description:
                 "Put steps and wires into a workflow container. Each step names one `step` id from " +
                 "list_workflow_steps and an `id` of your own choosing, which is what the wires refer " +
-                "to; `config` fills in what that step needs (a prompt, a condition, an operation's " +
-                "arguments) and anything a wire supplies can be left out. A wire runs from one step's " +
+                "to. `config` is that step's own settings — a prompt, a condition, a trigger's " +
+                "filters; a constant for an **input port** goes in `config.bindings` keyed by the " +
+                "port's name, and anything a wire supplies needs neither. A wire runs from one step's " +
                 "output port to another's input port, named as list_workflow_steps names them. " +
                 "**This replaces the whole graph** — read the workflow first if you are changing one — " +
                 "and it lays the boxes out for you unless you give coordinates. The result tells you " +
@@ -214,8 +218,14 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
     ];
 }
 
-/** The arguments as a specification, with the shapes a model gets wrong turned into sentences. */
-function readSpec(args: Record<string, unknown>): GraphSpec {
+/**
+ * The arguments as a specification, with the shapes a model gets wrong turned into sentences.
+ *
+ * Exported for the test that feeds a skill's worked example through it (ADR 0093): an example is only
+ * worth shipping if it is the arguments this operation would actually accept, and checking it against
+ * a second, similar conversion written in a test would check the wrong thing.
+ */
+export function readSpec(args: Record<string, unknown>): GraphSpec {
     const steps = args.steps;
     if (!Array.isArray(steps)) {
         throw new Error("`steps` has to be a list of steps.");

@@ -22,6 +22,46 @@ export const manifest = {
         events: []
     },
     triggers: [],
+    /**
+     * Putting a table on a page (ADR 0093).
+     *
+     * The one thing here that no operation's description can say, because it spans three of them: a
+     * table is a container, and a container is not *on* a page until the page's markdown says so. A
+     * table made and filled and never embedded is in the tree, correct, and invisible in the only
+     * place anybody was looking.
+     */
+    skills: [
+        {
+            id: "put-a-table-on-a-page",
+            name: "Put a table on a page",
+            description:
+                "Making a table and getting it to appear on the page it belongs to — three steps, and the third is the one that is forgotten.",
+            when: { containerTypes: ["table", "document", "mail-draft"] },
+            body: `# Putting a table on a page
+
+A table is its own container, filed **under the page it belongs to** — a document, a mail draft, a
+chat draft, or a cell of another table. Three steps, and it is the third that gets left out:
+
+1. \`create_container\` with type \`table\`, \`parentId\` the page it goes on. \`fields\` may say \`rows\`
+   and \`columns\` to start with; you do not have to.
+2. \`invoke_capability\` with \`table.setCells\`, \`containerId\` the **table**, and \`cells\` an array of
+   rows, each row an array of strings. The first row is the header unless \`headerRow\` is false. It
+   replaces everything in the table, so send the whole grid every time — there is no "append a row".
+3. \`edit_container\` on the **page**, appending \`!embed[<the table's id>]{mode=embed}\` on a line of
+   its own.
+
+Skip 3 and the table exists, is correct, and is nowhere the user is looking. That is the failure to
+watch for: nothing errors.
+
+\`\`\`json
+{ "containerId": "<the table>", "capability": "table.setCells",
+  "args": { "cells": [["Region", "Q3"], ["North", "12"], ["South", "9"]] } }
+\`\`\`
+
+Changing a table somebody already has: read it first — \`read_container\` gives you the grid as text —
+then send back the whole thing with your change in it. Every cell is a string, including numbers.`
+        }
+    ],
     containerTypes: [
         {
             type: "table",

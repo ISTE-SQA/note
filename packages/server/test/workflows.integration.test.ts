@@ -1,5 +1,5 @@
-import { putEdge, putNode, setEnabled } from "@note/container-model";
-import type { WorkflowNode } from "@note/protocol";
+import { plan, putEdge, putNode, setEnabled } from "@note/container-model";
+import type { WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -9,6 +9,9 @@ import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { aclGrants, identities, users, workflowRunNodes, workflowRuns, workflowTriggers } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
+import { readSpec } from "../src/agent/operations/workflows.js";
+import { platformSkills } from "../src/agent/skills/platform.js";
+import { build } from "../src/workflows/authoring.js";
 import { nextDue } from "../src/workflows/index.js";
 
 /**
@@ -1215,5 +1218,67 @@ describe("an agent step runs inside the authority its graph declared", () => {
         const step = outcome.nodes.find((entry) => entry.nodeId === "a")!;
         expect(step.state).toBe("error");
         expect(step.outputs.answer).toBeUndefined();
+    });
+});
+
+/**
+ * The platform's own skills, against the catalogue they teach (ADR 0093).
+ *
+ * A skill fails silently and at a distance. A body naming a step that has been renamed produces a
+ * refusal inside a turn, about the step, hours after the rename — and the page that sent the model
+ * there is never mentioned. Nothing in the product surfaces it.
+ *
+ * So the worked example is fed through the same two functions `write_workflow` calls, `readSpec` and
+ * `build`, against a **real** catalogue assembled from what this instance has installed. That is the
+ * strongest argument for keeping an example in a declared field rather than in prose: prose cannot be
+ * run, and this can.
+ */
+describe("the skills teach steps that exist", () => {
+    async function catalogue(): Promise<{
+        templates: WorkflowNodeTemplate[];
+        containerTypes: WorkflowContainerType[];
+    }> {
+        const workflowId = await makeWorkflow([], []);
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/workflows/${workflowId}/catalogue`,
+            headers: auth(owner.token)
+        });
+        expect(response.statusCode).toBe(200);
+        const body = response.json();
+        return { templates: body.templates, containerTypes: body.containerTypes };
+    }
+
+    it("names only steps this instance has", async () => {
+        const ctx = await catalogue();
+        const known = new Set(ctx.templates.map((template) => template.id));
+        for (const skill of platformSkills) {
+            for (const id of [...skill.body.matchAll(/`((?:operate|trigger|transform):[A-Za-z0-9_.-]+)`/g)]) {
+                expect(known, `${skill.id} names ${id[1]}`).toContain(id[1]!);
+            }
+        }
+    });
+
+    it("has a worked example that builds into a graph with nothing fatal in it", async () => {
+        const ctx = await catalogue();
+        const examples = platformSkills.flatMap((skill) =>
+            [...skill.body.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => ({
+                skill: skill.id,
+                args: JSON.parse(match[1]!) as Record<string, unknown>
+            }))
+        );
+        // The workflow skill has one, and if it ever has none this test has stopped testing anything.
+        const graphs = examples.filter((example) => Array.isArray(example.args.steps));
+        expect(graphs.length).toBeGreaterThan(0);
+
+        for (const example of graphs) {
+            const graph = build(readSpec(example.args), ctx);
+            const planned = plan(graph, ctx);
+            expect(planned.fatal, `${example.skill}: the example cannot run as written`).toBe(false);
+            expect(
+                planned.problems.map((problem) => problem.message),
+                `${example.skill}: the example is not a finished graph`
+            ).toEqual([]);
+        }
     });
 });

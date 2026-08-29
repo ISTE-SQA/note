@@ -7,7 +7,8 @@ import type { SearchService } from "../search/service.js";
 import type { ApprovalService } from "./approvals.js";
 import type { ChatService } from "./chats.js";
 import type { MemoryStore } from "./memory.js";
-import { buildMessages, contextBlock, finishingInstruction, memoryBlock, rootsBlock } from "./prompt.js";
+import { buildMessages, contextBlock, finishingInstruction, memoryBlock, rootsBlock, skillsBlock } from "./prompt.js";
+import { allSkills } from "./skills/index.js";
 import type { OperationRegistry } from "./operations/index.js";
 import {
     buildRegistry,
@@ -272,15 +273,18 @@ export class AgentRuntime {
         const mode = await this.deps.chats.mode(state.chatId);
 
         if (state.messages.length === 0) {
-            const [conversation, roots, opened, memory] = await Promise.all([
+            const [conversation, roots, opened, memory, skills] = await Promise.all([
                 this.conversation(state, control, emit),
                 rootsBlock(this.deps.containers, state.userId),
                 contextBlock(this.deps.containers, state.userId, context),
-                this.deps.memory.read(state.userId)
+                this.deps.memory.read(state.userId),
+                allSkills(this.deps.plugins)
             ]);
             state.messages = buildMessages(
                 conversation.path,
-                [roots, opened, memoryBlock(memory)],
+                // The skills last, after what is true of this person and this screen: the index is a
+                // menu, and a menu reads better under the thing it is a menu for.
+                [roots, opened.text, memoryBlock(memory), skillsBlock(skills, opened.types)],
                 conversation.summary
             );
         }

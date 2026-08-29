@@ -131,3 +131,4 @@ Nothing outstanding.
 | [0090](0090-a-mail-is-a-conversation-from-the-first-one.md)                | A mail is a conversation from the first one                                         | accepted   |
 | [0091](0091-an-approval-belongs-where-the-decision-was-made.md)            | An approval belongs where the decision was made                                     | accepted   |
 | [0092](0092-a-turn-ends-when-the-answer-does.md)                           | A turn ends when the answer does                                                    | accepted   |
+| [0093](0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md)        | A skill is _how_, and whoever owns the thing writes it                              | accepted   |

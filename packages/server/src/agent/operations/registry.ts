@@ -171,6 +171,21 @@ export interface Operation {
     /** The class this operation is in when nothing about the call says otherwise (ADR 0035). */
     risk: Risk;
     /**
+     * **Nothing of the owner's is read or written**, so there is no container this call could be
+     * confined to (ADR 0093).
+     *
+     * Read by `workflows/scope.ts` and by nothing else. Its rule for a confined agent step is that an
+     * operation with no container-valued argument is dropped, because there would be nothing to check
+     * — which is right for `remember`, whose document sits outside the tree, and wrong for the two
+     * operations that answer about the *instance* rather than about anybody's things: what steps
+     * exist, and how to use them. A confined step is the one with nobody watching it, so it is the
+     * one that most needs to be able to look something up.
+     *
+     * Not a way to widen anything. It says nothing about the class, and an operation that touches a
+     * container must never carry it.
+     */
+    platformOnly?: boolean;
+    /**
      * The class of *this* call. Returning something lower than {@link risk} has no effect — the
      * registry clamps it — so an operation cannot talk itself into being safer than it declared.
      */

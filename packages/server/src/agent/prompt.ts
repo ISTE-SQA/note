@@ -1,3 +1,4 @@
+import { maxIndexed, type Skill } from "./skills/index.js";
 import type { ChatNode } from "@note/protocol";
 import type { ContainerService } from "../containers/service.js";
 import type { LlmMessage } from "./provider.js";
@@ -13,6 +14,12 @@ import type { LlmMessage } from "./provider.js";
  * The guardrails are repeated here even though they are enforced in the operation registry. A model
  * that knows it cannot send mail says so when asked; a model that merely finds no send tool tends to
  * apologise for a technical failure instead, which reads as a bug rather than as the policy it is.
+ *
+ * What is **not** here any more is how to do any one thing. Two paragraphs used to be — a workflow
+ * recipe and a note about the memory — and they were sent to every conversation, whether it was about
+ * a workflow or about what somebody wrote down on Tuesday, while eleven plugins had no way to add a
+ * third. They are skills now (ADR 0093): {@link skillsBlock} lists what there is, and `read_skill`
+ * hands over the page. What stays here is what is true of every turn.
  *
  * §8's "no internet access" is **restated** since ADR 0035, because it stopped being true in the
  * shape it was written: the agent may now fetch a wiki page or another screenful of a room's history
@@ -62,24 +69,7 @@ Asking, and what the classes mean:
 - If a call comes back saying the user declined it, that is an answer and not a failure. Say what you
   would have done, and carry on with what is left.
 - Deleting always asks, even when everything else is running without asking. So does anything that
-  rearranges containers the user made rather than ones you made in this conversation.
-
-Workflows:
-- A workflow is a graph of steps the platform runs by itself — when a mail arrives, on a schedule, on
-  a button. Build one with create_container, then list_workflow_steps to see what steps exist and
-  what each takes, then write_workflow to put the steps and the wires in. Do not describe a graph you
-  could write: write it, then say what is in it.
-- A workflow you write is **off**, and only the user can turn it on — writing a graph switches one off
-  even if it was on, because what they turned on was the graph that was there before. Say so, and say
-  where it is: once it is on it runs unattended, as them.
-
-Remembering:
-- \`remember\` keeps one short line about this person or how they work, for later conversations —
-  a preference, a name, where something lives. Use it when they tell you something that will still be
-  true next week, not to store the answer to what they just asked.
-- It is an ordinary document in their tree called Memory. They can read it, edit it and delete lines
-  from it, and so can you with edit_container. Keep it short: it is read at the start of every
-  conversation, and a long one crowds out the conversation itself.`;
+  rearranges containers the user made rather than ones you made in this conversation.`;
 
 /**
  * Where the tree starts, named and with ids.
@@ -137,29 +127,80 @@ export function memoryBlock(memory: string): string {
     );
 }
 
+/**
+ * The index of what can be looked up (ADR 0093).
+ *
+ * One line per skill, and the line is the *description* — which says when to use the page rather than
+ * what is on it, because that is the only question this block has to answer. The bodies are behind
+ * `read_skill`, which is the whole point: a page per plugin in every system message is the problem
+ * this replaces.
+ *
+ * The block is where it is for the reason {@link rootsBlock} is: a skill nobody knows exists is never
+ * read, and one line is cheaper than the round it saves. It is also the only part of the mechanism
+ * that every conversation pays for, which is why {@link maxIndexed} exists and why a truncated index
+ * says so out loud — a skill silently missing from the list is a feature the assistant has silently
+ * forgotten.
+ *
+ * `here` is the types of the containers the user is looking at. It **marks** a line and never loads
+ * one: a skill that loads itself is a longer system message with extra steps, and the mark is the
+ * index doing the job it was built for.
+ */
+export function skillsBlock(skills: readonly Skill[], here: readonly string[] = []): string {
+    if (skills.length === 0) {
+        return "";
+    }
+    const types = new Set(here);
+    const relevant = (skill: Skill): boolean => skill.when.containerTypes.some((type) => types.has(type));
+    // Relevant first, and otherwise in the order they were declared — the platform's own, then each
+    // plugin's. Sorting by anything else would make the list move about between turns for no reason a
+    // reader could see.
+    const ordered = [...skills.filter(relevant), ...skills.filter((skill) => !relevant(skill))];
+    const shown = ordered.slice(0, maxIndexed);
+    const lines = shown.map(
+        (skill) => `- ${skill.id} — ${skill.description}${relevant(skill) ? " (about what you are looking at)" : ""}`
+    );
+    const more =
+        ordered.length > shown.length ? `\n${ordered.length - shown.length} more are installed and not listed.` : "";
+    return (
+        "Things you can look up how to do. Each is a page written by whoever built the feature — the " +
+        "order to do it in, the choice that is easy to get wrong, and a worked example. Read one with " +
+        "read_skill *before* you start on something it covers, rather than working it out from the " +
+        "tool list; they say how, not what you are allowed to do.\n" +
+        lines.join("\n") +
+        more
+    );
+}
+
 /** The `full` view of a chat lists the containers it was given; the panel gets them from its group. */
 export async function contextBlock(
     containers: ContainerService,
     userId: string,
     containerIds: readonly string[]
-): Promise<string> {
+): Promise<{ text: string; types: string[] }> {
     if (containerIds.length === 0) {
-        return "";
+        return { text: "", types: [] };
     }
     const described: string[] = [];
+    const types = new Set<string>();
     for (const id of containerIds.slice(0, 20)) {
         try {
             const container = await containers.get(userId, id);
             described.push(`- ${container.title || "(untitled)"} [${container.type}] id=${container.id}`);
+            types.add(container.type);
         } catch {
             // Silently dropped: a tab open on something the user has since lost access to is not an
             // error, and naming it here would leak the title through the guard that just refused it.
         }
     }
     if (described.length === 0) {
-        return "";
+        return { text: "", types: [] };
     }
-    return `The user is currently looking at these containers. "this", "here" and "the document" most likely mean one of them:\n${described.join("\n")}`;
+    // The types ride along rather than being fetched again for {@link skillsBlock}: it is the same
+    // question, one container-read each, and asking it twice is a query per open tab per turn.
+    return {
+        text: `The user is currently looking at these containers. "this", "here" and "the document" most likely mean one of them:\n${described.join("\n")}`,
+        types: [...types]
+    };
 }
 
 /**

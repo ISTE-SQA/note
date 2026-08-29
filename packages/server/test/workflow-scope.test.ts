@@ -78,6 +78,27 @@ describe("which operations an agent step is offered", () => {
         expect(names).toContain("read_container");
     });
 
+    /**
+     * The one exemption (ADR 0093), and the reason it is narrow.
+     *
+     * `read_skill` and `list_workflow_steps` answer about the *instance* — what steps exist, and how
+     * to use them — and reach nothing of anybody's. Refusing them was the confinement rule doing
+     * something it was never for, and it was refusing them to the caller with nobody to ask.
+     */
+    it("offers an operation that touches nothing of the owner's, even confined", () => {
+        const page: Operation = { ...operation("read_skill", "read", { id: {} }), platformOnly: true };
+        const names = scopedOperations(new OperationRegistry([page]), confined).map((entry) => entry.name);
+        expect(names).toContain("read_skill");
+    });
+
+    it("still drops one that has no container argument and is not declared as reaching nothing", () => {
+        const names = scopedOperations(new OperationRegistry([operation("remember", "write", { line: {} })]), {
+            authority: "write",
+            reach: "container"
+        }).map((entry) => entry.name);
+        expect(names).toEqual([]);
+    });
+
     it("finds the container-valued arguments by name, as the editor types its ports", () => {
         expect(containerArgsOf(operation("x", "read", { containerId: {}, query: {} }))).toEqual(["containerId"]);
         expect(containerArgsOf(operation("x", "read", { parentId: {}, targetId: {} }))).toEqual([
@@ -174,6 +195,12 @@ describe("checking a call that was made anyway", () => {
         const search = operation("search_containers", "read", { query: {} });
         const check = scopeCheck(deps, ctx, new OperationRegistry([search]), confined);
         await expect(check(search, { query: "anything" })).resolves.toMatch(/cannot be confined/i);
+    });
+
+    it("lets a confined step read a skill, which is about the instance and not about a container", async () => {
+        const page: Operation = { ...operation("read_skill", "read", { id: {} }), platformOnly: true };
+        const check = scopeCheck(deps, ctx, new OperationRegistry([page]), confined);
+        await expect(check(page, { id: "note.core/build-a-workflow" })).resolves.toBeUndefined();
     });
 
     it("refuses a confined step with no container at all", async () => {

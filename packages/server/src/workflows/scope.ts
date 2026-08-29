@@ -32,7 +32,9 @@ import type { Operation, OperationContext, OperationDeps, OperationRegistry } fr
  *
  *  1. **An operation with no container-valued argument is not offered to a confined node at all.**
  *     `remember` writes to a document that lives outside the tree entirely; there is no argument that
- *     would confine it, so there is no check that would make it safe.
+ *     would confine it, so there is no check that would make it safe. The exception is an operation
+ *     that touches nothing of the owner's — `Operation.platformOnly`, added by ADR 0093 — where there
+ *     is nothing for a confinement to be about.
  *  2. **Every container argument an operation declares must be supplied, and inside.** Not "inside if
  *     supplied" — `search_containers` declares `container` as an *optional* filter, so a call that
  *     leaves it out ranges over everything the owner can read. Treating absence as nothing to check
@@ -77,11 +79,28 @@ export function scopedOperations(registry: OperationRegistry, scope: AgentScope)
         if (scope.authority === "read" && operation.risk !== "read") {
             return false;
         }
-        if (scope.reach === "container" && containerArgsOf(operation).length === 0) {
+        if (scope.reach === "container" && !confinable(operation)) {
             return false;
         }
         return true;
     });
+}
+
+/**
+ * Whether a confined step may be offered this operation at all.
+ *
+ * An operation with a container-valued argument can be confined by checking it. One without cannot —
+ * unless it touches nothing of the owner's, in which case there is nothing for a confinement to be
+ * about: `read_skill` answers with a page of instructions that is the same page for everybody, and
+ * `list_workflow_steps` answers with what is installed on this instance. Refusing those was the rule
+ * doing something it was never for; a confined step is the one running with nobody watching, and it
+ * is the one that most needs to be able to look up how something is done.
+ *
+ * The declaration is the operation's own (`Operation.platformOnly`) rather than a list of names kept
+ * here, so an operation that stops being harmless stops being exempt in the same diff.
+ */
+function confinable(operation: Operation): boolean {
+    return operation.platformOnly === true || containerArgsOf(operation).length > 0;
 }
 
 /** The argument names of an operation that hold a container id. */
@@ -169,6 +188,11 @@ export function scopeCheck(
         const root = scope.containerId;
         if (!root) {
             return "This step is confined to a container and none was given.";
+        }
+        if (operation.platformOnly) {
+            // Nothing of the owner's is reached, so there is nothing to be inside of. See
+            // {@link confinable}.
+            return undefined;
         }
         const names = containerArgsOf(operation);
         if (names.length === 0) {

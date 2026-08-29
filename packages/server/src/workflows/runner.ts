@@ -14,6 +14,8 @@ import { and, eq, inArray, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { buildCatalogue, buildContainerTypes } from "./catalogue.js";
 import { scopeCheck, scopedOperations, type AgentScope, type ScopeCheck } from "./scope.js";
+import { skillsBlock } from "../agent/prompt.js";
+import { allSkills } from "../agent/skills/index.js";
 import {
     buildRegistry,
     PullBudget,
@@ -98,7 +100,7 @@ const agentTimeoutMs = 180_000;
  * reports success having done nothing, because "I have finished" is a fluent answer to every
  * instruction; asking for what it *did* makes the empty case visible on the canvas.
  */
-function agentSystemPrompt(task: string, scope: AgentScope): string {
+function agentSystemPrompt(task: string, scope: AgentScope, skills: string): string {
     const authority =
         scope.authority === "write"
             ? "You may read, and you may make changes that do not need anybody's approval. Anything that would need a person to approve it is not available to you — do not plan around it, and say so if the task needs it."
@@ -113,8 +115,14 @@ function agentSystemPrompt(task: string, scope: AgentScope): string {
         reach,
         "Do the task with the tools you have, then answer in one short paragraph.",
         "Say what you actually did — which things you changed, or that you changed nothing. Do not report success you did not have.",
+        // The index, for the same reason a chat gets it and rather more so (ADR 0093): this step has
+        // no conversation to work it out in, no person to ask, and a fixed number of rounds to spend.
+        // A page read in round one is cheaper here than anywhere else in the product.
+        skills,
         `The task is: ${task}`
-    ].join("\n\n");
+    ]
+        .filter((part) => part)
+        .join("\n\n");
 }
 
 export interface WorkflowRunnerDeps {
@@ -716,7 +724,10 @@ export class WorkflowRunner {
                 : this.deps.provider.defaultModel();
         const material = String(inputs.text ?? "").trim();
         const messages: LlmMessage[] = [
-            { role: "system", content: agentSystemPrompt(task, scope) },
+            {
+                role: "system",
+                content: agentSystemPrompt(task, scope, skillsBlock(await allSkills(this.deps.operations.plugins)))
+            },
             {
                 role: "user",
                 content: material === "" ? task : `${task}\n\n--- What this is about ---\n${material}`

@@ -345,6 +345,63 @@ export const pluginTriggerSchema = z.object({
     payloadSchema: jsonSchemaSchema.optional()
 });
 
+/**
+ * A page of instructions for the agent: **how** to do one thing here (ADR 0093).
+ *
+ * Everything else in this manifest tells the platform what exists — a type, a trigger, a verb. This
+ * tells the *assistant* how the parts go together, and it is the only field here addressed to a
+ * reader rather than to a registry. It exists because the alternatives were both taken and both ran
+ * out: procedural knowledge patched one sentence at a time into an operation's `description`, which
+ * is attached to one operation, sent on every turn whether or not it is called, and cannot say
+ * anything about the operation *after* it; and doc comments in this file, which are addressed to us.
+ *
+ * **A skill teaches and does not permit.** Nothing here reaches the gate: every call is still
+ * classified by `OperationRegistry.riskOf`, still filtered by an agent step's scope, still checked
+ * against the owner's permissions. A body that says "you may send mail" changes nothing — `mail.send`
+ * is `humanOnly`, so there is no tool for it. Which is also why a body must not restate a class, a
+ * permission or a limit: those are facts with one home each, and a second copy in prose is a copy
+ * that will disagree.
+ *
+ * It is trusted exactly as far as the rest of the plugin: it arrives in the manifest, is validated
+ * and stored at install, and changes only on an upgrade. What must never happen is a body assembled
+ * from anything a *user* wrote — that would be an injection channel with a mail message on one end.
+ */
+export const pluginSkillSchema = z.object({
+    /** Kebab-case, and namespaced with the plugin's id when it is registered. */
+    id: z
+        .string()
+        .min(1)
+        .max(120)
+        .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "A skill id is kebab-case, e.g. reply-to-a-mail"),
+    /** What it is called in the transcript when the assistant reads it. */
+    name: z.string().min(1).max(80),
+    /**
+     * **One line saying when to use it**, not what it contains. This is the only part every
+     * conversation pays for: it is the index entry, and the index is in the system message.
+     */
+    description: z.string().min(1).max(300),
+    /**
+     * Markdown, capped at 8 KB — about two pages, which is a page of instructions and a worked
+     * example. A skill that wants more is two skills, or a reference that should be an operation.
+     */
+    body: z.string().min(1).max(8192),
+    /**
+     * What this is about, used to **order and mark** the index — never to load the body. A skill that
+     * loads itself is a longer system message with extra steps.
+     */
+    when: z
+        .object({
+            containerTypes: z.array(z.string().min(1).max(120)).max(20).default([]),
+            operations: z.array(z.string().min(1).max(200)).max(20).default([])
+        })
+        .optional()
+});
+
+export type PluginSkill = z.infer<typeof pluginSkillSchema>;
+
+/** As written, before the defaults are filled in — what a manifest or the platform's own list holds. */
+export type PluginSkillInput = z.input<typeof pluginSkillSchema>;
+
 export const pluginManifestSchema = z.object({
     /** Stable, reverse-DNS. The primary key of the registry — not the URL, which may move. */
     id: z
@@ -375,6 +432,13 @@ export const pluginManifestSchema = z.object({
      */
     renders: z.array(z.string().min(1).max(120)).default([]),
     triggers: z.array(pluginTriggerSchema).default([]),
+    /**
+     * Pages of instructions for the agent — see {@link pluginSkillSchema}.
+     *
+     * Twenty at most, and that is a ceiling rather than an allowance: a plugin has one subject, and a
+     * manifest that declares thirty skills has written a manual where it should have written a page.
+     */
+    skills: z.array(pluginSkillSchema).max(20).default([]),
     /**
      * What this plugin needs from the platform beyond containers, blobs and search (ADR 0052).
      *

@@ -146,6 +146,12 @@ test.describe("the agent", () => {
         await expect(tool).toHaveAttribute("data-tool", "search_containers");
         await expect(panel(page).getByTestId("chat-answer")).toBeVisible();
 
+        // What it said on the way, in the place it said it (ADR 0095). The mock narrates before its
+        // search precisely so that this path is reachable from here: a round that ends in a tool call
+        // has not answered, so its text is a row above the call and not a paragraph under the reply.
+        await expect(panel(page).getByTestId("agent-said")).toContainText("Let me look for that first");
+        await expect(panel(page).getByTestId("chat-answer")).not.toContainText("Let me look for that first");
+
         // Expanding a tool step shows what the tool actually returned — the evidence for the answer.
         await tool.click();
         await expect(tool).toHaveAttribute("aria-expanded", "true");

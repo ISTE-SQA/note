@@ -397,11 +397,23 @@ export class AgentRuntime {
             if (thinking.trim()) {
                 state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
             }
-            state.answer += text;
 
             if (calls.length === 0 || control.signal.aborted) {
+                // Nothing follows, so this round's text is the answer.
+                state.answer += text;
                 await remember();
                 return { state: control.signal.aborted ? "aborted" : "done" };
+            }
+
+            /*
+             * The round goes on, so what it said was narration and not the reply: a row on the rail,
+             * in the place it was said, rather than a paragraph appended to an answer that has not
+             * been written yet. Appending it was how a turn's whole commentary — "Found the Samples
+             * directory", "All three steps exist" — ended up collected under a rail it was describing
+             * step by step, in the place where the answer goes.
+             */
+            if (text.trim()) {
+                state.steps.push({ kind: "said", text });
             }
 
             // The assistant turn that asked for the tools has to be in the history, or the results

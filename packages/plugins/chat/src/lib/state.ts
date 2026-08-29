@@ -12,7 +12,6 @@ import type {
     ChatSummary,
     ChatTranscript
 } from "@note/protocol";
-import { useLocalStorage, type RemovableRef } from "@vueuse/core";
 import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
 import { randomUUID } from "@note/ui/lib/ids";
 
@@ -84,6 +83,11 @@ export interface ChatTurn {
 interface LiveTurn {
     nodeId: string;
     parentId: string;
+    /**
+     * What the model has said **in the round it is in** — the answer, unless a tool call follows, in
+     * which case it was narration and becomes a `said` row on the rail. Both buffers empty at every
+     * call for the same reason: a round is over, and what it produced is now a row.
+     */
     answer: string;
     thinking: string;
     steps: ChatStep[];
@@ -420,8 +424,18 @@ function createChatSession(chatId: string): ChatSession {
         }
     }
 
+    /**
+     * Stop.
+     *
+     * Guarded on the **turn**, not on the stream. It used to require a live turn, which is exactly
+     * what a parked one does not have: a turn stopped on a question has given its worker back and
+     * this window has thrown its live turn away, so pressing Stop while a question was on screen sent
+     * nothing and did nothing — the one state a person most wants out of, because the alternative is
+     * answering a question they did not want asked. The server settles a parked turn as `aborted` and
+     * withdraws the question; nothing here needs to know which of the two cases it is in.
+     */
     function abort(): void {
-        if (live.value) {
+        if (live.value || unfinished()) {
             socket().send({ type: "agentAbort", chatId });
         }
     }
@@ -526,19 +540,33 @@ function createChatSession(chatId: string): ChatSession {
                 if (!running) {
                     break;
                 }
+                /*
+                 * A call is what ends a round, so it is what finishes the two rows the round was
+                 * still writing: the thinking block, and whatever the model said before deciding to
+                 * call something. Both are **appended**, in the order they happened — they were
+                 * prepended to the whole list once, which put the second round's reasoning above the
+                 * first round's search until the next stored node put it back.
+                 */
+                const closed = [...running.steps];
+                if (running.thinking.trim()) {
+                    closed.push({ kind: "thinking", text: running.thinking });
+                }
+                if (running.answer.trim()) {
+                    closed.push({ kind: "said", text: running.answer });
+                }
                 // The `running` step and the `done` step are the same call: matched on `callId` so the
                 // row grows a result and a duration in place instead of appearing twice.
                 const step = event.step;
-                const steps =
-                    step.kind === "tool"
-                        ? [...running.steps.filter((held) => held.kind !== "tool" || held.callId !== step.callId), step]
-                        : [...running.steps, step];
-                // A thinking block that preceded a tool call is finished by it: it is a separate row.
-                const thinking = running.thinking.trim();
                 live.value = {
                     ...running,
                     thinking: "",
-                    steps: thinking ? [{ kind: "thinking", text: thinking }, ...steps] : steps
+                    // The round's text has become a row, so the answer starts again from nothing: it
+                    // is only the answer if the turn ends without another call.
+                    answer: "",
+                    steps:
+                        step.kind === "tool"
+                            ? [...closed.filter((held) => held.kind !== "tool" || held.callId !== step.callId), step]
+                            : [...closed, step]
                 };
                 break;
             }
@@ -664,15 +692,6 @@ function socket(): PlatformChannel {
  * somebody says something. The first message creates the container and points this same tab at it.
  */
 
-/**
- * The conversation the agent's button goes back to, remembered per browser.
- *
- * Remembered because the agent is a place people leave and return to: pressing the button and finding
- * an empty chat where a half-finished conversation was is a small betrayal. It is only an id, so a
- * chat that has since been deleted or shared away simply fails to load and a draft opens in its place.
- */
-export const lastChatId: RemovableRef<string | null> = useLocalStorage<string | null>("note.agent-chat", null);
-
 export const recentChats: Ref<ChatSummary[]> = ref([]);
 
 export async function refreshRecentChats(): Promise<void> {
@@ -760,40 +779,34 @@ export const agentButtonLabel: ComputedRef<string> = computed(() =>
 );
 
 /**
- * Opens the agent: its tab if the group has one, the conversation it was last in if not, and a draft
- * if there is no such conversation. The corner button and the double-tap-Shift binding both land here.
+ * Opens the agent, and what that means is **a new conversation**.
  *
- * With a conversation already on screen it means **a new one** instead. The button is a door, and the
- * one thing a door cannot do is lead where you already are: standing in a finished conversation, "the
- * agent" is not the answer to what the button is for — asking something else is. Nothing is lost by
- * it, for the same reason `newChat` costs nothing: the conversation it replaces is a container, one
- * row in the sidebar and one entry in the recent list away.
+ * It used to mean "where you were last": the id of the last chat was kept in local storage and the
+ * button went back to it, on the argument that returning to a half-finished conversation is what
+ * somebody pressing it usually wants. Reported on 2026-08-29 as the opposite — "the agent button
+ * should always open a new agent chat, not just the last one where I did stuff". It is the right
+ * report. A button in the corner of every screen is how a question gets asked, and a question is
+ * nearly always a *new* one; going back to a conversation is a thing you do by name, from the recent
+ * list or the sidebar, because you know which one you mean. The door led to the room you left rather
+ * than to a fresh one, and the way back to the fresh one was a second button inside it.
+ *
+ * A draft costs nothing — no container is made until something is said — so this is cheap however
+ * often it is pressed, and nothing is destroyed by it: the conversation it replaces in the tab is a
+ * container, one row in the sidebar and one entry in the recent list away.
+ *
+ * The exception is the agent already on screen with nothing in it. There is no newer chat than an
+ * empty one, so that is a request to put the cursor in the box.
  */
 export async function openAgent(): Promise<void> {
     const open = agentTab().value;
-    if (open) {
-        if (open.visible && !agentBlank.value) {
-            await newChat();
-            return;
-        }
-        // Open but behind another tab, or already blank: bring it forward as it is. Wiping a
-        // conversation the user cannot currently see would be a surprise, not a shortcut.
-        await platform().ui.views.open(VIEW);
+    if (open?.visible && agentBlank.value) {
         await askAgain();
         return;
     }
-
-    const remembered = lastChatId.value;
-    if (remembered) {
-        try {
-            await chatSession(remembered).load();
-            await openChatTab(remembered);
-            return;
-        } catch {
-            // Deleted, or no longer readable. A draft rather than an error about a chat the user has
-            // probably forgotten they had.
-            lastChatId.value = null;
-        }
+    if (open) {
+        // In the group already, in front or behind: it becomes a draft and comes forward.
+        await newChat();
+        return;
     }
     await platform().ui.views.open(VIEW, { placement: "column" });
     // Said even for a tab that has just been made. The view is mounted in a shadow root of its own
@@ -805,7 +818,6 @@ export async function openAgent(): Promise<void> {
 
 /** Puts a conversation in the agent's tab, making that tab if the group has not got one. */
 async function openChatTab(containerId: string): Promise<void> {
-    lastChatId.value = containerId;
     const views = platform().ui.views;
     if (!agentTab().value) {
         await views.open(VIEW, { placement: "column" });
@@ -827,7 +839,6 @@ export function showChat(containerId: string): void {
  * row in the sidebar and an entry in the recent list, exactly where it was a moment ago.
  */
 export async function newChat(): Promise<void> {
-    lastChatId.value = null;
     const views = platform().ui.views;
     if (agentTab().value) {
         views.setContainer(VIEW, null);
@@ -871,7 +882,6 @@ export async function startDraftChat(): Promise<string | undefined> {
     try {
         const containerId = await createChat();
         if (containerId) {
-            lastChatId.value = containerId;
             // The same tab, now showing the conversation it just made. Not an open and not a close:
             // the draft *became* the chat, and the tab strip should not blink.
             platform().ui.views.setContainer(VIEW, containerId);

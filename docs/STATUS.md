@@ -2,7 +2,63 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): a yes to a container is a yes to what goes in it, and an answered question no
+**2026-08-29 (last): a turn is legible while it is happening, and a quoted workflow is a workflow.**
+
+Five reports from the running instance, four of them about the same screen.
+
+- **"The answers the agent does in between are all rendered at the end."** ADR 0095. A round's _text_
+  arrives on the same stream as the answer and was appended to it, so a six-round turn collected its
+  whole running commentary — "Found the Samples directory. Now let me look up the steps I need." — at
+  the bottom of the transcript, under the rail it was narrating, in the place where the reply goes.
+  There is a **`said` step** now: a round that ends in tool calls did not answer, so its text is a row
+  on the rail where it was said, and `state.answer` takes only the last round's text. The client
+  flushes its own buffer into the same row at the same moment it flushes the thinking one — and
+  **appends** it, which also fixed a smaller bug: the flush used to _prepend_, so the second round's
+  reasoning sat above the first round's search until the next stored node put it back.
+- **"The first thought block only appears after it is done", "it should be named thinking while it is
+  happening, and have a spinner."** Measured on the second stack against `qwen-38-27B`: the rail said
+  **"Working…" for 29 seconds** and then replaced it with a finished "Thought · 39s". That is the
+  model's time to its first token. The trailing row is a **thinking row** now — empty, spinning,
+  saying "Thinking" — from the first second, and the reasoning fills it in. Nothing is swapped for
+  anything. With no text it is not a button and has no chevron.
+- **"The stop button does absolutely nothing when an approve request is there."** The client's
+  `abort()` was guarded on having a _live turn_, which is exactly what a parked turn does not have —
+  so nothing was sent. It is guarded on the turn now. The server half was already right: a parked
+  turn is settled as `aborted` and its question withdrawn. "Answer now" is hidden while parked, where
+  it could never have done anything.
+- **"The embed for a workflow is completely broken — this should be a readonly version of the
+  workflow itself, not the whole UI"**, then **"it does not have to be that readonly: autolayout and
+  manual start would be nice, as well as dragging node positions — just no content changes."**
+  ADR 0096. A quoted workflow kept the canvas, Fit, the On switch, Run, Tidy and dragging; it lost the
+  Add/Step/Runs panel, wiring, container drops, Delete and undo, and the run-history poll. It also
+  supplies its own height (`aspect-[16/10]`, clamped) because `h-full` in an embed card resolves
+  against nothing — which is what had squeezed the canvas to a sliver beside a 320px panel.
+- **"The agent button should always open a new agent chat, not just the last one where I did stuff."**
+  It does. The `note.agent-chat` local-storage key that remembered the last conversation is gone; a
+  draft costs nothing, and a conversation is reached by name from the sidebar or the recent list. The
+  one exception is the agent already on screen and empty, which is a request to focus the composer.
+
+**The mock provider now narrates before its search** ("Let me look for that first."), because a `said`
+row was otherwise unreachable from any test that runs the real loop. `e2e/agent.spec.ts` asserts it is
+a row and _not_ in the answer — **not run this session**: the user's dev stack is up and `test:e2e`
+attaches to it and deletes its fixtures.
+
+Verified in a browser on a second stack (ports 8085/4243), both providers. Against `qwen-38-27B`: the
+rail says "Thinking" at **0.3s** where it used to say "Working…" for half a minute; pressing Stop on a
+parked turn cleared the question and wrote "Stopped." within 300 ms, with the composer back; the
+corner button then opened an empty conversation. Against the mock: the rail reads Thought → _"Let me
+look for that first."_ → Searched → Thought → answer, with the narration out of the answer. The
+workflow embed measured 510×319 in a page, with no side panel and no Add/Runs/Run buttons in it. Every
+probe container and chat was deleted afterwards and the second stack stopped.
+
+Both new rules were checked by **putting the bug back**: appending the round's text to the answer
+again failed exactly the three tests that are about it, on both sides.
+
+Unit suites green with `--no-file-parallelism`: **510 server** (2 skipped) and **1709 elsewhere**.
+`lint:check`, `format:check` and `typecheck` clean. `npm run plugins:sync` was run — the watchers had
+rebuilt the chat plugin with a new stylesheet hash and the shell was 404ing on it.
+
+**2026-08-29: a yes to a container is a yes to what goes in it, and an answered question no
 longer freezes the transcript.**
 
 Three reports, all from using ask mode in the running instance.

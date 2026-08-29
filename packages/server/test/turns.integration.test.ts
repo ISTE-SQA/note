@@ -51,8 +51,14 @@ let rootId: string;
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
 
-/** One scripted round per entry: what the model says when it is asked for the nth time. */
-type Script = ({ calls: LlmToolCall[] } | { text: string })[];
+/**
+ * One scripted round per entry: what the model says when it is asked for the nth time.
+ *
+ * A round can carry **both**, because that is what a real one usually does: the model says what it
+ * has found and asks for the next tool in the same breath, and where that sentence ends up is the
+ * whole of ADR 0095.
+ */
+type Script = { calls?: LlmToolCall[]; text?: string }[];
 
 class ScriptedProvider implements LlmProvider {
     readonly name = "mock" as const;
@@ -74,11 +80,12 @@ class ScriptedProvider implements LlmProvider {
         this.seen.push(request);
         const entry = this.script[this.round] ?? { text: "done" };
         this.round += 1;
-        if ("calls" in entry) {
-            yield { type: "toolCalls", calls: entry.calls };
-            return;
+        if (entry.text) {
+            yield { type: "text", delta: entry.text };
         }
-        yield { type: "text", delta: entry.text };
+        if (entry.calls) {
+            yield { type: "toolCalls", calls: entry.calls };
+        }
     }
 }
 
@@ -260,6 +267,49 @@ describe("a turn is durable", () => {
         );
         expect(made).toBeDefined();
         expect(provider.seen.filter((request) => request.responseFormat)).toHaveLength(0);
+    });
+
+    it("keeps what a round said as a row, not as part of the answer", async () => {
+        /*
+         * ADR 0095. The reported failure: "the answers the agent does in between are all rendered at
+         * the end, which looks completely wrong." A round that ends in a tool call has not finished
+         * answering, so what it said was narration — it belongs on the rail at the point it was said,
+         * and the answer is what the *last* round wrote.
+         */
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const provider = new ScriptedProvider([
+            {
+                text: "Found the Samples directory. Now let me make the folder.",
+                calls: [
+                    {
+                        id: "call_said",
+                        name: "create_container",
+                        arguments: JSON.stringify({ parentId: rootId, type: "directory", title: `${prefix} said` })
+                    }
+                ]
+            },
+            { text: "Made it." }
+        ]);
+        const { turns, jobs } = instance(provider);
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "make a folder in samples",
+            context: []
+        });
+        await settled(jobs, chat.containerId);
+
+        const node = await transcript(chat.containerId);
+        expect(node.content, "the answer is the last round and nothing else").toBe("Made it.");
+        const said = node.steps.filter((step) => step.kind === "said");
+        expect(said).toEqual([{ kind: "said", text: "Found the Samples directory. Now let me make the folder." }]);
+        // In the place it was said: before the call it was introducing, not collected at the end.
+        expect(node.steps.map((step) => step.kind)).toEqual(["said", "tool"]);
     });
 
     it("makes exactly one provider call for a turn that only answered", async () => {
@@ -514,6 +564,64 @@ describe("a question outlives the process that asked it", () => {
         expect((await approvals.outstanding(owner.id)).map((entry) => entry.id)).not.toContain(
             parked!.awaitingApprovalId
         );
+    });
+});
+
+describe("stopping a turn that is waiting on a question", () => {
+    it("settles it and takes the question away", async () => {
+        /*
+         * The reported failure: "the stop button does absolutely nothing when e.g. an approve request
+         * is there." Half of it was the browser, which sent nothing at all — a parked turn has no live
+         * stream and Stop was guarded on having one. This is the other half: what the server does when
+         * the frame arrives, for a turn that has no worker to interrupt.
+         */
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "ask" });
+        const title = `${prefix} stopped`;
+        const { turns, approvals, jobs } = instance(
+            new ScriptedProvider([
+                {
+                    text: "Making the folder now.",
+                    calls: [
+                        {
+                            id: "call_1",
+                            name: "create_container",
+                            arguments: JSON.stringify({ parentId: rootId, type: "directory", title })
+                        }
+                    ]
+                },
+                { text: "never reached" }
+            ])
+        );
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "make it",
+            context: []
+        });
+        await jobs.idle();
+        expect(await approvals.outstanding(owner.id), "parked on the question").not.toHaveLength(0);
+
+        await turns.abort(owner.id, chat.containerId);
+        await jobs.idle();
+
+        const node = await transcript(chat.containerId);
+        expect(node.status, "stopped, rather than still waiting").toBe("aborted");
+        expect(
+            node.steps.some((step) => step.kind === "said"),
+            "and it keeps what it had"
+        ).toBe(true);
+        expect(
+            (await approvals.outstanding(owner.id)).filter((request) => request.chatId === chat.containerId),
+            "a question nothing is waiting for is not a question"
+        ).toHaveLength(0);
+        // Nothing was made: stopping is not answering.
+        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
+        expect(children.items.filter((child) => child.title === title)).toHaveLength(0);
     });
 });
 

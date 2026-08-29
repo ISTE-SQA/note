@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ApprovalRow from "./ApprovalRow.vue";
 import EmbedChip from "./EmbedChip.vue";
-import StepRow from "./StepRow.vue";
+import SaidStep from "./SaidStep.vue";
 import ThinkingStep from "./ThinkingStep.vue";
 import ToolStep from "./ToolStep.vue";
 import { Button } from "@note/ui/button";
@@ -12,17 +12,7 @@ import { messageBody } from "../lib/message-documents.js";
 import type { EmbedRenderer } from "@note/editor-document";
 import { MarkdownView } from "@note/editor-document/render";
 import { platform } from "../lib/context.js";
-import {
-    Check,
-    ChevronLeft,
-    ChevronRight,
-    CircleAlert,
-    Copy,
-    GitBranch,
-    LoaderCircle,
-    Pencil,
-    RotateCcw
-} from "@lucide/vue";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Copy, GitBranch, Pencil, RotateCcw } from "@lucide/vue";
 import { computed, createApp, nextTick, ref, useTemplateRef } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
 
@@ -88,11 +78,34 @@ const answer = computed(() => body.value);
  */
 const thinkingSteps = computed(() => node.value.steps.filter((step) => step.kind !== "settled"));
 
-/** The trailing "working" row: a turn that has started but has produced nothing to show yet. */
-const working = computed(() => props.turn.streaming && node.value.steps.length === 0 && !answer.value);
+/**
+ * The trailing row for a round that is under way and has produced nothing yet.
+ *
+ * It is a **thinking** row, not a "Working…" one. What a person watches for the first half-minute of
+ * a real turn is the model's time to its first token — the system prompt is long and the skills are
+ * read into it — and a row that said "Working…" and was then replaced by a finished "Thought · 20.6s"
+ * described none of that: the thinking appeared to arrive only once it was over. Now the row is there
+ * from the first second, says "Thinking", spins, and fills in with the reasoning as it streams.
+ *
+ * It is only shown when nothing else on the rail is already saying so — a thinking block that is
+ * streaming, a call that is running, a question waiting for an answer, or the answer itself arriving.
+ */
+const tail = computed(() => thinkingSteps.value.at(-1));
 
-/** Whether a step is the bottom of the rail — the working row and the questions come after it. */
-const lastRow = computed(() => !working.value && props.approvals.length === 0);
+const waiting = computed(() => {
+    if (!props.turn.streaming || props.approvals.length > 0 || answer.value) {
+        return false;
+    }
+    const last = tail.value;
+    if (last?.kind === "tool") {
+        return last.state === "done" || last.state === "error";
+    }
+    // A thinking row with no duration on it is the one being written; anything else is finished.
+    return !(last?.kind === "thinking" && last.seconds === undefined);
+});
+
+/** Whether a step is the bottom of the rail — the busy row and the questions come after it. */
+const lastRow = computed(() => !waiting.value && props.approvals.length === 0);
 
 // --- editing a prompt ---------------------------------------------------------------------------
 
@@ -288,12 +301,19 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
 
     <!-- An answer ----------------------------------------------------------------------------- -->
     <div v-else class="group min-w-0 space-y-1" data-testid="chat-message" data-role="agent">
-        <div v-if="thinkingSteps.length || working || approvals.length">
+        <div v-if="thinkingSteps.length || waiting || approvals.length">
             <template v-for="(entry, index) in thinkingSteps" :key="index">
                 <ThinkingStep
                     v-if="entry.kind === 'thinking'"
                     :step="entry"
                     :streaming="turn.streaming && index === thinkingSteps.length - 1 && !answer"
+                    :first="index === 0"
+                    :last="lastRow && index === thinkingSteps.length - 1"
+                />
+                <SaidStep
+                    v-else-if="entry.kind === 'said'"
+                    :step="entry"
+                    :embed="embed"
                     :first="index === 0"
                     :last="lastRow && index === thinkingSteps.length - 1"
                 />
@@ -304,10 +324,14 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
                     :last="lastRow && index === thinkingSteps.length - 1"
                 />
             </template>
-            <StepRow v-if="working" :first="thinkingSteps.length === 0" :last="approvals.length === 0">
-                <template #icon><LoaderCircle class="animate-spin" /></template>
-                <p class="px-1.5 py-1 text-xs text-muted-foreground">Working…</p>
-            </StepRow>
+            <!-- The round that has not said anything yet, drawn as the row it is about to become. -->
+            <ThinkingStep
+                v-if="waiting"
+                :step="{ kind: 'thinking', text: '' }"
+                :streaming="true"
+                :first="thinkingSteps.length === 0"
+                :last="approvals.length === 0"
+            />
             <!-- The question, on the rail rather than over the whole application (ADR 0091). -->
             <ApprovalRow v-for="request in approvals" :key="request.id" :request="request" />
         </div>
@@ -343,8 +367,14 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
             turn runs (`agent-stop`), and a second Stop under the answer was the same action offered
             twice, a few centimetres apart, one of them looking like the primary control of the turn.
             There is one place to stop, and it is where the eye already goes to type the next thing.
+
+            **Not while it is parked** (2026-08-29). A turn waiting on a question is not going to
+            answer now or at any other time until somebody answers the question, so the button did
+            nothing at all in the one state where it was directly under a row asking for a decision —
+            beside two buttons that *do* answer it, which is the worst place for a third that looks
+            like a third option and is not one.
         -->
-        <div v-if="turn.streaming" class="flex items-center gap-1.5 pt-1">
+        <div v-if="turn.streaming && node.status !== 'awaiting'" class="flex items-center gap-1.5 pt-1">
             <Button variant="ghost" size="xs" data-testid="chat-finalize" @click="emit('finalize')">
                 Answer now
             </Button>

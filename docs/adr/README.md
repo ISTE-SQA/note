@@ -133,3 +133,5 @@ Nothing outstanding.
 | [0092](0092-a-turn-ends-when-the-answer-does.md)                           | A turn ends when the answer does                                                    | accepted   |
 | [0093](0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md)        | A skill is _how_, and whoever owns the thing writes it                              | accepted   |
 | [0094](0094-a-yes-to-a-container-is-a-yes-to-what-goes-in-it.md)           | A yes to a container is a yes to what goes in it                                    | accepted   |
+| [0095](0095-a-turn-says-things-before-it-answers.md)                       | A turn says things before it answers, and they belong where it said them            | accepted   |
+| [0096](0096-an-embed-draws-the-thing-not-the-editor.md)                    | An embed draws the thing, not the editor                                            | accepted   |

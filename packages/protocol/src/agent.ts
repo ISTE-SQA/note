@@ -51,6 +51,23 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
         /** Wall-clock, for the collapsed summary line. */
         seconds: z.number().nonnegative().optional()
     }),
+    /**
+     * What the model **said between two calls** — a sentence of narration, not the answer.
+     *
+     * A turn that takes six rounds usually says something in each of them: "Found the Samples
+     * directory. Now let me look up the steps I need." That text arrives on the same stream as the
+     * answer and used to be appended to it, so a turn's whole running commentary was collected at
+     * the bottom of the transcript and shown *after* the rail it was narrating — six sentences
+     * about steps that were already finished, in the place where the reply goes, with the reply.
+     *
+     * It belongs where it was said. A round whose text is followed by tool calls is a round that had
+     * not finished, so its text is a row on the rail; the last round's text is the answer, and that
+     * is the only text the message keeps as its content.
+     */
+    z.object({
+        kind: z.literal("said"),
+        text: z.string().max(200_000).default("")
+    }),
     z.object({
         kind: z.literal("tool"),
         /** Correlates the `running` event with the `done` one. */

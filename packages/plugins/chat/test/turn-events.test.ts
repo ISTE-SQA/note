@@ -128,3 +128,86 @@ describe("a turn that stopped on a question", () => {
         expect(session.turns.value.at(-1)!.node.content).toBe("Carrying on.");
     });
 });
+
+/**
+ * Where a round's *text* goes, which is not where its answer goes (ADR 0095).
+ *
+ * The reported failure: "the answers the agent does in between are all rendered at the end, which
+ * looks completely wrong." A turn that takes six rounds narrates most of them, that narration arrives
+ * on the same stream as the answer, and appending it to the answer collected the whole commentary of
+ * a turn at the bottom of the transcript — under the rail it was describing, in the place where the
+ * reply goes.
+ */
+function call(over: Partial<Extract<ChatStep, { kind: "tool" }>> = {}): ChatStep {
+    return {
+        kind: "tool",
+        callId: "call_1",
+        tool: "search_containers",
+        args: { q: "samples" },
+        state: "running",
+        risk: "read",
+        summary: "",
+        detail: "",
+        ...over
+    };
+}
+
+/** A conversation with a turn in flight and nothing in it yet. */
+function started() {
+    const session = chatSession(`${chatId}-${Math.random()}`);
+    session.adopt(chat());
+    session.handle(agentNodeId, {
+        kind: "accepted",
+        node: node({ id: userNodeId, role: "user", content: "build me a workflow" })
+    });
+    return session;
+}
+
+describe("what the model says between two calls", () => {
+    it("is a row where it said it, and not part of the answer", () => {
+        const session = started();
+        session.handle(agentNodeId, { kind: "thinking", delta: "Where do samples live?" });
+        session.handle(agentNodeId, { kind: "delta", text: "Found the Samples directory." });
+        session.handle(agentNodeId, { kind: "tool", step: call() });
+
+        const last = session.turns.value.at(-1)!;
+        expect(last.node.steps).toEqual([
+            { kind: "thinking", text: "Where do samples live?" },
+            { kind: "said", text: "Found the Samples directory." },
+            call()
+        ]);
+        expect(last.node.content, "nothing is left under the rail").toBe("");
+    });
+
+    it("keeps the rounds in the order they happened", () => {
+        const session = started();
+        session.handle(agentNodeId, { kind: "thinking", delta: "First." });
+        session.handle(agentNodeId, { kind: "tool", step: call() });
+        session.handle(agentNodeId, { kind: "thinking", delta: "Second." });
+        session.handle(agentNodeId, { kind: "tool", step: call({ callId: "call_2" }) });
+
+        expect(session.turns.value.at(-1)!.node.steps.map((step) => step.kind)).toEqual([
+            "thinking",
+            "tool",
+            "thinking",
+            "tool"
+        ]);
+        expect(
+            (session.turns.value.at(-1)!.node.steps[0] as Extract<ChatStep, { kind: "thinking" }>).text,
+            "the first round's reasoning is still first"
+        ).toBe("First.");
+    });
+
+    it("keeps the last round's text as the answer, because nothing followed it", () => {
+        const session = started();
+        session.handle(agentNodeId, { kind: "tool", step: call({ state: "done", summary: "2 matches" }) });
+        session.handle(agentNodeId, { kind: "delta", text: "There are two samples." });
+
+        const last = session.turns.value.at(-1)!;
+        expect(last.node.content).toBe("There are two samples.");
+        expect(
+            last.node.steps.map((step) => step.kind),
+            "and it is not also a row"
+        ).toEqual(["tool"]);
+    });
+});

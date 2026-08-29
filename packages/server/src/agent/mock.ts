@@ -98,6 +98,10 @@ export class MockProvider implements LlmProvider {
             if (thinks) {
                 yield* words("The mock provider always searches once before answering. ", "reasoning");
             }
+            // Said *before* a call, which is the shape ADR 0095 is about: text from a round that ends
+            // in a tool call is narration and belongs on the rail, not appended to the answer. A real
+            // model does this in most rounds; a mock that never did left the whole path untested.
+            yield* words("Let me look for that first. ", "text");
             yield {
                 type: "toolCalls",
                 calls: [

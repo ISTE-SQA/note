@@ -2,7 +2,7 @@
 import StepRow from "./StepRow.vue";
 import type { ChatStep } from "@note/protocol";
 import { Brain, ChevronRight, LoaderCircle } from "@lucide/vue";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 /**
  * The model's reasoning (Note.md §8.1 asks for visible thinking).
@@ -25,7 +25,7 @@ import { ref } from "vue";
  * asked to see. A spinner says the one thing the row is for: it is still going. The seconds say how
  * long, and the chevron says the text is there for anybody who wants it.
  */
-defineProps<{
+const props = defineProps<{
     step: Extract<ChatStep, { kind: "thinking" }>;
     streaming: boolean;
     first: boolean;
@@ -33,6 +33,21 @@ defineProps<{
 }>();
 
 const open = ref(false);
+
+/**
+ * A round that has not produced a token yet is drawn as this row, empty.
+ *
+ * The first token of a real turn can be half a minute away — the system prompt is long, the skills
+ * are read into it, and the model is shared — and what stood there in the meantime was a row saying
+ * "Working…" that was then *replaced* by a finished "Thought · 20.6s". So the one thing on screen
+ * during the longest part of a turn said nothing about what was happening, and the thinking appeared
+ * only once it was over. It is the same row from the first second now: it starts empty, it fills in,
+ * and nothing is swapped for anything.
+ *
+ * With no text there is nothing to expand, so the row is not a button and has no chevron. A control
+ * that opens an empty box is worse than no control.
+ */
+const readable = computed(() => props.step.text.trim().length > 0);
 </script>
 
 <template>
@@ -47,20 +62,25 @@ const open = ref(false);
         <!-- The chevron is the last thing in the row, not the first. It is the row's *control*, and a
              column of them down the left edge pushes every label two characters in and makes the rail
              read as two lines instead of one. On the right it lines up with the durations. -->
-        <button
-            type="button"
-            class="group flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-            :aria-expanded="open"
+        <component
+            :is="readable ? 'button' : 'div'"
+            :type="readable ? 'button' : undefined"
+            class="group flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors"
+            :class="readable && 'hover:bg-accent/60 hover:text-foreground'"
+            :aria-expanded="readable ? open : undefined"
             data-testid="agent-thinking"
-            @click="open = !open"
+            @click="readable && (open = !open)"
         >
             <span class="shrink-0 font-medium">{{ streaming ? "Thinking" : "Thought" }}</span>
             <span v-if="step.seconds" class="shrink-0 tabular-nums">· {{ step.seconds }}s</span>
             <span class="flex-1" />
-            <ChevronRight class="size-3.5 shrink-0 transition-transform" :class="open && 'rotate-90'" />
-        </button>
+            <ChevronRight v-if="readable" class="size-3.5 shrink-0 transition-transform" :class="open && 'rotate-90'" />
+        </component>
 
-        <p v-if="open" class="mb-1 pl-1.5 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
+        <p
+            v-if="open && readable"
+            class="mb-1 pl-1.5 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground"
+        >
             {{ step.text }}
         </p>
     </StepRow>

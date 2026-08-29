@@ -69,6 +69,24 @@ const props = defineProps<{ ctx: ContainerContext }>();
 const containerId = computed(() => props.ctx.containerId);
 
 /**
+ * **Quoted**, rather than opened: this workflow is inside somebody else's page (§5's `embed` mode).
+ *
+ * The type declares one component for every mode, on the argument that a second, smaller drawing of a
+ * workflow would be a second thing to keep true. That is right about the *canvas* and was wrong about
+ * everything around it: an embed got the editor entire — the Add/Step/Runs panel down the right of a
+ * card three hundred pixels wide, the run history polling every few seconds, the trigger simulator,
+ * Delete wired to the selection — inside a frame that is a paragraph in a document.
+ *
+ * The line is **what the graph says**, not what can be touched. Everything that reads it or drives it
+ * stays: pan, zoom, Fit, the On switch, Run, Tidy, and dragging a box to somewhere it reads better.
+ * Everything that would change what it *does* is only in the editor: the picker, a step's properties,
+ * drawing and cutting wires, dropping a container in to make a node, Delete, and undo. A workflow
+ * quoted in a page is a workflow, and rearranging one is not editing it — Tidy re-columns the whole
+ * graph and changes nothing about what it will do.
+ */
+const quoted = props.ctx.mode !== "full";
+
+/**
  * The shell's container picker, as a generated form and a simulated payload need it
  * (`@note/ui/schema-form`). Built from `ctx` here rather than imported, which is the whole difference
  * between a component in the shell and the same component in a shadow root.
@@ -233,6 +251,10 @@ async function loadCatalogue(): Promise<void> {
 }
 
 async function loadRuns(): Promise<void> {
+    // A quoted graph has no Runs tab to put them in, and this one polls.
+    if (quoted) {
+        return;
+    }
     try {
         const answer = await props.ctx.core.request<WorkflowRunPage>(
             `/api/workflows/${encodeURIComponent(containerId.value)}/runs?limit=20`
@@ -467,6 +489,9 @@ function isValidConnection(connection: Connection): boolean {
 }
 
 onConnect((connection: Connection) => {
+    if (quoted) {
+        return;
+    }
     if (!connection.source || !connection.target || !connection.sourceHandle || !connection.targetHandle) {
         return;
     }
@@ -536,7 +561,7 @@ function placementFor(): { at: { x: number; y: number }; anchor?: { x: number; y
  * the node is: a reference to something that goes on living in the tree.
  */
 function onCanvasDragOver(event: DragEvent): void {
-    if (!graph.loaded.value || !event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
+    if (quoted || !graph.loaded.value || !event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
         return;
     }
     event.preventDefault();
@@ -546,7 +571,7 @@ function onCanvasDragOver(event: DragEvent): void {
 function onCanvasDrop(event: DragEvent): void {
     const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
     const drag = data ? decodeContainerDrag(data) : undefined;
-    if (!graph.loaded.value || !drag?.containerId) {
+    if (quoted || !graph.loaded.value || !drag?.containerId) {
         return;
     }
     event.preventDefault();
@@ -647,6 +672,11 @@ async function start(body: { nodeId?: string; payload?: Record<string, unknown> 
         });
         simulating.value = false;
         show("runs");
+        // In a page there is no Runs tab for the new row to appear in, so the only sign that the
+        // button did anything has to be said out loud.
+        if (quoted) {
+            props.ctx.ui.toast("Started this workflow", { description: "Open it to watch the run." });
+        }
         // A run is queued, not finished, so the first read is a moment later and the poll takes over.
         window.setTimeout(() => void loadRuns(), 400);
         void loadRuns();
@@ -789,6 +819,11 @@ async function arrange(): Promise<void> {
  * step instead would be the editor deciding it knew better.
  */
 function onKeydown(event: KeyboardEvent): void {
+    // Every shortcut here writes to the graph — Delete removes the selection, Ctrl-Z moves the
+    // document's history — and a quoted graph is a picture in somebody's page.
+    if (quoted) {
+        return;
+    }
     const target = event.target as HTMLElement | null;
     // A field is a field for every shortcut here, not only for undo: Delete in a text box means
     // "delete a character", and a canvas that removed the selected step instead would be deleting
@@ -896,8 +931,10 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
     -->
     <div
         ref="root"
-        class="bg-background flex h-full min-h-0 w-full outline-none"
+        class="bg-background flex w-full outline-none"
+        :class="quoted ? 'aspect-[16/10] max-h-[70vh] min-h-56' : 'h-full min-h-0'"
         tabindex="-1"
+        :data-quoted="quoted ? '' : undefined"
         data-testid="workflow-view"
         :data-node-count="graph.graph.value.nodes.length"
         :data-edge-count="graph.graph.value.edges.length"
@@ -922,6 +959,8 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 :nodes="nodes"
                 :edges="edges"
                 :nodes-draggable="true"
+                :nodes-connectable="!quoted"
+                :edges-updatable="!quoted"
                 :elevate-edges-on-select="true"
                 :delete-key-code="null"
                 :min-zoom="0.2"
@@ -1068,7 +1107,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         </div>
 
         <!-- The side panel: what can be added, what is selected, and what has happened. -->
-        <aside class="border-border flex w-80 shrink-0 flex-col border-l">
+        <aside v-if="!quoted" class="border-border flex w-80 shrink-0 flex-col border-l">
             <!--
                 The shell's tabs, not three buttons wearing an underline. They were hand-rolled here
                 and nowhere else in the product, so they were the one tab strip with no roving focus,

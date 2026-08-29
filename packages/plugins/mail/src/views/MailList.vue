@@ -157,9 +157,8 @@ async function describe(child: Container): Promise<Row | undefined> {
  * conversation: a folder is a record of what the server put in it, and a `Sent` whose rows were
  * conversations would show you the last thing the *other* person said.
  *
- * What the link *records* is the conversation it points into (`fileHere`), so a reference made from
- * one of these rows is about the exchange without costing a second read to find it. A link made
- * before that is resolved on the click instead — see {@link openThread}.
+ * What the link *records* is the conversation it points into (`fileHere`), so opening one of these
+ * rows and filing a reference from it are both about the exchange, and neither costs a second read.
  *
  * A link that will not resolve is dropped rather than drawn as a broken row. The platform deletes a
  * link whose target is purged, so the state this covers is a target the reader may not see — and the
@@ -212,16 +211,13 @@ function describeDraft(container: Container): Row {
 }
 
 /**
- * One message, drawn as a row.
- *
- * Two callers, and neither of them is an ordinary folder listing any more: what a link in `Sent`
- * points at, and a mail still sitting loose in a folder no mirror pass has repaired since ADR 0090.
+ * One message, drawn as a row — which in a folder listing is only ever what a **link** points at
+ * (ADR 0027): the reply you sent, filed into the conversation it answers and pointed at from `Sent`.
  * Everything the row needs is in the container's own `config`, so it costs no request at all.
  *
- * `reference` is the container itself rather than its parent, because from here the parent's *type*
- * is unknown — a loose mail's is the folder, and filing a reference to somebody's whole `INBOX` when
- * they dragged one mail out of it is a worse answer than filing the mail. The link that points at a
- * message carries the conversation instead, and says so.
+ * `reference` is the message rather than the conversation holding it, and the link overrides it with
+ * what the mirror recorded there. Reading the parent from here would be a guess about a container
+ * this function has not seen.
  */
 function describeMessage(container: Container): Row {
     const info = readMessage(container);
@@ -251,8 +247,9 @@ function describeMessage(container: Container): Row {
  * hundred mails, which is exactly the cost the mirror stores a message's `preview` and `seen` to
  * avoid. The mirror keeps the same answer one level up as it files each mail.
  *
- * The listing is the fallback, not the path: a conversation mirrored before summaries existed has
- * none, and drawing it blank would be a folder of empty rows. It gains one with its next message.
+ * The listing is the fallback, not the path — for the conversation whose summary could not be
+ * written (the mirror logs that failure and carries on, because a mail that arrived is worth more
+ * than a tidy row). Drawing such a row blank would hide a mail that is really there.
  */
 async function describeThread(thread: Container): Promise<Row> {
     const stored = readSummary(thread);
@@ -523,14 +520,12 @@ const readingSubject = computed(() => readingRow.value?.subject ?? selectedSubje
 const readingCount = computed(() => readingRow.value?.count ?? 0);
 
 /**
- * The mail being read has moved into a conversation: read the conversation.
+ * What is being read is not a row: read the row that holds it.
  *
- * Answering a mail still sitting loose in a folder — one mirrored before ADR 0090 — puts it into the
- * conversation it belongs to (`draft.ts`), so the row this pane was showing is now one level inside a
- * row that has just appeared. The reader follows it here rather than the reply opening a tab — a split pane *is* where the reader is, and
- * sending them somewhere else to finish a reply they started in front of them is the shell answering
- * a question nobody asked. `MailActions` therefore leaves the navigation alone when it is drawn in
- * here, and this is the other half of that.
+ * A search hit lands on a *message*, and the row for it is the conversation one level up — so the
+ * reading pane's selection is hoisted rather than left pointing at something the list cannot mark.
+ * Here rather than by opening a tab: a split pane *is* where the reader is, and sending them
+ * somewhere else is the shell answering a question nobody asked.
  *
  * Only into a row of *this* folder: a message that has moved somewhere else entirely is a message this
  * pane has no claim on, and the reader closes itself the ordinary way.
@@ -569,22 +564,13 @@ async function follow(): Promise<void> {
  * What a row opens: the conversation, which is what {@link Row.reference} already names.
  *
  * For a row this folder holds, that is the row. For a **link** — the reply filed into its
- * conversation, the draft being written in one — it is the conversation, because a mail you sent read
- * on its own is half of an exchange with no sign of the other half, and the conversation is the thing
- * that answers "what was this about".
- *
- * A link made before it recorded that is looked up here instead: one request on a click rather than
- * one per row on every listing, and a `Sent` folder of fifty rows is fifty conversations nobody has
- * asked about yet.
+ * conversation — it is the conversation, because a mail you sent read on its own is half of an
+ * exchange with no sign of the other half, and the conversation is the thing that answers "what was
+ * this about". The mirror writes it on the link, so this costs no request: a `Sent` folder of fifty
+ * rows would otherwise be fifty conversations nobody has asked about yet.
  */
-async function openThread(row: Row): Promise<void> {
-    let target = row.reference;
-    if (row.linked && target === row.container.id && row.container.parentId) {
-        const parent = await props.ctx.containers.get(row.container.parentId).catch(() => undefined);
-        if (parent?.type === "mail-thread") {
-            target = parent.id;
-        }
-    }
+function openThread(row: Row): void {
+    const target = row.reference;
     if (canSplit.value) {
         selected.value = target;
         // What the reader's header says. A conversation opened from a link is not a row of this

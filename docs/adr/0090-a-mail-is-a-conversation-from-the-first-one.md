@@ -78,9 +78,9 @@ every mail is a thread. So the row a conversation draws is stored on the convers
 `config.summary` holds the sender, date and preview of its most recent message, how many there are,
 whether any is unread, and how many unsent replies are waiting. It is written by the mirror as it
 stores each message — no listing, the message is in hand — recomputed by the two places that change
-`seen`, and kept for drafts by the index that already follows them. A thread with no summary is
-listed the old way, so a mailbox mirrored before this draws correctly and gains its summary on the
-next message.
+`seen`, and kept for drafts by the index that already follows them. A conversation with no summary is
+counted by listing it, which is the fallback for the one write the mirror may fail without losing the
+mail — see below.
 
 **The account index stops walking every thread.** It used to list the children of every conversation
 in the account to answer one question — which container mirrors uid _n_ of mailbox _p_, for the flag
@@ -89,13 +89,24 @@ this. It is now built from `containers/by-type`, in pages of five hundred, and *
 asks**: a pass that finds new mail needs the conversations and their links, which is one listing per
 folder, and never touches the messages at all.
 
-### The migration runs the other way
+### There is no migration in the product
 
-ADR 0023 shipped `collapseSingles`, which unwrapped the threads of one that the _previous_ shape had
-left behind. This reverses it: `wrapSingles` walks a folder once, puts each loose message into a
-conversation of its own carrying its `threadKey`, and records that it has done so. Where a thread for
-that key already exists in the folder the message joins it instead, so a mailbox that was mirrored
-under either rule converges on one conversation per key rather than two.
+ADR 0023 shipped `collapseSingles`, a repair that walked every folder to unwrap the threads of one the
+_previous_ shape had left behind, and then carried a flag on each folder for the rest of its life to
+keep from doing it again. The reverse of it was written and then taken back out: this is a pre-release
+product with one instance, and the mailbox on it was brought to the new shape by a **script that ran
+once and was deleted** — loose mail into conversations keyed by its `threadKey`, a summary counted
+onto every thread, the conversation stamped onto every link.
+
+What that buys is that no reader has to hold two shapes in mind. `mail-message` is
+`creatableIn: ["mail-thread"]` and the registry enforces it, so "a message's parent is its
+conversation" is a fact rather than something that is usually true: `conversationFor` reads `parentId`
+and **throws** rather than repairing, the folder list has no branch for a mail sitting loose in one,
+and `MailActions` no longer navigates after starting a reply, because nothing moves under the reader.
+
+The one fallback left is not about old data. A folder counts a conversation whose summary is missing,
+because writing that summary is the one step the mirror may fail without losing the mail — and a row
+drawn blank would hide a message that is really there.
 
 ## Consequences
 
@@ -103,8 +114,11 @@ under either rule converges on one conversation per key rather than two.
   mail, and it is the price of the conversation having a name before it is a conversation.
 - A reference to a mail keeps working as the exchange grows — which is the whole point — and an
   embed of one in a document now shows the conversation rather than the message it started with.
-- `threadKey` stays on the message as well as on the thread. It is what the wrap migration keys on,
-  and what a reply arriving from the far end is matched against.
+- `threadKey` stays on the message as well as on the thread, redundantly: it is what a reply's
+  `References` header is built from, and how the folder list matches a container that has gone against
+  the rows it still has.
+- An instance mirrored under ADR 0023 and **not** run through that script would draw blank rows and
+  file a second conversation for every reply. There is one instance, and it was.
 - A folder's listing costs one request again, and a _conversation's_ row now costs nothing where it
   cost a listing before this. The summary is derived state and says so: a reader that finds none
   falls back to counting.

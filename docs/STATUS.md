@@ -8176,3 +8176,9 @@ it): the folder list draws a conversation of one with no count badge, the fallba
 unsummarised thread is correct, every row drags its conversation — including the link row, which
 carries the thread and not the message — and `MailThread` with one message draws it expanded with no
 collapse control, which is what `MailMessage.vue` draws.
+
+**No migration shipped with it.** The dev instance's mailbox was brought to the new shape by a script
+that ran once and was deleted, so the product carries no repair path and no per-folder flag: a
+message's parent _is_ its conversation, the registry enforces it, and `conversationFor` throws rather
+than mending. A second instance mirrored under the old rule would need that script run against it —
+there is not one.

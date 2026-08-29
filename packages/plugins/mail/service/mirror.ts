@@ -72,9 +72,9 @@ export interface MailMessageConfig {
     /**
      * Which conversation this message belongs to — the same key the thread container carries.
      *
-     * Written on every message even though the thread above it says the same thing, because it is
-     * what the wrap migration keys on: a mail mirrored before ADR 0090 sits loose in its folder, and
-     * this is the only record of the conversation it belongs to.
+     * Redundant with the thread above it, and kept because it is what a *reply* has to say: the
+     * `References` header that threads a mail at the far end is built from it, and the folder list
+     * matches a container that has gone against the rows it still has by the same key.
      */
     threadKey: string;
     /**
@@ -302,11 +302,7 @@ export class MailMirror {
                         config: { ...configOf(container), role: folder.specialUse }
                     });
                 }
-                // Wrapped here rather than inside the pass: the shape it repairs is the shape the
-                // index below reads, and the container it returns is the one carrying the flag that
-                // says so — writing the folder's high-water mark from a copy taken before this would
-                // put the flag straight back to where it was and run the migration again for ever.
-                mirrored.push(await this.wrapSingles(container));
+                mirrored.push(container);
             }
 
             // Somewhere to find what has been started and not sent. Not an upstream folder unless the
@@ -770,19 +766,12 @@ export class MailMirror {
         return { stored, complete: false };
     }
 
-    /**
-     * The whole account's index, for a caller that has no pass around it.
-     *
-     * The wrap migration runs first, because the index reads conversations and a folder that has not
-     * had one yet holds its mail loose — invisible to it, and therefore a second conversation for a
-     * key that already has one. Free after the first time: the flag is on the folder, and a folder
-     * that carries it costs no listing at all.
-     */
+    /** The whole account's index, for a caller that has no pass around it. */
     private async accountIndex(accountId: string): Promise<AccountIndex> {
         const folders: Container[] = [];
         for await (const child of this.deps.client.iterateChildren(accountId)) {
             if (child.type === "mail-folder") {
-                folders.push(await this.wrapSingles(child));
+                folders.push(child);
             }
         }
         return this.indexAccount(folders);
@@ -882,8 +871,7 @@ export class MailMirror {
             });
 
             // The whole account, because a conversation is account-wide: the mail being filed may
-            // belong to a thread that started in a different folder — including one whose mail is
-            // still loose because no pass has repaired it yet, which is what `accountIndex` covers.
+            // belong to a thread that started in a different folder.
             const index = await this.accountIndex(accountId);
             if (!index.links.has(folder.id)) {
                 index.links.set(folder.id, new Set());
@@ -1104,65 +1092,6 @@ export class MailMirror {
             });
         } catch (error) {
             this.deps.logger.warn(`could not report a new mail to the platform`, error);
-        }
-    }
-
-    /**
-     * The one-time repair of folders mirrored before a mail was a conversation (ADR 0090).
-     *
-     * Their messages sit loose in the folder, and nothing later would ever wrap them: the store path
-     * above creates a conversation for a mail it is filing, and these are already filed. So each
-     * folder is walked once, every loose message is put into the conversation it belongs to, and the
-     * folder records that it has been done. The flag is what keeps this from being a listing on every
-     * poll for the rest of the folder's life.
-     *
-     * **A key that already has a conversation here joins it** rather than opening a second one. That
-     * is the state a mailbox mirrored under both rules is in — a mail wrapped here, its answer filed
-     * into a thread — and two rows for one exchange is exactly what threading is for avoiding.
-     *
-     * A failure leaves the flag unset and the folder as it was, so the next pass tries again; nothing
-     * downstream depends on the shape being uniform, because both shapes are ones the reader draws.
-     */
-    private async wrapSingles(folder: Container): Promise<Container> {
-        if (configOf(folder).singlesWrapped === true) {
-            return folder;
-        }
-        try {
-            const loose: Container[] = [];
-            const threads = new Map<string, Container>();
-            for await (const child of this.deps.client.iterateChildren(folder.id)) {
-                if (child.type === "mail-message") {
-                    loose.push(child);
-                } else if (child.type === "mail-thread") {
-                    const key = textAt(child, "threadKey");
-                    if (key) {
-                        threads.set(key, child);
-                    }
-                }
-            }
-            for (const message of loose) {
-                // The mail's own record of its conversation, which is why the mirror writes it on
-                // every message: without it the reply that arrives tomorrow starts a second row.
-                const key = textAt(message, "threadKey") || textAt(message, "messageId") || message.id;
-                const existing = threads.get(key);
-                if (existing) {
-                    await this.deps.client.moveContainer(message.id, { parentId: existing.id });
-                    await this.resummarise([existing.id]);
-                    continue;
-                }
-                const thread = await this.openConversation(folder, message.title, key);
-                await this.deps.client.moveContainer(message.id, { parentId: thread.id });
-                threads.set(key, await this.summarised(thread, message));
-            }
-            // `singlesCollapsed` was the flag of the migration that ran the other way (ADR 0023). It
-            // is dropped here rather than left behind: a folder carrying both says nothing true.
-            const kept = { ...configOf(folder) };
-            delete kept.singlesCollapsed;
-            await this.deps.client.updateContainer(folder.id, { config: { ...kept, singlesWrapped: true } });
-            return await this.deps.client.getContainer(folder.id);
-        } catch (error) {
-            this.deps.logger.warn(`could not put the loose mail of ${folder.title} into conversations`, error);
-            return folder;
         }
     }
 

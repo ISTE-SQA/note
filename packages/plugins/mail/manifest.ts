@@ -271,18 +271,15 @@ export const manifest = {
             // Real containment — a folder belongs to an account or to another folder — with `offered`
             // off, because folders arrive from the server rather than from a menu.
             creatableIn: ["mail-account", "mail-folder"],
-            // A folder holds **mail**, and only some of that mail is a conversation: a message nobody
-            // has replied to sits here as itself and is wrapped in a thread the day somebody does
-            // (`mirror.ts`). Both are named here because this list is enforced — the platform refused
-            // the move that promotes a mail out of its thread until it was, which is the check doing
-            // exactly what it is for. A `mail-draft` is a mail that has not gone yet, and a new one
-            // written to somebody who is not already in a conversation belongs directly in a folder.
+            // A folder holds **conversations** and no loose messages: a mail is a conversation from
+            // the first one (ADR 0090), and this list is what enforces it — the registry refuses a
+            // message filed anywhere but in a thread, which is the check doing exactly what it is for.
             //
-            // And a **link**, which is how a folder holds mail that is filed elsewhere (ADR 0027): the
-            // reply you sent lives in the conversation it answers, and `Sent` says so by pointing at
-            // it rather than by keeping a second copy that drifts.
-            // No `mail-message`: a mail is a conversation from the first one (ADR 0090), so what a
-            // folder holds is conversations, the drafts written straight into it, and links.
+            // A `mail-draft` is a mail that has not gone yet, and a new one written to somebody who is
+            // not already in a conversation belongs directly in a folder. And a **link**, which is how
+            // a folder holds mail that is filed elsewhere (ADR 0027): the reply you sent lives in the
+            // conversation it answers, and `Sent` says so by pointing at it rather than by keeping a
+            // second copy that drifts.
             contains: ["mail-folder", "mail-thread", "mail-draft", "link"],
             offered: false,
             // Not structural: opening a folder shows its messages (§7.6). It has children *and* a view.

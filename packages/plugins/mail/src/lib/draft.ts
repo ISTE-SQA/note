@@ -1,5 +1,5 @@
 import { draftFor, type ComposeMode } from "./compose.js";
-import { readMessage, text, type MessageInfo } from "./config.js";
+import { text, type MessageInfo } from "./config.js";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CONTENT } from "@note/editor-document";
@@ -18,10 +18,9 @@ import { CONTENT } from "@note/editor-document";
  * also what makes it the **one thing the agent may do with mail** (§8, CLAUDE.md §4.5) — it creates
  * and edits containers, and there is no send tool anywhere for it to reach.
  *
- * **A reply goes into the conversation the mail is already in** (ADR 0090), which since every mirrored
- * message is inside one is a read of `parentId`. The exception, and the only reason `wrap` below still
- * exists, is a mail mirrored before that and not yet repaired: answering it must work, and must leave
- * the same shape the mirror would.
+ * **A reply goes into the conversation the mail is already in** (ADR 0090). Every mirrored message is
+ * inside one, so there is nothing to create and nothing to move: the draft is a child of the mail's
+ * own parent.
  */
 
 export interface DraftFields {
@@ -103,43 +102,23 @@ async function ownAddress(ctx: ContainerContext, from: Container): Promise<strin
 }
 
 /**
- * A mail from before conversations were made up front, put into the one it always belonged to.
+ * The conversation a reply to `message` belongs in, which is the container holding it (ADR 0090).
  *
- * **The repair path, not the rule.** Since ADR 0090 the mirror creates a message inside a
- * `mail-thread` and nothing else ever holds one, so `conversationFor` below is a read of `parentId`.
- * This exists for the minute between an upgrade and the pass that repairs a folder, and for the mail
- * of a folder no pass has reached yet: pressing Reply in that window must work, and it must produce
- * the same shape the mirror would, keyed the same way — `threadKey` is how a reply arriving from the
- * far end finds this conversation rather than starting a second one beside it.
+ * A read, not a creation: a message's parent **is** its conversation, enforced by the registry
+ * (`creatableIn: ["mail-thread"]`). Anything else is a mail this plugin did not file, and refusing is
+ * better than quietly building a second home for it beside the first.
  */
-async function wrap(ctx: ContainerContext, message: Container): Promise<Container> {
-    const folderId = message.parentId;
-    if (!folderId) {
-        throw new Error("That message is not in a folder");
-    }
-    const info = readMessage(message);
-    const thread = await ctx.containers.create({
-        type: "mail-thread",
-        parentId: folderId,
-        title: message.title,
-        config: { threadKey: text(message, "threadKey") || info.messageId }
-    });
-    await ctx.containers.move(message.id, { parentId: thread.id });
-    return thread;
-}
-
-/** The conversation a reply to `message` belongs in, which is the container holding it (ADR 0090). */
 export async function conversationFor(ctx: ContainerContext, message: Container): Promise<Container> {
     const parent = message.parentId ? await ctx.containers.get(message.parentId).catch(() => undefined) : undefined;
-    if (parent?.type === "mail-thread") {
-        return parent;
+    if (parent?.type !== "mail-thread") {
+        throw new Error("That mail is not in a conversation");
     }
-    return wrap(ctx, message);
+    return parent;
 }
 
 export interface StartedDraft {
     draft: Container;
-    /** The conversation it went into — worth opening, when answering wrapped a loose mail just now. */
+    /** The conversation it went into, which is the one the mail it answers was already in. */
     thread: Container;
 }
 

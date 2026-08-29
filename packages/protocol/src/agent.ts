@@ -339,6 +339,17 @@ export const approvalRequestSchema = z.object({
      * no such button, and that is the entire difference between the two classes.
      */
     stickable: z.boolean(),
+    /**
+     * Whether saying yes also says yes to what goes **inside** what this call makes (ADR 0094).
+     *
+     * True for the calls that create a container. The person is approving a folder, and the next
+     * three calls put pages in it; asking again for each of those is asking the same question in
+     * smaller pieces, and it is what made ask mode unusable for anything with more than one step.
+     *
+     * It travels so the question can say so. A consent that widens is fine; a consent that widens
+     * without saying it does is not, and this is the only place the sentence could be written from.
+     */
+    grantsContents: z.boolean().default(false),
     /** When it lapses unanswered, and is refused. A turn that hangs forever is worse than a no. */
     expiresAt: z.iso.datetime()
 });
@@ -409,6 +420,20 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
      * not going to move until somebody answers.
      */
     z.object({ kind: z.literal("parked"), node: chatNodeSchema }),
+    /**
+     * The question was answered and the turn is moving again.
+     *
+     * The mirror of `parked`, and it exists because the client cannot infer it. A window that saw a
+     * turn park throws its live turn away — nothing is streaming, and the node is authoritative —
+     * so every `delta`, `thinking` and `tool` event of the rounds *after* the answer arrived with
+     * nothing to apply them to and was dropped. The transcript went on saying "Waiting for you"
+     * until the turn settled, minutes of work later, in one jump.
+     *
+     * The node is carried for the same reason `parked` carries one: a window that never saw the
+     * question — one opened since, or one attached to another instance — adopts it wholesale rather
+     * than reconstructing what it missed.
+     */
+    z.object({ kind: z.literal("resumed"), node: chatNodeSchema }),
     /** The turn settled. `node` is authoritative — a client that missed deltas can adopt it wholesale. */
     z.object({ kind: z.literal("done"), node: chatNodeSchema }),
     /** The turn failed. The node is stored with `status: "error"` and carries whatever was produced. */

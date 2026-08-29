@@ -185,6 +185,13 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
+        "grants_contents": {
+          "name": "grants_contents",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "state": {
           "name": "state",
           "type": "approval_state",
@@ -349,6 +356,73 @@
           "columns": [
             "chat_id",
             "tool"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.agent_owned_container": {
+      "name": "agent_owned_container",
+      "schema": "",
+      "columns": {
+        "chat_id": {
+          "name": "chat_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "container_id": {
+          "name": "container_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "agent_owned_container_chat_id_chat_container_id_fk": {
+          "name": "agent_owned_container_chat_id_chat_container_id_fk",
+          "tableFrom": "agent_owned_container",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "chat_id"
+          ],
+          "columnsTo": [
+            "container_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_owned_container_container_id_container_id_fk": {
+          "name": "agent_owned_container_container_id_container_id_fk",
+          "tableFrom": "agent_owned_container",
+          "tableTo": "container",
+          "columnsFrom": [
+            "container_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "agent_owned_container_pk": {
+          "name": "agent_owned_container_pk",
+          "columns": [
+            "chat_id",
+            "container_id"
           ]
         }
       },

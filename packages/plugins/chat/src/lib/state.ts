@@ -116,6 +116,8 @@ export interface ChatSession {
     /** Seeds a chat that was just created, so a new conversation renders without a round trip. */
     adopt(chat: Chat): void;
     handle(nodeId: string, event: AgentEvent): void;
+    /** A question in this chat has been answered; see {@link turnResuming}. */
+    resuming(): void;
 }
 
 const sessions = new Map<string, ChatSession>();
@@ -128,6 +130,18 @@ export function chatSession(chatId: string): ChatSession {
         sessions.set(chatId, session);
     }
     return session;
+}
+
+/**
+ * A question in this conversation has been answered, so the turn is about to move again.
+ *
+ * Called from `approvals.ts`, which is where the answering happens and which knows the chat the
+ * question belongs to. Only a session that already exists is told: a request can arrive for a
+ * conversation this window has never opened, and making one to mark it as resuming would be a
+ * transcript nobody asked for, loaded to be thrown away.
+ */
+export function turnResuming(chatId: string): void {
+    sessions.get(chatId)?.resuming();
 }
 
 function createChatSession(chatId: string): ChatSession {
@@ -165,6 +179,33 @@ function createChatSession(chatId: string): ChatSession {
         return [...nodes.value.values()]
             .filter((node) => node.parentId === parentId)
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    }
+
+    /**
+     * A live turn again, built from the node the server has stored.
+     *
+     * The inverse of what `parked` does. A window that watched a turn stop on a question threw its
+     * live turn away — correctly: nothing was streaming, and the stored node was the whole truth —
+     * and the events of every round *after* the answer then had nothing to be applied to. They were
+     * dropped, and the transcript went on saying "Waiting for you" until the turn settled.
+     *
+     * The stored node is where to start from rather than an empty turn: it is a round old at worst,
+     * and `overlay` takes the longer of the two, so starting empty would make the answer so far
+     * disappear until the next token arrived.
+     */
+    function revive(nodeId: string): LiveTurn | undefined {
+        const node = nodes.value.get(nodeId);
+        if (!node || node.role !== "agent" || node.parentId === null) {
+            return undefined;
+        }
+        return {
+            nodeId: node.id,
+            parentId: node.parentId,
+            answer: node.content,
+            thinking: "",
+            steps: node.steps,
+            startedAt: Date.now()
+        };
     }
 
     /** The stored node, with whatever this window has watched arrive since it was written. */
@@ -446,6 +487,15 @@ function createChatSession(chatId: string): ChatSession {
     }
 
     function handle(nodeId: string, event: AgentEvent): void {
+        /*
+         * Everything below that carries a *fragment* needs somewhere to put it, and there are two
+         * ways to arrive here without one: a turn that parked and has been answered, and a window
+         * that joined a turn already in flight. `resumed` covers the first properly; this covers the
+         * second, and covers the first in the moment before its own event arrives.
+         */
+        if ((event.kind === "thinking" || event.kind === "delta" || event.kind === "tool") && !live.value) {
+            live.value = revive(nodeId);
+        }
         switch (event.kind) {
             case "accepted":
                 put(event.node);
@@ -508,6 +558,14 @@ function createChatSession(chatId: string): ChatSession {
                 link(event.node.parentId, event.node.id);
                 live.value = undefined;
                 break;
+            case "resumed":
+                // The question was answered and the turn is moving again. The node comes back as
+                // `running`, and the live turn with it — otherwise every event of the rounds that
+                // follow has nothing to be applied to and the transcript stops at the question.
+                put(event.node);
+                link(event.node.parentId, event.node.id);
+                live.value = revive(event.node.id);
+                break;
             case "done":
             case "error": {
                 put(event.node);
@@ -524,6 +582,24 @@ function createChatSession(chatId: string): ChatSession {
                 break;
             }
         }
+    }
+
+    /**
+     * The turn stops waiting, before the server has said so.
+     *
+     * Optimism of exactly the kind `send` uses, and for the same reason: the person has just clicked
+     * an answer, and until the `resumed` frame arrives the transcript says "Waiting for you to
+     * answer" directly underneath the answer they gave. The frame follows within a moment and is
+     * authoritative — including when it does not follow at all, because the turn was stopped while
+     * it was parked, in which case the settled node arrives instead and says `aborted`.
+     */
+    function resuming(): void {
+        const last = turns.value.at(-1)?.node;
+        if (!last || last.status !== "awaiting") {
+            return;
+        }
+        put({ ...last, status: "running" });
+        live.value ??= revive(last.id);
     }
 
     return {
@@ -551,6 +627,7 @@ function createChatSession(chatId: string): ChatSession {
         finalize,
         setModel,
         setMode,
+        resuming,
         adopt(seeded: Chat): void {
             chat.value = seeded;
             loaded = true;

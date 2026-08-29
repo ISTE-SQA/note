@@ -1,6 +1,13 @@
-import { containerNames } from "@note/container-model";
 import type { WorkflowAgentAuthority, WorkflowAgentReach } from "@note/protocol";
+import { containerArgsOf } from "../agent/operations/index.js";
 import type { Operation, OperationContext, OperationDeps, OperationRegistry } from "../agent/operations/index.js";
+
+/**
+ * Re-exported because this is where the rule that uses it is explained, and where the tests that
+ * cover it live. The function itself belongs beside {@link Operation}: it is a fact about an
+ * operation's declared arguments, and since ADR 0094 the agent's own gate reads it too.
+ */
+export { containerArgsOf };
 
 /**
  * The bound an `agent` node runs inside (ADR 0055).
@@ -101,12 +108,6 @@ export function scopedOperations(registry: OperationRegistry, scope: AgentScope)
  */
 function confinable(operation: Operation): boolean {
     return operation.platformOnly === true || containerArgsOf(operation).length > 0;
-}
-
-/** The argument names of an operation that hold a container id. */
-export function containerArgsOf(operation: Operation): string[] {
-    const properties = (operation.args?.properties ?? {}) as Record<string, unknown>;
-    return Object.keys(properties).filter((name) => containerNames.has(name));
 }
 
 /**

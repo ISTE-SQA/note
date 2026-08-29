@@ -50,6 +50,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
             name: "create_container",
             label: "Create container",
             risk: "write",
+            creates: true,
             description:
                 "Create a container. `fields` carries the type's own content and configuration, and each " +
                 "type declares what it accepts — anything it does not declare is dropped. Types and their " +
@@ -362,6 +363,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
             name: "copy_container",
             label: "Duplicate container",
             risk: "write",
+            creates: true,
             description:
                 "Duplicate a container. Shallow: the copy has the original's content and none of its " +
                 "children, so a copy of a folder is an empty folder. Only types marked copyable.",
@@ -391,6 +393,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
             name: "link_container",
             label: "File a link",
             risk: "write",
+            creates: true,
             description:
                 "File a link to a container somewhere else in the tree. The original does not move; a link " +
                 "is a second name for it. Only for types that allow one.",

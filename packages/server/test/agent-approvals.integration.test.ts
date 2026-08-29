@@ -243,3 +243,196 @@ describe("a sticky grant taken on a write call", () => {
         ).toContain("rename_container");
     });
 });
+
+/**
+ * Consent to a container is consent to what goes in it (ADR 0094).
+ *
+ * The complaint this answers is not subtle: in ask mode, "make me a folder for the trip" was one
+ * question, and then putting the first page in it was another, and the second page a third. Every one
+ * of them was the same decision, asked again in smaller pieces, and the mode was unusable for
+ * anything with more than one step.
+ *
+ * `agent_owned_container` is the record of the yes. A `write` whose every container argument is in it
+ * runs without asking; everything else is untouched — a container the person made themselves still
+ * asks, and `confirm` is still `confirm`, because a set of things you agreed to exist says nothing
+ * about deleting them.
+ */
+describe("what the assistant made with your consent", () => {
+    /** A folder, and a conversation that is recorded as having made it. */
+    async function folderMadeIn(chatId: string | null): Promise<string> {
+        const root = await containers.ensureUserRoot(owner.id);
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "A folder the assistant made",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await approvals.recordOwned(chatId, [folder.id]);
+        return folder.id;
+    }
+
+    /** What is under a container, as the tests read it. */
+    async function listing(parentId: string) {
+        const page = await containers.children(owner.id, parentId, { limit: 50, includeDeleted: false });
+        return page.items;
+    }
+
+    /**
+     * One turn, and the questions **this conversation** stopped on.
+     *
+     * `outstanding` is per person, by design — a question is addressed to somebody, not to a chat —
+     * so it also holds whatever the suite above left pending. Filtering here rather than tidying
+     * there keeps each test's assertion about its own conversation.
+     */
+    async function asksOf(chatId: string, call: { name: string; args: Record<string, unknown> }) {
+        const { asked } = await runWith(chatId, call);
+        return asked.filter((request) => request.chatId === chatId);
+    }
+
+    async function askingChat(): Promise<string> {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "ask" });
+        return chat.containerId;
+    }
+
+    it("puts a page in it without asking again", async () => {
+        const chatId = await askingChat();
+        const folder = await folderMadeIn(chatId);
+
+        const asked = await asksOf(chatId, {
+            name: "create_container",
+            args: { parentId: folder, type: "document", title: "A page inside it" }
+        });
+
+        expect(
+            asked.map((request) => request.tool),
+            "the yes to the folder covered this"
+        ).toEqual([]);
+        const children = await listing(folder);
+        expect(children.map((child) => child.title)).toEqual(["A page inside it"]);
+    });
+
+    it("asks for the same call in a conversation that approved nothing", async () => {
+        const chatId = await askingChat();
+        // Made, but not by this conversation: the folder is recorded against another chat.
+        const elsewhere = await askingChat();
+        const folder = await folderMadeIn(elsewhere);
+
+        const asked = await asksOf(chatId, {
+            name: "create_container",
+            args: { parentId: folder, type: "document", title: "A page nobody agreed to" }
+        });
+
+        expect(asked.map((request) => request.tool)).toEqual(["create_container"]);
+        expect(await listing(folder)).toEqual([]);
+        for (const request of asked) {
+            await approvals.withdraw(request.id);
+        }
+    });
+
+    it("still asks to move it somewhere it did not make", async () => {
+        const chatId = await askingChat();
+        const folder = await folderMadeIn(chatId);
+        const page = await containers.create(owner.id, {
+            type: "document",
+            parentId: folder,
+            title: "A page it made",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await approvals.recordOwned(chatId, [page.id]);
+        const theirs = await containers.create(owner.id, {
+            type: "directory",
+            parentId: (await containers.ensureUserRoot(owner.id)).id,
+            title: "A folder the person made",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        // Both ends have to be inside: this one names a destination nobody agreed to.
+        const asked = await asksOf(chatId, {
+            name: "move_container",
+            args: { containerId: page.id, parentId: theirs.id }
+        });
+
+        expect(asked.map((request) => request.tool)).toEqual(["move_container"]);
+        expect((await containers.get(owner.id, page.id)).parentId).toBe(folder);
+        for (const request of asked) {
+            await approvals.withdraw(request.id);
+        }
+    });
+
+    it("still asks to delete it, because confirm cannot be waved", async () => {
+        const chatId = await askingChat();
+        const folder = await folderMadeIn(chatId);
+
+        const asked = await asksOf(chatId, { name: "delete_container", args: { containerId: folder } });
+
+        expect(asked.map((request) => request.tool)).toEqual(["delete_container"]);
+        expect((await containers.get(owner.id, folder)).title).toBe("A folder the assistant made");
+        for (const request of asked) {
+            await approvals.withdraw(request.id);
+        }
+    });
+
+    it("says in the question that the yes reaches inside", async () => {
+        const chatId = await askingChat();
+        const root = await containers.ensureUserRoot(owner.id);
+
+        const asked = await asksOf(chatId, {
+            name: "create_container",
+            args: { parentId: root.id, type: "directory", title: "Somewhere new" }
+        });
+
+        expect(asked).toHaveLength(1);
+        expect(asked[0]!.grantsContents, "a call that makes a container says what yes covers").toBe(true);
+        for (const request of asked) {
+            await approvals.withdraw(request.id);
+        }
+    });
+
+    it("does not say it about a call that makes nothing", async () => {
+        const chatId = await askingChat();
+        const theirs = await containers.create(owner.id, {
+            type: "directory",
+            parentId: (await containers.ensureUserRoot(owner.id)).id,
+            title: "Theirs to rename",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        const asked = await asksOf(chatId, {
+            name: "rename_container",
+            args: { containerId: theirs.id, title: "Renamed" }
+        });
+
+        expect(asked).toHaveLength(1);
+        expect(asked[0]!.grantsContents).toBe(false);
+        for (const request of asked) {
+            await approvals.withdraw(request.id);
+        }
+    });
+
+    it("remembers what a settled turn made, which is the whole point of the table", async () => {
+        const chat = await chats.create(owner.id, {});
+        // Auto mode: a `write` is not asked about, so this is the turn writing the record rather
+        // than an approval writing it. The turn then settles and its row is deleted — which is
+        // exactly what used to take the fact with it.
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const root = await containers.ensureUserRoot(owner.id);
+
+        await runWith(chat.containerId, {
+            name: "create_container",
+            args: { parentId: root.id, type: "directory", title: "Made in a turn that is over" }
+        });
+
+        const folder = (await listing(root.id)).find((child) => child.title === "Made in a turn that is over");
+        expect(folder, "the turn created it").toBeDefined();
+        expect(await approvals.ownedIn(chat.containerId)).toContain(folder!.id);
+    });
+});

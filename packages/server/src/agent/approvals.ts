@@ -2,7 +2,7 @@ import { approvalAnswers, type ApprovalAnswer, type ApprovalRequest, type Risk }
 import { and, eq, lte } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Database } from "../db/index.js";
-import { agentApprovals, agentGrants, type AgentApprovalRow } from "../db/schema.js";
+import { agentApprovals, agentGrants, agentOwned, type AgentApprovalRow } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 
 /**
@@ -56,6 +56,8 @@ export interface AskOptions {
     risk: Risk;
     question: string;
     args: Record<string, unknown>;
+    /** Whether yes also covers what goes inside what this call makes (ADR 0094). */
+    grantsContents?: boolean;
 }
 
 /** Told about every answer, so whoever parked on this request can be started again. */
@@ -108,6 +110,41 @@ export class ApprovalService {
         return row !== undefined;
     }
 
+    /**
+     * What the assistant has made in this conversation, and may therefore go on filling (ADR 0094).
+     *
+     * Beside {@link granted} because they are the same kind of fact from two directions: that one is
+     * "you said stop asking about this **operation** here", this one is "you said yes to this
+     * **thing** existing". Neither can be written for a `confirm` call, and both are per chat.
+     */
+    async ownedIn(chatId: string | null): Promise<string[]> {
+        if (!chatId) {
+            return [];
+        }
+        const rows = await this.db
+            .select({ containerId: agentOwned.containerId })
+            .from(agentOwned)
+            .where(eq(agentOwned.chatId, chatId));
+        return rows.map((row) => row.containerId);
+    }
+
+    /**
+     * Writes down what a call just made.
+     *
+     * `onConflictDoNothing` because the caller does not track what it has already written: it hands
+     * over what the turn's `own` set holds and lets the primary key settle it, which is one statement
+     * instead of a read and a diff, and correct when two instances resume the same conversation.
+     */
+    async recordOwned(chatId: string | null, containerIds: readonly string[]): Promise<void> {
+        if (!chatId || containerIds.length === 0) {
+            return;
+        }
+        await this.db
+            .insert(agentOwned)
+            .values(containerIds.map((containerId) => ({ chatId, containerId })))
+            .onConflictDoNothing();
+    }
+
     /** Asks. The row is the question; the caller parks on the id this answers with. */
     async request(options: AskOptions): Promise<ApprovalRequest> {
         const id = options.id ?? uuidv7();
@@ -122,6 +159,7 @@ export class ApprovalService {
                 risk: options.risk,
                 question: options.question,
                 args: options.args,
+                grantsContents: options.grantsContents ?? false,
                 expiresAt
             })
             .onConflictDoNothing();
@@ -132,6 +170,7 @@ export class ApprovalService {
             risk: options.risk,
             question: options.question,
             args: options.args,
+            grantsContents: options.grantsContents ?? false,
             expiresAt
         });
         this.onRequested(options.userId, request);
@@ -263,6 +302,7 @@ function describe(row: {
     risk: string;
     question: string;
     args: Record<string, unknown>;
+    grantsContents: boolean;
     expiresAt: Date;
 }): ApprovalRequest {
     return {
@@ -272,6 +312,7 @@ function describe(row: {
         risk: row.risk as Risk,
         question: row.question,
         args: row.args,
+        grantsContents: row.grantsContents,
         // The one place the two classes differ in what the person is offered. A "stop asking" that
         // reached a `confirm` operation would erase the class in a single click.
         stickable: row.risk === "write",

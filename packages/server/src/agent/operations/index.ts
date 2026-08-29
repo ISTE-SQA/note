@@ -7,6 +7,7 @@ import { creatableTypes, writeOperations } from "./write.js";
 import { workflowOperations } from "./workflows.js";
 
 export {
+    containerArgsOf,
     OperationRegistry,
     PullBudget,
     type Operation,

@@ -223,6 +223,22 @@ export class AgentTurns {
         const emit = (event: AgentEvent): void => this.onEvent(turn.userId, turn.chatId, turn.id, event);
         const context = await this.contextOf(turn);
 
+        /*
+         * Picked up out of a park, which is a thing the windows have to be told.
+         *
+         * `awaiting_approval_id` is set when a turn stops on a question and cleared by the round that
+         * gets past it, so a `running` row that still carries one is a turn somebody has just
+         * answered. Without this the answer is the last thing a reader sees: the node is written at
+         * every round boundary from here on, but nothing announces it, and a window that threw its
+         * live turn away when the turn parked has nothing to apply the next hour of events to.
+         *
+         * The node is re-written as `running` first, so what the event carries is the status a reader
+         * should now see rather than the one it stopped at.
+         */
+        if (turn.awaitingApprovalId) {
+            emit({ kind: "resumed", node: await this.write(state, "running", null) });
+        }
+
         try {
             const outcome = await this.deps.runtime.advance(
                 state,
@@ -364,7 +380,8 @@ export class AgentTurns {
             tool: question.tool,
             risk: question.risk,
             question: question.question,
-            args: question.args
+            args: question.args,
+            grantsContents: question.grantsContents
         });
     }
 

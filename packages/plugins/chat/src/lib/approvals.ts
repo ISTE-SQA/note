@@ -1,4 +1,5 @@
 import { logger, platform } from "./context.js";
+import { turnResuming } from "./state.js";
 import type { ApprovalAnswer, ApprovalRequest } from "@note/protocol";
 import type { PluginContext } from "@note/plugin-api";
 import { computed, ref, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
@@ -51,8 +52,24 @@ export function approvalsFor(chatId: MaybeRefOrGetter<string>): ComputedRef<Appr
  * rather than reporting it as an error.
  */
 export function answerApproval(requestId: string, answer: ApprovalAnswer): void {
-    pending.value = pending.value.filter((request) => request.id !== requestId);
+    settle(requestId);
     platform().core.channel("agent").send({ type: "agentApprove", requestId, answer });
+}
+
+/**
+ * One question leaves the queue, and the conversation it stopped is told the turn is moving again.
+ *
+ * Both halves matter and only the first is obvious. The turn is parked on this question, so the
+ * moment it is answered — here, or in another window, or by the ten-minute sweep — the transcript
+ * should stop saying it is waiting. The server says so authoritatively a moment later with a
+ * `resumed` event; this is what stands between the click and the frame.
+ */
+function settle(requestId: string): void {
+    const request = pending.value.find((held) => held.id === requestId);
+    pending.value = pending.value.filter((held) => held.id !== requestId);
+    if (request?.chatId) {
+        turnResuming(request.chatId);
+    }
 }
 
 /**
@@ -85,7 +102,7 @@ export function listenForApprovals(ctx: PluginContext): () => void {
             return;
         }
         if (message.type === "approvalAnswered") {
-            pending.value = pending.value.filter((request) => request.id !== message.requestId);
+            settle(String(message.requestId));
         }
     });
     // `shell.reconnected` fires on the first connect too, so this is also the initial load.

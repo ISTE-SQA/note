@@ -12,6 +12,7 @@ import { allSkills } from "./skills/index.js";
 import type { OperationRegistry } from "./operations/index.js";
 import {
     buildRegistry,
+    containerArgsOf,
     PullBudget,
     type Operation,
     type OperationContext,
@@ -152,6 +153,8 @@ export interface TurnQuestion {
     risk: Risk;
     question: string;
     args: Record<string, unknown>;
+    /** Whether yes also covers what goes inside what this call makes (ADR 0094). */
+    grantsContents: boolean;
 }
 
 export type TurnOutcome =
@@ -262,11 +265,20 @@ export class AgentRuntime {
         // the agent has made so far (so tidying its own output stays ordinary) and what it has spent
         // (so the ninth fetch asks). A per-call context would reset both and mean neither — and both
         // are columns, so a turn that parks for an hour still knows them when it comes back.
+        /*
+         * What the conversation has already made, from before this turn (ADR 0094).
+         *
+         * `state.created` is this turn's half and is all there used to be — which meant the set was
+         * empty again at the start of every message, and "the folder you just approved" stopped
+         * being a fact the moment the turn that made it settled. The union is the whole of it.
+         */
+        const owned = await this.deps.approvals.ownedIn(state.chatId);
         const ctx: OperationContext = {
             userId: state.userId,
-            own: new Set<string>(state.created),
+            own: new Set<string>([...owned, ...state.created]),
             pulls: new PullBudget(pullBudget)
         };
+        const recorded = new Set<string>(owned);
         for (let spent = 0; spent < state.pullsSpent; spent += 1) {
             ctx.pulls.spend();
         }
@@ -292,6 +304,15 @@ export class AgentRuntime {
         const remember = async (): Promise<void> => {
             state.created = [...ctx.own];
             state.pullsSpent = ctx.pulls.spent;
+            // Written before the turn's own row, so a crash between the two leaves a conversation
+            // that knows about a container it made rather than one that has forgotten it.
+            const fresh = state.created.filter((id) => !recorded.has(id));
+            if (fresh.length > 0) {
+                await this.deps.approvals.recordOwned(state.chatId, fresh);
+                for (const id of fresh) {
+                    recorded.add(id);
+                }
+            }
             await save(state);
         };
 
@@ -640,7 +661,9 @@ export class AgentRuntime {
          * ADR 0035: a `confirm` operation "cannot be auto-approved and cannot be stickied". This is
          * where that is true, and it has to be checked against the class of *this* call.
          */
-        const waved = risk === "write" && (await this.deps.approvals.granted(state.chatId, call.name));
+        const waved =
+            risk === "write" &&
+            ((await this.deps.approvals.granted(state.chatId, call.name)) || insideOwn(operation, ctx, args));
         if (asks && !waved) {
             /*
              * The answer, if this is the call the turn already stopped on.
@@ -669,7 +692,10 @@ export class AgentRuntime {
                         tool: call.name,
                         risk,
                         question,
-                        args
+                        args,
+                        // Said in the question, because this is the one answer that reaches past the
+                        // call it is about (ADR 0094).
+                        grantsContents: operation.creates === true
                     }
                 };
             }
@@ -712,6 +738,38 @@ export class AgentRuntime {
             return { kind: "result", content: `That failed: ${message}` };
         }
     }
+}
+
+/**
+ * Whether this call happens entirely **inside what the person has already approved** (ADR 0094).
+ *
+ * `own` is what the assistant has made in this conversation, and in ask mode nothing gets into it
+ * without a yes: the call that made it was a `write`, so it asked, and only a yes let it run. So a
+ * `write` whose every container argument is in the set is a call the person has already agreed to in
+ * the only terms they were ever going to be offered — "yes, make that folder" is not a sentence
+ * anybody means as "and ask me again before you put anything in it".
+ *
+ * Three properties of the check, each of which is the point rather than an implementation detail:
+ *
+ *  - **`write` only.** The caller checks that. `confirm` cannot be waved by anything — not by a
+ *    grant, not by this — and delete is `confirm`.
+ *  - **Every argument, and absent counts as outside.** `move_container` names two containers, so
+ *    moving something the assistant made into a folder it did not still asks. The same rule
+ *    `scope.ts` applies to a confined step, for the same reason: an argument that is skipped when it
+ *    is missing is a hole shaped exactly like the calls that leave it out.
+ *  - **What it makes joins the set**, so a folder approved once covers the pages put in it and the
+ *    pages put in those. That is a subtree of things whose existence was consented to, and it is
+ *    bounded by the yes at the root of it.
+ */
+function insideOwn(operation: Operation, ctx: OperationContext, args: Record<string, unknown>): boolean {
+    const names = containerArgsOf(operation);
+    if (names.length === 0) {
+        return false;
+    }
+    return names.every((name) => {
+        const value = args[name];
+        return typeof value === "string" && ctx.own.has(value);
+    });
 }
 
 /** What one tool call answers with: a result for the model, or a question for a person. */

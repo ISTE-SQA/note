@@ -1,3 +1,4 @@
+import type { AgentEvent } from "@note/protocol";
 import type { LlmRequest, LlmToolCall, ProviderEvent } from "../src/agent/provider.js";
 import { and, eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
@@ -435,6 +436,8 @@ describe("a question outlives the process that asked it", () => {
 
         // Another process entirely — one that never asked the question and has no memory of the turn.
         const second = instance(new ScriptedProvider([{ text: "done" }]));
+        const events: AgentEvent[] = [];
+        second.turns.onEvent = (_userId, _chatId, _nodeId, event) => events.push(event);
         const outstanding = await second.approvals.outstanding(owner.id);
         const question = outstanding.find((entry) => entry.id === parked!.awaitingApprovalId);
         expect(question, "the question survived the process that asked it").toBeTruthy();
@@ -446,6 +449,21 @@ describe("a question outlives the process that asked it", () => {
         const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
         expect(children.items.filter((child) => child.title === title)).toHaveLength(1);
         expect((await transcript(chat.containerId)).status).toBe("done");
+
+        /*
+         * And the windows are told the turn started again.
+         *
+         * Without this the answer is the last thing anybody sees: a client that watched the turn park
+         * has thrown its live turn away, so every `tool` and `delta` of the rounds after the answer
+         * arrives with nothing to apply it to and is dropped. The transcript sits on "Waiting for
+         * you" until the turn settles — which is the whole of the bug this event exists for, and it
+         * has to come **before** the work rather than with it.
+         */
+        const resumed = events.findIndex((event) => event.kind === "resumed");
+        expect(resumed, "the resume is announced").toBeGreaterThanOrEqual(0);
+        expect(events.slice(0, resumed).some((event) => event.kind === "tool")).toBe(false);
+        const announced = events[resumed];
+        expect(announced!.kind === "resumed" && announced.node.status).toBe("running");
     });
 
     it("is refused on the asker's behalf when nobody answers, and the turn says so", async () => {

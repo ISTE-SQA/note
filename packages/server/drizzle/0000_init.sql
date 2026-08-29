@@ -42,6 +42,7 @@ CREATE TABLE "agent_approval" (
 	"risk" text NOT NULL,
 	"question" text NOT NULL,
 	"args" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"grants_contents" boolean DEFAULT false NOT NULL,
 	"state" "approval_state" DEFAULT 'pending' NOT NULL,
 	"sticky" boolean DEFAULT false NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
@@ -56,6 +57,13 @@ CREATE TABLE "agent_grant" (
 	"granted_by" uuid NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "agent_grant_pk" PRIMARY KEY("chat_id","tool")
+);
+--> statement-breakpoint
+CREATE TABLE "agent_owned_container" (
+	"chat_id" uuid NOT NULL,
+	"container_id" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "agent_owned_container_pk" PRIMARY KEY("chat_id","container_id")
 );
 --> statement-breakpoint
 CREATE TABLE "blob_reference" (
@@ -430,6 +438,8 @@ ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_user_id_user_id_fk" 
 ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_granted_by_user_id_fk" FOREIGN KEY ("granted_by") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob" ADD CONSTRAINT "blob_uploaded_by_user_id_fk" FOREIGN KEY ("uploaded_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint

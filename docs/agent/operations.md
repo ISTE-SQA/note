@@ -29,10 +29,30 @@ Three things are true of all four:
 1. **A class is about intent, not authority.** The assistant acts as you and goes through the same
    permission check as a click would (ADR 0009). Approving something you are not allowed to do still
    fails. The class only decides whether you are asked _first_.
-2. **A class can rise for one call, never fall.** Moving a container you made is 🔵; moving one
-   somebody else made is 🟡. The escalations are listed per operation below.
+2. **A class can rise for one call, never fall.** Moving a container the assistant made in this
+   conversation is 🔵; moving one you made yourself is 🟡. The escalations are listed per operation below.
 3. **Reject is an answer, not a crash.** A declined call comes back to the model as "the user declined
    this", it says so, and the conversation continues.
+
+### What a yes covers (ADR 0094)
+
+> **Saying yes to a container is saying yes to what goes in it, for the rest of that conversation.**
+
+Approving "create a folder called “Trip”" is not answered again when the assistant puts the itinerary
+in it, or edits the itinerary, or adds a packing list beside it. The conversation keeps the set of
+containers it made — `agent_owned_container`, a row per (chat, container) — and a 🔵 call whose
+**every** container argument is in that set runs without asking. The approval says so at the time:
+"Yes also covers what the assistant puts inside it, in this conversation."
+
+Three limits, and they are what makes it a subtree rather than a licence:
+
+- **Every argument has to be inside.** `move_container` names two containers, so moving something the
+  assistant made into a folder it did not make still asks. An argument that is simply left out
+  counts as outside.
+- **🟡 is never waved by it.** Delete is 🟡, so the assistant still asks before trashing the folder it
+  made a minute ago. Agreeing that a thing should exist is not agreeing that it should stop existing.
+- **Only what the assistant made.** A container you made yourself is never in the set, even when it
+  sits inside one that is.
 
 ### The rule about the outside world
 
@@ -161,8 +181,8 @@ containment rules a person is held to still apply, so a table cannot be moved ou
 folder cannot be moved inside itself.
 
 > Escalates to 🟡 on **either** of two counts: the container was not created by the assistant in this
-> conversation, or the destination is inside a mirror. Moving something you made into a folder you
-> made is the one shape that does not ask.
+> conversation, or the destination is inside a mirror. Moving something the assistant made into a
+> folder it also made is the one shape that does not ask.
 
 **`copy_container`** — duplicates a container into a parent. **Shallow**: the copy has the original's
 content and none of its children, so a copy of a folder is an empty folder, and only types whose

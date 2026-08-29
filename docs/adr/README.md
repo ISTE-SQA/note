@@ -132,3 +132,4 @@ Nothing outstanding.
 | [0091](0091-an-approval-belongs-where-the-decision-was-made.md)            | An approval belongs where the decision was made                                     | accepted   |
 | [0092](0092-a-turn-ends-when-the-answer-does.md)                           | A turn ends when the answer does                                                    | accepted   |
 | [0093](0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md)        | A skill is _how_, and whoever owns the thing writes it                              | accepted   |
+| [0094](0094-a-yes-to-a-container-is-a-yes-to-what-goes-in-it.md)           | A yes to a container is a yes to what goes in it                                    | accepted   |

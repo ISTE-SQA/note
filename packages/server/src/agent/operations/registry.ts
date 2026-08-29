@@ -1,3 +1,4 @@
+import { containerNames } from "@note/container-model";
 import { escalate, type Risk, type UpstreamHit } from "@note/protocol";
 import type { AclService } from "../../containers/acl.js";
 import type { ContentWriter } from "../../containers/content.js";
@@ -186,6 +187,17 @@ export interface Operation {
      */
     platformOnly?: boolean;
     /**
+     * This call **makes** a container, and adds it to {@link OperationContext.own} (ADR 0094).
+     *
+     * Read by two things that have to agree. The gate treats a person's yes to one of these as a yes
+     * to what goes inside the thing they approved — that is the whole of ADR 0094 — and the approval
+     * itself says so in the question, because a consent that widens silently is not one.
+     *
+     * Declared rather than derived from "does it call `own.add`", so the sentence a person reads and
+     * the rule the gate applies come from the same line.
+     */
+    creates?: boolean;
+    /**
      * The class of *this* call. Returning something lower than {@link risk} has no effect — the
      * registry clamps it — so an operation cannot talk itself into being safer than it declared.
      */
@@ -196,6 +208,21 @@ export interface Operation {
      */
     describe?(ctx: OperationContext, args: Record<string, unknown>): Promise<string> | string;
     run(ctx: OperationContext, args: Record<string, unknown>): Promise<OperationResult>;
+}
+
+/**
+ * The argument names of an operation that hold a container id.
+ *
+ * By name rather than by JSON Schema type, because a container id is a string in every schema in the
+ * product — `container-model`'s `containerNames` is the closed list, and it is shared so that the
+ * canvas draws a container port exactly where the gates check a container id.
+ *
+ * Two of those gates now: a confined workflow step (ADR 0055) and the agent's own "is this call
+ * inside what the person already approved" (ADR 0094).
+ */
+export function containerArgsOf(operation: Operation): string[] {
+    const properties = (operation.args?.properties ?? {}) as Record<string, unknown>;
+    return Object.keys(properties).filter((name) => containerNames.has(name));
 }
 
 export class OperationRegistry {

@@ -35,6 +35,18 @@ const note = computed(() =>
         ? "This one always asks, whichever mode the conversation is in."
         : "This conversation is in ask mode, so changes are offered rather than made."
 );
+
+/**
+ * How far this yes reaches (ADR 0094).
+ *
+ * Said out loud because it is the one answer here that covers more than the call it is about: the
+ * assistant will go on to put things in what it just made, and being asked about each of those
+ * separately is the same question in smaller pieces. A consent that widens is fine. A consent that
+ * widens without saying so is not, and this row is the only place the sentence can be written.
+ */
+const reach = computed(() =>
+    props.request.grantsContents ? "Yes also covers what the assistant puts inside it, in this conversation." : ""
+);
 </script>
 
 <template>
@@ -50,6 +62,9 @@ const note = computed(() =>
             <div class="flex flex-col gap-0.5">
                 <p class="text-sm font-medium">{{ request.question }}</p>
                 <p class="text-muted-foreground text-xs">{{ note }}</p>
+                <p v-if="reach" class="text-muted-foreground text-xs" data-testid="agent-approval-reach">
+                    {{ reach }}
+                </p>
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">

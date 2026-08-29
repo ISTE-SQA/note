@@ -2,7 +2,61 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): the e2e suite was not what was running out of memory.**
+**2026-08-29 (last): a yes to a container is a yes to what goes in it, and an answered question no
+longer freezes the transcript.**
+
+Three reports, all from using ask mode in the running instance.
+
+- **"When I gave the agent the permission to create a certain container, I do not want to need to
+  provide permission again to then add stuff to that container."** ADR 0094. The `own` set ADR 0035
+  already had — "what the assistant made in this conversation" — was per **turn**, on a row that is
+  deleted when the turn settles, so the folder somebody approved thirty seconds ago was not a fact
+  the next message had. It is now `agent_owned_container`, a row per (chat, container), and a 🔵 call
+  whose **every** container argument is in it runs without asking. `move_container` names two, so
+  moving something the assistant made into a folder it did not still asks; 🟡 is waved by nothing, so
+  delete still asks; and the approval says "Yes also covers what the assistant puts inside it, in
+  this conversation", because a consent that widens silently is not one.
+- **"After I answer, it still shows waiting for permission and does not show further steps until the
+  turn finishes."** Parking throws the client's live turn away — correctly — and every handler for a
+  _fragment_ starts with "if there is a live turn", so every `tool`, `thinking` and `delta` of the
+  rounds after the answer was dropped on the floor. The server now emits a **`resumed`** event when
+  it picks a parked turn back up, carrying the node as `running`; the client rebuilds the live turn
+  from it, and rebuilds one from the stored node for any fragment that arrives without one. Answering
+  also flips the row optimistically, so the gap between the click and the frame does not say "Waiting
+  for you to answer" underneath the answer somebody just gave.
+- **The Tidy button in the workflow editor is grey.** It was drawn in the brand blue on the argument
+  that it is the one control there that decides something for you; on a bar of three, colour reads as
+  "press this" and the thing to press is Run.
+
+Verified in a browser against a second stack with the mock provider (`LLM_PROVIDER=mock`, port 8085 /
+4243): 120 ms after clicking Yes the step already reads "Created “Probe …”" and the answer streams
+in. The probe's containers and chats were deleted afterwards.
+
+**The migration was folded rather than added**, at the user's request: `agent_owned_container` and
+`agent_approval.grants_contents` were generated, applied to the live database, and then written by
+hand into `0000_init.sql` — the hand-written head (`pg_trgm`) and tail (`COLLATE "C"`) untouched,
+because the file was edited rather than regenerated. `drizzle-kit generate` now reports no schema
+changes. Proved the way every collapse before it: the baseline applied to an empty database and
+compared with the live one through `information_schema` and `pg_*` — **514 rows identical**, the only
+difference being `pg_enum.enumsortorder` (`chat_node_status.awaiting` is 0.5 in the live database
+because it was added with `BEFORE`, and 2 in a fresh one; same labels, same order). The dev ledger
+was rewritten to the one row it should have had since 2026-08-28:
+
+```sql
+DELETE FROM drizzle.__drizzle_migrations;
+INSERT INTO drizzle.__drizzle_migrations (hash, created_at)
+VALUES ('2248c2bd288260fcaabd69f415a5b58bc9367787366c02c4469c17b8652a68d2', 1787649527962);
+```
+
+`npm run db:migrate` is a no-op against it now.
+
+Unit suites green, run with `--no-file-parallelism` (508 + 1240; the whole-repo parallel run exhausts
+Postgres connections and reports 33 unrelated `53300` failures). No e2e run: the user's dev stack is
+up and `test:e2e` attaches to it and deletes its fixtures. `npm run plugins:sync` **was** run — the
+watchers had rebuilt every plugin with new content hashes, so the published manifests were pointing at
+files that no longer existed and the shell was 404ing on nine plugins.
+
+**2026-08-29: the e2e suite was not what was running out of memory.**
 
 Reported: "OOM crash again in the e2e tests, this happens all the time." It was not the tests.
 

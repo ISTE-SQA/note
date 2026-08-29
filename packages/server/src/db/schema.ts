@@ -920,6 +920,38 @@ export const agentGrants = pgTable(
     (table) => [primaryKey({ name: "agent_grant_pk", columns: [table.chatId, table.tool] })]
 );
 
+/**
+ * What the assistant has made in this conversation, with the person's consent (ADR 0094).
+ *
+ * ADR 0035's `own` set, durable and per **chat** rather than per turn. It was a column on the turn,
+ * and the turn is deleted when it settles — so "the folder you just told me to make" was a fact the
+ * next message no longer knew, and the same person was asked again to put a page in the folder they
+ * had approved thirty seconds earlier.
+ *
+ * It is a consent record, not a provenance one. A row is written when a call that *makes* a
+ * container ran — which in ask mode means the person approved it, and in auto mode means they chose
+ * a mode in which that is not asked about. What it buys is stated in one place, `runtime.ts`'s gate:
+ * a `write` whose every container argument is in here does not ask again.
+ *
+ * Both foreign keys cascade. A conversation that is deleted takes its consents with it, and so does
+ * a container — a row for something that is gone would wave through a future container that happened
+ * to be given the same id, which is not a thing that happens with UUIDs but is the wrong direction
+ * for the mistake to point.
+ */
+export const agentOwned = pgTable(
+    "agent_owned_container",
+    {
+        chatId: uuid("chat_id")
+            .notNull()
+            .references(() => chats.containerId, { onDelete: "cascade" }),
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        createdAt
+    },
+    (table) => [primaryKey({ name: "agent_owned_container_pk", columns: [table.chatId, table.containerId] })]
+);
+
 export const chatTurnState = pgEnum("chat_turn_state", ["running", "awaiting", "done", "error", "aborted"]);
 
 /**
@@ -1015,6 +1047,8 @@ export const agentApprovals = pgTable(
         risk: text("risk").notNull(),
         question: text("question").notNull(),
         args: jsonb("args").$type<Record<string, unknown>>().notNull().default({}),
+        /** Whether yes also covers what goes inside what this call makes (ADR 0094). */
+        grantsContents: boolean("grants_contents").notNull().default(false),
         state: approvalState("state").notNull().default("pending"),
         /** True when the person also said "stop asking about this here" (`write` only). */
         sticky: boolean("sticky").notNull().default(false),
@@ -1032,6 +1066,7 @@ export type AgentApprovalRow = typeof agentApprovals.$inferSelect;
 
 export type ChatRow = typeof chats.$inferSelect;
 export type AgentGrantRow = typeof agentGrants.$inferSelect;
+export type AgentOwnedRow = typeof agentOwned.$inferSelect;
 export type ChatMessageRow = typeof chatMessages.$inferSelect;
 
 export type ContainerRow = typeof containers.$inferSelect;

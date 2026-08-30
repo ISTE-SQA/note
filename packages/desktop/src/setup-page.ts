@@ -29,8 +29,16 @@ export const setupHtml = `<!doctype html>
     :root { --bg: #09090b; --fg: #fafafa; --muted: #a1a1aa; --line: #27272a; --brand: #6366f1; --bad: #f87171; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);
-         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: 2.5rem 1fr; place-items: center;
+         background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  /*
+    The window has no title bar (see window.ts), so something on the page has to be what a person grabs
+    to move it — and on this page there was nothing, which made a fresh installation a window that
+    could not be moved off the middle of the screen. The shell answers this with its tab strip; here
+    it is the same 40px, empty, and above the form rather than over it: a draggable region swallows
+    the events inside it, so anything under one would stop taking clicks.
+  */
+  .titlebar { -webkit-app-region: drag; align-self: stretch; justify-self: stretch; }
   main { width: min(28rem, calc(100vw - 3rem)); }
   h1 { font-size: 1.35rem; margin: 0 0 .35rem; }
   p { color: var(--muted); margin: 0 0 1.5rem; }
@@ -51,6 +59,7 @@ export const setupHtml = `<!doctype html>
 </style>
 </head>
 <body>
+<div class="titlebar"></div>
 <main>
   <h1>Connect to Note</h1>
   <p>The address of the server this machine should work against.</p>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PluginViewHost from "@/components/plugin/PluginViewHost.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
+import WindowDragStrip from "@/components/layout/WindowDragStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import ContainerSearchPanel from "@/components/search/ContainerSearchPanel.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
@@ -437,6 +438,9 @@ function viewIdOf(kind: string): string | undefined {
              to open something is furniture describing its own emptiness; the start page below is the
              whole of what a group with nothing in it has to say. -->
         <TabStrip v-if="pane.tabs.length > 0" :pane="pane" :focused="focused" />
+
+        <!-- Except in the desktop app, where the strip is also how the window is moved. -->
+        <WindowDragStrip v-else />
 
         <div
             ref="body"

@@ -9,9 +9,7 @@
         "typecheck": "vue-tsc --noEmit",
         "clean": "rm -rf dist node_modules/.tmp"
     },
-    "dependencies": {
-        "loro-crdt": "^1.14.1"
-    },
+    "dependencies": {},
     "devDependencies": {
         "@codemirror/state": "^6.7.1",
         "@codemirror/view": "^6.43.8",

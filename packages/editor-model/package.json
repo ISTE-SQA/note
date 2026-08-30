@@ -19,7 +19,6 @@
     },
     "dependencies": {
         "@lezer/common": "^1.2.3",
-        "@lezer/highlight": "^1.2.1",
         "@lezer/markdown": "^1.7.2",
         "@note/protocol": "^0.1.0"
     }

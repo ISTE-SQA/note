@@ -43,7 +43,6 @@
         "@codemirror/view": "^6.43.8",
         "@lezer/common": "^1.2.3",
         "@lezer/highlight": "^1.2.1",
-        "@lezer/markdown": "^1.7.2",
         "@note/editor-model": "^0.1.0",
         "@note/plugin-api": "^0.1.0",
         "@note/protocol": "^0.1.0",

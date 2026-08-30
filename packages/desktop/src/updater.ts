@@ -168,12 +168,28 @@ export class Updater {
      *
      * A dynamic import because the module reads `app.getVersion()` and the packaged `app-update.yml`
      * at load, which in a checkout is a warning nobody needs on every launch of the dev app.
+     *
+     * **And read off the namespace defensively, which is not superstition.** electron-updater is
+     * CommonJS and publishes `autoUpdater` as a lazy getter — `Object.defineProperty(exports, ...)`,
+     * so which of the four platform updaters gets constructed is decided when it is first read.
+     * Node's named-export detection sees through that; the loader in the packaged app did not, and
+     * `const { autoUpdater } = await import(...)` came back `undefined`. The first line after it then
+     * threw `Cannot set properties of undefined (setting 'autoDownload')`, which is what Settings →
+     * Desktop app displayed to anybody who pressed Check for updates. Nothing in a checkout can
+     * reproduce it: {@link check} returns before this is reached unless `app.isPackaged`.
      */
     private async ready(): Promise<AppUpdater> {
         if (this.updater) {
             return this.updater;
         }
-        const { autoUpdater } = await import("electron-updater");
+        const module = await import("electron-updater");
+        const autoUpdater =
+            module.autoUpdater ?? (module as { default?: { autoUpdater?: AppUpdater } }).default?.autoUpdater;
+        if (!autoUpdater) {
+            throw new Error(
+                `electron-updater exported no autoUpdater (keys: ${Object.keys(module).join(", ") || "none"})`
+            );
+        }
         // Both off: this class decides when, so that a download is a choice somebody made and an
         // install happens when they are ready rather than under their hands.
         autoUpdater.autoDownload = false;

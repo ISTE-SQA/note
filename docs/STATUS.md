@@ -8758,3 +8758,21 @@ and a container the server says is a leaf is not asked for a tree document.
 
 Measured on a 211-container fixture: 134 containers and 549 requests inside three seconds, then the
 wait for the next window — against roughly one container a second before.
+
+**2026-08-30, nothing a navigation fetched worked in the desktop app.** Reported as "the rocketchat
+profile pictures do not load", and the profile pictures were the visible corner of it.
+
+An `<img src>`, an `<a download>` and a `<video>` send cookies and nothing else, which is why the
+platform issues the media cookie (ADR 0007) and the download cookie (ADR 0101). Neither can reach the
+desktop app's page: `LocalOrigin` takes every `Set-Cookie` off a proxied response and keeps it,
+because the session lives in the main process. So those requests arrived at the server carrying
+nothing and were answered 401 — every avatar, every inline image, and the installer link in Settings.
+
+Measured, the same URL from both clients: `browser 200 application/pdf`, `desktop 401
+application/json`. The proxy now puts the bearer it already holds back on exactly the requests those
+cookies were scoped to — `GET`, under `/api/blobs` or `/api/desktop`, and never over one the page
+sent itself.
+
+**This also corrects the 0.1.3 note above.** The installer download from inside the app was reported
+there as working on the strength of a `will-download` event; that event fired on the 401's JSON body,
+with `getTotalBytes()` of 0. It was broken in exactly the same way, and by the same cause.

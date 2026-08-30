@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
@@ -28,7 +28,13 @@ const box = {
 let upstream: Server;
 let upstreamUrl: string;
 /** Every request the stub server saw, so the test can assert on what was forwarded. */
-const seen: { url: string; method: string; cookie: string | undefined; body: string }[] = [];
+const seen: {
+    url: string;
+    method: string;
+    cookie: string | undefined;
+    authorization: string | undefined;
+    body: string;
+}[] = [];
 
 let origin: LocalOrigin;
 let running: RunningOrigin;
@@ -44,6 +50,7 @@ beforeAll(async () => {
                 url: request.url ?? "",
                 method: request.method ?? "",
                 cookie: request.headers.cookie,
+                authorization: request.headers.authorization,
                 body: Buffer.concat(chunks).toString("utf8")
             });
             if (request.url === "/api/auth/login") {
@@ -173,6 +180,46 @@ describe("the API proxy", () => {
 
         await withSecret("/api/containers/roots");
         expect(seen.at(-1)?.cookie).toBeUndefined();
+    });
+
+    /**
+     * The credential a navigation cannot carry (ADR 0007, ADR 0101).
+     *
+     * An `<img src>` and an `<a download>` send cookies and nothing else, and every `Set-Cookie` is
+     * taken here and never passed on — so in the desktop app the media and download cookies do not
+     * exist and those requests reached the server with nothing at all. Every avatar, every inline
+     * image and the installer link in Settings were answered 401; RocketChat's profile pictures are
+     * how it was noticed.
+     */
+    describe("the bearer a navigation cannot carry", () => {
+        beforeEach(async () => {
+            // The proxy learns the bearer from a request the page made for its own reasons.
+            await withSecret("/api/containers/roots", { headers: { authorization: "Bearer live-token" } });
+        });
+
+        it("is put on a blob read that arrives without one", async () => {
+            await withSecret("/api/blobs/abc/content?containerId=xyz");
+            expect(seen.at(-1)?.authorization).toBe("Bearer live-token");
+        });
+
+        it("is put on an installer download that arrives without one", async () => {
+            await withSecret("/api/desktop/updates/win-x64/Note.exe");
+            expect(seen.at(-1)?.authorization).toBe("Bearer live-token");
+        });
+
+        it("is not put on anything else, and never replaces one the page sent", async () => {
+            // Not a path a navigation cookie was ever scoped to: the page carries its own bearer for
+            // these, and forwarding one it withheld would be this process deciding for it.
+            await withSecret("/api/containers/roots");
+            expect(seen.at(-1)?.authorization).toBeUndefined();
+
+            await withSecret("/api/blobs/abc/content", { headers: { authorization: "Bearer its-own" } });
+            expect(seen.at(-1)?.authorization).toBe("Bearer its-own");
+
+            // A write is not a navigation. Only reads were ever answerable by those cookies.
+            await withSecret("/api/blobs/abc/content", { method: "PUT", body: "x" });
+            expect(seen.at(-1)?.authorization).toBeUndefined();
+        });
     });
 });
 

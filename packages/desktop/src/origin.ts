@@ -122,6 +122,15 @@ export interface RunningOrigin {
     close(): Promise<void>;
 }
 
+/**
+ * The two path prefixes the platform's navigation cookies are scoped to: blob reads (ADR 0007) and
+ * desktop releases (ADR 0101). Nothing else is ever fetched by the browser as a navigation, and
+ * widening this would mean handing the session to requests the page meant to make without one.
+ */
+function navigable(url: URL): boolean {
+    return url.pathname.startsWith("/api/blobs/") || url.pathname.startsWith("/api/desktop/");
+}
+
 /** The header the preload adds, and the cookie this origin sets so plain navigations carry it too. */
 export const launchHeader = "x-note-desktop";
 export const launchCookie = "note_desktop";
@@ -274,6 +283,27 @@ export class LocalOrigin {
         const cookie = this.options.session.refreshCookie();
         if (cookie && url.pathname.startsWith("/api/auth/")) {
             headers.set("cookie", cookie);
+        }
+
+        /*
+         * The credential a navigation cannot carry, put back.
+         *
+         * An `<img src>`, an `<a download>` and a `<video>` send cookies and nothing else, which is
+         * the whole reason the platform issues the media cookie (ADR 0007) and the download cookie
+         * (ADR 0101). Neither can ever reach this page: the class comment above says every
+         * `Set-Cookie` is taken here and never passed on, because the session lives in this process.
+         *
+         * So in the desktop app those requests arrived with no credential at all and were answered
+         * 401 — every avatar, every inline image, and the installer link in Settings. Reported as
+         * "the rocketchat profile pictures do not load", which is the visible corner of it.
+         *
+         * The bearer this proxy already holds goes back on, scoped exactly as the server scopes the
+         * cookies it replaces: `GET`, under `/api/blobs` or `/api/desktop`, and only when the page
+         * did not send a credential of its own. It reaches nothing the cookie would not have, and
+         * only for a request that has already proved it came from this window.
+         */
+        if (this.bearer && request.method === "GET" && !headers.has("authorization") && navigable(url)) {
+            headers.set("authorization", `Bearer ${this.bearer}`);
         }
 
         const hasBody = request.method !== "GET" && request.method !== "HEAD";

@@ -8679,3 +8679,16 @@ places that have no pane: `EditorPane`'s empty branch and `LayoutRoot`'s.
 
 Neither needs a new installer. The shell comes from the server (ADR 0039), so both reach an installed
 app at its next launch.
+
+**2026-08-30, the desktop app: signed out on every close.** `Session.absorbCookies` looped over every
+`Set-Cookie` on a proxied response and let each one overwrite the stored session. A sign-in sets
+three — the refresh token, then the media cookie (ADR 0007) and the download cookie (ADR 0101), both
+short-lived access tokens — so what every installation sealed was `note_download=<access token>`, and
+the next launch sent that to `/api/auth/refresh` and was answered 401.
+
+`refreshCookieName` moves to `@note/protocol`, which is where a name the server writes and the desktop
+app reads belongs, and the absorb loop matches on it. The six tests around this one all hand it a
+single header, which is the whole reason it survived; the two added hand it what a sign-in sends.
+
+**This one is in the main process, so it needs an installer** — unlike the PDF and drag-strip fixes
+above, which are the shell's and arrive on their own (ADR 0039). 0.1.2 carries all four.

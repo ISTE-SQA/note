@@ -8780,3 +8780,23 @@ with `getTotalBytes()` of 0. It was broken in exactly the same way, and by the s
 **2026-08-30, 0.1.5.** The walk's pacing and the credential a navigation cannot carry, both
 main-process. Published for both platforms; feeds naming 0.1.5, downloads matching the files on disk,
 and an older installed build offered `{available, 0.1.5}` then `{ready, 0.1.5}`.
+
+**2026-08-30, the offline panel says how much, in both directions.** Reported bluntly, and fairly:
+the panel was a sentence about a quantity, and it answered "paused after 134 containers" when a pass
+ended for any of four unrelated reasons.
+
+Two bars now. **Copying from the server** is containers finished over containers discovered — the
+walk reports `discovered` as it goes, so the denominator grows the way a crawler's does and the bar
+is honest at every moment rather than only at the end. **Sending to the server** is the outbox's own
+count against the high-water mark of the batch it is draining, which resets when the queue empties.
+
+And `stopped` is gone as a state. A pass that ends early always ends for a reason somebody can act
+on, so `idle` carries the reason with it — "Waiting until the app has a signed-in window to copy
+through", "The setting changed", "The app is closing" — and the rate-limit wait, which is the one
+that looks most like a stall, is its own `waiting` state with the time it resumes, counted down in
+the panel. The retry that picks up a stood-down pass went from ten minutes to one, because ten
+minutes of a panel saying it is waiting, after the window signed in nine minutes ago, is its own bug
+report.
+
+`Progress` came from the shadcn CLI (CLAUDE.md §3); the version bumps it tried to make to
+`@lucide/vue` and `reka-ui` on the way past were reverted, so only the two component files landed.

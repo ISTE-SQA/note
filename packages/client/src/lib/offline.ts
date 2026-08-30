@@ -25,14 +25,19 @@ export type OfflinePolicy =
  * panel is open.
  */
 export interface BackfillProgress {
-    state: "idle" | "running" | "done" | "stopped" | "failed";
+    state: "idle" | "running" | "waiting" | "done" | "failed";
+    /** Containers finished, and containers known about: the two halves of the bar. */
     containers: number;
+    discovered: number;
     requests: number;
     skipped: number;
     bytes: number;
     startedAt?: string;
     finishedAt?: string;
     completedAt?: string;
+    /** When a `waiting` pass expects to move again, so the panel counts down rather than sits there. */
+    resumesAt?: string;
+    /** What it is waiting for, or why it stopped. Never absent when the state is not `running`. */
     message?: string;
 }
 

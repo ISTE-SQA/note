@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
+import { Progress } from "@note/ui/progress";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import {
@@ -17,7 +18,7 @@ import {
 } from "@/lib/offline";
 import { roots } from "@/state/containers";
 import { requestConfirmation } from "@/state/confirm";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 /**
  * How much of the instance this machine keeps (ADR 0041).
@@ -40,11 +41,14 @@ onUnmounted(() => stopWatching?.());
 onMounted(async () => {
     stopWatching = watchOutbox();
     await loadOfflineState();
+    // While there is anything to watch. `waiting` is included deliberately: the panel is counting
+    // down to the moment it starts again, and stopping the poll there would freeze the number.
     polling = setInterval(() => {
-        if (backfill.value?.state === "running") {
+        if (backfill.value?.state === "running" || backfill.value?.state === "waiting") {
             void loadOfflineState();
         }
     }, 2000);
+    ticking = setInterval(() => (now.value = Date.now()), 1000);
     const policy = offlineState.value?.policy;
     if (policy?.mode === "recent") {
         limitGb.value = Math.max(0.1, Math.round((policy.limitBytes / 1e9) * 10) / 10);
@@ -55,37 +59,95 @@ const mode = computed(() => offlineState.value?.policy.mode ?? "recent");
 const usage = computed(() => offlineState.value?.usage ?? { bytes: 0, rows: 0 });
 
 /**
- * What the "Everything" walk is doing (ADR 0041).
+ * What is still moving between this machine and the server, in both directions.
  *
- * Polled while it runs, because the alternative is a bridge method and therefore a raised
- * `nativeContract`. Two seconds is slow enough to cost nothing and fast enough that pressing
- * "Everything" visibly starts something, which is the whole complaint this line answers: the setting
- * used to go quiet and copy nothing.
+ * Two bars rather than a sentence, because both of these are *quantities* — a number of containers
+ * still to come and a number of changes still to go — and a line of prose about a quantity is the
+ * one shape that cannot be read at a glance. The first version of this said "Copying — 134
+ * containers so far" and, when a pass gave up, "Paused after 134 containers", which named neither
+ * how much was left nor what it was waiting for.
  */
 const backfill = computed(() => offlineState.value?.backfill ?? undefined);
 
-const backfillLine = computed(() => {
+/** Containers copied out of containers known. The denominator grows as the walk discovers more. */
+const receiving = computed(() => {
+    const progress = backfill.value;
+    if (mode.value !== "all" || !progress || progress.discovered === 0) {
+        return undefined;
+    }
+    return {
+        done: progress.containers,
+        total: Math.max(progress.discovered, progress.containers),
+        percent: Math.min(100, Math.round((progress.containers / Math.max(1, progress.discovered)) * 100)),
+        bytes: progress.bytes
+    };
+});
+
+/**
+ * The state under the receiving bar, in the words of whatever it is actually doing.
+ *
+ * `waiting` is the one worth spelling out: the walk spends the server's rate-limit budget and then
+ * has to sit out the rest of the minute, which looks exactly like a stall unless it says so.
+ */
+const receivingNote = computed(() => {
     const progress = backfill.value;
     if (mode.value !== "all" || !progress) {
         return undefined;
     }
-    const copied = `${progress.containers} ${progress.containers === 1 ? "container" : "containers"}`;
-    switch (progress.state) {
-        case "running":
-            return `Copying — ${copied} so far, ${formatBytes(progress.bytes)} of files.`;
-        case "done":
-            return `Copied ${copied}. It checks again for anything new every few hours.`;
-        case "stopped":
-            return `Paused after ${copied}. It picks up where it left off.`;
-        case "failed":
-            return `Stopped after ${copied}: ${progress.message ?? "something went wrong"}.`;
-        default:
-            return "Waiting to start.";
+    if (progress.state === "waiting" && progress.resumesAt) {
+        return `${progress.message ?? "Waiting."} Resuming in ${countdown.value}s.`;
     }
+    if (progress.state === "done") {
+        return "Everything this account can read is on this machine. It checks again for new work every few hours.";
+    }
+    if (progress.state === "running") {
+        return undefined;
+    }
+    return progress.message;
+});
+
+/** Seconds until a waiting pass resumes, ticked so the number moves rather than sitting there. */
+const now = ref(Date.now());
+const countdown = computed(() => {
+    const at = backfill.value?.resumesAt;
+    return at ? Math.max(0, Math.round((Date.parse(at) - now.value) / 1000)) : 0;
+});
+
+/**
+ * The other direction (ADR 0043): what this machine still owes the server.
+ *
+ * The total is the high-water mark of the current batch rather than a number the outbox keeps,
+ * because "how much is left of what I queued" is a question about *this* run of sending and the
+ * queue is emptied as it goes. It resets when nothing is waiting, which is when the batch is over.
+ */
+const sendHighWater = ref(0);
+const sendRemaining = computed(() => outboxCount.value.waiting + outboxCount.value.failed);
+watch(
+    sendRemaining,
+    (remaining) => {
+        sendHighWater.value = remaining === 0 ? 0 : Math.max(sendHighWater.value, remaining);
+    },
+    { immediate: true }
+);
+const sending = computed(() => {
+    if (sendHighWater.value === 0) {
+        return undefined;
+    }
+    const done = sendHighWater.value - sendRemaining.value;
+    return {
+        done,
+        total: sendHighWater.value,
+        percent: Math.round((done / sendHighWater.value) * 100),
+        failed: outboxCount.value.failed
+    };
 });
 
 let polling: ReturnType<typeof setInterval> | undefined;
-onUnmounted(() => clearInterval(polling));
+let ticking: ReturnType<typeof setInterval> | undefined;
+onUnmounted(() => {
+    clearInterval(polling);
+    clearInterval(ticking);
+});
 
 async function choose(policy: OfflinePolicy): Promise<void> {
     failure.value = await setOfflinePolicy(policy);
@@ -225,14 +287,37 @@ const options = [
         </p>
 
         <!--
-            The walk, said out loud. "Everything" is the one setting whose whole point is work that
-            happens later and elsewhere, and a setting like that with no line under it is
-            indistinguishable from one that does nothing — which is exactly how the missing walk went
-            unnoticed for as long as it did.
+            Both directions, as bars. "Everything" is the one setting whose whole point is work that
+            happens later and elsewhere, and the outbox is the same thing pointing the other way; a
+            setting like that with no measure under it is indistinguishable from one that does
+            nothing, which is exactly how the missing walk went unnoticed for as long as it did.
         -->
-        <p v-if="backfillLine" class="text-sm text-muted-foreground" data-testid="offline-backfill">
-            {{ backfillLine }}
-        </p>
+        <div v-if="receiving || sending" class="flex flex-col gap-4" data-testid="offline-transfer">
+            <div v-if="receiving" class="flex flex-col gap-1.5" data-testid="offline-receiving">
+                <div class="flex items-baseline justify-between gap-3 text-sm">
+                    <span class="font-medium">Copying from the server</span>
+                    <span class="text-xs text-muted-foreground tabular-nums">
+                        {{ receiving.done }} of {{ receiving.total }}
+                        <template v-if="receiving.bytes > 0">· {{ formatBytes(receiving.bytes) }}</template>
+                    </span>
+                </div>
+                <Progress :model-value="receiving.percent" />
+                <p v-if="receivingNote" class="text-xs text-muted-foreground">{{ receivingNote }}</p>
+            </div>
+
+            <div v-if="sending" class="flex flex-col gap-1.5" data-testid="offline-sending">
+                <div class="flex items-baseline justify-between gap-3 text-sm">
+                    <span class="font-medium">Sending to the server</span>
+                    <span class="text-xs text-muted-foreground tabular-nums">
+                        {{ sending.done }} of {{ sending.total }}
+                    </span>
+                </div>
+                <Progress :model-value="sending.percent" />
+                <p v-if="sending.failed > 0" class="text-xs text-destructive">
+                    {{ sending.failed }} could not be sent. They are listed below.
+                </p>
+            </div>
+        </div>
 
         <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>
 

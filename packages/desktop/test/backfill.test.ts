@@ -129,6 +129,8 @@ describe("the local copy's walk", () => {
         expect(backfill.progress().state).toBe("done");
         // Every container reached, including the two that were only ever a line in a listing.
         expect(backfill.progress().containers).toBe(3);
+        // The denominator the bar is drawn against: everything the walk knows exists.
+        expect(backfill.progress().discovered).toBe(3);
         expect(it_.asked).toContain("/api/containers/roots");
         expect(it_.asked).toContain("/api/containers/doc/text");
         // The rows came out of the listings that named them rather than one request each…
@@ -277,7 +279,8 @@ describe("the local copy's walk", () => {
         backfill.stop();
         await settle(backfill);
 
-        expect(backfill.progress().state).toBe("stopped");
+        expect(backfill.progress().state).toBe("idle");
+        expect(backfill.progress().message).toContain("carries on");
         expect(it_.meta.get(completedAtKey)).toBeUndefined();
     });
 
@@ -299,6 +302,8 @@ describe("the local copy's walk", () => {
         backfill.start();
         await settle(backfill);
 
-        expect(backfill.progress().state).toBe("stopped");
+        // Not "paused": the panel has to be able to say what it is waiting for.
+        expect(backfill.progress().state).toBe("idle");
+        expect(backfill.progress().message).toContain("signed-in window");
     });
 });

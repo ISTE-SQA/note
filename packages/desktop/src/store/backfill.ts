@@ -90,9 +90,17 @@ interface BlobRow {
 }
 
 export interface BackfillProgress {
-    state: "idle" | "running" | "done" | "stopped" | "failed";
-    /** Containers the walk has visited. */
+    /**
+     * There is no `stopped`. A pass that ends early always ends for a reason somebody can act on —
+     * no session yet, the setting changed, the app closing — and reporting that as a bare "paused"
+     * told the person watching nothing at all. `idle` plus {@link BackfillProgress.message} is the
+     * same fact with the reason attached.
+     */
+    state: "idle" | "running" | "waiting" | "done" | "failed";
+    /** Containers the walk has finished with — the numerator of the bar. */
     containers: number;
+    /** Containers it knows exist: the finished ones plus everything still queued. The denominator. */
+    discovered: number;
     /** Requests it has made — a request it skipped because the copy holds it is not one. */
     requests: number;
     /** Paths it skipped because the copy already had them, fresh. */
@@ -101,7 +109,9 @@ export interface BackfillProgress {
     bytes: number;
     startedAt?: string;
     finishedAt?: string;
-    /** Why it stopped, when it did not finish. */
+    /** When a `waiting` pass expects to move again, so a panel can count down rather than sit there. */
+    resumesAt?: string;
+    /** What it is waiting for, or why it stopped. Always set when it is not simply running. */
     message?: string;
 }
 
@@ -161,7 +171,16 @@ function reserveFor(limit: number): number {
 }
 
 export class Backfill {
-    private progressState: BackfillProgress = { state: "idle", containers: 0, requests: 0, skipped: 0, bytes: 0 };
+    private progressState: BackfillProgress = {
+        state: "idle",
+        containers: 0,
+        discovered: 0,
+        requests: 0,
+        skipped: 0,
+        bytes: 0
+    };
+    /** Why the current pass gave up, so the end of it can say something better than "paused". */
+    private standDown: string | undefined;
     private running = false;
     private cancelled = false;
     private readonly gapMs: number;
@@ -197,9 +216,11 @@ export class Backfill {
         }
         this.running = true;
         this.cancelled = false;
+        this.standDown = undefined;
         this.report({
             state: "running",
             containers: 0,
+            discovered: 0,
             requests: 0,
             skipped: 0,
             bytes: 0,
@@ -208,7 +229,12 @@ export class Backfill {
         void this.pass()
             .then(() => {
                 if (this.cancelled) {
-                    this.report({ ...this.progressState, state: "stopped", finishedAt: new Date().toISOString() });
+                    this.report({
+                        ...this.progressState,
+                        state: "idle",
+                        finishedAt: new Date().toISOString(),
+                        message: this.standDown ?? "Stopped. It carries on from here next time."
+                    });
                     return;
                 }
                 this.options.store.setMeta(completedAtKey, new Date().toISOString());
@@ -233,7 +259,8 @@ export class Backfill {
     }
 
     /** Ends the pass wherever it has got to. What it has already copied stays copied. */
-    stop(): void {
+    stop(reason = "Stopped. It carries on from here next time."): void {
+        this.standDown ??= reason;
         this.cancelled = true;
     }
 
@@ -247,6 +274,7 @@ export class Backfill {
         const roots = (await this.json<WalkedContainer[]>("/api/containers/roots")) ?? [];
         this.rows(roots);
         const seen = new Set(roots.map((container) => container.id));
+        this.report({ ...this.progressState, discovered: seen.size });
 
         /*
          * A level of the tree at a time, in chunks that go out together.
@@ -272,6 +300,7 @@ export class Backfill {
                         }
                     }
                 }
+                this.report({ ...this.progressState, discovered: seen.size });
             }
             level = next;
         }
@@ -428,9 +457,10 @@ export class Backfill {
         this.spent(answer);
         this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
         if (!answer) {
-            // No bearer, no server, or the policy turned off underneath us. Not a failure — the next
-            // pass will find the door open.
-            this.cancelled = true;
+            // No bearer, no server, or the policy turned off underneath us. Not a failure and not
+            // something the person watching did — the next tick finds the door open. Naming it is
+            // the difference between a panel that explains itself and one that says "paused".
+            this.stop("Waiting until the app has a signed-in window to copy through.");
             return undefined;
         }
         if (answer.status === 429) {
@@ -504,9 +534,23 @@ export class Backfill {
         while (!this.cancelled && this.budget && this.budget.remaining <= reserveFor(this.budget.limit)) {
             const wait = Math.max(1000, this.budget.resetAt - Date.now());
             this.options.log.debug({ wait, remaining: this.budget.remaining }, "the local copy is out of budget");
+            // Said out loud rather than looking like a stall: this is the one thing the walk does
+            // that takes a visible minute and has nothing wrong with it.
+            this.report({
+                ...this.progressState,
+                state: "waiting",
+                resumesAt: new Date(Date.now() + wait).toISOString(),
+                message: "Waiting for this server's rate limit to reset."
+            });
             await this.sleep(wait);
             // The window has turned over; the next answer says by how much.
             this.budget = undefined;
+        }
+        if (this.progressState.state === "waiting" && !this.cancelled) {
+            const moving = { ...this.progressState, state: "running" as const };
+            delete moving.resumesAt;
+            delete moving.message;
+            this.report(moving);
         }
         const wait = this.gapMs - (Date.now() - this.lastRequestAt);
         if (wait > 0) {

@@ -102,9 +102,16 @@ the peer (ADR 0042) — so a stored copy of it would be a row nothing would ever
 - **"Everything" now costs what it says it costs.** It was free because it did nothing; it now
   downloads every blob the account can read. That is the setting working, and the settings line says
   what it is doing while it does it.
-- **A pass is visible.** `note:offline` carries the walk's progress and the section polls it while it
-  runs, because pushing it would need a bridge method and therefore a raised `nativeContract` — a new
-  installer for every client — to save a poll while one panel is open.
+- **A pass is visible, as a quantity.** `note:offline` carries the walk's progress and the section
+  polls it while it runs, because pushing it would need a bridge method and therefore a raised
+  `nativeContract` — a new installer for every client — to save a poll while one panel is open. The
+  panel draws it as a bar of containers finished over containers discovered, beside the outbox's own
+  bar for what is still going the other way: both are quantities, and the first version of this said
+  them in prose, which is the one shape a quantity cannot be read in.
+- **There is no "paused" state.** A pass that ends early ends for a reason somebody can act on — no
+  signed-in window yet, the setting changed, the app closing, the rate limit — and every one of them
+  is now carried with the state and shown. "Paused after 134 containers", which is what the first
+  version said for all four, is not a thing anybody can do anything about.
 - **The copy is only as current as the last pass**, plus whatever ordinary use has refreshed. A pass
   re-fetches anything older than a day and runs at most every six hours.
 - **A new endpoint worth copying is a change here**, and one worth _not_ copying is a change here too.

@@ -241,8 +241,12 @@ async function start(): Promise<void> {
             }
             backfill?.start();
         };
-        setTimeout(consider, 60_000).unref?.();
-        backfilling = setInterval(consider, 10 * 60 * 1000);
+        // Every minute rather than every ten. A pass that stood down — no signed-in window yet, at
+        // launch — writes no watermark, so this tick is what picks it back up; ten minutes of a
+        // settings panel saying it is waiting, when the window signed in nine minutes ago, is its
+        // own bug report. The tick costs nothing while a pass runs or one finished recently.
+        setTimeout(consider, 20_000).unref?.();
+        backfilling = setInterval(consider, 60_000);
         backfilling.unref?.();
     }
 
@@ -528,7 +532,7 @@ function registerHandlers(): void {
             if (policy.mode === "all") {
                 backfill?.start();
             } else {
-                backfill?.stop();
+                backfill?.stop("The setting changed, so it stopped where it was.");
             }
         }
         return {
@@ -632,7 +636,7 @@ app.on("before-quit", (event) => {
     shuttingDown = true;
     clearInterval(enforcing);
     clearInterval(backfilling);
-    backfill?.stop();
+    backfill?.stop("The app is closing.");
     clearInterval(checkpointing);
     courier?.stop();
     // The helper exits on its own when this process goes — it watches the pipe — but saying so is

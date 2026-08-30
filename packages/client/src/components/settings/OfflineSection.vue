@@ -69,17 +69,36 @@ const usage = computed(() => offlineState.value?.usage ?? { bytes: 0, rows: 0 })
  */
 const backfill = computed(() => offlineState.value?.backfill ?? undefined);
 
-/** Containers copied out of containers known. The denominator grows as the walk discovers more. */
+/**
+ * Containers copied out of containers known. The denominator grows as the walk discovers more.
+ *
+ * **Every number here is checked before it is used, and that is not defensive habit.** The shell
+ * updates itself from whichever server it is pointed at and the main process does not (ADR 0039), so
+ * this component routinely runs against an app a few releases old — one that has never heard of
+ * `discovered`. It shipped once without these guards and drew `0 of NaN` above a full bar, which is
+ * the shape every "the app is older than the shell" bug takes.
+ *
+ * An unknown total is reported as a count with no bar rather than a bar with no meaning.
+ */
 const receiving = computed(() => {
     const progress = backfill.value;
-    if (mode.value !== "all" || !progress || progress.discovered === 0) {
+    if (mode.value !== "all" || !progress) {
         return undefined;
     }
+    const done = Number.isFinite(progress.containers) ? progress.containers : 0;
+    const bytes = Number.isFinite(progress.bytes) ? progress.bytes : 0;
+    // Absent is not zero. An older app sends no `discovered` at all, and falling back to the number
+    // finished would draw a full bar reading "134 of 134" over a copy that has barely started.
+    const known = Number.isFinite(progress.discovered) ? progress.discovered : undefined;
+    const total = known === undefined ? 0 : Math.max(known, done);
+    if (total === 0) {
+        return { done, bytes };
+    }
     return {
-        done: progress.containers,
-        total: Math.max(progress.discovered, progress.containers),
-        percent: Math.min(100, Math.round((progress.containers / Math.max(1, progress.discovered)) * 100)),
-        bytes: progress.bytes
+        done,
+        total,
+        percent: Math.min(100, Math.round((done / total) * 100)),
+        bytes
     };
 });
 
@@ -166,7 +185,10 @@ async function survival(action: string): Promise<void> {
     survivalBusy.value = true;
     survivalNote.value = undefined;
     try {
-        const answer = await runSurvival({ action, ...(action === "restore" && { rootId: roots.value[0]?.id }) });
+        const answer = await runSurvival({
+            action,
+            ...(action === "restore" && { rootId: roots.value[0]?.id })
+        });
         if (answer.cancelled) {
             return;
         }
@@ -297,12 +319,17 @@ const options = [
                 <div class="flex items-baseline justify-between gap-3 text-sm">
                     <span class="font-medium">Copying from the server</span>
                     <span class="text-xs text-muted-foreground tabular-nums">
-                        {{ receiving.done }} of {{ receiving.total }}
+                        <template v-if="receiving.total">{{ receiving.done }} of {{ receiving.total }}</template>
+                        <template v-else>{{ receiving.done }} copied</template>
                         <template v-if="receiving.bytes > 0">· {{ formatBytes(receiving.bytes) }}</template>
                     </span>
                 </div>
-                <Progress :model-value="receiving.percent" />
-                <p v-if="receivingNote" class="text-xs text-muted-foreground">{{ receivingNote }}</p>
+                <!-- No bar without a denominator: an older app does not report one, and a bar drawn
+                     against nothing is worse than no bar at all. -->
+                <Progress v-if="receiving.percent !== undefined" :model-value="receiving.percent" />
+                <p v-if="receivingNote" class="text-xs text-muted-foreground">
+                    {{ receivingNote }}
+                </p>
             </div>
 
             <div v-if="sending" class="flex flex-col gap-1.5" data-testid="offline-sending">
@@ -344,7 +371,9 @@ const options = [
                     <p class="truncate text-sm">
                         {{ item.action === "send" ? "Message" : item.action }} · written {{ when(item.queuedAt) }}
                     </p>
-                    <p v-if="item.failure" class="truncate text-xs text-destructive">{{ item.failure }}</p>
+                    <p v-if="item.failure" class="truncate text-xs text-destructive">
+                        {{ item.failure }}
+                    </p>
                     <p v-else class="text-xs text-muted-foreground">
                         {{ item.attempts === 0 ? "Waiting for a connection" : `Waiting — tried ${item.attempts}×` }}
                     </p>

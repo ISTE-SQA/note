@@ -8800,3 +8800,17 @@ report.
 
 `Progress` came from the shadcn CLI (CLAUDE.md §3); the version bumps it tried to make to
 `@lucide/vue` and `reka-ui` on the way past were reverted, so only the two component files landed.
+
+**2026-08-30, `0 of NaN` over a full bar.** The bars shipped in the shell and the shell updates itself
+from the server (ADR 0039) — the main process does not. So the panel immediately found itself running
+against an app that had never heard of `discovered`, divided by `undefined`, and drew a full bar
+labelled `0 of NaN`.
+
+Every number the panel reads is now checked before it is used, and **absent is distinguished from
+zero**: an unknown total is a count with no bar ("3 copied"), not a bar drawn against the number
+already finished, which would read "134 of 134" over a copy that had barely started. Verified against
+a main process with the field stripped.
+
+This is the shape every "the shell is newer than the app" bug takes, and it will keep happening: the
+shell is always the newer half. A field added to a bridge payload is optional until every installed
+app has been replaced, which is never.

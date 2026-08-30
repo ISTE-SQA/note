@@ -4,7 +4,8 @@
     "private": true,
     "type": "module",
     "engines": {
-        "node": ">=24"
+        "node": ">=24",
+        "npm": ">=11.10.0"
     },
     "workspaces": [
         "packages/*",
@@ -38,8 +39,9 @@
         "set:password": "npm run -w @note/server set:password --",
         "db:reset": "npm run -w @note/server db:reset --",
         "test:e2e": "playwright test",
+        "deps:audit": "node scripts/dependency-cooldown.mjs",
         "test:desktop": "playwright test --config playwright.desktop.config.ts",
-        "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e",
+        "check": "npm run build && npm run lint:check && npm run format:check && npm run deps:audit && npm test && npm run test:e2e",
         "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-chat typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-hylimo typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck && npm run -w @note/plugin-workflow typecheck",
         "tunnel:build": "node packages/desktop/scripts/tunnel.mjs",
         "test:tunnel": "node scripts/test-tunnel.mjs"

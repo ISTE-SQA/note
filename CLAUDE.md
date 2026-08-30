@@ -123,11 +123,25 @@ npm run lint:check           # eslint
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server + Vite
 npm run test:desktop         # playwright, the Electron app against a running server
+npm run deps:audit           # nothing in the lockfile is younger than the cooldown
 npm run check                # everything above except test:desktop; the stand-in for CI
 ```
 
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
+
+**Nothing enters the tree until it has been on the registry for two days.** `min-release-age=2` in
+`.npmrc` is the enforcement — npm resolves as though today were two days ago, so a version published
+since is not a candidate and cannot be installed by accident — and `npm run deps:audit`, which is
+part of `check`, is the verification, because the field constrains resolution and not the lockfile.
+Do not add `before` beside it: npm's rule is that an explicit date beats the relative window within
+one source, which turns a rolling two days into a fixed one nobody is moving.
+
+**It needs npm ≥ 11.10.0**, which is why `engines` names one. Older npm — including the 11.6.2 that
+Node 24.11.1 bundles — prints `Unknown project config` and installs whatever was published minutes
+ago, so the tree can be spotless while the control has never once been in force. `deps:audit` checks
+the npm that is running it and fails on this, because it is the failure that is invisible otherwise.
+`scripts/dependency-cooldown.mjs` has the reasoning.
 
 `npm run test:desktop` is **not** in `check` — it attaches to a server that is already running
 (`NOTE_URL`, which `npm run dev` provides) rather than starting one, so it cannot follow `test:e2e`,

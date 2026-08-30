@@ -211,17 +211,26 @@ export class LocalOrigin {
      * an `<img>` or a lazily imported chunk cannot add a header. Everything the shell fetches carries
      * the header as well, added by the preload — belt and braces, and the header is what a future
      * stricter mode would rely on alone.
+     *
+     * **The cookie is issued before the header is consulted**, and the order is the whole point. The
+     * header goes on every request the window makes, including this first navigation, so checking it
+     * first meant the query branch never ran and the cookie was never set — leaving the one request
+     * that cannot carry a header, the `/api/ws` upgrade, with nothing to show. `webRequest`'s filter
+     * is a set of `http://` patterns and a handshake's URL is `ws://`, so the header is not added to
+     * it and never will be. Every socket was therefore refused, silently, and the desktop app ran
+     * with no sync, no presence and no notifications while looking entirely well.
      */
     private authorise(request: IncomingMessage, response: ServerResponse, url: URL): boolean {
-        if (request.headers[launchHeader] === this.secret) {
-            return true;
-        }
         if (url.searchParams.get("__note_desktop") === this.secret) {
-            // First navigation: hand the page a cookie so its subresources are let through too.
+            // First navigation: hand the page a cookie so its subresources and its socket are let
+            // through too.
             response.setHeader(
                 "set-cookie",
                 `${launchCookie}=${this.secret}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`
             );
+            return true;
+        }
+        if (request.headers[launchHeader] === this.secret) {
             return true;
         }
         const cookies = request.headers.cookie ?? "";

@@ -100,12 +100,45 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
         "info",
         "offline",
         "onOutboxChanged",
+        "onVpnChanged",
         "outbox",
         "platform",
         "setTheme",
-        "survival"
+        "survival",
+        "vpn"
     ]);
     expect(await window.evaluate(() => typeof (globalThis as { require?: unknown }).require)).toBe("undefined");
+});
+
+/**
+ * The sync socket, through the app's own origin.
+ *
+ * Every request the window makes carries the launch secret as a header the session adds — every
+ * request except this one: `webRequest`'s filter is a set of `http://` patterns and a handshake's
+ * URL is `ws://`, so the upgrade has only the cookie the first navigation was given. When that
+ * cookie stopped being issued, the origin refused every socket by destroying it, which raises no
+ * error the shell can report: the window looked entirely well and had no sync, no presence and no
+ * notifications. Nothing above this line would have noticed, which is why this test exists.
+ */
+test("carries the sync socket, which the launch header cannot reach", async () => {
+    const window = await app.firstWindow();
+    await window.fill("#url", server);
+    await window.click("#go");
+    await expect(window.locator("#email")).toBeVisible({ timeout: 30_000 });
+
+    const opened = await window.evaluate(
+        async () =>
+            await new Promise<string>((resolve) => {
+                const socket = new WebSocket(`ws://${location.host}/api/ws`);
+                socket.onopen = () => {
+                    socket.close();
+                    resolve("open");
+                };
+                socket.onerror = () => resolve("refused");
+                setTimeout(() => resolve("timed out"), 10_000);
+            })
+    );
+    expect(opened).toBe("open");
 });
 
 /**

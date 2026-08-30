@@ -122,11 +122,18 @@ npm run typecheck            # tsc -b + vue-tsc
 npm run lint:check           # eslint
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server + Vite
-npm run check                # everything above; the stand-in for CI
+npm run test:desktop         # playwright, the Electron app against a running server
+npm run check                # everything above except test:desktop; the stand-in for CI
 ```
 
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
+
+`npm run test:desktop` is **not** in `check` — it attaches to a server that is already running
+(`NOTE_URL`, which `npm run dev` provides) rather than starting one, so it cannot follow `test:e2e`,
+which owns and tears down its own stack. Run it by hand after anything that touches
+`packages/desktop`, the preload, or `window.note` in the client. It rotted for eleven days once
+because nobody did.
 
 ## 6. When you finish a chunk of work
 

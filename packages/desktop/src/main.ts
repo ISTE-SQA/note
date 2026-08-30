@@ -219,6 +219,7 @@ async function start(): Promise<void> {
         backfill = new Backfill({
             warm: (path) => origin!.warm(path),
             held: (path) => origin!.held(path),
+            keep: (path, contentType, body) => origin!.keep(path, contentType, body),
             store,
             ...(documents && { documents }),
             log,

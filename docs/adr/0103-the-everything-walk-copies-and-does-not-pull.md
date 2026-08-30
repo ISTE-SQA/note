@@ -51,12 +51,34 @@ read."_ A mirrored thing is therefore copied exactly as far as it has been mirro
 further, and `packages/desktop/test/backfill.test.ts` fails if any path the walk asks for ever matches
 `mirror`, `refresh` or `search`.
 
-### Rate
+### Rate: what the server says, not what this file guesses
 
-The server's limit is `API_RATE_LIMIT` a minute — 600 by default — keyed by address **and bearer**.
-The walk carries the window's own bearer, so it spends from the same bucket as the person using the
-app, and it takes a deliberate minority: four requests a second, about 40% of the default budget. A
-`429` is waited out rather than retried through.
+Every answer carries `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`, so the
+walk spends what is actually there rather than a constant somebody picked. It bursts — six requests
+in flight, no gap beyond a 50/s floor — until the budget is down to a reserve of a tenth of the
+limit, then waits out the window and goes again. A `429` is still obeyed, as the backstop for a
+bucket shared with another window.
+
+The reserve is the whole of the politeness. The limiter is keyed by address **and bearer** and this
+walk carries the window's own, so it spends the same budget the person using the app spends; leaving
+a slice means a copy in progress never makes the app it runs inside fail to open a container.
+
+**`API_RATE_LIMIT` is therefore the knob**, and it is the operator's. On the 600 a minute of a
+default instance the walk covers about 130 containers a minute; an instance with tens of thousands of
+them and a server that is not weak should raise it, and the copy speeds up proportionally with
+nothing changed here. That is the right place for the decision: only the operator knows what their
+server can take.
+
+A first draft paced itself at a flat four requests a second — about 40% of the default budget — and
+was reported, correctly, as "incredibly slow": at six requests per container that is one container a
+second, for a few kilobytes of JSON.
+
+### Four requests a container, not six
+
+A listing carries whole container rows in exactly the shape the single-container route returns, so
+the walk **keeps them under their own URLs** instead of asking for each one again; and a container
+the server says has no children has no tree document to fetch. On a hundred thousand containers that
+is two hundred thousand requests not made.
 
 ### Resumed by restarting, not by a saved frontier
 

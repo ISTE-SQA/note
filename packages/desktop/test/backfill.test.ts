@@ -16,7 +16,7 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as 
 function server(): Map<string, unknown> {
     return new Map<string, unknown>([
         ["/api/plugins", []],
-        ["/api/containers/roots", [{ id: "root", type: "directory" }]],
+        ["/api/containers/roots", [{ id: "root", type: "directory", hasChildren: true }]],
         ["/api/containers/root", { id: "root", type: "directory" }],
         ["/api/containers/root/text", { text: "Home", source: "platform" }],
         ["/api/containers/root/blobs", []],
@@ -24,8 +24,8 @@ function server(): Map<string, unknown> {
             "/api/containers/root/children?limit=200",
             {
                 items: [
-                    { id: "doc", type: "document" },
-                    { id: "file", type: "file" }
+                    { id: "doc", type: "document", hasChildren: false },
+                    { id: "file", type: "file", hasChildren: false }
                 ],
                 nextCursor: null
             }
@@ -45,7 +45,6 @@ function server(): Map<string, unknown> {
             "/api/containers/doc/crdt?kind=content",
             { snapshot: Buffer.from("loro").toString("base64"), schema: "document@1" }
         ],
-        ["/api/containers/doc/crdt?kind=tree", { snapshot: "", schema: null }],
         ["/api/containers/root/crdt?kind=content", { snapshot: "", schema: null }],
         ["/api/containers/root/crdt?kind=tree", { snapshot: Buffer.from("tree").toString("base64"), schema: null }]
     ]);
@@ -88,6 +87,7 @@ function harness(): Harness {
                     return { status: 200, body };
                 },
                 held: (path) => kept.get(path),
+                keep: (path, _contentType, body) => void kept.set(path, { body, fetchedAt: Date.now() }),
                 store: {
                     meta: (key) => meta.get(key),
                     setMeta: (key, value) => void meta.set(key, value)
@@ -100,7 +100,7 @@ function harness(): Harness {
                 },
                 log,
                 sleep: async () => {},
-                requestsPerSecond: 1000
+                burstPerSecond: 1000
             });
         }
     };
@@ -131,6 +131,11 @@ describe("the local copy's walk", () => {
         expect(backfill.progress().containers).toBe(3);
         expect(it_.asked).toContain("/api/containers/roots");
         expect(it_.asked).toContain("/api/containers/doc/text");
+        // The rows came out of the listings that named them rather than one request each…
+        expect(it_.asked).not.toContain("/api/containers/doc");
+        expect(it_.kept.get("/api/containers/doc")?.body.toString()).toContain('"type":"document"');
+        // …and a leaf has no tree document, so nobody asks it for one.
+        expect(it_.asked).not.toContain("/api/containers/doc/crdt?kind=tree");
         // The blob, under the URL the shell itself builds — `containerId` and all, because the store
         // is keyed by path *and* query and any other URL is a row nothing will ever read.
         expect(it_.asked).toContain("/api/blobs/blob-1/content?containerId=file");
@@ -211,10 +216,11 @@ describe("the local copy's walk", () => {
                       };
             },
             held: () => undefined,
+            keep: () => {},
             store: { meta: () => undefined, setMeta: () => {} },
             log,
             sleep: async (ms) => void waits.push(ms),
-            requestsPerSecond: 1000
+            burstPerSecond: 1000
         });
         backfill.start();
         await settle(backfill);
@@ -224,6 +230,44 @@ describe("the local copy's walk", () => {
         expect(waits).toContain(2000);
         expect(backfill.progress().state).toBe("done");
         expect(backfill.progress().containers).toBe(3);
+    });
+
+    /**
+     * The pacing, which is the whole answer to "why is this so slow": it is not a constant, it is
+     * what the server says is left. While the budget is fat the walk does not wait at all; when it
+     * is down to the reserve it sleeps until the window turns over rather than earning a 429.
+     */
+    it("spends the budget the server reports, and waits for the next one", async () => {
+        const waits: number[] = [];
+        const rows = server();
+        let remaining = 30;
+        const backfill = new Backfill({
+            warm: async (path) => {
+                remaining -= 1;
+                const value = rows.get(path);
+                return {
+                    status: 200,
+                    body: Buffer.from(
+                        value === undefined ? "{}" : typeof value === "string" ? value : JSON.stringify(value)
+                    ),
+                    rate: { limit: 200, remaining, resetSeconds: 45 }
+                };
+            },
+            held: () => undefined,
+            keep: () => {},
+            store: { meta: () => undefined, setMeta: () => {} },
+            log,
+            sleep: async (ms) => void waits.push(ms),
+            burstPerSecond: 1000
+        });
+        backfill.start();
+        await settle(backfill);
+
+        // A reserve of 20 out of 200, so it runs freely down to there and then waits the window out.
+        const long = waits.filter((ms) => ms > 10_000);
+        expect(long.length).toBeGreaterThan(0);
+        expect(long[0]).toBeGreaterThanOrEqual(44_000);
+        expect(backfill.progress().state).toBe("done");
     });
 
     it("stops where it is asked to, and does not claim it finished", async () => {
@@ -246,10 +290,11 @@ describe("the local copy's walk", () => {
         const backfill = new Backfill({
             warm: async () => undefined,
             held: () => undefined,
+            keep: () => {},
             store: { meta: () => undefined, setMeta: () => expect.unreachable("no watermark without a pass") },
             log,
             sleep: async () => {},
-            requestsPerSecond: 1000
+            burstPerSecond: 1000
         });
         backfill.start();
         await settle(backfill);

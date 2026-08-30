@@ -105,6 +105,14 @@ const storableBytes = 64 * 1024 * 1024;
 /** Answers that say so, rather than pretending the server said them. */
 export const offlineHeader = "x-note-offline";
 
+/** What {@link LocalOrigin.warm} hands back: the answer, and what is left of the caller's budget. */
+export interface WarmedResponse {
+    status: number;
+    body: Buffer;
+    /** Absent when the server sent no rate-limit headers, which the walk reads as "no idea". */
+    rate?: { limit: number; remaining: number; resetSeconds: number };
+}
+
 export interface RunningOrigin {
     /** What the window loads. Includes the launch secret as a query parameter on the first load. */
     readonly url: string;
@@ -685,7 +693,7 @@ export class LocalOrigin {
      * `undefined` when there is nothing to ask with or nowhere to ask — no bearer yet, no server, or
      * a policy that keeps nothing. The caller reads that as "not now" rather than as a failure.
      */
-    async warm(path: string): Promise<{ status: number; body: Buffer } | undefined> {
+    async warm(path: string): Promise<WarmedResponse | undefined> {
         const store = this.options.store;
         const remote = this.options.session.serverUrl();
         const bearer = this.bearer;
@@ -696,8 +704,16 @@ export class LocalOrigin {
             headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
             redirect: "manual"
         });
+        // What the server says is left of this caller's budget, so a walk can spend it rather than
+        // guess at it. `@fastify/rate-limit` sends these on every answer, including the 429.
+        const budget = {
+            limit: Number(upstream.headers.get("x-ratelimit-limit")),
+            remaining: Number(upstream.headers.get("x-ratelimit-remaining")),
+            resetSeconds: Number(upstream.headers.get("x-ratelimit-reset"))
+        };
+        const rate = Object.values(budget).every((value) => Number.isFinite(value)) ? budget : undefined;
         if (upstream.status !== 200) {
-            return { status: upstream.status, body: Buffer.from(await upstream.arrayBuffer()) };
+            return { status: upstream.status, body: Buffer.from(await upstream.arrayBuffer()), ...(rate && { rate }) };
         }
 
         /*
@@ -714,7 +730,7 @@ export class LocalOrigin {
         if (Number.isFinite(declared) && declared > storableBytes) {
             await upstream.body?.cancel();
             this.options.log.debug({ path, declared }, "too big for the local copy; left on the server");
-            return { status: 200, body: Buffer.alloc(0) };
+            return { status: 200, body: Buffer.alloc(0), ...(rate && { rate }) };
         }
         const chunks: Buffer[] = [];
         let total = 0;
@@ -725,7 +741,7 @@ export class LocalOrigin {
             total += chunk.length;
             if (total > storableBytes) {
                 this.options.log.debug({ path }, "too big for the local copy; left on the server");
-                return { status: 200, body: Buffer.alloc(0) };
+                return { status: 200, body: Buffer.alloc(0), ...(rate && { rate }) };
             }
             chunks.push(Buffer.from(chunk));
         }
@@ -738,7 +754,27 @@ export class LocalOrigin {
             this.options.log.warn({ err: error, path }, "could not keep a response");
         }
         this.options.projection?.absorb(contentType, body);
-        return { status: 200, body };
+        return { status: 200, body, ...(rate && { rate }) };
+    }
+
+    /**
+     * Keeps a body the caller already has, under the URL a client would have fetched it from.
+     *
+     * One request answers several: a listing carries whole container rows, in the same shape the
+     * single-container route returns, so the walk can fill `/api/containers/<id>` for a page of
+     * children without asking for any of them again. That is a third of its requests.
+     */
+    keep(path: string, contentType: string, body: Buffer): void {
+        const store = this.options.store;
+        if (!store || this.options.session.policy().mode === "nothing") {
+            return;
+        }
+        try {
+            store.put(path, { status: 200, contentType, body });
+        } catch (error) {
+            this.options.log.warn({ err: error, path }, "could not keep a response");
+        }
+        this.options.projection?.absorb(contentType, body);
     }
 
     /** What the copy holds for a path, so a walk can skip fetching what it already has. */

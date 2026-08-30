@@ -1,4 +1,5 @@
 import type { Logger } from "../logger.js";
+import type { WarmedResponse as WarmedAnswer } from "../origin.js";
 
 /**
  * The walk behind the "Everything" setting (ADR 0041).
@@ -32,11 +33,28 @@ import type { Logger } from "../logger.js";
  *
  * ### Rate
  *
- * The server's limit is `API_RATE_LIMIT` a minute (600 by default) keyed by address **and bearer** —
- * and this walk carries the window's own bearer, so it spends from the same bucket the person using
- * the app is spending from. It therefore takes a deliberate minority of it: {@link requestsPerSecond}
- * is four, about 40% of the default budget, leaving the interactive session the rest. A `429` is
- * obeyed rather than retried through — `Retry-After` if the server said one, a minute if it did not.
+ * **As fast as the server says it may go**, which is not a constant this file gets to guess. Every
+ * answer carries `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`, so the walk
+ * spends what is actually there: it bursts at up to {@link burstPerSecond} until the budget is down
+ * to a small reserve, then waits out the window and goes again. An instance that raises
+ * `API_RATE_LIMIT` gets a proportionally faster copy with nothing changed here, which is the right
+ * knob for somebody with tens of thousands of containers to reach for.
+ *
+ * The reserve — a tenth of the limit, and never less than twenty — is the whole of the politeness.
+ * The limiter is keyed by address **and bearer** and this walk carries the window's own, so it is
+ * spending the same budget the person using the app is spending; leaving a slice means a copy in
+ * progress never makes the app it is running inside fail to open a container. A `429` is still
+ * obeyed rather than retried through, as the backstop for a bucket shared with another window.
+ *
+ * ### Requests per container
+ *
+ * Four, and it was six. A listing already carries whole container rows in exactly the shape the
+ * single-container route returns, so the walk **keeps them under their own URLs** instead of asking
+ * for each one again; and a container the server says has no children has no tree document to fetch
+ * either. On a hundred thousand containers that is two hundred thousand requests not made.
+ *
+ * Six of them are in flight at once, a level of the tree at a time. Pacing is a gate they all pass
+ * through, so concurrency decides how completely the budget is used rather than how large it is.
  *
  * ### Interruptible, and resumed by restarting
  *
@@ -52,6 +70,12 @@ interface WalkedContainer {
     id: string;
     type: string;
     title?: string;
+    /**
+     * The server's own claim about whether anything is under this. It may over-promise for a type
+     * that pages its children, which costs an empty listing; the walk never uses it to skip a
+     * listing, only to skip the tree document a leaf cannot have.
+     */
+    hasChildren?: boolean;
 }
 
 interface ContainerPage {
@@ -83,7 +107,9 @@ export interface BackfillProgress {
 
 export interface BackfillOptions {
     /** Fetches one path and keeps it, exactly as a proxied `GET` would. See `LocalOrigin.warm`. */
-    warm(path: string): Promise<{ status: number; body: Buffer } | undefined>;
+    warm(path: string): Promise<WarmedAnswer | undefined>;
+    /** Keeps a body the walk already has, under the URL a client would have fetched it from. */
+    keep(path: string, contentType: string, body: Buffer): void;
     /** What the copy holds for a path, so the walk can skip fetching what it already has. */
     held(path: string): { body: Buffer; fetchedAt: number } | undefined;
     /** The store's small key/value table, for the watermark. */
@@ -105,7 +131,7 @@ export interface BackfillOptions {
      */
     onProgress?: (progress: BackfillProgress) => void;
     /** Overridable so a test does not spend real seconds proving it paced itself. */
-    requestsPerSecond?: number;
+    burstPerSecond?: number;
     sleep?: (ms: number) => Promise<void>;
 }
 
@@ -113,16 +139,26 @@ export interface BackfillOptions {
 export const completedAtKey = "backfill.completedAt";
 
 /**
- * A minority of the server's default budget, so the walk never makes the app it is running inside
- * feel slow. See the note on rate above.
+ * The fastest it will go while the budget is fat, whatever the budget says.
+ *
+ * Not politeness — the reserve is what does that — but a floor under the gap between requests, so a
+ * server that sends no rate-limit headers at all is walked briskly rather than flooded.
  */
-const requestsPerSecond = 4;
+const burstPerSecond = 50;
+
+/** How many requests are in flight at once. */
+const concurrency = 6;
 
 /** How long a copy of a path is trusted before a pass fetches it again. */
 const freshFor = 24 * 60 * 60 * 1000;
 
-/** What the walk asks for when the server says the bucket is empty and does not say for how long. */
+/** What the walk waits when the server says the bucket is empty and does not say for how long. */
 const defaultBackoffMs = 60_000;
+
+/** What is left for the interactive session: a tenth of the limit, and never a trivial number. */
+function reserveFor(limit: number): number {
+    return Math.max(20, Math.floor(limit * 0.1));
+}
 
 export class Backfill {
     private progressState: BackfillProgress = { state: "idle", containers: 0, requests: 0, skipped: 0, bytes: 0 };
@@ -131,9 +167,11 @@ export class Backfill {
     private readonly gapMs: number;
     private readonly sleep: (ms: number) => Promise<void>;
     private lastRequestAt = 0;
+    /** What the server last said was left of this caller's minute, and when the minute turns over. */
+    private budget: { limit: number; remaining: number; resetAt: number } | undefined;
 
     constructor(private readonly options: BackfillOptions) {
-        this.gapMs = 1000 / (options.requestsPerSecond ?? requestsPerSecond);
+        this.gapMs = 1000 / (options.burstPerSecond ?? burstPerSecond);
         this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()));
     }
 
@@ -206,32 +244,74 @@ export class Backfill {
         // the outbox reads `deferrable` out of it when there is no server to ask.
         await this.fetch("/api/plugins");
 
-        const roots = await this.json<WalkedContainer[]>("/api/containers/roots");
-        const queue: string[] = (roots ?? []).map((container) => container.id);
-        const seen = new Set<string>(queue);
+        const roots = (await this.json<WalkedContainer[]>("/api/containers/roots")) ?? [];
+        this.rows(roots);
+        const seen = new Set(roots.map((container) => container.id));
 
-        while (queue.length > 0 && !this.cancelled) {
-            const id = queue.shift()!;
-            await this.container(id);
-            for (const child of await this.children(id)) {
-                if (!seen.has(child.id)) {
-                    seen.add(child.id);
-                    queue.push(child.id);
+        /*
+         * A level of the tree at a time, in chunks that go out together.
+         *
+         * Breadth-first and level-parallel rather than a worker pool over one queue: a level is
+         * naturally wide in any real tree, so the concurrency is used without a shared frontier to
+         * synchronise, and the order stays the order somebody would recognise — the top of their
+         * sidebar is copied first.
+         */
+        let level = roots;
+        while (level.length > 0 && !this.cancelled) {
+            const next: WalkedContainer[] = [];
+            for (let at = 0; at < level.length && !this.cancelled; at += concurrency) {
+                const chunk = level.slice(at, at + concurrency);
+                const found = await Promise.all(chunk.map((container) => this.visit(container)));
+                this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
+                for (const children of found) {
+                    this.rows(children);
+                    for (const child of children) {
+                        if (!seen.has(child.id)) {
+                            seen.add(child.id);
+                            next.push(child);
+                        }
+                    }
                 }
             }
-            this.report({ ...this.progressState, containers: this.progressState.containers + 1 });
+            level = next;
         }
     }
 
-    /** Everything about one container except its children, which the caller needs for the queue. */
-    private async container(id: string): Promise<void> {
-        const encoded = encodeURIComponent(id);
-        await this.fetch(`/api/containers/${encoded}`);
-        // The §5 projection, which is also what the offline index reads (ADR 0044). It is the one
-        // request here a plugin service answers, and `toText` is defined not to fetch upstream.
-        await this.fetch(`/api/containers/${encoded}/text`);
-        await this.blobs(id);
-        await this.document(id);
+    /**
+     * One container, and the children it named.
+     *
+     * The four requests go out together: they are independent, and the pacing gate below is what
+     * decides how fast they actually leave. A container the server says is a leaf has no tree
+     * document, so that one is not asked for.
+     */
+    private async visit(container: WalkedContainer): Promise<WalkedContainer[]> {
+        const encoded = encodeURIComponent(container.id);
+        const [children] = await Promise.all([
+            this.children(container.id),
+            // The §5 projection, which is also what the offline index reads (ADR 0044). It is the one
+            // request here a plugin service answers, and `toText` is defined not to fetch upstream.
+            this.fetch(`/api/containers/${encoded}/text`),
+            this.blobs(container.id),
+            this.document(container.id, container.hasChildren !== false)
+        ]);
+        return children;
+    }
+
+    /**
+     * The rows a listing already carried, kept under the URLs a client would ask for them by.
+     *
+     * `/api/containers/:id` answers with `containerSchema` and a listing's items *are*
+     * `containerSchema`, so this is the platform's own answer for that container — delivered in
+     * somebody else's response. It is a quarter of the walk's requests, not made.
+     */
+    private rows(containers: WalkedContainer[]): void {
+        for (const container of containers) {
+            const path = `/api/containers/${encodeURIComponent(container.id)}`;
+            if (this.options.held(path)) {
+                continue;
+            }
+            this.options.keep(path, "application/json", Buffer.from(JSON.stringify(container)));
+        }
     }
 
     private async children(id: string): Promise<WalkedContainer[]> {
@@ -284,12 +364,12 @@ export class Backfill {
      * no document of that kind, which is the ordinary case for most of them and costs one small
      * response.
      */
-    private async document(id: string): Promise<void> {
+    private async document(id: string, mayHaveTree: boolean): Promise<void> {
         const documents = this.options.documents;
         if (!documents) {
             return;
         }
-        for (const kind of ["content", "tree"] as const) {
+        for (const kind of (mayHaveTree ? ["content", "tree"] : ["content"]) as ("content" | "tree")[]) {
             if (this.cancelled) {
                 return;
             }
@@ -345,6 +425,7 @@ export class Backfill {
     private async request(path: string): Promise<{ status: number; body: Buffer } | undefined> {
         await this.pace();
         const answer = await this.options.warm(path);
+        this.spent(answer);
         this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
         if (!answer) {
             // No bearer, no server, or the policy turned off underneath us. Not a failure — the next
@@ -353,7 +434,7 @@ export class Backfill {
             return undefined;
         }
         if (answer.status === 429) {
-            const wait = this.retryAfter(answer.body);
+            const wait = this.retryAfter(answer);
             this.options.log.info({ path, wait }, "the local copy is waiting out a rate limit");
             await this.sleep(wait);
             if (this.cancelled) {
@@ -361,6 +442,7 @@ export class Backfill {
             }
             await this.pace();
             const again = await this.options.warm(path);
+            this.spent(again);
             this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
             return again?.status === 200 ? again : undefined;
         }
@@ -369,14 +451,36 @@ export class Backfill {
         return answer.status === 200 ? answer : undefined;
     }
 
+    /** Remembers what the server said is left, which is what the pacing below spends. */
+    private spent(answer: { rate?: { limit: number; remaining: number; resetSeconds: number } } | undefined): void {
+        if (answer?.rate) {
+            this.budget = {
+                limit: answer.rate.limit,
+                remaining: answer.rate.remaining,
+                resetAt: Date.now() + answer.rate.resetSeconds * 1000
+            };
+            return;
+        }
+        // No headers on this answer: keep counting down from the last one that had them, so a
+        // server that reports intermittently is still paced rather than treated as unlimited.
+        if (this.budget) {
+            this.budget = { ...this.budget, remaining: this.budget.remaining - 1 };
+        }
+    }
+
     /**
-     * `Retry-After` is a header and `warm` hands back a body, so this reads what the platform's own
-     * error shape carries and falls back to a minute. Waiting too long is polite; waiting too little
-     * is another 429.
+     * How long to wait after being refused, in order of how much the server told us.
+     *
+     * `x-ratelimit-reset` is on the 429 as well as on every other answer, so the usual case is
+     * exact. The body is looked at next because the platform's own error shape has carried a hint
+     * before now, and a flat minute is the last resort.
      */
-    private retryAfter(body: Buffer): number {
+    private retryAfter(answer: { body: Buffer; rate?: { resetSeconds: number } }): number {
+        if (answer.rate && answer.rate.resetSeconds > 0 && answer.rate.resetSeconds < 3600) {
+            return Math.ceil(answer.rate.resetSeconds * 1000);
+        }
         try {
-            const parsed = JSON.parse(body.toString("utf8")) as { retryAfter?: number; expiresIn?: number };
+            const parsed = JSON.parse(answer.body.toString("utf8")) as { retryAfter?: number; expiresIn?: number };
             const seconds = parsed.retryAfter ?? parsed.expiresIn;
             if (typeof seconds === "number" && seconds > 0 && seconds < 3600) {
                 return Math.ceil(seconds * 1000);
@@ -387,12 +491,33 @@ export class Backfill {
         return defaultBackoffMs;
     }
 
+    /**
+     * The gate every request passes through: spend the budget, then wait for the next one.
+     *
+     * Two rules and nothing else. While the server says there is more than the reserve left, go —
+     * separated only by {@link burstPerSecond}, which exists so that a server sending no headers at
+     * all is still walked rather than flooded. When the reserve is reached, sleep until the window
+     * turns over and start again. That is what makes the copy as fast as the instance allows and no
+     * faster, with the size of the instance and the operator's `API_RATE_LIMIT` as the only inputs.
+     */
     private async pace(): Promise<void> {
+        while (!this.cancelled && this.budget && this.budget.remaining <= reserveFor(this.budget.limit)) {
+            const wait = Math.max(1000, this.budget.resetAt - Date.now());
+            this.options.log.debug({ wait, remaining: this.budget.remaining }, "the local copy is out of budget");
+            await this.sleep(wait);
+            // The window has turned over; the next answer says by how much.
+            this.budget = undefined;
+        }
         const wait = this.gapMs - (Date.now() - this.lastRequestAt);
         if (wait > 0) {
             await this.sleep(wait);
         }
         this.lastRequestAt = Date.now();
+        if (this.budget) {
+            // Counted out here as well as in, because six of these are in flight at once and the
+            // answers that would correct it have not come back yet.
+            this.budget = { ...this.budget, remaining: this.budget.remaining - 1 };
+        }
     }
 
     private report(progress: BackfillProgress): void {

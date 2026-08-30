@@ -8741,3 +8741,20 @@ into memory. Both are main-process code, so unlike the PDF and drag-strip fixes 
 they do not arrive with the shell. Published for both platforms and verified the way the others were:
 feeds naming 0.1.4, downloads whose sha512 matches the file on disk, and an older installed build
 asked to check for updates — `{available, 0.1.4}` then `{ready, 0.1.4}`.
+
+**2026-08-30, the walk was too polite.** Reported as "incredibly slow — about one container a
+second, for a few kilobytes of files", and it was: a flat four requests a second against six requests
+per container. Both halves were wrong.
+
+The rate is no longer a constant. Every answer carries `x-ratelimit-limit`, `x-ratelimit-remaining`
+and `x-ratelimit-reset`, so the walk bursts — six in flight, a 50/s floor — until the budget is down
+to a tenth of the limit, then waits out the window. **`API_RATE_LIMIT` is the knob**, and it belongs
+to the operator: an instance with tens of thousands of containers should raise it and the copy speeds
+up proportionally.
+
+And the requests per container went from six to four: a listing already carries whole rows in the
+shape `/api/containers/:id` returns, so they are kept under their own URLs rather than fetched again,
+and a container the server says is a leaf is not asked for a tree document.
+
+Measured on a 211-container fixture: 134 containers and 549 requests inside three seconds, then the
+wait for the next window — against roughly one container a second before.

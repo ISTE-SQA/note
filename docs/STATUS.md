@@ -20,6 +20,10 @@ discussion button in that sidepanel should be an icon button right of the search
 - **A thread is the threads panel's second page.** Reached from a row or straight from a message's
   reply count, and left by an arrow in the top-left corner, which goes back to the list and leaves the
   panel standing; the cross closes both. That is why `panel` and `threadOf` are two pieces of state.
+- **One way to make a discussion, not three.** The `+` beside the discussions list's search box, and
+  the right-click menu on a message for the case where it is _this_ message the tangent is about.
+  There was a third in the room's strip for an afternoon; two buttons three centimetres apart doing
+  the same thing is what the reporter called it.
 - **The lists come from the mirror, not from RocketChat.** A thread is a message with `replyCount > 0`
   and its replies arrive with the room's history, so the list covers what has been fetched and says so
   when the room has not been read to its start. Discussions are the sibling rooms whose

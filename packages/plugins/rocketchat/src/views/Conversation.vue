@@ -1012,7 +1012,8 @@ async function refresh(): Promise<void> {
  * message arriving in a room that is already open on screen. That is a conversation being read as it
  * happens, and a badge for a line the reader is looking at is the thing this whole feature is about.
  *
- * Bounded three ways, because the trigger is a value the poll rewrites every thirty seconds: one call
+ * Bounded three ways, because the trigger is a value the mirror rewrites whenever the server says so
+ * — on a socket event, and on the fallback pass every half minute (ADR 0069): one call
  * in flight at a time, nothing at all when the count is already zero, and nothing ever again on this
  * room once the platform has refused — a reader with `view` on somebody else's account may not mark
  * anything, and asking again on every pass would be a request a minute for an answer that will not
@@ -1507,37 +1508,10 @@ defineExpose({
                     >
                 </Button>
 
-                <!-- Only where RocketChat allows one: not inside a discussion, and not for a reader
-                     with `view` on somebody else's account. -->
-                <Button
-                    v-if="canDiscuss"
-                    class="size-8 text-muted-foreground"
-                    variant="ghost"
-                    size="icon"
-                    type="button"
-                    aria-label="New discussion"
-                    data-tip="New discussion"
-                    data-testid="chat-new-discussion-button"
-                    @click="startDiscussion()"
-                >
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                        <path
-                            d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                        <path
-                            d="M18 14h6M21 11v6"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
-                </Button>
+                <!-- Making one is not here. It lives beside the discussions list's own search box,
+                     which is where somebody looking at the discussions already is; a second copy of
+                     it three centimetres away was two buttons for one thing. The fast path from a
+                     particular message is the right-click menu. -->
 
                 <Button
                     class="size-8 text-muted-foreground"

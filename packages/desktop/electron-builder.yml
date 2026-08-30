@@ -25,6 +25,13 @@ icon: build/icon.png
 
 # `dist/` is the compiled main process, `preload.cjs` is hand-written (see the comment at its top).
 # Nothing else in the package belongs in the installer: no sources, no tests, no tsbuildinfo.
+#
+# **This list does not cover `node_modules`.** electron-builder works that out itself, from the
+# `dependencies` in `package.json`, and copies that closure and nothing else — so an import of a
+# workspace package that is not declared there is simply not in the installer. In the monorepo it
+# still resolves, through the root, which is why such a hole survives the whole test suite and shows
+# up as `ERR_MODULE_NOT_FOUND` in an installed app. `scripts/verify-package.mjs` runs after every
+# build and looks for exactly that.
 files:
   - dist/**/*
   - preload.cjs

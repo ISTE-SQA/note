@@ -17,6 +17,11 @@ import { dirname, join } from "node:path";
  *    at `tunnel/bin/<os>-<arch>`. Set `NOTE_SKIP_TUNNEL=1` to leave it out; the app then starts
  *    normally and reports that the VPN is unavailable.
  * 3. **Run `electron-builder`** with whatever targets were asked for — `--win`, `--linux`, `--dir`.
+ * 4. **Check what came out**, with `verify-package.mjs`: every module the packaged app imports has to
+ *    be inside the package. This is last rather than first because it is the only step that can see
+ *    the artefact, and the artefact is the only place the answer lives — the workspace resolves
+ *    imports that `electron-builder` does not copy, so a build can be green everywhere else and
+ *    still produce an installer that dies on its first import.
  *
  * It refuses to run without a client build rather than shipping an installer with no floor under it,
  * which would look fine until the first time somebody opened it away from the network.
@@ -61,4 +66,12 @@ const result = spawnSync("npx", ["electron-builder", ...asked], {
     stdio: "inherit",
     env: process.env
 });
-process.exit(result.status ?? 1);
+if (result.status !== 0) {
+    process.exit(result.status ?? 1);
+}
+
+const verified = spawnSync("node", [join(root, "scripts", "verify-package.mjs")], {
+    cwd: root,
+    stdio: "inherit"
+});
+process.exit(verified.status ?? 1);

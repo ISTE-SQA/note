@@ -158,6 +158,11 @@ async function installPlugins(admin: Admin): Promise<void> {
      * cache, and it loads *every* plugin the shell knows about, so one stale manifest anywhere fails
      * a test about something else entirely. It is the same `plugins:sync` an operator runs by hand
      * after a deploy, done where the suite can rely on it.
+     *
+     * The server now keeps these in step on its own (ADR 0102), which makes this loop redundant
+     * rather than pointless: it stays because it is *synchronous*. Auto-refresh closes the gap within
+     * an interval, and a suite that started in that interval would be racing a timer for its first
+     * spec. This makes the state true before the first page loads.
      */
     const installed = await admin.api.get("/api/plugins", {
         headers: { authorization: `Bearer ${admin.token}` }

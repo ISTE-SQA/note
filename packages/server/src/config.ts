@@ -199,6 +199,24 @@ const configSchema = z
          * ADR 0010). A credential that broad should not also be a permanent one. Re-issuing is one
          * admin request and one restart of the service.
          */
+        /**
+         * How often to re-read every installed plugin's manifest from its origin and adopt it if the
+         * build moved on, in milliseconds. `0` turns the clock off — the asset proxy still heals a
+         * registration the moment it serves a 404 for a file the manifest named, which is the loud
+         * half; what the clock adds is the quiet half, a manifest whose *fields* changed while every
+         * asset still resolves.
+         *
+         * The default is on, and on everywhere rather than in development alone. The origin is
+         * already trusted to serve the bundle the platform proxies into the shell — it can change what
+         * the plugin *does* without touching the manifest at all — so a clock that keeps the
+         * registration in step with it grants nothing that installing the plugin did not already
+         * grant. What it removes is a class of failure where the two disagree and nothing says so.
+         *
+         * Ten seconds because a manifest is a few kilobytes and this is the latency of a rebuild
+         * reaching the browser. An origin that is down costs one connection refused per tick.
+         */
+        PLUGIN_AUTO_REFRESH_MS: z.coerce.number().int().min(0).max(86_400_000).default(10_000),
+
         PLUGIN_SERVICE_TOKEN_TTL_DAYS: z.coerce.number().int().min(0).max(3650).default(0),
 
         SEED_ADMIN_EMAIL: z.string().default("admin@note.local"),

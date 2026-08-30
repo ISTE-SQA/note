@@ -140,3 +140,4 @@ Nothing outstanding.
 | [0099](0099-a-notification-looks-like-what-it-is-about.md)                 | A notification looks like what it is about — an icon and a colour the emitter picks | accepted   |
 | [0100](0100-a-token-is-not-a-session.md)                                   | A token is not a session — scoped, revocable credentials for scripts                | accepted   |
 | [0101](0101-the-installer-comes-from-the-instance.md)                      | The installer comes from the instance, and the app updates from it                  | accepted   |
+| [0102](0102-a-registration-follows-the-build.md)                           | A registration follows the build, without anybody asking it to                      | accepted   |

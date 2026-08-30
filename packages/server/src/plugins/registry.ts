@@ -8,6 +8,7 @@ import {
     type PluginServiceToken
 } from "@note/protocol";
 import { and, eq, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
 import { platformContainerTypes } from "../containers/registry.js";
 import type { ServicePrincipal } from "../auth/principal.js";
 import { generateOpaqueToken, hashOpaqueToken } from "../auth/tokens.js";
@@ -54,6 +55,15 @@ export interface PluginChangeEvent {
 export class PluginRegistry {
     /** Set by the app once the WebSocket gateway exists, mirroring `ContainerService.onChange`. */
     onChange: ((event: PluginChangeEvent) => void) | undefined;
+
+    /**
+     * The sweep in flight, so a burst of stale-asset 404s costs one pass over the origins rather than
+     * one per request. A rebuild invalidates every plugin at once — they all bundle `editor-document`
+     * — so the burst is the normal case, not the pathological one.
+     */
+    private sweep: Promise<number> | undefined;
+    /** When the last sweep *started*, which is what the reactive path's cooldown is measured against. */
+    private sweptAt = 0;
 
     constructor(
         private readonly db: Database,
@@ -215,6 +225,89 @@ export class PluginRegistry {
 
         this.log.info({ pluginId: id, from: current.version, to: manifest.version }, "refreshed a plugin manifest");
         return this.announce(row!, "upgraded");
+    }
+
+    /**
+     * Re-reads every enabled plugin's manifest from its origin and adopts the ones that have changed.
+     * This is `refresh` for all of them at once, with the difference that matters: it writes **only**
+     * when the manifest actually differs, so a sweep that finds nothing is silent rather than an
+     * `updatedAt` bump that tells every connected browser to tear its plugins down and load them again.
+     *
+     * **Why a manifest comparison catches everything.** A plugin's bundle is content-hashed and the
+     * hash is *in* the manifest — `frontend.entry` is `/assets/index-BQIjMPTe.js` — so a rebuild
+     * changes the manifest even when not a word of the manifest source changed. That makes one check
+     * cover both ways a registration goes stale: the loud one, where the entry 404s because the file
+     * it names has been deleted, and the quiet one, where every asset resolves and a *field* has moved
+     * underneath — a renamed flag defaulting back to `false`, a container type gaining a capability —
+     * which nothing else in the system notices at all.
+     *
+     * Origins are read concurrently and a failure is per-plugin: an origin that is still starting up,
+     * or gone for good, must leave the other plugins' registrations alone and must never throw into a
+     * caller that was only serving an asset.
+     *
+     * `minIntervalMs` is a floor for callers that fire on traffic rather than on a clock — see the
+     * asset proxy. Returns how many plugins were adopted.
+     */
+    async syncFromOrigins(reason: string, minIntervalMs = 0): Promise<number> {
+        if (minIntervalMs > 0 && Date.now() - this.sweptAt < minIntervalMs) {
+            return 0;
+        }
+        this.sweep ??= this.runSweep(reason).finally(() => {
+            this.sweep = undefined;
+        });
+        return this.sweep;
+    }
+
+    private async runSweep(reason: string): Promise<number> {
+        this.sweptAt = Date.now();
+        const rows = await this.enabledRows();
+        const adopted = await Promise.all(rows.map(async (row) => this.resync(row)));
+        const changed = adopted.filter(Boolean).length;
+        if (changed > 0) {
+            this.log.info({ reason, changed, checked: rows.length }, "adopted rebuilt plugins from their origins");
+        }
+        return changed;
+    }
+
+    /** One plugin's half of {@link syncFromOrigins}. Never throws. */
+    private async resync(row: PluginRow): Promise<boolean> {
+        let manifest: PluginManifest;
+        try {
+            manifest = await this.fetchManifest(row.url);
+        } catch (error) {
+            // Debug, not warn: an origin that is down is the normal state of a development checkout
+            // between `npm run dev` starting the server and the plugin build finishing, and a warning
+            // per plugin per tick would be the loudest thing in the log.
+            this.log.debug(
+                { err: error, pluginId: row.id },
+                "could not re-read a plugin manifest; keeping the old one"
+            );
+            return false;
+        }
+        if (manifest.id !== row.id) {
+            // The same refusal `refresh` makes, for the same reason: adopting this would strand every
+            // container the old id created. It needs an administrator, so it is a warning.
+            this.log.warn(
+                { pluginId: row.id, claims: manifest.id, url: row.url },
+                "a plugin origin now claims a different id; leaving the installation alone"
+            );
+            return false;
+        }
+        if (isDeepStrictEqual(manifest, manifestOf(row))) {
+            return false;
+        }
+
+        const [updated] = await this.db
+            .update(plugins)
+            .set({ version: manifest.version, manifest, updatedAt: new Date() })
+            .where(eq(plugins.id, row.id))
+            .returning();
+        this.log.info(
+            { pluginId: row.id, from: row.version, to: manifest.version },
+            "a plugin origin had a newer build"
+        );
+        await this.announce(updated!, "upgraded");
+        return true;
     }
 
     async setEnabled(id: string, enabled: boolean): Promise<Plugin> {

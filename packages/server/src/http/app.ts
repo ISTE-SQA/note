@@ -573,6 +573,25 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // is one timeout's delay — never a boot that does not finish.
     await pluginRegistry.bootstrap(config.PLUGIN_BOOTSTRAP_URLS);
 
+    /**
+     * Keep every installation in step with the origin it was installed from (`PLUGIN_AUTO_REFRESH_MS`).
+     *
+     * A plugin's bundle is content-hashed and the hash is part of its manifest, so a rebuild silently
+     * invalidates the registration that names it: the shell goes on asking for files the origin has
+     * deleted, and every container that plugin draws fails to mount. That was a manual `plugins:sync`
+     * — or a button in the settings dialog — and there is nothing in it a human was deciding.
+     *
+     * Unreferenced, so it can never be the reason a process or a test run refuses to exit. Errors are
+     * swallowed inside the sweep, per plugin; the catch here is for the unexpected.
+     */
+    if (config.PLUGIN_AUTO_REFRESH_MS > 0) {
+        setInterval(() => {
+            void pluginRegistry.syncFromOrigins("the periodic origin check").catch((error: unknown) => {
+                server.log.error({ err: error }, "failed to re-read plugin manifests");
+            });
+        }, config.PLUGIN_AUTO_REFRESH_MS).unref();
+    }
+
     return {
         server,
         connections,

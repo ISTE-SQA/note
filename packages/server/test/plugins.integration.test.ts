@@ -9,7 +9,7 @@ import { AclService } from "../src/containers/acl.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { identities, plugins, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
-import { isContentHashed } from "../src/plugins/assets.js";
+import { isContentHashed, staleAssetCooldownMs } from "../src/plugins/assets.js";
 
 /**
  * The plugin registry, the asset proxy and service tokens against a real Postgres **and a real plugin
@@ -34,6 +34,12 @@ const member = { id: uuidv7(), email: `${prefix}-member@example.test`, token: ""
 
 /** Bumped by a test to prove that `refresh` picks up a rebuilt plugin. */
 let fixtureVersion = "1.0.0";
+/**
+ * The entry the origin currently has, named by the manifest and served by the fixture — both from
+ * this one variable, because that is what a rebuild is: the hash in the manifest and the file on
+ * disk move together, and the registration left behind names neither.
+ */
+let fixtureEntry = "/assets/entry-a1b2c3d4.js";
 /** Set by a test to make the fixture serve a manifest that does not validate. */
 let fixtureManifest: () => unknown = () => ({
     id: pluginId,
@@ -41,7 +47,7 @@ let fixtureManifest: () => unknown = () => ({
     name: "Proxy test",
     icon: "puzzle",
     frontend: {
-        entry: "/assets/entry-a1b2c3d4.js",
+        entry: fixtureEntry,
         css: ["/assets/style.css"],
         assets: ["/assets/chunk-*"]
     },
@@ -109,7 +115,7 @@ beforeAll(async () => {
         switch (path) {
             case "/plugin.json":
                 return send(200, "application/json", JSON.stringify(fixtureManifest()));
-            case "/assets/entry-a1b2c3d4.js":
+            case fixtureEntry:
                 return send(200, "application/javascript; charset=utf-8", "export const hello = 1;\n");
             case "/assets/style.css":
                 return send(200, "text/css", ":host { color: red }");
@@ -133,7 +139,10 @@ beforeAll(async () => {
         LOG_LEVEL: "silent",
         AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
         DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
-        PLUGIN_BOOTSTRAP_URLS: ""
+        PLUGIN_BOOTSTRAP_URLS: "",
+        // The clock is off so these tests drive the sweep themselves. Left on, a tick landing between
+        // an arrangement and its assertion would adopt the manifest the test was about to check for.
+        PLUGIN_AUTO_REFRESH_MS: "0"
     } as NodeJS.ProcessEnv);
 
     const owned = createDatabase(config);
@@ -275,6 +284,118 @@ describe("installing", () => {
             expect(response.json().version).toBe("2.0.0");
         } finally {
             fixtureVersion = "1.0.0";
+        }
+    });
+});
+
+/**
+ * A rebuild moves a plugin's content hashes, and the registration that names the old ones is what the
+ * shell goes on asking for. Keeping the two in step was a manual `plugins:sync` — these are the tests
+ * for it happening on its own.
+ */
+describe("keeping up with the origin", () => {
+    // These assert on the fixture plugin rather than on how many plugins a sweep adopted. The suite
+    // runs against the development database, where fourteen real plugins are installed and a watcher
+    // may rebuild one at any moment — a count would be asserting on somebody else's build.
+
+    it("adopts a rebuilt manifest with nobody asking it to", async () => {
+        await install();
+        fixtureEntry = "/assets/entry-99887766.js";
+        fixtureVersion = "3.0.0";
+        try {
+            await app.server.pluginRegistry.syncFromOrigins("test");
+
+            const plugin = await app.server.pluginRegistry.get(pluginId);
+            expect(plugin.version).toBe("3.0.0");
+            expect((plugin.manifest as { frontend: { entry: string } }).frontend.entry).toBe(fixtureEntry);
+        } finally {
+            fixtureEntry = "/assets/entry-a1b2c3d4.js";
+            fixtureVersion = "1.0.0";
+        }
+    });
+
+    /**
+     * The one that matters most, and the one a sweep gets wrong by default. `refresh` writes
+     * unconditionally, which is right for a button somebody pressed and catastrophic on a timer: an
+     * `updatedAt` that moves every tick is a `pluginChanged` every tick, and every connected browser
+     * tearing down its plugins and importing them again for no reason at all.
+     */
+    it("writes nothing at all when the origin has not moved", async () => {
+        await install();
+        const before = (await app.server.pluginRegistry.row(pluginId)).updatedAt;
+        const changes: string[] = [];
+        const previous = app.server.pluginRegistry.onChange;
+        app.server.pluginRegistry.onChange = (event) => changes.push(event.pluginId);
+        try {
+            await app.server.pluginRegistry.syncFromOrigins("test");
+            expect(changes).not.toContain(pluginId);
+            expect((await app.server.pluginRegistry.row(pluginId)).updatedAt).toEqual(before);
+        } finally {
+            app.server.pluginRegistry.onChange = previous;
+        }
+    });
+
+    it("keeps the installation it has when the origin answers with nonsense", async () => {
+        await install();
+        const previous = fixtureManifest;
+        fixtureManifest = () => ({ id: pluginId, version: "not a manifest" });
+        try {
+            // No throw, and nothing adopted: an origin mid-restart must not cost a working plugin its
+            // registration, and must not throw into an asset request that only wanted a file.
+            await app.server.pluginRegistry.syncFromOrigins("test");
+            expect((await app.server.pluginRegistry.get(pluginId)).version).toBe("1.0.0");
+        } finally {
+            fixtureManifest = previous;
+        }
+    });
+
+    it("refuses an origin that has renamed itself", async () => {
+        await install();
+        const previous = fixtureManifest;
+        const manifest = previous() as Record<string, unknown>;
+        fixtureManifest = () => ({ ...manifest, id: "dev.note.somebodyelse", version: "9.9.9" });
+        try {
+            // Adopting this would strand every container the installed id created, so it needs an
+            // administrator — the same refusal `install` and `refresh` make, on a path with no human.
+            await app.server.pluginRegistry.syncFromOrigins("test");
+            expect((await app.server.pluginRegistry.get(pluginId)).version).toBe("1.0.0");
+        } finally {
+            fixtureManifest = previous;
+        }
+    });
+
+    /**
+     * The reactive half. The platform proxies every asset request, so a 404 for a file its own
+     * manifest named is proof — available to nobody else, and at the exact moment it becomes true —
+     * that the registration is older than the build.
+     */
+    it("re-reads the manifest when it serves a 404 for an asset it promised", async () => {
+        await install();
+        const stale = fixtureEntry;
+        fixtureEntry = "/assets/entry-55443322.js";
+        try {
+            // The cooldown is registry state, and the tests above this one have just swept. Without
+            // waiting it out, whether the proxy's trigger fires depends on how fast they ran — which
+            // is what made this test fail four runs in five and pass alone.
+            await new Promise((resolve) => setTimeout(resolve, staleAssetCooldownMs + 200));
+
+            // What the shell does after a rebuild: ask for the entry the manifest gave it, which the
+            // origin has since deleted.
+            const response = await app.server.inject({ method: "GET", url: `/api/plugins/${pluginId}/assets${stale}` });
+            expect(response.statusCode).toBe(404);
+
+            // The sweep is deliberately not awaited by the proxy — this request was always going to be
+            // a 404 — so the effect lands just behind the response.
+            await expect
+                .poll(
+                    async () =>
+                        ((await app.server.pluginRegistry.get(pluginId)).manifest as { frontend: { entry: string } })
+                            .frontend.entry,
+                    { timeout: 5_000 }
+                )
+                .toBe(fixtureEntry);
+        } finally {
+            fixtureEntry = stale;
         }
     });
 });

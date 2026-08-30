@@ -22,6 +22,13 @@ import { manifestOf } from "./registry.js";
  * and time cap.
  */
 
+/**
+ * How long a sweep triggered by a stale asset suppresses the next one. A rebuild 404s every plugin at
+ * once and the browser asks for all of them within a few milliseconds, so without a floor here one
+ * reload would order a dozen passes over the origins to reach the same conclusion twice.
+ */
+export const staleAssetCooldownMs = 2_000;
+
 /** Big enough for Monaco or Excalidraw in one file, small enough to bound memory. */
 const assetMaxBytes = 32 * 1024 * 1024;
 const assetTimeoutMs = 20_000;
@@ -91,6 +98,23 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
                 maxBytes: assetMaxBytes
             });
             if (resource.status !== 200) {
+                if (resource.status === 404 && namedByManifest(manifestOf(row), path)) {
+                    // **The signal, and the reason this is worth doing here.** The manifest sent the
+                    // browser to this exact file and the origin does not have it, which is not a
+                    // missing asset — it is proof that the registration is older than the build. The
+                    // platform proxies every one of these requests, so it learns that a plugin is
+                    // stale at the very moment it becomes stale, without asking anyone anything.
+                    //
+                    // Not awaited: this request is a 404 whatever the sweep finds, because the name
+                    // it asked for contains a hash that no longer exists anywhere. What the sweep
+                    // does is adopt the new manifest and announce it, and the shell reloads the
+                    // plugin from the entry that replaced this one. The blip is one failed import.
+                    void app.pluginRegistry
+                        .syncFromOrigins("a plugin asset the manifest names is gone", staleAssetCooldownMs)
+                        .catch((error: unknown) => {
+                            app.log.error({ err: error }, "failed to re-read plugin manifests after a stale asset");
+                        });
+                }
                 throw notFound("No such plugin asset");
             }
             if (!resource.contentType || !allowedContentTypes.has(resource.contentType)) {
@@ -108,6 +132,20 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
             return reply.send(Buffer.from(resource.body));
         }
     );
+}
+
+/**
+ * Whether the manifest points at this exact path, as opposed to merely permitting it.
+ *
+ * The distinction is what keeps the staleness check honest. `frontend.assets` allowlists by prefix —
+ * `/assets/*` — so a 404 under it proves nothing: it is equally a chunk the manifest never promised
+ * and somebody walking the namespace looking for one. The entry and the stylesheets are different:
+ * the manifest *named* them, so the origin not having one is a contradiction between the registry and
+ * the build, and there is exactly one way to resolve it.
+ */
+function namedByManifest(manifest: PluginManifest, path: string): boolean {
+    const frontend = manifest.frontend;
+    return frontend !== undefined && (frontend.entry === path || frontend.css.includes(path));
 }
 
 export function isContentHashed(path: string): boolean {

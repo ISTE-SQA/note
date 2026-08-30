@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
-import { desktopBridge, desktopUpdate, refreshDesktopUpdate, type UpdateState } from "@/lib/desktop-update";
+import {
+    desktopBridge,
+    desktopUpdate,
+    desktopVersion,
+    refreshDesktopUpdate,
+    type UpdateState
+} from "@/lib/desktop-update";
 import { shellNativeContract } from "@/lib/native-contract";
 import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
@@ -31,6 +37,15 @@ const icons: Record<ReleasePlatform, Component> = {
 };
 
 const isDesktop = computed(() => desktopBridge()?.desktop === true);
+
+/**
+ * The version this copy is running.
+ *
+ * The panel could not say it before, which is a strange thing for the one place in the product whose
+ * subject is "this copy" — and it is the only way to see that an update that installed itself while
+ * nobody was watching actually happened.
+ */
+const version = ref<string | undefined>(undefined);
 
 /**
  * Whether the installer somebody would download is older than the shell they are looking at.
@@ -125,6 +140,7 @@ let stop: (() => void) | undefined;
 onMounted(async () => {
     await load();
     if (isDesktop.value) {
+        version.value = await desktopVersion();
         stop = refreshDesktopUpdate();
     }
 });
@@ -151,7 +167,12 @@ onUnmounted(() => stop?.());
         <div v-if="isDesktop" class="flex flex-col gap-2 rounded-lg border p-4" data-testid="update-panel">
             <div class="flex items-center justify-between gap-3">
                 <div class="min-w-0">
-                    <div class="text-sm font-medium">This copy</div>
+                    <div class="text-sm font-medium" data-testid="update-title">
+                        This copy
+                        <!-- Absent rather than "unknown": an app too old to answer should read as a
+                             panel that does not mention the version, not as one reporting a fault. -->
+                        <span v-if="version" class="font-normal text-muted-foreground">· version {{ version }}</span>
+                    </div>
                     <div class="text-xs text-muted-foreground" data-testid="update-status">
                         {{ updateLine }}
                     </div>

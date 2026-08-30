@@ -20,8 +20,18 @@ export type UpdateState =
     | { state: "ready"; version: string }
     | { state: "failed"; message: string };
 
+/** What `note:info` answers with. Everything but `contract` is optional to the shell's eyes. */
+export interface DesktopInfo {
+    contract: number;
+    version?: string;
+    electron?: string;
+    chrome?: string;
+    server?: string | null;
+}
+
 interface Bridge {
     desktop?: boolean;
+    info?: () => Promise<DesktopInfo>;
     update?: (command?: { action: "check" | "download" | "install" }) => Promise<UpdateState>;
     onUpdateChanged?: (listener: (state: UpdateState) => void) => () => void;
 }
@@ -41,4 +51,25 @@ export function refreshDesktopUpdate(): () => void {
         .then((state) => (desktopUpdate.value = state))
         .catch((error: unknown) => logger.warn("could not read the update state", error));
     return bridge.onUpdateChanged?.((state) => (desktopUpdate.value = state)) ?? (() => {});
+}
+
+/**
+ * Which version this copy is, for a panel that otherwise cannot say.
+ *
+ * `info` has been on the bridge since `nativeContract` 2, so this reaches every app that can run this
+ * shell — but it is read defensively all the same. An app is always allowed to be older than the
+ * shell it is serving (the shell comes from the server, this process does not), and a panel that
+ * renders `undefined` because a field was absent is the failure that shape of coupling produces.
+ */
+export async function desktopVersion(): Promise<string | undefined> {
+    const bridge = desktopBridge();
+    if (bridge?.desktop !== true || typeof bridge.info !== "function") {
+        return undefined;
+    }
+    try {
+        return (await bridge.info()).version;
+    } catch (error) {
+        logger.warn("could not read the desktop version", error);
+        return undefined;
+    }
 }

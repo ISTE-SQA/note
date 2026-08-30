@@ -8776,3 +8776,7 @@ sent itself.
 **This also corrects the 0.1.3 note above.** The installer download from inside the app was reported
 there as working on the strength of a `will-download` event; that event fired on the 401's JSON body,
 with `getTotalBytes()` of 0. It was broken in exactly the same way, and by the same cause.
+
+**2026-08-30, 0.1.5.** The walk's pacing and the credential a navigation cannot carry, both
+main-process. Published for both platforms; feeds naming 0.1.5, downloads matching the files on disk,
+and an older installed build offered `{available, 0.1.5}` then `{ready, 0.1.5}`.

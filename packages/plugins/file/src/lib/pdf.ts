@@ -1,3 +1,20 @@
+/**
+ * **The legacy build, not the modern one**, which is the same choice `blobs/extract.ts` makes on the
+ * server and for the same reason: pdf.js's modern bundle is written against whatever the newest
+ * browsers have, and this one has to run in Electron's Chromium as well as in a browser.
+ *
+ * pdf.js 6.2 calls `Map.prototype.getOrInsertComputed` — a 2025 addition to the language that Chrome
+ * has and the Chromium inside Electron 38 does not. Every page therefore failed to rasterise with
+ * `this[#t].getOrInsertComputed is not a function`, and the desktop app drew a column of blank white
+ * page boxes at the right size with nothing on them. A person on a browser a few versions behind saw
+ * the same thing. The legacy bundle is pdf.js's own answer to this: it is the same code transpiled,
+ * carrying the core-js polyfills for exactly these methods, and it costs 100 kB in a chunk that is
+ * already a megabyte and a half of parser.
+ *
+ * A hand-written polyfill for the one method would be smaller and would fix precisely the feature we
+ * happened to trip over — and the next release of pdf.js would reach for the next new builtin, with
+ * the same silent symptom. The version of this file that names an environment is the one to keep.
+ */
 import {
     TextLayer,
     getDocument,
@@ -5,8 +22,8 @@ import {
     type PDFPageProxy,
     type PageViewport,
     type RenderTask
-} from "pdfjs-dist";
-import { WorkerMessageHandler } from "pdfjs-dist/build/pdf.worker.min.mjs";
+} from "pdfjs-dist/legacy/build/pdf.mjs";
+import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.min.mjs";
 
 /**
  * pdf.js, wired to run **without a Web Worker**.

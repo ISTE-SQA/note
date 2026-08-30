@@ -142,8 +142,14 @@ async function raster(): Promise<void> {
     task = current;
     try {
         await current.promise;
-    } catch {
-        // Cancelled, which is ordinary: a newer raster owns the page now.
+    } catch (error) {
+        // A newer raster owns the page now, which is ordinary. Anything else is a failure to draw
+        // and is left to reject: this used to swallow every error, and that is why pdf.js calling a
+        // method Electron's Chromium did not have showed up as a column of blank white pages with
+        // nothing in the console to say so. See the note at the top of `lib/pdf.ts`.
+        if (!cancelled(error)) {
+            throw error;
+        }
         return;
     }
     if (task !== current) {
@@ -192,6 +198,11 @@ async function layText(resolved: PDFPageProxy, viewport: PageViewport, at: numbe
         return;
     }
     items = { ...joinTextItems(current.textContentItemsStr), divs: current.textDivs };
+}
+
+/** pdf.js's own names for "something newer replaced this", which is not a failure to report. */
+function cancelled(error: unknown): boolean {
+    return error instanceof Error && ["RenderingCancelledException", "AbortException"].includes(error.name);
 }
 
 function cancel(): void {

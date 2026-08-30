@@ -142,9 +142,26 @@ function contentTypeOf(name) {
     return contentTypes[name.slice(dot).toLowerCase()] ?? "application/octet-stream";
 }
 
-/** Which platforms this directory actually holds, decided by the artefacts in it. */
-function found(dir, wanted) {
-    const names = readdirSync(dir);
+/**
+ * Which platforms this directory actually holds, decided by the artefacts in it.
+ *
+ * **Narrowed to the version being published first**, because a build directory accumulates: after
+ * building 0.1.2 into a directory that still held 0.1.1, `find` returned `Note Setup 0.1.1.exe` —
+ * the first `.exe` readdir happened to hand back — and it would have been uploaded under 0.1.2's
+ * number, its own digest, and a channel file telling every installation to update to it. There is no
+ * delete route (ADR 0101), so that is not a mistake anyone can take back.
+ *
+ * The fallback is deliberate rather than an oversight: a directory whose artefacts do not carry the
+ * version in their names is a legitimate shape, and refusing to publish from one would be a new rule
+ * about file naming. It says so out loud instead.
+ */
+function found(dir, wanted, version) {
+    const all = readdirSync(dir);
+    const versioned = all.filter((name) => name.includes(version));
+    if (versioned.length === 0 && all.length > 0) {
+        console.warn(`Nothing in ${dir} names ${version}; publishing whatever is there.`);
+    }
+    const names = versioned.length > 0 ? versioned : all;
     const platforms = wanted.length > 0 ? wanted : releasePlatforms;
     const out = [];
     for (const platform of platforms) {
@@ -240,7 +257,7 @@ if (!contractMatch) {
 const nativeContract = Number(contractMatch[1]);
 
 const version = versionOf(resolve("."));
-const entries = found(dir, options.platforms);
+const entries = found(dir, options.platforms, version);
 if (entries.length === 0) {
     usage(`Nothing to publish in ${dir}: no installer for any platform.`);
 }

@@ -8657,3 +8657,25 @@ that ran once and was deleted, so the product carries no repair path and no per-
 message's parent _is_ its conversation, the registry enforces it, and `conversationFor` throws rather
 than mending. A second instance mirrored under the old rule would need that script run against it —
 there is not one.
+
+**2026-08-30, the desktop app: two things a browser could not have shown.** Both reported by eye,
+both invisible to 2292 green tests.
+
+PDFs drew as blank white boxes at the right size. pdf.js 6.2 calls
+`Map.prototype.getOrInsertComputed`, which Chrome has and the Chromium inside Electron 38 does not,
+so every raster threw `this[#t].getOrInsertComputed is not a function` — into a `catch` that treated
+every failure as a cancelled render, which is why nothing was reported anywhere. The viewer now
+imports `pdfjs-dist/legacy/build/pdf.mjs`, the transpiled build carrying core-js's polyfills, which
+is what `blobs/extract.ts` already did on the server because Node lacks the method too; and
+`PdfPage.vue` rethrows anything that is not pdf.js saying a newer raster owns the page. **The general
+form is worth keeping:** the shell and every plugin run in Electron's Chromium as well as in a
+browser, and it is months behind — a green browser test is not evidence about the app.
+
+And the window could not be moved with no tab open. `TabStrip` carries `app-region: drag` and is the
+only thing that does, so a pane whose last tab had just been closed — and a fresh installation, which
+opens on no workspace at all — had no draggable pixel anywhere, with the platform's buttons painted
+over the start page. `WindowDragStrip` stands in with the strip's own forty pixels, empty, in the two
+places that have no pane: `EditorPane`'s empty branch and `LayoutRoot`'s.
+
+Neither needs a new installer. The shell comes from the server (ADR 0039), so both reach an installed
+app at its next launch.

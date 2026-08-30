@@ -8692,3 +8692,18 @@ single header, which is the whole reason it survived; the two added hand it what
 
 **This one is in the main process, so it needs an installer** — unlike the PDF and drag-strip fixes
 above, which are the shell's and arrive on their own (ADR 0039). 0.1.2 carries all four.
+
+**2026-08-30, the updater could not start.** Settings → Desktop app answered "Cannot set properties of
+undefined (setting 'autoDownload')" to anybody who pressed Check for updates. electron-updater is
+CommonJS and publishes `autoUpdater` as a lazy getter, so which of its four platform updaters is
+constructed is decided when it is first read; Node's named-export detection sees through that and the
+loader in the packaged app did not. `.default.autoUpdater` is the fallback, and a namespace carrying
+neither now raises an error naming what it did carry.
+
+**Only a packaged build can see it**: `Updater.check` returns "Updates only apply to an installed
+copy" before reaching the import unless `app.isPackaged`, so neither the unit tests nor
+`e2e-desktop/` — which runs from the checkout — can reach the line that threw. It was found by
+driving a real `linux-unpacked` build, which is the only way this part of the app is testable today.
+
+The whole path was then walked for the first time, 0.1.2 against an instance serving 0.1.3:
+`check -> {available, 0.1.3}`, `download -> {ready, 0.1.3}`. 0.1.3 is published for both platforms.

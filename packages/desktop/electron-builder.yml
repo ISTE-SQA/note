@@ -17,6 +17,12 @@ directories:
   output: out
   buildResources: build
 
+# Without this the installer ships Electron's own icon, which is what a build that nobody has looked
+# at looks like. `build/` is `buildResources`, so this is the one path electron-builder finds on its
+# own for every target; the source is the client's `icon-512.png`, so the app and the shell are the
+# same mark.
+icon: build/icon.png
+
 # `dist/` is the compiled main process, `preload.cjs` is hand-written (see the comment at its top).
 # Nothing else in the package belongs in the installer: no sources, no tests, no tsbuildinfo.
 files:
@@ -72,7 +78,37 @@ nsis:
   deleteAppDataOnUninstall: false
 
 linux:
+  # The binary's name, and the reason this is not derived: electron-builder takes it from the package
+  # name, which here is the workspace name `@note/desktop`. It strips the punctuation to `@notedesktop`
+  # and then refuses it as a file name — a failure that only appears once there is an AppImage target,
+  # because a tarball never had to name an executable.
+  executableName: note
+  # Ties a running window to this .desktop entry, so the launcher shows one Note rather than a window
+  # with no icon beside the app that started it. The name itself is `desktopName` in `package.json`,
+  # which is where electron-builder reads it from; this only asks for the two to be kept in step.
+  syncDesktopName: true
   target:
+    # AppImage first because it is the one electron-updater can replace in place; the tarball stays
+    # for the case where somebody wants the files without an installer wrapping them.
+    - target: AppImage
+      arch: [x64]
     - target: tar.gz
       arch: [x64]
   category: Office
+
+# **Why there is a publish block for a provider nobody publishes to.**
+#
+# electron-builder writes the `latest*.yml` channel files — the whole of the update feed — only when
+# it has been told there is somewhere to publish. It never uploads anything here (`--publish never`,
+# and `scripts/publish-desktop-release.mjs` does the sending), but without this block the build emits
+# an installer and no metadata, and there is nothing for an updater to read.
+#
+# The URL is a placeholder and is *always* overridden at runtime. It cannot be otherwise: the app is
+# pointed at whichever instance somebody types into the first-run page (ADR 0039), so the feed is a
+# property of that instance and not of the build. `src/updater.ts` calls `setFeedURL` with the
+# configured server before it ever checks (ADR 0101).
+publish:
+  provider: generic
+  url: https://updates.invalid/api/desktop/updates/
+  # The channel files are the artefact that matters here; nothing is uploaded by electron-builder.
+  publishAutoUpdate: false

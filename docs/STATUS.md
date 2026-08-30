@@ -8735,3 +8735,9 @@ child ids in the listings it already had.
 Verified in a real app on a profile with a working keyring: 8 containers, 50 requests, the PDF's 730
 bytes stored under `/api/blobs/<id>/content?containerId=<id>`, eight text projections, eight listings,
 and zero `crdt` rows in the cache because the snapshots went into the peer.
+
+**2026-08-30, 0.1.4.** Carries the "Everything" walk (ADR 0103) and the ceiling on what it will pull
+into memory. Both are main-process code, so unlike the PDF and drag-strip fixes earlier in the day
+they do not arrive with the shell. Published for both platforms and verified the way the others were:
+feeds naming 0.1.4, downloads whose sha512 matches the file on disk, and an older installed build
+asked to check for updates — `{available, 0.1.4}` then `{ready, 0.1.4}`.

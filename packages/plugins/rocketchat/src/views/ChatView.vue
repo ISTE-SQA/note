@@ -343,52 +343,57 @@ async function onDrop(event: DragEvent): Promise<void> {
                         placeholder="Search rooms"
                         aria-label="Search rooms"
                     />
-                    <!-- The only room somebody starts from nothing, so the only creation the rail
+                    <!-- The controls as one group. The header's `gap-2` is the space between the
+                         search field and *the buttons*; between two icon buttons it read as two
+                         unrelated controls that happened to be near each other. -->
+                    <div class="flex flex-none items-center">
+                        <!-- The only room somebody starts from nothing, so the only creation the rail
                          offers: a direct message is opened from a person and a discussion from the
                          room it hangs off. -->
-                    <Button
-                        v-if="canCreate"
-                        class="size-8 text-muted-foreground"
-                        variant="ghost"
-                        size="icon"
-                        type="button"
-                        aria-label="New channel"
-                        data-tip="New channel"
-                        data-testid="chat-new-channel-button"
-                        @click="makingChannel = true"
-                    >
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M12 5v14M5 12h14"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                            />
-                        </svg>
-                    </Button>
-                    <Button
-                        class="size-8 text-muted-foreground"
-                        variant="ghost"
-                        size="icon"
-                        type="button"
-                        :disabled="refreshing"
-                        :data-busy="refreshing || undefined"
-                        aria-label="Check for new messages now"
-                        data-tip="Check now"
-                        @click="refresh"
-                    >
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
-                    </Button>
+                        <Button
+                            v-if="canCreate"
+                            class="size-8 text-muted-foreground"
+                            variant="ghost"
+                            size="icon"
+                            type="button"
+                            aria-label="New channel"
+                            data-tip="New channel"
+                            data-testid="chat-new-channel-button"
+                            @click="makingChannel = true"
+                        >
+                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                                <path
+                                    d="M12 5v14M5 12h14"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                />
+                            </svg>
+                        </Button>
+                        <Button
+                            class="size-8 text-muted-foreground"
+                            variant="ghost"
+                            size="icon"
+                            type="button"
+                            :disabled="refreshing"
+                            :data-busy="refreshing || undefined"
+                            aria-label="Check for new messages now"
+                            data-tip="Check now"
+                            @click="refresh"
+                        >
+                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                                <path
+                                    d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                        </Button>
+                    </div>
                 </header>
 
                 <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>

@@ -110,7 +110,14 @@ async function create(): Promise<void> {
 
             <form class="flex min-h-0 flex-col" @submit.prevent="create">
                 <ScrollArea class="min-h-0 flex-1">
-                    <div class="flex flex-col gap-4 pr-1">
+                    <!--
+                        `pl-[3px]` is the focus ring, not a margin. Every ring in `@note/ui` is 3px and
+                        **outset**, so a field whose left edge is the scroller's left edge loses that
+                        side of it — and a ring round on three sides and flat on the fourth reads as
+                        the *input* being cut off, which is how this was reported. `pr-1` was already
+                        doing the same job on the other side, for the scrollbar.
+                    -->
+                    <div class="flex flex-col gap-4 pr-1 pl-[3px]">
                         <!-- Which message it came from, when it came from one. Said here because it is
                              the one fact this dialog carries that the person cannot see behind it. -->
                         <p

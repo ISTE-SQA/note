@@ -20,6 +20,12 @@ discussion button in that sidepanel should be an icon button right of the search
 - **A thread is the threads panel's second page.** Reached from a row or straight from a message's
   reply count, and left by an arrow in the top-left corner, which goes back to the list and leaves the
   panel standing; the cross closes both. That is why `panel` and `threadOf` are two pieces of state.
+- **Three things fixed on sight.** The dialogs' fields sat flush against the `ScrollArea`'s left
+  edge, so each lost 3px of its outset focus ring and read as the _input_ being cropped —
+  `pl-[3px]` on the column of fields, measured at `left: -3` afterwards
+  (`docs/` has this pattern before, in the PDF viewer's toolbar). The strips' icon buttons are one
+  group with no gap, so the header's `gap-2` separates the search field from the controls rather than
+  the controls from each other. And the count badges on the two panel buttons are gone.
 - **One way to make a discussion, not three.** The `+` beside the discussions list's search box, and
   the right-click menu on a message for the case where it is _this_ message the tangent is about.
   There was a third in the room's strip for an afternoon; two buttons three centimetres apart doing

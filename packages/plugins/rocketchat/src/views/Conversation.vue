@@ -1432,13 +1432,16 @@ defineExpose({
                 </p>
             </div>
 
-            <!-- One group, so the strip's controls sit together at the right edge. They used to
-                 carry `ml-auto` each, which spaced them across the bar the moment there were two. -->
-            <div class="ml-auto flex flex-none items-center gap-1">
-                <!-- The threads panel. In every room, because any room can have a thread; the badge
-                     is what says whether this one does. -->
+            <!-- One group, so the strip's controls sit together at the right edge — and with no gap
+                 inside it, like the rail's, because an icon button already carries its own padding
+                 and a gap on top of that reads as two unrelated controls. They used to carry
+                 `ml-auto` each, which spaced them across the bar the moment there were two. -->
+            <div class="ml-auto flex flex-none items-center">
+                <!-- The threads panel. In every room, because any room can have a thread. It carried
+                     a count for a while and does not any more: a number on a button is a thing to
+                     read on a strip nobody is reading, and what is in here is one click away. -->
                 <Button
-                    class="relative size-8 text-muted-foreground data-[open]:bg-secondary data-[open]:text-secondary-foreground"
+                    class="size-8 text-muted-foreground data-[open]:bg-secondary data-[open]:text-secondary-foreground"
                     variant="ghost"
                     size="icon"
                     type="button"
@@ -1459,20 +1462,13 @@ defineExpose({
                             stroke-linejoin="round"
                         />
                     </svg>
-                    <!-- The count is the whole reason this button is worth its place: a room with
-                         nine threads in it looks exactly like a room with none until it says so. -->
-                    <span
-                        v-if="threads.length > 0"
-                        class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-[0.625rem]/[1rem] font-semibold text-primary-foreground tabular-nums"
-                        >{{ threads.length }}</span
-                    >
                 </Button>
 
                 <!-- The discussions panel, where there can be one: RocketChat has no discussion under
                      a discussion, so inside one there is nothing here to open. -->
                 <Button
                     v-if="showsDiscussions"
-                    class="relative size-8 text-muted-foreground data-[open]:bg-secondary data-[open]:text-secondary-foreground"
+                    class="size-8 text-muted-foreground data-[open]:bg-secondary data-[open]:text-secondary-foreground"
                     variant="ghost"
                     size="icon"
                     type="button"
@@ -1501,11 +1497,6 @@ defineExpose({
                             stroke-linejoin="round"
                         />
                     </svg>
-                    <span
-                        v-if="discussionRows.length > 0"
-                        class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-[0.625rem]/[1rem] font-semibold text-primary-foreground tabular-nums"
-                        >{{ discussionRows.length }}</span
-                    >
                 </Button>
 
                 <!-- Making one is not here. It lives beside the discussions list's own search box,

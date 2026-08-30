@@ -8852,3 +8852,49 @@ test failed.
 **This needs an installer to reach anybody.** `updater.ts` is main-process. A copy running 0.1.5 still
 has the old updater, so the _last_ manual update is the one that gets somebody onto a build that never
 asks again.
+
+## 0.1.6 is released, and the silent update was watched happening (2026-08-30)
+
+Built and published to the dev instance for both platforms:
+
+| platform  | artefact               | size     | sha512 (first 16)  |
+| --------- | ---------------------- | -------- | ------------------ |
+| win-x64   | `Note Setup 0.1.6.exe` | 107.4 MB | `4gAo+98/NPTxpEGU` |
+| linux-x64 | `Note-0.1.6.AppImage`  | 135.4 MB | `w1nxqC9awcsSqch/` |
+
+Both digests were re-computed from the files on disk and match the channel files the instance serves.
+`verify-package.mjs` passed on both (`every import resolves`), the publish `--dry-run` was read before
+sending — it picked the NSIS installer over the portable `.exe` and 0.1.6 over the five older versions
+sitting in `dist/desktop` — and the `releases:write` token was revoked afterwards.
+
+**The update was verified by watching it happen, not by reading the state machine.** A second Linux
+build was made from the _same commit_ with the version set back to 0.1.5, so it is the new updater in
+an app the instance considers out of date. Driven headless with Playwright's `_electron`, signed in,
+and then given exactly one instruction — `note.update({ action: "check" })`:
+
+```
+this build says it is version: 0.1.5
+check -> {"state":"available","version":"0.1.6"}
+  0.0s {"state":"available","version":"0.1.6"}
+  0.2s {"state":"downloading","version":"0.1.6","percent":100}
+  0.3s {"state":"ready","version":"0.1.6"}
+closing the app — nothing below asks for an install
+```
+
+Nothing asked for the download; `autoDownload` did it. Then `app.close()`, and the file `APPIMAGE`
+pointed at — staged beforehand as a copy of the **0.1.5** release, 141,932,421 bytes,
+`XWOKPZ1WFOS9IhTp` — came back as 141,940,652 bytes, `w1nxqC9awcsSqch/`: byte-identical to the
+published 0.1.6. The app replaced itself on the way out with nobody pressing anything, which is the
+whole of ADR 0104.
+
+**What that does not cover is Windows, and Windows is the platform that was complained about.** The
+silent `/S` NSIS install cannot be executed on this box. What stands behind it is the unit test
+asserting `quitAndInstall(true, true)` and the two flags (each put back, each test failed), and a read
+of electron-builder's own NSIS templates — `initMultiUser` selecting per-user mode from the registry,
+`multiUser.nsh` taking `$INSTDIR` from the same key, `_CHECK_APP_RUNNING` waiting on `--updated`
+instead of showing its dialog, and `perMachine: false` keeping UAC off the path. The first Windows
+copy to take this update is the first real test of it.
+
+**Getting there still costs one noisy update.** A copy on 0.1.5 has the old updater, so the last
+manual Download → Restart and install → setup wizard is the one that lands on a build that never asks
+again.

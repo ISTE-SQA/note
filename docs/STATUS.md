@@ -8898,3 +8898,32 @@ copy to take this update is the first real test of it.
 **Getting there still costs one noisy update.** A copy on 0.1.5 has the old updater, so the last
 manual Download → Restart and install → setup wizard is the one that lands on a build that never asks
 again.
+
+## 0.1.7, and the silent update proved on the shipped artefact (2026-08-30)
+
+Published to the dev instance for both platforms: `Note Setup 0.1.7.exe` (107.4 MB, `cdML0owM561wFuEe…`)
+and `Note-0.1.7.AppImage` (135.4 MB, `jiD7QkyEaT6jEbO3…`). Feed digests re-checked against the files on
+disk; `--dry-run` read first; token revoked after.
+
+It carries one visible change, and it is there so that an update nobody sees can be seen to have
+happened: **the panel now says which version this copy is.** `This copy · version 0.1.7`. That the one
+panel whose subject is "this copy" could not name it was a gap on its own.
+
+**The verification is no longer a stand-in.** 0.1.6 → 0.1.7 was run on the _published artefact_:
+`Note-0.1.6.AppImage` unpacked with `--appimage-extract` and launched directly, so the binary under
+test is the one the instance is serving rather than a rebuild that resembles it.
+
+```
+this build says it is version: 0.1.6
+check -> {"state":"available","version":"0.1.7"}
+  0.0s available 0.1.7
+  0.3s ready 0.1.7
+closing the app — nothing below asks for an install
+```
+
+The staged install target went from 141,940,652 bytes / `w1nxqC9awcsSqch/` (published 0.1.6) to
+141,944,789 bytes / `jiD7QkyEaT6jEbO3JaRk` (published 0.1.7). One `check`, no download asked for, no
+install asked for, and the app replaced itself as it closed.
+
+Windows remains unexecuted here — the `/S` NSIS path stands on the unit test, the templates, and now a
+Linux run of the same code. The first Windows copy to take this is still its first real test.

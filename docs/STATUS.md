@@ -26,6 +26,12 @@ discussion button in that sidepanel should be an icon button right of the search
   (`docs/` has this pattern before, in the PDF viewer's toolbar). The strips' icon buttons are one
   group with no gap, so the header's `gap-2` separates the search field from the controls rather than
   the controls from each other. And the count badges on the two panel buttons are gone.
+- **In a discussion, the mark in front of the name is the way up.** It said ↳ — "this hangs off
+  something" — and left the reader to find the something in the rail; it is a button now, and it goes
+  to the room it hangs off. Only when that room is actually mirrored: `parentRoom` matches
+  `config.parentRoomId` (RocketChat's `prid`) against the rooms under the server, and an unlisted or
+  left parent keeps the old mark rather than becoming a button that goes nowhere. `loadServerParts`
+  reads all three sections only in that case — an ordinary room still costs one listing.
 - **One way to make a discussion, not three.** The `+` beside the discussions list's search box, and
   the right-click menu on a message for the case where it is _this_ message the tangent is about.
   There was a third in the room's strip for an afternoon; two buttons three centimetres apart doing

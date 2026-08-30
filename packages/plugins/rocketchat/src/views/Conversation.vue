@@ -139,8 +139,15 @@ const panel = props.ctx.view.ref<"threads" | "discussions" | undefined>(
 const threadFilter = props.ctx.view.ref(`threadFilter:${props.roomId ?? props.ctx.containerId}`, "");
 const discussionFilter = props.ctx.view.ref(`discussionFilter:${props.roomId ?? props.ctx.containerId}`, "");
 
-/** The rooms hanging off this one. Read from the server's own listing; see `loadDiscussions`. */
-const discussions = shallowRef<Container[]>([]);
+/**
+ * The other rooms on this server that this view needs to know about: the ones hanging off this one,
+ * and — when *this* is a discussion — the one it hangs off.
+ *
+ * One list rather than two, because both are answered by the same question about the same containers
+ * ("which room has this upstream id"), and because which sections have to be read depends on which of
+ * the two is being asked. See `loadServerParts`.
+ */
+const siblings = shallowRef<Container[]>([]);
 
 /** The "new discussion" dialog, and the message it is being started from when it is being started from one. */
 const startingDiscussion = ref(false);
@@ -186,36 +193,42 @@ const people = shallowRef(new Map<string, { containerId: string; status: string 
 const card = ref<{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }>();
 
 /**
- * The two things this conversation needs from the **server** above it: who the people are, and which
- * rooms hang off this one.
+ * The two things this conversation needs from the **server** above it: who the people are, and the
+ * rooms either side of this one in the tree.
  *
  * One walk for both, because both are sections of the same server and the listing that finds one
  * finds the other. Neither is worth failing a conversation for — a face without a status dot is the
  * same face, and a panel that lists threads and no discussions is still a panel — so this swallows
  * what it cannot read and leaves both empty.
+ *
+ * **How many sections it reads depends on what is being asked.** A discussion hanging off this room
+ * is in the Discussions section by construction, so an ordinary room costs one listing. A room that
+ * *is* a discussion also needs the room it hangs off, and that one can be in any of the three — so
+ * there, and only there, all of them are read.
  */
 async function loadServerParts(owner: Container | undefined): Promise<void> {
     if (!owner) {
         people.value = new Map();
-        discussions.value = [];
+        siblings.value = [];
         return;
     }
     try {
         const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
         const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
-        const discussionSection = sections.items.find(
-            (entry) =>
-                entry.type === "rocketchat-group" &&
-                ((entry.config as Record<string, unknown> | null)?.group ?? "") === "discussions"
-        );
+        const groups = sections.items.filter((entry) => entry.type === "rocketchat-group");
+        const isDiscussion = Boolean(info.value?.parentRoomId);
+        const wanted = isDiscussion
+            ? groups
+            : // The mirror makes a section the first time a room needs it, so a server with no
+              // discussions in it has no Discussions folder — which is "none", not a failure.
+              groups.filter(
+                  (entry) => ((entry.config as Record<string, unknown> | null)?.group ?? "") === "discussions"
+              );
 
-        // The mirror makes a section the first time a room needs it, so a server with no discussions
-        // in it has no Discussions folder — which is "none", not a failure.
-        discussions.value = discussionSection
-            ? (await props.ctx.containers.children(discussionSection.id, { limit: 300 })).items.filter(
-                  (entry) => entry.type === "rocketchat-channel"
-              )
-            : [];
+        const pages = await Promise.all(
+            wanted.map((section) => props.ctx.containers.children(section.id, { limit: 300 }))
+        );
+        siblings.value = pages.flatMap((page) => page.items).filter((entry) => entry.type === "rocketchat-channel");
 
         if (!folder) {
             people.value = new Map();
@@ -237,7 +250,7 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
     } catch {
         // A face without a dot is the same face. Nothing here is worth failing a conversation for.
         people.value = new Map();
-        discussions.value = [];
+        siblings.value = [];
     }
 }
 /** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
@@ -264,7 +277,20 @@ const threadParent = computed(() => messages.value.find((entry) => entry.contain
 const threads = computed(() => threadsIn(messages.value, bodies.value));
 
 /** And the rooms hanging off this one, matched by the upstream id RocketChat calls `prid`. */
-const discussionRows = computed(() => discussionsOf(discussions.value, info.value?.channelId ?? ""));
+const discussionRows = computed(() => discussionsOf(siblings.value, info.value?.channelId ?? ""));
+
+/**
+ * The room this one hangs off, when this one is a discussion.
+ *
+ * Matched on the **upstream** id, because `parentRoomId` is RocketChat's `prid` and names a room on
+ * the server rather than a container here. Undefined is an ordinary answer and not a failure: the
+ * parent may be a room this account has left, or one the mirror has not listed yet, and the header
+ * then draws the mark it always drew instead of a button that goes nowhere.
+ */
+const parentRoom = computed(() => {
+    const upstream = info.value?.parentRoomId;
+    return upstream ? siblings.value.find((entry) => readRoom(entry).channelId === upstream) : undefined;
+});
 
 /**
  * Whether a discussion may be started here.
@@ -981,7 +1007,7 @@ function startDiscussion(from?: Entry): void {
  */
 async function discussionCreated(made: { containerId?: string }): Promise<void> {
     await loadServerParts(server.value);
-    const container = discussions.value.find((entry) => entry.id === made.containerId);
+    const container = siblings.value.find((entry) => entry.id === made.containerId);
     if (container) {
         goToRoom(container);
     }
@@ -1420,7 +1446,45 @@ defineExpose({
                  height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
             <div class="flex min-w-0 flex-1 items-baseline gap-2">
                 <h1 class="flex items-baseline gap-[0.3rem] text-[1rem] font-semibold">
+                    <!--
+                        In a discussion the mark in front of the name is the way **up**.
+
+                        It said ↳ — "this hangs off something" — and left the reader to find the
+                        something in the rail. It is the same fact either way, and one of the two
+                        forms can be pressed. The glyph is a corner arrow rather than the hook for
+                        that reason: a hook points at where you are, an arrow points at where it goes.
+
+                        Only when the room it names is actually here. A parent the mirror has not
+                        listed, or one this account has left, keeps the mark it always had rather
+                        than becoming a button that goes nowhere.
+
+                        `self-center`: this row is baseline-aligned for the text in it, and a button
+                        whose only content is an SVG has no baseline worth aligning to.
+                    -->
+                    <Button
+                        v-if="parentRoom"
+                        class="-ml-1 size-6 flex-none self-center text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        :aria-label="`Back to ${parentRoom.title}`"
+                        :data-tip="parentRoom.title"
+                        data-testid="chat-parent-room"
+                        @click="goToRoom(parentRoom)"
+                    >
+                        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                            <path
+                                d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                    </Button>
                     <RoomMark
+                        v-else
                         class="text-muted-foreground"
                         :kind="info?.kind ?? 'c'"
                         :discussion="Boolean(info?.parentRoomId)"

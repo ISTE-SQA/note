@@ -27,7 +27,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { unauthorized } from "../http/errors.js";
-import { mediaCookieName, mediaCookieOptions, refreshCookieName, refreshCookieOptions } from "./plugin.js";
+import {
+    downloadCookieName,
+    downloadCookieOptions,
+    mediaCookieName,
+    mediaCookieOptions,
+    refreshCookieName,
+    refreshCookieOptions
+} from "./plugin.js";
 import { TotpRequiredError, type IssuedSession, type SessionMeta } from "./service.js";
 
 function sessionMeta(request: FastifyRequest): SessionMeta {
@@ -49,6 +56,7 @@ function sendSession(app: FastifyInstance, reply: FastifyReply, issued: IssuedSe
     const { refreshToken, ...body } = issued;
     void reply.setCookie(refreshCookieName, refreshToken, refreshCookieOptions(app.config));
     void reply.setCookie(mediaCookieName, body.accessToken, mediaCookieOptions(app.config));
+    void reply.setCookie(downloadCookieName, body.accessToken, downloadCookieOptions(app.config));
     return body;
 }
 
@@ -124,6 +132,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                 // client lands on the login screen instead of retrying on every page load.
                 void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
                 void reply.clearCookie(mediaCookieName, mediaCookieOptions(app.config));
+                void reply.clearCookie(downloadCookieName, downloadCookieOptions(app.config));
+                void reply.clearCookie(downloadCookieName, downloadCookieOptions(app.config));
                 throw error;
             }
         }
@@ -144,6 +154,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             }
             void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
             void reply.clearCookie(mediaCookieName, mediaCookieOptions(app.config));
+            void reply.clearCookie(downloadCookieName, downloadCookieOptions(app.config));
             return reply.status(204).send(null);
         }
     );

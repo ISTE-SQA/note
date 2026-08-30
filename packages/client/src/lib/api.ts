@@ -3,6 +3,8 @@ import type {
     AdminUserUpdate,
     AgentModelsResponse,
     ApiError,
+    ApiToken,
+    ApiTokenList,
     ApprovalRequest,
     AuthResult,
     Chat,
@@ -15,10 +17,13 @@ import type {
     ContainerPage,
     ContainerSearchQuery,
     ContainerSearchResponse,
+    CreatedToken,
+    CreateTokenRequest,
     CopyContainerRequest,
     CreateChatRequest,
     CreateContainerRequest,
     CreateExportRequest,
+    DesktopReleaseList,
     EmbedCheck,
     ErrorCode,
     ExportFormat,
@@ -426,6 +431,39 @@ export class ApiClient {
     /** Writable by an administrator only — 403 otherwise, which the settings dialog never provokes. */
     async updateInstanceSettings(patch: InstanceSettingsUpdate): Promise<InstanceSettings> {
         return this.request<InstanceSettings>("/api/instance/settings", { method: "PATCH", body: patch });
+    }
+
+    /** The caller's own personal access tokens (ADR 0100). Never anybody else's; there is no route. */
+    async listTokens(): Promise<ApiToken[]> {
+        return (await this.request<ApiTokenList>("/api/tokens")).tokens;
+    }
+
+    /**
+     * Mints one. The `secret` in the answer is the only copy that will ever exist — it is not stored
+     * anywhere it could be read back, so a caller that discards it has thrown the credential away.
+     */
+    async createToken(body: CreateTokenRequest): Promise<CreatedToken> {
+        return this.request<CreatedToken>("/api/tokens", { method: "POST", body });
+    }
+
+    async revokeToken(id: string): Promise<void> {
+        await this.request<void>(`/api/tokens/${id}`, { method: "DELETE" });
+    }
+
+    /** The newest desktop installer per platform (ADR 0101). Readable by anyone signed in. */
+    async listDesktopReleases(): Promise<DesktopReleaseList> {
+        return this.request<DesktopReleaseList>("/api/desktop/releases");
+    }
+
+    /**
+     * Where the browser should point at to download one.
+     *
+     * A plain URL rather than a fetch: the download is a navigation, so the browser streams it to
+     * disk with a progress bar of its own instead of this process holding 200 MB in a Blob. It is
+     * same-origin, so the media cookie authenticates it exactly as it does an `<img>` (ADR 0007).
+     */
+    desktopDownloadUrl(platform: string, fileName: string): string {
+        return `/api/desktop/updates/${platform}/${encodeURIComponent(fileName)}`;
     }
 
     /**

@@ -44,6 +44,10 @@ import { BullJobs, type Jobs } from "../jobs/queue.js";
 import { loggerOptions } from "../logger.js";
 import { PluginRegistry } from "../plugins/registry.js";
 import { registerPluginRoutes } from "../plugins/routes.js";
+import { registerReleaseRoutes } from "../releases/routes.js";
+import { ReleaseService } from "../releases/service.js";
+import { registerTokenRoutes } from "../tokens/routes.js";
+import { ApiTokenService } from "../tokens/service.js";
 import { registerSearchRoutes } from "../search/routes.js";
 import { SearchService } from "../search/service.js";
 import { NotificationService } from "../shell/notifications.js";
@@ -198,6 +202,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("searchService", searchService);
     server.decorate("upstreamSearch", upstreamSearch);
     server.decorate("instanceSettings", instanceSettingsService);
+    server.decorate("apiTokens", new ApiTokenService(db, config, server.log));
+    server.decorate("releases", new ReleaseService(db, storage, config, server.log));
     server.decorate("exportService", exportService);
     server.decorate("viewGroups", viewGroupService);
     server.decorate("notifications", notificationService);
@@ -555,6 +561,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerExportRoutes(server);
     await registerShellRoutes(server);
     await registerInstanceRoutes(server);
+    await registerTokenRoutes(server);
+    await registerReleaseRoutes(server);
     await registerPluginRoutes(server);
     await registerAgentRoutes(server);
     await registerWorkflowRoutes(server);

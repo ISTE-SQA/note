@@ -38,7 +38,7 @@ import type { Session } from "./session.js";
  * Raise it when the preload gains something a shell may rely on. Never lower it, and never reuse a
  * number: a client build compares against it with `<=`.
  */
-export const nativeContract = 1;
+export const nativeContract = 2;
 
 /** Bytes and the type they should be served as. */
 interface Answer {

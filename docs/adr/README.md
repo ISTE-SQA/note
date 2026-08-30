@@ -138,3 +138,5 @@ Nothing outstanding.
 | [0097](0097-an-answer-is-rendered-while-it-is-half-written.md)             | An answer is rendered while it is half-written                                      | accepted   |
 | [0098](0098-a-drop-lands-where-it-was-pointed.md)                          | A drop lands where it was pointed, and says so first                                | accepted   |
 | [0099](0099-a-notification-looks-like-what-it-is-about.md)                 | A notification looks like what it is about — an icon and a colour the emitter picks | accepted   |
+| [0100](0100-a-token-is-not-a-session.md)                                   | A token is not a session — scoped, revocable credentials for scripts                | accepted   |
+| [0101](0101-the-installer-comes-from-the-instance.md)                      | The installer comes from the instance, and the app updates from it                  | accepted   |

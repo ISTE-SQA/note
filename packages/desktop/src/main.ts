@@ -16,6 +16,7 @@ import { restore } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
+import { Updater } from "./updater.js";
 import { createWindow, preloadPath } from "./window.js";
 import { tunnelBinary } from "./vpn/binary.js";
 import { VpnRoute } from "./vpn/tunnel.js";
@@ -67,6 +68,7 @@ let shellSource: ShellSource | undefined;
 let window: BrowserWindow | undefined;
 let store: LocalStore | undefined;
 let gateway: SyncGateway | undefined;
+let updater: Updater | undefined;
 let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
@@ -192,6 +194,14 @@ async function start(): Promise<void> {
             }
         })
     });
+
+    updater = new Updater({
+        session,
+        origin,
+        log,
+        onChange: (state) => window?.webContents.send("note:update-changed", state)
+    });
+    updater.start();
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
     // that decides what to drop on every request spends more time deciding than fetching.
@@ -480,13 +490,39 @@ function registerHandlers(): void {
         };
     });
 
+    /**
+     * The updater (ADR 0101). Created after the origin, because it takes its credential from it.
+     *
+     * Every call answers with the whole state rather than an acknowledgement, so the settings panel
+     * is a rendering of `UpdateState` and never has to reconstruct one from a sequence of events it
+     * might have missed while it was closed.
+     */
+    ipcMain.handle("note:update", async (_event, command: unknown) => {
+        if (!updater) {
+            return { state: "unsupported", reason: "The updater is not running" };
+        }
+        const action = typeof command === "object" && command && "action" in command ? command.action : undefined;
+        if (action === "check") {
+            return updater.check();
+        }
+        if (action === "download") {
+            return updater.download();
+        }
+        if (action === "install") {
+            updater.install();
+            return updater.current();
+        }
+        return updater.current();
+    });
+
     ipcMain.handle("note:info", () => ({
         contract: nativeContract,
         version: app.getVersion(),
         electron: process.versions.electron,
         chrome: process.versions.chrome,
         server: session?.serverUrl() ?? null,
-        outdated: shellSource?.outdated ?? null
+        outdated: shellSource?.outdated ?? null,
+        update: updater?.current() ?? { state: "idle" }
     }));
 
     ipcMain.on("note:theme", (_event, dark: unknown) => {
@@ -552,6 +588,7 @@ app.on("before-quit", (event) => {
     // burst of keystrokes from being a burst of writes is exactly what would lose them here.
     documents?.flush();
     gateway?.close();
+    updater?.stop();
     void origin?.stop();
     store?.close();
 

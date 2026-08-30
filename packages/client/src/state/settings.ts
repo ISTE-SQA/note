@@ -8,7 +8,17 @@ import { ref, type Ref } from "vue";
  * 5. All of them need to name a section, and none of them should have to reach the component.
  */
 
-export const settingsSections = ["general", "notifications", "offline", "vpn", "account", "plugins", "admin"] as const;
+export const settingsSections = [
+    "general",
+    "notifications",
+    "offline",
+    "vpn",
+    "downloads",
+    "account",
+    "tokens",
+    "plugins",
+    "admin"
+] as const;
 export type SettingsSection = (typeof settingsSections)[number];
 
 export const settingsOpen: Ref<boolean> = ref(false);

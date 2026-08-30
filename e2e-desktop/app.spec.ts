@@ -100,11 +100,13 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
         "info",
         "offline",
         "onOutboxChanged",
+        "onUpdateChanged",
         "onVpnChanged",
         "outbox",
         "platform",
         "setTheme",
         "survival",
+        "update",
         "vpn"
     ]);
     expect(await window.evaluate(() => typeof (globalThis as { require?: unknown }).require)).toBe("undefined");

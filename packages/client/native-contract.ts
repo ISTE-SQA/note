@@ -18,7 +18,7 @@ import type { Plugin } from "vite";
  * `packages/desktop/preload.cjs` when the desktop app grows that thing. Never lower it, and never
  * reuse a number.
  */
-export const shellNativeContract = 1;
+export const shellNativeContract = 2;
 
 export function nativeContract(): Plugin {
     return {

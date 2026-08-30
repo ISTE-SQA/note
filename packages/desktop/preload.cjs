@@ -17,7 +17,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 /** Raised in step with `nativeContract` in `src/shell-source.ts`. A shell compares against it. */
-const contract = 1;
+const contract = 2;
 
 contextBridge.exposeInMainWorld("note", {
     /** Present only in the desktop app; a shell feature-detects on this and nothing else. */
@@ -78,6 +78,23 @@ contextBridge.exposeInMainWorld("note", {
 
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
     info: () => ipcRenderer.invoke("note:info"),
+
+    /**
+     * Updating the native half from the instance's own releases (ADR 0101).
+     *
+     * Called with nothing it reports where the update stands; `{action:"check"}` asks the instance,
+     * `{action:"download"}` fetches what a check found, and `{action:"install"}` quits and installs
+     * it. Every one of them answers with the whole state, so the panel draws what it is told rather
+     * than tracking a sequence it may have been closed for.
+     */
+    update: (command) => ipcRenderer.invoke("note:update", command),
+
+    /** Runs `listener` whenever the update state changes. Returns an unsubscribe. */
+    onUpdateChanged: (listener) => {
+        const wrapped = (_event, state) => listener(state);
+        ipcRenderer.on("note:update-changed", wrapped);
+        return () => ipcRenderer.off("note:update-changed", wrapped);
+    },
 
     /**
      * Tells the app which theme the shell is in, so the platform draws its buttons to match.

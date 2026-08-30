@@ -260,6 +260,7 @@ export class LocalOrigin {
             }
             headers.set(name, Array.isArray(value) ? value.join(", ") : value);
         }
+        this.rememberBearer(headers.get("authorization"));
         // The session's own cookie, held here and never given to the page. `/api/auth/*` is the only
         // path that has ever needed it — the server scopes it there — so it is the only path it goes to.
         const cookie = this.options.session.refreshCookie();
@@ -648,6 +649,34 @@ export class LocalOrigin {
             "x-note-fetched-at": new Date(held.fetchedAt).toISOString()
         });
         response.end(held.body);
+    }
+
+    /**
+     * The access token the window last used, kept so the main process can speak for the session.
+     *
+     * The updater needs a credential — the release feed is behind `requireUser`, because an instance
+     * that answers "which Note is this and what version does it run" to anybody has told a stranger
+     * the first half of an exploit. There was no good way to get one. Minting a fresh token from the
+     * held refresh cookie is the obvious idea and is *wrong*: refresh rotates, so a second consumer
+     * of it races the window and reuse detection would revoke the whole family — the app would sign
+     * itself out to check for an update.
+     *
+     * So nothing is minted. Every `/api/*` request the page makes passes through this proxy carrying
+     * the bearer it already has, and this remembers the last one. It is always current, because the
+     * page refreshes it for its own reasons, and it adds no credential, no bridge method and no
+     * second authentication path. Undefined until the window has made one authenticated request,
+     * which is what {@link Updater} treats as "not signed in yet".
+     */
+    private bearer: string | undefined;
+
+    lastBearer(): string | undefined {
+        return this.bearer;
+    }
+
+    private rememberBearer(header: string | null): void {
+        if (header?.startsWith("Bearer ")) {
+            this.bearer = header.slice("Bearer ".length);
+        }
     }
 
     /**

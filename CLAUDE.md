@@ -123,6 +123,9 @@ npm run lint:check           # eslint
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server + Vite
 npm run test:desktop         # playwright, the Electron app against a running server
+npm run desktop:package -- --linux   # build an installer for this machine
+npm run desktop:build        # the Windows installer, in Docker (Wine); artefacts in dist/desktop
+npm run desktop:publish      # upload dist/desktop to an instance (--endpoint, NOTE_TOKEN)
 npm run deps:audit           # nothing in the lockfile is younger than the cooldown
 npm run check                # everything above except test:desktop; the stand-in for CI
 ```
@@ -142,6 +145,16 @@ Node 24.11.1 bundles — prints `Unknown project config` and installs whatever w
 ago, so the tree can be spotless while the control has never once been in force. `deps:audit` checks
 the npm that is running it and fails on this, because it is the failure that is invisible otherwise.
 `scripts/dependency-cooldown.mjs` has the reasoning.
+
+**Desktop releases go through the instance** (ADR 0101). Build with `desktop:build` (Windows, in
+Docker) or `desktop:package -- --linux`, then `desktop:publish --endpoint <url>` with `NOTE_TOKEN`
+set to a personal access token carrying `releases:write` (ADR 0100) — Settings → Access tokens mints
+one, and only an administrator may hold that scope. The app then updates itself from whichever
+instance it is pointed at, and Settings → Desktop app lists the installers for every platform.
+
+Raising `nativeContract` is three files in one commit: `packages/client/native-contract.ts`,
+`packages/desktop/src/shell-source.ts` and `packages/desktop/preload.cjs`. The comment at the top of
+the first one is the rule.
 
 `npm run test:desktop` is **not** in `check` — it attaches to a server that is already running
 (`NOTE_URL`, which `npm run dev` provides) rather than starting one, so it cannot follow `test:e2e`,

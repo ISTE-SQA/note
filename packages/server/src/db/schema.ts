@@ -1346,6 +1346,79 @@ export const workflowTriggerDeliveries = pgTable(
  * Columns rather than a `jsonb` blob: there will not be many of these, each one is a decision worth
  * naming in a migration, and a typo in a key is a silent default rather than an error.
  */
+/**
+ * Personal access tokens (ADR 0100).
+ *
+ * The token itself is a signed JWT and is never stored — this row is what makes it **revocable**,
+ * which a JWT on its own is not. The `jti` claim is this `id`, so verifying costs one indexed read
+ * and revoking is a single write that takes effect on the next request.
+ *
+ * `scopes` is text rather than an enum array: the set is expected to grow, and a new scope should be
+ * a line in `packages/protocol/src/tokens.ts` rather than a migration. What guards it is that every
+ * scope is checked against a literal list at verification time, so an unrecognised string in this
+ * column authorises nothing.
+ */
+export const apiTokens = pgTable(
+    "api_token",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        name: text("name").notNull(),
+        scopes: text("scopes").array().notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+        /** Written at most once a minute, so a token in a loop does not become a write per request. */
+        lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+        revokedAt: timestamp("revoked_at", { withTimezone: true })
+    },
+    (table) => [index("api_token_user_idx").on(table.userId), index("api_token_expires_idx").on(table.expiresAt)]
+);
+
+export type ApiTokenRow = typeof apiTokens.$inferSelect;
+
+export const releasePlatform = pgEnum("release_platform", ["win-x64", "linux-x64", "mac-x64", "mac-arm64"]);
+
+/**
+ * Desktop installers this instance serves (ADR 0101).
+ *
+ * The bytes are in object storage under `releases/`, addressed by version and platform rather than by
+ * content: an installer is asked for by name — `latest.yml` points at it by name — so a
+ * content-addressed key would need a second table to map one to the other. The digest is kept anyway,
+ * because it is what electron-updater verifies the download against.
+ *
+ * One row per (version, platform), and uploading the same pair again replaces it. Re-publishing a
+ * version after fixing the build is a thing that happens, and the alternative — refusing, or keeping
+ * both — makes "which one is 0.1.0" a question with two answers.
+ */
+export const desktopReleases = pgTable(
+    "desktop_release",
+    {
+        id: uuid("id").primaryKey(),
+        version: text("version").notNull(),
+        platform: releasePlatform("platform").notNull(),
+        /** The artefact's own filename, which is also the key it is fetched by. */
+        fileName: text("file_name").notNull(),
+        size: integer("size").notNull(),
+        /** Base64 SHA-512, matching what electron-builder writes into the channel file. */
+        sha512: text("sha512").notNull(),
+        contentType: text("content_type").notNull(),
+        /** electron-updater's `latest*.yml`, stored verbatim: it is the feed, not a derived view. */
+        channelFile: text("channel_file").notNull(),
+        nativeContract: integer("native_contract").notNull(),
+        notes: text("notes"),
+        publishedAt: timestamp("published_at", { withTimezone: true }).notNull().defaultNow(),
+        publishedBy: uuid("published_by").references(() => users.id, { onDelete: "set null" })
+    },
+    (table) => [
+        uniqueIndex("desktop_release_version_platform_unique").on(table.version, table.platform),
+        index("desktop_release_platform_idx").on(table.platform, table.publishedAt)
+    ]
+);
+
+export type DesktopReleaseRow = typeof desktopReleases.$inferSelect;
+
 export const instanceSettings = pgTable(
     "instance_settings",
     {

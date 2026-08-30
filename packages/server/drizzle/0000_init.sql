@@ -21,6 +21,7 @@ CREATE TYPE "public"."crdt_doc_kind" AS ENUM('content', 'tree');--> statement-br
 CREATE TYPE "public"."export_job_status" AS ENUM('queued', 'running', 'done', 'failed');--> statement-breakpoint
 CREATE TYPE "public"."identity_provider" AS ENUM('local', 'oidc');--> statement-breakpoint
 CREATE TYPE "public"."permission_level" AS ENUM('view', 'comment', 'edit', 'admin');--> statement-breakpoint
+CREATE TYPE "public"."release_platform" AS ENUM('win-x64', 'linux-x64', 'mac-x64', 'mac-arm64');--> statement-breakpoint
 CREATE TYPE "public"."subject_type" AS ENUM('user', 'group');--> statement-breakpoint
 CREATE TYPE "public"."user_role" AS ENUM('admin', 'member');--> statement-breakpoint
 CREATE TYPE "public"."workflow_run_state" AS ENUM('running', 'awaiting', 'done', 'error', 'cancelled');--> statement-breakpoint
@@ -73,6 +74,17 @@ CREATE TABLE "blob_reference" (
 	"role" text DEFAULT 'content' NOT NULL,
 	"verified" boolean DEFAULT true NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "api_token" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid NOT NULL,
+	"name" text NOT NULL,
+	"scopes" text[] NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"last_used_at" timestamp with time zone,
+	"revoked_at" timestamp with time zone
 );
 --> statement-breakpoint
 CREATE TABLE "blob" (
@@ -200,6 +212,21 @@ CREATE TABLE "crdt_update" (
 	"peer" text,
 	"payload" "bytea" NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "desktop_release" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"version" text NOT NULL,
+	"platform" "release_platform" NOT NULL,
+	"file_name" text NOT NULL,
+	"size" integer NOT NULL,
+	"sha512" text NOT NULL,
+	"content_type" text NOT NULL,
+	"channel_file" text NOT NULL,
+	"native_contract" integer NOT NULL,
+	"notes" text,
+	"published_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"published_by" uuid
 );
 --> statement-breakpoint
 CREATE TABLE "export_job" (
@@ -444,6 +471,7 @@ ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_chat_i
 ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "api_token" ADD CONSTRAINT "api_token_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob" ADD CONSTRAINT "blob_uploaded_by_user_id_fk" FOREIGN KEY ("uploaded_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_message" ADD CONSTRAINT "chat_message_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_turn" ADD CONSTRAINT "chat_turn_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -457,6 +485,7 @@ ALTER TABLE "container" ADD CONSTRAINT "container_owner_id_user_id_fk" FOREIGN K
 ALTER TABLE "container" ADD CONSTRAINT "container_link_target_id_container_id_fk" FOREIGN KEY ("link_target_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "crdt_snapshot" ADD CONSTRAINT "crdt_snapshot_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "crdt_update" ADD CONSTRAINT "crdt_update_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "desktop_release" ADD CONSTRAINT "desktop_release_published_by_user_id_fk" FOREIGN KEY ("published_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "export_job" ADD CONSTRAINT "export_job_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "export_job" ADD CONSTRAINT "export_job_requested_by_user_id_fk" FOREIGN KEY ("requested_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "export_job" ADD CONSTRAINT "export_job_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -484,6 +513,8 @@ CREATE UNIQUE INDEX "acl_grant_unique" ON "acl_grant" USING btree ("container_id
 CREATE INDEX "acl_grant_subject_idx" ON "acl_grant" USING btree ("subject_type","subject_id");--> statement-breakpoint
 CREATE INDEX "agent_approval_user_idx" ON "agent_approval" USING btree ("user_id","state");--> statement-breakpoint
 CREATE UNIQUE INDEX "blob_reference_unique" ON "blob_reference" USING btree ("blob_id","container_id","role");--> statement-breakpoint
+CREATE INDEX "api_token_user_idx" ON "api_token" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "api_token_expires_idx" ON "api_token" USING btree ("expires_at");--> statement-breakpoint
 CREATE INDEX "blob_reference_container_idx" ON "blob_reference" USING btree ("container_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "blob_sha256_unique" ON "blob" USING btree ("sha256");--> statement-breakpoint
 CREATE INDEX "blob_refcount_idx" ON "blob" USING btree ("refcount");--> statement-breakpoint
@@ -501,6 +532,8 @@ CREATE INDEX "container_deleted_idx" ON "container" USING btree ("deleted_at") W
 CREATE INDEX "container_link_target_idx" ON "container" USING btree ("link_target_id") WHERE link_target_id is not null;--> statement-breakpoint
 CREATE INDEX "crdt_snapshot_doc_idx" ON "crdt_snapshot" USING btree ("container_id","doc_kind","created_at");--> statement-breakpoint
 CREATE INDEX "crdt_update_doc_seq_idx" ON "crdt_update" USING btree ("container_id","doc_kind","seq");--> statement-breakpoint
+CREATE UNIQUE INDEX "desktop_release_version_platform_unique" ON "desktop_release" USING btree ("version","platform");--> statement-breakpoint
+CREATE INDEX "desktop_release_platform_idx" ON "desktop_release" USING btree ("platform","published_at");--> statement-breakpoint
 CREATE INDEX "export_job_container_idx" ON "export_job" USING btree ("container_id");--> statement-breakpoint
 CREATE INDEX "export_job_status_idx" ON "export_job" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "idempotency_created_idx" ON "idempotency_record" USING btree ("created_at");--> statement-breakpoint

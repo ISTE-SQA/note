@@ -1,3 +1,4 @@
+import type { TokenScope } from "@note/protocol";
 import type { preHandlerHookHandler } from "fastify";
 import type { ChatService } from "./agent/chats.js";
 import type { LlmProvider } from "./agent/provider.js";
@@ -25,7 +26,9 @@ import type { Database } from "./db/index.js";
 import type { ExportService } from "./exports/service.js";
 import type { Jobs } from "./jobs/queue.js";
 import type { PluginRegistry } from "./plugins/registry.js";
+import type { ReleaseService } from "./releases/service.js";
 import type { SearchService } from "./search/service.js";
+import type { ApiTokenService, TokenPrincipal } from "./tokens/service.js";
 import type { SyncHub } from "./ws/sync.js";
 import type { NotificationService } from "./shell/notifications.js";
 import type { ViewGroupService } from "./shell/view-groups.js";
@@ -65,6 +68,10 @@ declare module "fastify" {
         /** The other search door: what a mirror has and this instance has not fetched (ADR 0062). */
         upstreamSearch: UpstreamSearchService;
         instanceSettings: InstanceSettingsService;
+        /** Personal access tokens: minting, listing, revoking and verifying them (ADR 0100). */
+        apiTokens: ApiTokenService;
+        /** The desktop installers this instance serves, and the feed the app updates from (ADR 0101). */
+        releases: ReleaseService;
         exportService: ExportService;
         /** Per-user view groups and their pane layouts (§6.1, §6.3). */
         viewGroups: ViewGroupService;
@@ -89,6 +96,11 @@ declare module "fastify" {
          * backend call (D9).
          */
         requireUserOrService: preHandlerHookHandler;
+        /**
+         * preHandler factory: rejects with 401/403 unless a personal access token carrying `scope`
+         * is present. Never sets `principal` — a token is not a session (ADR 0100).
+         */
+        requireTokenScope: (scope: TokenScope) => preHandlerHookHandler;
     }
 
     interface FastifyRequest {
@@ -99,5 +111,10 @@ declare module "fastify" {
          * at the same time as `principal`.
          */
         service?: ServicePrincipal;
+        /**
+         * Populated by `requireTokenScope`. A personal access token is never a session, so this is
+         * set instead of `principal`, never alongside it (ADR 0100).
+         */
+        token?: TokenPrincipal;
     }
 }

@@ -1,7 +1,9 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { scopeNeedsAdmin, type TokenScope } from "@note/protocol";
+import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
 import fp from "fastify-plugin";
 import { forbidden, unauthorized } from "../http/errors.js";
 import { serviceTokenPrefix } from "../plugins/registry.js";
+import { apiTokenPrefix, missingScope } from "../tokens/service.js";
 import { verifyAccessToken } from "./tokens.js";
 
 export const refreshCookieName = "note_refresh";
@@ -71,9 +73,50 @@ export function mediaCookieOptions(config: { PUBLIC_ORIGIN: string; ACCESS_TOKEN
     };
 }
 
+/**
+ * The sibling of {@link mediaCookieName}, for the one other thing a browser fetches as a navigation:
+ * a desktop installer (ADR 0101).
+ *
+ * Downloading a 200 MB file has to be a navigation — the browser streams it to disk with a progress
+ * bar and a Save dialog, where `fetch` would hold the whole thing in a Blob in the tab — and a
+ * navigation carries cookies and nothing else. Every constraint the media cookie is narrow by is
+ * repeated here rather than relaxed: `GET` only, `SameSite=Strict`, `httpOnly`, and a path of
+ * `/api/desktop` so it is attached to nothing else in the application.
+ *
+ * A separate name and not a second path for the same one, because `request.cookies[name]` cannot
+ * tell two same-named cookies apart and would silently pick whichever the browser sent first.
+ */
+export const downloadCookieName = "note_download";
+
+export function downloadCookieOptions(config: { PUBLIC_ORIGIN: string; ACCESS_TOKEN_TTL: number }) {
+    return {
+        httpOnly: true,
+        sameSite: "strict" as const,
+        secure: secureCookies(config),
+        path: "/api/desktop",
+        maxAge: config.ACCESS_TOKEN_TTL
+    };
+}
+
 /** The blob reads the media cookie is allowed to authenticate, and nothing else. */
 function isMediaRead(request: FastifyRequest): boolean {
     return request.method === "GET" && request.url.split("?", 1)[0]!.endsWith("/content");
+}
+
+/** The release reads the download cookie is allowed to authenticate, and nothing else. */
+function isReleaseRead(request: FastifyRequest): boolean {
+    return request.method === "GET" && request.url.split("?", 1)[0]!.startsWith("/api/desktop/updates/");
+}
+
+/** Whichever of the two narrow cookies this request is eligible for, if any. */
+function navigationCookie(request: FastifyRequest): string | undefined {
+    if (isMediaRead(request)) {
+        return request.cookies[mediaCookieName];
+    }
+    if (isReleaseRead(request)) {
+        return request.cookies[downloadCookieName];
+    }
+    return undefined;
 }
 
 function bearerToken(request: FastifyRequest): string | undefined {
@@ -183,7 +226,7 @@ function enforceScope(request: FastifyRequest): void {
 async function authenticate(app: FastifyInstance, request: FastifyRequest): Promise<void> {
     // The header first, always: the cookie is a fallback for the requests a browser makes on its own,
     // not an alternative a caller may choose.
-    const token = bearerToken(request) ?? (isMediaRead(request) ? request.cookies[mediaCookieName] : undefined);
+    const token = bearerToken(request) ?? navigationCookie(request);
     if (!token) {
         throw unauthorized("Missing access token");
     }
@@ -203,6 +246,7 @@ export const authPlugin = fp(
     async (app: FastifyInstance) => {
         app.decorateRequest("principal", undefined);
         app.decorateRequest("service", undefined);
+        app.decorateRequest("token", undefined);
 
         app.decorate("requireUser", async function (request: FastifyRequest, _reply: FastifyReply) {
             await authenticate(app, request);
@@ -239,11 +283,44 @@ export const authPlugin = fp(
          * downstream can mistake one for the other. Which of the two ACL rules then applies is
          * `AclService.requireActor`'s decision alone.
          */
+        /**
+         * preHandler factory: a personal access token carrying `scope`, and nothing else (ADR 0100).
+         *
+         * **It is not a session and must never become one.** The credential is deliberately absent
+         * from `requireUser`, `requireAdmin` and `requireUserOrService`: a token in a file on
+         * somebody's laptop may reach exactly the endpoints that have declared which scope they
+         * want, and every other route refuses it for the same reason it refuses a random string —
+         * nothing there knows what it is. That is `enforceScope`'s lesson applied before the fact
+         * rather than after: what a narrow credential may reach is an allowlist, so a route added
+         * tomorrow is out of reach until somebody puts it in reach on purpose.
+         *
+         * The account's role is re-read on every request by `ApiTokenService.verify`, so a
+         * `releases:write` token whose holder has since been demoted authenticates and is then
+         * refused here — the credential is valid and the permission is gone, and the two are
+         * different sentences.
+         */
+        app.decorate("requireTokenScope", function (scope: TokenScope): preHandlerHookHandler {
+            return async function (request: FastifyRequest, _reply: FastifyReply) {
+                const presented = bearerToken(request);
+                if (!presented?.startsWith(apiTokenPrefix)) {
+                    throw unauthorized("This endpoint needs a personal access token");
+                }
+                const token = await app.apiTokens.verify(presented);
+                if (!token.scopes.includes(scope)) {
+                    throw missingScope(scope);
+                }
+                if (scopeNeedsAdmin(scope) && token.role !== "admin") {
+                    throw forbidden("Administrator role required");
+                }
+                request.token = token;
+            };
+        });
+
         app.decorate("requireUserOrService", async function (request: FastifyRequest, _reply: FastifyReply) {
             // Same order as `authenticate`: the header is the credential, and the media cookie is the
             // fallback for the one thing that cannot send a header — a browser fetching bytes for an
             // element it is rendering. A service token never arrives that way.
-            const token = bearerToken(request) ?? (isMediaRead(request) ? request.cookies[mediaCookieName] : undefined);
+            const token = bearerToken(request) ?? navigationCookie(request);
             if (!token) {
                 throw unauthorized("Missing access token");
             }

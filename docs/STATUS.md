@@ -8718,7 +8718,7 @@ The surrounding code had been built to receive a walk that was never written: `s
 `Backfill` class by name, and `meta`/`setMeta` were documented as "the backfill's watermark" with zero
 call sites. `packages/desktop/src/store/backfill.ts` is that class. Per container: the row, every page
 of children, the §5 text projection, the blobs it references — under the same URL the shell builds,
-`containerId` and all, because the store is keyed by path *and* query — and the CRDT snapshot, which
+`containerId` and all, because the store is keyed by path _and_ query — and the CRDT snapshot, which
 is applied into the peer rather than cached, since nothing reads that URL.
 
 **The interesting decision is what it refuses to ask for.** MediaWiki and RocketChat containers are
@@ -8727,7 +8727,7 @@ else's system into this one. A checkbox about disk space must not do that, so th
 closed, and a test fails if any path it asks for ever matches those. The one endpoint on the list that
 reaches a plugin at all is `toText`, which is defined not to fetch.
 
-Four requests a second — the server's limit is keyed by address *and bearer*, and the walk carries the
+Four requests a second — the server's limit is keyed by address _and bearer_, and the walk carries the
 window's own — and a `429` is waited out. Interruptible, and resumed by restarting: a pass skips what
 the copy holds and **answers those skips out of the copy**, so an interrupted pass does not lose the
 child ids in the listings it already had.

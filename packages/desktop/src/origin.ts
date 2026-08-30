@@ -696,21 +696,48 @@ export class LocalOrigin {
             headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
             redirect: "manual"
         });
-        const body = Buffer.from(await upstream.arrayBuffer());
         if (upstream.status !== 200) {
-            return { status: upstream.status, body };
+            return { status: upstream.status, body: Buffer.from(await upstream.arrayBuffer()) };
         }
-        // The same ceiling the request path has: a body too big to hold is answered from the server
-        // and not kept, rather than held in memory to be thrown away.
-        if (body.length <= storableBytes) {
-            const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-            try {
-                store.put(path, { status: 200, contentType, body });
-            } catch (error) {
-                this.options.log.warn({ err: error, path }, "could not keep a response");
+
+        /*
+         * The 64 MB ceiling, applied **before** the bytes are in memory rather than after.
+         *
+         * On the request path a body too big to keep is still streamed to the window, so collecting
+         * it and finding out is free — the bytes were passing through anyway. Here nobody is waiting
+         * for them: a body this size cannot be stored, so downloading it is bandwidth spent to throw
+         * it away, and `arrayBuffer()` on a two-gigabyte video would do that inside the main process.
+         * A declared length is refused outright; an undeclared one is cut off the moment it passes
+         * the line.
+         */
+        const declared = Number(upstream.headers.get("content-length"));
+        if (Number.isFinite(declared) && declared > storableBytes) {
+            await upstream.body?.cancel();
+            this.options.log.debug({ path, declared }, "too big for the local copy; left on the server");
+            return { status: 200, body: Buffer.alloc(0) };
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        // The same cast the streaming path above uses: a `ReadableStream` is async-iterable in Node
+        // and has been for years, and the DOM lib this project compiles against does not say so.
+        const incoming = (upstream.body ?? []) as unknown as AsyncIterable<Uint8Array>;
+        for await (const chunk of incoming) {
+            total += chunk.length;
+            if (total > storableBytes) {
+                this.options.log.debug({ path }, "too big for the local copy; left on the server");
+                return { status: 200, body: Buffer.alloc(0) };
             }
-            this.options.projection?.absorb(contentType, body);
+            chunks.push(Buffer.from(chunk));
         }
+
+        const body = Buffer.concat(chunks);
+        const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+        try {
+            store.put(path, { status: 200, contentType, body });
+        } catch (error) {
+            this.options.log.warn({ err: error, path }, "could not keep a response");
+        }
+        this.options.projection?.absorb(contentType, body);
         return { status: 200, body };
     }
 

@@ -57,6 +57,16 @@ async function startUpstream(): Promise<void> {
             response.end("export const version = 1;");
             return;
         }
+        // Something far too large for the copy to hold, declared and never sent: what is being
+        // checked is that nothing downloads it, so sending 64 MB in a test would be the bug.
+        if (request.url === "/api/blobs/huge/content") {
+            response.writeHead(200, { "content-type": "video/mp4", "content-length": String(200 * 1024 * 1024) });
+            response.flushHeaders();
+            // Dropped rather than left hanging: the client cancels the moment it reads the length,
+            // and a socket nobody closes makes the server outlive the test.
+            setTimeout(() => response.destroy(), 50);
+            return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ path: request.url }));
     });
@@ -251,5 +261,50 @@ describe("the copy at rest", () => {
         stranger.close();
 
         expect(store.get("/api/containers/roots")).toBeUndefined();
+    });
+});
+
+/**
+ * The door the "Everything" walk goes through (ADR 0103).
+ *
+ * It is a method on the origin rather than a `fetch` in `Backfill` because the store is keyed by
+ * `pathname + search`: a copy fetched under a URL a client would never send is a row nothing will
+ * ever read.
+ */
+describe("warming a path for the walk", () => {
+    /** The walk carries the window's bearer, which the origin remembers off a proxied request. */
+    async function signIn(): Promise<void> {
+        await ask("/api/containers/roots", { headers: { authorization: "Bearer test-token" } });
+    }
+
+    it("fetches and keeps a path the window has never asked for", async () => {
+        await signIn();
+
+        const answer = await origin.warm("/api/containers/deep/children?limit=200");
+
+        expect(answer?.status).toBe(200);
+        expect(origin.held("/api/containers/deep/children?limit=200")?.body.toString()).toContain("deep");
+        expect(store.get("/api/containers/deep/children?limit=200")).toBeDefined();
+    });
+
+    it("stands down when the window has not authenticated yet", async () => {
+        expect(await origin.warm("/api/containers/roots")).toBeUndefined();
+    });
+
+    /**
+     * The ceiling, applied before the bytes are in memory.
+     *
+     * On the request path a body too big to keep is streamed to the window anyway, so finding out
+     * afterwards costs nothing. Here nobody is waiting for it: `arrayBuffer()` on a two-gigabyte
+     * video would pull the whole thing into the main process in order to throw it away.
+     */
+    it("does not download a body it could never keep", async () => {
+        await signIn();
+
+        const answer = await origin.warm("/api/blobs/huge/content");
+
+        expect(answer?.status).toBe(200);
+        expect(answer?.body.length).toBe(0);
+        expect(store.get("/api/blobs/huge/content")).toBeUndefined();
     });
 });

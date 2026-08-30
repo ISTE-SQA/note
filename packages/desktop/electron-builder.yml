@@ -79,6 +79,13 @@ win:
 nsis:
   # Per-user, so installing needs no administrator. An internal tool that demands elevation is an
   # internal tool that half the people who need it cannot install.
+  #
+  # **And so an update can be silent** (ADR 0104). Updates run this installer with `/S --updated`
+  # while the app is quitting, and the only thing on that path that could put something on screen is
+  # UAC. Per-user installs never elevate, so nothing can prompt. `oneClick: false` is fine alongside
+  # it: electron-builder's assisted installer honours `/S`, and `initMultiUser` finds the existing
+  # installation in `HKCU\Software\<appId>\InstallLocation` and reuses its directory without
+  # showing the page that let somebody choose it in the first place.
   perMachine: false
   oneClick: false
   allowToChangeInstallationDirectory: true

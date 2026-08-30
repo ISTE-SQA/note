@@ -28,6 +28,15 @@ import type { Session } from "./session.js";
  * where its updates live. This one cannot: the app is pointed at an instance on its first run, and
  * *that* instance is the one whose releases it should take. So `electron-builder.yml` carries a
  * placeholder provider — only so the channel files are emitted — and the real URL is set here.
+ *
+ * **And it is silent (ADR 0104).** The first version of this made a download a button and an install
+ * another one, on the reasoning that a download is somebody's bandwidth. On Windows the second button
+ * then spawned the NSIS installer with its window up, so keeping up to date meant clicking Download,
+ * clicking Restart and install, and then clicking through a setup wizard for software already
+ * installed. Nobody wants a setup wizard for an app they are already running. So: it downloads when it
+ * finds something, and installs on the way out, with `/S` — a person closes Note and the next launch
+ * is the new version. See {@link Updater.ready} for the two flags that is, and ADR 0104 for why the
+ * bandwidth argument does not survive contact with an internal tool on a LAN.
  */
 
 /** What this build is, in electron-builder's vocabulary, which is what the feed is keyed by. */
@@ -54,6 +63,22 @@ export type UpdateState =
     | { state: "ready"; version: string }
     | { state: "failed"; message: string };
 
+/**
+ * When it looks.
+ *
+ * The first look is a delay rather than a launch-time call because the check needs the window's
+ * bearer, and at launch the window has not made a request yet ({@link LocalOrigin.lastBearer}).
+ * `retry` is for exactly that case and for a first run with no server configured: both are states
+ * that end on their own, so asking again shortly is the whole of the handling.
+ *
+ * `period` is six hours rather than a day because the install happens on quit. A day means a release
+ * published this morning reaches somebody who restarts every evening two days later; six hours means
+ * a copy left open through a working day has it downloaded before they close it.
+ */
+const firstCheck = 45_000;
+const retry = 30_000;
+const period = 6 * 60 * 60 * 1000;
+
 export interface UpdaterOptions {
     session: Session;
     origin: LocalOrigin;
@@ -65,6 +90,8 @@ export class Updater {
     private state: UpdateState = { state: "idle" };
     private updater: AppUpdater | undefined;
     private timer: NodeJS.Timeout | undefined;
+    /** Set by {@link check} when it refused for a reason that ends by itself. */
+    private soon = false;
 
     constructor(private readonly options: UpdaterOptions) {}
 
@@ -77,27 +104,36 @@ export class Updater {
     }
 
     /**
-     * Starts checking: once a few minutes after launch, and daily after that.
+     * Starts looking, and keeps looking. Nothing else has to be called for a copy to update itself.
      *
-     * Not at the very first moment, because at that point the window has not made a request yet and
-     * there is therefore no bearer to check with — see {@link LocalOrigin.lastBearer}. Waiting is
-     * simpler and more honest than a retry loop around a credential that arrives on its own.
+     * One rescheduling timeout rather than an interval, so the gap can be the short one while it is
+     * still waiting for a credential and the long one once it has had one — see the constants above.
      */
     start(): void {
         if (!currentPlatform()) {
             this.set({ state: "unsupported", reason: `${process.platform}-${process.arch} has no releases` });
             return;
         }
-        this.timer = setInterval(() => void this.check(), 24 * 60 * 60 * 1000);
-        this.timer.unref?.();
-        setTimeout(() => void this.check(), 3 * 60 * 1000).unref?.();
+        this.schedule(firstCheck);
     }
 
     stop(): void {
         if (this.timer) {
-            clearInterval(this.timer);
+            clearTimeout(this.timer);
             this.timer = undefined;
         }
+    }
+
+    private schedule(delay: number): void {
+        if (this.timer) {
+            clearTimeout(this.timer);
+        }
+        this.timer = setTimeout(() => {
+            void this.check().then(() => this.schedule(this.soon ? retry : period));
+        }, delay);
+        // The updater must never be the reason a process stays alive: `unref` on a timer that only
+        // ever asks a question means quitting is quitting.
+        this.timer.unref?.();
     }
 
     /** Asks the instance whether there is anything newer. Safe to call at any time. */
@@ -109,10 +145,15 @@ export class Updater {
         if (!platform) {
             return this.set({ state: "unsupported", reason: `${process.platform}-${process.arch} has no releases` });
         }
+        // Both of these end on their own — a first run reaches the setup page, and a window signs
+        // in — so they are a reason to ask again shortly rather than to wait out the long period.
+        this.soon = false;
         if (!server) {
+            this.soon = true;
             return this.set({ state: "unsupported", reason: "No server is configured yet" });
         }
         if (!bearer) {
+            this.soon = true;
             return this.set({ state: "unsupported", reason: "Sign in first — the release feed needs a session" });
         }
         // In development the app runs from a checkout, where there is no packaged version to compare
@@ -137,7 +178,13 @@ export class Updater {
         return this.state;
     }
 
-    /** Downloads what the last check found. Separate, because a download is somebody's bandwidth. */
+    /**
+     * Downloads what the last check found.
+     *
+     * Ordinarily nobody calls this: `autoDownload` is on, so a check that finds something has already
+     * started. It stays because the bridge action exists and because a download that failed — a
+     * dropped VPN mid-transfer — should have something to press other than "wait six hours".
+     */
     async download(): Promise<UpdateState> {
         if (this.state.state !== "available") {
             return this.state;
@@ -153,14 +200,22 @@ export class Updater {
     }
 
     /**
-     * Quits and installs. The last thing this process does, so anything unsaved is already saved:
-     * the outbox is on disk and the CRDT documents are checkpointed on the way out.
+     * Installs now rather than on the way out, and comes back up on the new version.
+     *
+     * The two arguments are the whole difference between this and what the app used to do.
+     * `isSilent` puts `/S` on the NSIS command line, so the installer does its work with no window;
+     * without it a person who asked to restart got a setup wizard for software they already had.
+     * `isForceRunAfter` is what makes it a restart rather than a quit — the installed app relaunches
+     * itself, which is the only reason to press this instead of just closing the window.
+     *
+     * Safe at any time: it is the last thing this process does, so anything unsaved is already
+     * saved — the outbox is on disk and the CRDT documents are checkpointed on the way out.
      */
     install(): void {
         if (this.state.state !== "ready" || !this.updater) {
             return;
         }
-        this.updater.quitAndInstall();
+        this.updater.quitAndInstall(true, true);
     }
 
     /**
@@ -190,10 +245,18 @@ export class Updater {
                 `electron-updater exported no autoUpdater (keys: ${Object.keys(module).join(", ") || "none"})`
             );
         }
-        // Both off: this class decides when, so that a download is a choice somebody made and an
-        // install happens when they are ready rather than under their hands.
-        autoUpdater.autoDownload = false;
-        autoUpdater.autoInstallOnAppQuit = false;
+        // The two flags that make an update something nobody has to do (ADR 0104).
+        //
+        // `autoDownload`: a check that finds a release fetches it there and then. `autoInstallOnAppQuit`:
+        // electron-updater registers a quit handler that runs the installer with `/S`, silently, as
+        // this process exits — so the next launch is the new version and there was never a window.
+        // Both were off, and every step between "there is an update" and "it is installed" was a
+        // button somebody had to find in a settings dialog.
+        autoUpdater.autoDownload = true;
+        autoUpdater.autoInstallOnAppQuit = true;
+        // Our NSIS target is a full installer, not a web one. Saying so skips a differential-download
+        // path that does not apply and a warning the library logs on every download when it is unset.
+        autoUpdater.disableWebInstaller = true;
         autoUpdater.logger = null;
 
         autoUpdater.on("update-available", (info) => this.set({ state: "available", version: info.version }));

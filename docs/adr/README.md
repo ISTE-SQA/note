@@ -141,3 +141,5 @@ Nothing outstanding.
 | [0100](0100-a-token-is-not-a-session.md)                                   | A token is not a session — scoped, revocable credentials for scripts                | accepted   |
 | [0101](0101-the-installer-comes-from-the-instance.md)                      | The installer comes from the instance, and the app updates from it                  | accepted   |
 | [0102](0102-a-registration-follows-the-build.md)                           | A registration follows the build, without anybody asking it to                      | accepted   |
+| [0103](0103-the-everything-walk-copies-and-does-not-pull.md)               | The "Everything" walk copies this instance, and does not pull from anyone else's    | accepted   |
+| [0104](0104-an-update-installs-itself-on-the-way-out.md)                   | An update installs itself, on the way out                                           | accepted   |

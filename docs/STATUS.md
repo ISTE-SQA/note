@@ -8814,3 +8814,41 @@ a main process with the field stripped.
 This is the shape every "the shell is newer than the app" bug takes, and it will keep happening: the
 shell is always the newer half. A field added to a bridge payload is optional until every installed
 app has been replaced, which is never.
+
+## The desktop update is silent now (2026-08-30)
+
+Reported: _"I do not like update functionality. On Windows this downloads an installer which is quite
+weird user experience. I would like to have a completely silent background update."_
+
+They were right, and the cause was four values in `packages/desktop/src/updater.ts`. ADR 0101 set
+`autoDownload = false` and `autoInstallOnAppQuit = false` deliberately — "a download is somebody's
+bandwidth" — and then `install()` called `quitAndInstall()`, whose default for `isSilent` is `false`.
+On Windows that spawns the NSIS installer **with its window up**. So keeping an installed copy current
+meant: open Settings, press Check, press Download, press Restart and install, and then click through a
+setup wizard for software already installed and in the act of closing itself.
+
+Now: `autoDownload = true`, `autoInstallOnAppQuit = true`, `disableWebInstaller = true`, and the one
+remaining button calls `quitAndInstall(true, true)` — silent, and relaunching, which is the only reason
+to press it rather than just closing the window. Checks are every six hours instead of daily (the
+install happens on quit, so the bytes have to be there _before_ somebody quits), with the first at 45s
+and a 30s retry while the check is still refusing for a reason that ends by itself — no server
+configured, or no window signed in yet, which is the bearer the whole design borrows.
+
+**The silent path was read out of electron-builder's own NSIS templates rather than assumed**, because
+`oneClick: false` makes it a fair question: `installSection.nsh` honours `${isForceRun}` under
+`${Silent}`, `assistedInstaller.nsh`'s `initMultiUser` selects per-user mode from
+`HKCU\Software\<appId>\InstallLocation` with no page shown, `multiUser.nsh` takes `$INSTDIR` from the
+same key, and `_CHECK_APP_RUNNING` sees `--updated` and waits for the app to exit instead of showing
+its dialog. `perMachine: false` is what keeps UAC off the path entirely. ADR 0104 has all of it.
+
+The settings panel is now a report rather than a console: no state in it asks for a click, `available`
+is momentary, `ready` says when the install will happen, and the download draws a bar instead of a
+percentage in a sentence. Verified in a real browser against the running stack with a stubbed bridge —
+all eight states, the button hidden while something is happening, no layout jump, the bar at 41%
+translated -436.6 of 740px, and `install` reaching the bridge. `packages/desktop/test/updater-silent.test.ts`
+mocks `electron-updater` and covers the three defaults that were the bug; each was put back and each
+test failed.
+
+**This needs an installer to reach anybody.** `updater.ts` is main-process. A copy running 0.1.5 still
+has the old updater, so the _last_ manual update is the one that gets somebody onto a build that never
+asks again.

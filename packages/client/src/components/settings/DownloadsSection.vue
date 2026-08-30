@@ -4,6 +4,7 @@ import { api } from "@/state/auth";
 import { desktopBridge, desktopUpdate, refreshDesktopUpdate, type UpdateState } from "@/lib/desktop-update";
 import { shellNativeContract } from "@/lib/native-contract";
 import { Button } from "@note/ui/button";
+import { Progress } from "@note/ui/progress";
 import { releasePlatformLabels, type DesktopRelease, type ReleasePlatform } from "@note/protocol";
 import { Apple, Download, Loader2, Monitor, RefreshCw, Terminal } from "@lucide/vue";
 import { computed, onMounted, onUnmounted, ref, type Component } from "vue";
@@ -73,28 +74,51 @@ async function act(action: "check" | "download" | "install"): Promise<void> {
     }
 }
 
-/** One sentence per state, so the panel never shows a verb without a subject. */
+/**
+ * One sentence per state, so the panel never shows a verb without a subject.
+ *
+ * Every one of these describes something happening on its own (ADR 0104). There is no state whose
+ * sentence asks for a click: `available` is momentary because the download starts itself, and `ready`
+ * says when it will be installed rather than offering to install it. The panel is a report.
+ */
 const updateLine = computed<string>(() => {
     const state: UpdateState | undefined = desktopUpdate.value;
     switch (state?.state) {
         case "checking":
             return "Checking with the server…";
         case "current":
-            return "This is the newest release the server has.";
+            return "Up to date.";
         case "available":
-            return `Version ${state.version} is available.`;
+            return `Version ${state.version} — starting the download.`;
         case "downloading":
-            return `Downloading ${state.version} — ${state.percent}%.`;
+            return `Downloading version ${state.version} — ${state.percent}%.`;
         case "ready":
-            return `Version ${state.version} is ready to install.`;
+            return `Version ${state.version} is downloaded, and installs the next time you close Note.`;
         case "unsupported":
             return state.reason;
         case "failed":
             return state.message;
         default:
-            return "";
+            return "Note keeps itself up to date in the background.";
     }
 });
+
+/** Something is happening on its own, so there is nothing to offer and nothing to ask. */
+const working = computed(
+    () =>
+        desktopUpdate.value?.state === "checking" ||
+        desktopUpdate.value?.state === "available" ||
+        desktopUpdate.value?.state === "downloading"
+);
+
+/**
+ * The download, as a quantity.
+ *
+ * A percentage in a sentence is a number somebody has to read; the same number as a bar is a glance.
+ * The offline copy beside this one learned that the hard way (ADR 0103) and this is the same lesson,
+ * on the one state here that has a denominator.
+ */
+const downloading = computed(() => (desktopUpdate.value?.state === "downloading" ? desktopUpdate.value : undefined));
 
 let stop: (() => void) | undefined;
 
@@ -113,17 +137,23 @@ onUnmounted(() => stop?.());
             <h2 class="text-lg font-medium">Desktop app</h2>
             <p class="mt-1 text-sm text-muted-foreground">
                 Note as an application, with an offline copy of what you use and a VPN to reach this server from outside
-                the network.
+                the network. It updates itself from this server; nothing has to be reinstalled.
             </p>
         </div>
 
-        <!-- Desktop only: the same question the downloads answer, asked about this copy. -->
+        <!--
+            Desktop only: the same question the downloads answer, asked about this copy.
+
+            Nothing here is required. The app checks, downloads and installs on its own (ADR 0104), so
+            this panel exists to say what it is doing and to offer the one thing impatience wants — not
+            to install, which happens anyway, but to have it happen *now* instead of at the next close.
+        -->
         <div v-if="isDesktop" class="flex flex-col gap-2 rounded-lg border p-4" data-testid="update-panel">
             <div class="flex items-center justify-between gap-3">
                 <div class="min-w-0">
                     <div class="text-sm font-medium">This copy</div>
                     <div class="text-xs text-muted-foreground" data-testid="update-status">
-                        {{ updateLine || "Ask the server whether there is a newer release." }}
+                        {{ updateLine }}
                     </div>
                 </div>
                 <Button
@@ -133,34 +163,31 @@ onUnmounted(() => stop?.());
                     data-testid="update-install"
                     @click="act('install')"
                 >
-                    Restart and install
+                    Restart now
                 </Button>
+                <!--
+                    Hidden while something is happening rather than disabled: a button that says
+                    "check for updates" beside a line saying "downloading — 40%" is asking a question
+                    that has visibly been answered.
+                -->
                 <Button
-                    v-else-if="desktopUpdate?.state === 'available'"
-                    size="sm"
-                    :disabled="busy"
-                    data-testid="update-download"
-                    @click="act('download')"
-                >
-                    <Download class="size-3.5" />
-                    Download
-                </Button>
-                <Button
-                    v-else
+                    v-else-if="!working"
                     size="sm"
                     variant="outline"
-                    :disabled="busy || desktopUpdate?.state === 'checking' || desktopUpdate?.state === 'downloading'"
+                    :disabled="busy"
                     data-testid="update-check"
                     @click="act('check')"
                 >
-                    <component
-                        :is="busy || desktopUpdate?.state === 'checking' ? Loader2 : RefreshCw"
-                        class="size-3.5"
-                        :class="(busy || desktopUpdate?.state === 'checking') && 'animate-spin'"
-                    />
-                    Check for updates
+                    <component :is="busy ? Loader2 : RefreshCw" class="size-3.5" :class="busy && 'animate-spin'" />
+                    Check now
                 </Button>
             </div>
+            <Progress
+                v-if="downloading"
+                :model-value="downloading.percent"
+                class="h-1.5"
+                data-testid="update-progress"
+            />
         </div>
 
         <div class="flex flex-col gap-2">

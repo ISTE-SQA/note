@@ -7,6 +7,7 @@ import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
+import { Backfill } from "./store/backfill.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { Projection } from "./store/projection.js";
@@ -76,6 +77,8 @@ let database: LocalDatabase | undefined;
 let projection: Projection | undefined;
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
+let backfill: Backfill | undefined;
+let backfilling: ReturnType<typeof setInterval> | undefined;
 let courier: Courier | undefined;
 let vpn: VpnRoute | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
@@ -202,6 +205,45 @@ async function start(): Promise<void> {
         onChange: (state) => window?.webContents.send("note:update-changed", state)
     });
     updater.start();
+
+    /**
+     * The "Everything" walk (ADR 0041), when that is the setting.
+     *
+     * Considered on a timer rather than started once, for the same reason the updater waits: it goes
+     * through the proxy carrying the window's own bearer, and at launch the window has not made a
+     * request yet. A pass that finds no credential stops without a watermark, so the next tick picks
+     * it up — and a pass that finished recently is left alone rather than re-walked, which is what
+     * makes a frequent tick free.
+     */
+    if (store) {
+        backfill = new Backfill({
+            warm: (path) => origin!.warm(path),
+            held: (path) => origin!.held(path),
+            store,
+            ...(documents && { documents }),
+            log,
+            // Only the ends of a pass: `report` fires on every request, and a line per request in
+            // the log would be the copy's own noise drowning out everything it was copying past.
+            onProgress: (progress) => {
+                if (progress.state !== "running") {
+                    log.info({ ...progress }, "the local copy's pass ended");
+                }
+            }
+        });
+        const consider = (): void => {
+            if (session?.policy().mode !== "all") {
+                return;
+            }
+            const last = backfill?.completedAt();
+            if (last && Date.now() - Date.parse(last) < 6 * 60 * 60 * 1000) {
+                return;
+            }
+            backfill?.start();
+        };
+        setTimeout(consider, 60_000).unref?.();
+        backfilling = setInterval(consider, 10 * 60 * 1000);
+        backfilling.unref?.();
+    }
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
     // that decides what to drop on every request spends more time deciding than fetching.
@@ -480,13 +522,23 @@ function registerHandlers(): void {
             // the local copy off means now, and somebody who has just lowered the limit wants the
             // disk back.
             store?.enforce(policy);
+            // And the walk, which is the other half of the same immediacy: somebody who has just
+            // asked for everything is watching the settings line to see it start.
+            if (policy.mode === "all") {
+                backfill?.start();
+            } else {
+                backfill?.stop();
+            }
         }
         return {
             ok: true,
             policy: session?.policy() ?? null,
             // Reported so the settings dialog can show what the setting has actually cost.
             usage: store?.size() ?? { bytes: 0, rows: 0 },
-            available: store !== undefined
+            available: store !== undefined,
+            // What the copy is doing about it, so "Everything" is visibly a thing that happens
+            // rather than a checkbox that goes quiet.
+            backfill: backfill ? { ...backfill.progress(), completedAt: backfill.completedAt() } : null
         };
     });
 
@@ -578,6 +630,8 @@ app.on("before-quit", (event) => {
     }
     shuttingDown = true;
     clearInterval(enforcing);
+    clearInterval(backfilling);
+    backfill?.stop();
     clearInterval(checkpointing);
     courier?.stop();
     // The helper exits on its own when this process goes — it watches the pipe — but saying so is

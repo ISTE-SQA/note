@@ -40,6 +40,11 @@ onUnmounted(() => stopWatching?.());
 onMounted(async () => {
     stopWatching = watchOutbox();
     await loadOfflineState();
+    polling = setInterval(() => {
+        if (backfill.value?.state === "running") {
+            void loadOfflineState();
+        }
+    }, 2000);
     const policy = offlineState.value?.policy;
     if (policy?.mode === "recent") {
         limitGb.value = Math.max(0.1, Math.round((policy.limitBytes / 1e9) * 10) / 10);
@@ -48,6 +53,39 @@ onMounted(async () => {
 
 const mode = computed(() => offlineState.value?.policy.mode ?? "recent");
 const usage = computed(() => offlineState.value?.usage ?? { bytes: 0, rows: 0 });
+
+/**
+ * What the "Everything" walk is doing (ADR 0041).
+ *
+ * Polled while it runs, because the alternative is a bridge method and therefore a raised
+ * `nativeContract`. Two seconds is slow enough to cost nothing and fast enough that pressing
+ * "Everything" visibly starts something, which is the whole complaint this line answers: the setting
+ * used to go quiet and copy nothing.
+ */
+const backfill = computed(() => offlineState.value?.backfill ?? undefined);
+
+const backfillLine = computed(() => {
+    const progress = backfill.value;
+    if (mode.value !== "all" || !progress) {
+        return undefined;
+    }
+    const copied = `${progress.containers} ${progress.containers === 1 ? "container" : "containers"}`;
+    switch (progress.state) {
+        case "running":
+            return `Copying — ${copied} so far, ${formatBytes(progress.bytes)} of files.`;
+        case "done":
+            return `Copied ${copied}. It checks again for anything new every few hours.`;
+        case "stopped":
+            return `Paused after ${copied}. It picks up where it left off.`;
+        case "failed":
+            return `Stopped after ${copied}: ${progress.message ?? "something went wrong"}.`;
+        default:
+            return "Waiting to start.";
+    }
+});
+
+let polling: ReturnType<typeof setInterval> | undefined;
+onUnmounted(() => clearInterval(polling));
 
 async function choose(policy: OfflinePolicy): Promise<void> {
     failure.value = await setOfflinePolicy(policy);
@@ -184,6 +222,16 @@ const options = [
         <p class="text-sm text-muted-foreground" data-testid="offline-usage">
             Using {{ formatBytes(usage.bytes) }} for {{ usage.rows }} {{ usage.rows === 1 ? "item" : "items" }} on this
             machine.
+        </p>
+
+        <!--
+            The walk, said out loud. "Everything" is the one setting whose whole point is work that
+            happens later and elsewhere, and a setting like that with no line under it is
+            indistinguishable from one that does nothing — which is exactly how the missing walk went
+            unnoticed for as long as it did.
+        -->
+        <p v-if="backfillLine" class="text-sm text-muted-foreground" data-testid="offline-backfill">
+            {{ backfillLine }}
         </p>
 
         <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>

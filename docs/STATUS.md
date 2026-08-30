@@ -8707,3 +8707,31 @@ driving a real `linux-unpacked` build, which is the only way this part of the ap
 
 The whole path was then walked for the first time, 0.1.2 against an instance serving 0.1.3:
 `check -> {available, 0.1.3}`, `download -> {ready, 0.1.3}`. 0.1.3 is published for both platforms.
+
+**2026-08-30, "Everything" copied nothing (ADR 0103).** The offline setting's third value turned
+eviction off and did nothing else: `note:offline` set the policy and called `enforce`, and `enforce`
+for `"all"` returns on its first line. The copy still filled only from responses that happened to pass
+through the proxy, so somebody who chose "Everything" and waited got exactly what they had before —
+measured in a running app as 100 rows and 12,093,215 bytes, unchanged over a minute.
+
+The surrounding code had been built to receive a walk that was never written: `store.ts` referred to a
+`Backfill` class by name, and `meta`/`setMeta` were documented as "the backfill's watermark" with zero
+call sites. `packages/desktop/src/store/backfill.ts` is that class. Per container: the row, every page
+of children, the §5 text projection, the blobs it references — under the same URL the shell builds,
+`containerId` and all, because the store is keyed by path *and* query — and the CRDT snapshot, which
+is applied into the peer rather than cached, since nothing reads that URL.
+
+**The interesting decision is what it refuses to ask for.** MediaWiki and RocketChat containers are
+mirrored lazily, and `mirror`, `refresh` and the plugins' own `search` would pull more of somebody
+else's system into this one. A checkbox about disk space must not do that, so the walk's URL list is
+closed, and a test fails if any path it asks for ever matches those. The one endpoint on the list that
+reaches a plugin at all is `toText`, which is defined not to fetch.
+
+Four requests a second — the server's limit is keyed by address *and bearer*, and the walk carries the
+window's own — and a `429` is waited out. Interruptible, and resumed by restarting: a pass skips what
+the copy holds and **answers those skips out of the copy**, so an interrupted pass does not lose the
+child ids in the listings it already had.
+
+Verified in a real app on a profile with a working keyring: 8 containers, 50 requests, the PDF's 730
+bytes stored under `/api/blobs/<id>/content?containerId=<id>`, eight text projections, eight listings,
+and zero `crdt` rows in the cache because the snapshots went into the peer.

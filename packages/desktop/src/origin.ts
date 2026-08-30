@@ -673,6 +673,53 @@ export class LocalOrigin {
         return this.bearer;
     }
 
+    /**
+     * Fetches one `GET /api/…` from the server and keeps it, exactly as a proxied request would.
+     *
+     * This is the door the backfill goes through (ADR 0041's walk), and it is a method here rather
+     * than a `fetch` in that class for one reason: **the store is keyed by `pathname + search`**, so
+     * a copy fetched under a URL a client would never send is a row nothing will ever read. Going
+     * through the proxy's own vocabulary makes that impossible to get subtly wrong, and it means the
+     * projection is fed from the same bytes at the same moment, as it is on the request path.
+     *
+     * `undefined` when there is nothing to ask with or nowhere to ask — no bearer yet, no server, or
+     * a policy that keeps nothing. The caller reads that as "not now" rather than as a failure.
+     */
+    async warm(path: string): Promise<{ status: number; body: Buffer } | undefined> {
+        const store = this.options.store;
+        const remote = this.options.session.serverUrl();
+        const bearer = this.bearer;
+        if (!store || !remote || !bearer || this.options.session.policy().mode === "nothing") {
+            return undefined;
+        }
+        const upstream = await fetch(new URL(path, remote), {
+            headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
+            redirect: "manual"
+        });
+        const body = Buffer.from(await upstream.arrayBuffer());
+        if (upstream.status !== 200) {
+            return { status: upstream.status, body };
+        }
+        // The same ceiling the request path has: a body too big to hold is answered from the server
+        // and not kept, rather than held in memory to be thrown away.
+        if (body.length <= storableBytes) {
+            const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+            try {
+                store.put(path, { status: 200, contentType, body });
+            } catch (error) {
+                this.options.log.warn({ err: error, path }, "could not keep a response");
+            }
+            this.options.projection?.absorb(contentType, body);
+        }
+        return { status: 200, body };
+    }
+
+    /** What the copy holds for a path, so a walk can skip fetching what it already has. */
+    held(path: string): { body: Buffer; fetchedAt: number } | undefined {
+        const row = this.options.store?.get(path);
+        return row && { body: row.body, fetchedAt: row.fetchedAt };
+    }
+
     private rememberBearer(header: string | null): void {
         if (header?.startsWith("Bearer ")) {
             this.bearer = header.slice("Bearer ".length);

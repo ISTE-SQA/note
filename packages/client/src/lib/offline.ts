@@ -17,10 +17,31 @@ export type OfflinePolicy =
     | { mode: "recent"; limitBytes: number }
     | { mode: "all" };
 
+/**
+ * How the walk behind "Everything" is getting on (ADR 0041).
+ *
+ * Polled rather than pushed: reporting it live would need a bridge method, and a bridge method is a
+ * raised `nativeContract` — a new installer for every desktop client — to save a poll while one
+ * panel is open.
+ */
+export interface BackfillProgress {
+    state: "idle" | "running" | "done" | "stopped" | "failed";
+    containers: number;
+    requests: number;
+    skipped: number;
+    bytes: number;
+    startedAt?: string;
+    finishedAt?: string;
+    completedAt?: string;
+    message?: string;
+}
+
 export interface OfflineState {
     policy: OfflinePolicy;
     /** What the copy costs on this machine right now. */
     usage: { bytes: number; rows: number };
+    /** Null where this installation keeps nothing, so there is no walk to report on. */
+    backfill?: BackfillProgress | null;
     /**
      * False when the operating system offers no keyring to hold the store's key. There is then no
      * local copy at all, deliberately: an unencrypted one would be a silent downgrade of the thing
@@ -99,7 +120,8 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
         offlineState.value = {
             policy: answer.policy ?? { mode: "nothing" },
             usage: answer.usage ?? { bytes: 0, rows: 0 },
-            available: answer.available ?? false
+            available: answer.available ?? false,
+            backfill: answer.backfill ?? null
         };
         return undefined;
     } catch (error) {

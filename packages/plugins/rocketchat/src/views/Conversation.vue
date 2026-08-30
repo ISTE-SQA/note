@@ -3,8 +3,12 @@ import Composer from "../components/Composer.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { registerNavigator } from "../lib/navigators";
 import MessageRow from "../components/MessageRow.vue";
+import DiscussionList from "../components/DiscussionList.vue";
+import NewDiscussionDialog from "../components/NewDiscussionDialog.vue";
 import PersonCard from "../components/PersonCard.vue";
 import RoomMark from "../components/RoomMark.vue";
+import ThreadList from "../components/ThreadList.vue";
+import { discussionsOf, oneLine, threadsIn } from "../lib/threads";
 import {
     continues,
     dayLabel,
@@ -12,6 +16,7 @@ import {
     readAvatars,
     readEditPolicy,
     readMessage,
+    readSelf,
     readRoom,
     sameDay,
     type MessageInfo
@@ -63,6 +68,17 @@ const props = withDefaults(
     { showHeader: true, roomId: undefined }
 );
 
+const emit = defineEmits<{
+    /**
+     * Select this room instead — asked of whoever owns the room list, which is `ChatView`.
+     *
+     * Only ever emitted where there *is* one: a conversation drawn on its own goes through the shell
+     * (`goToRoom`). It exists because a discussion is a room, and the panel that lists discussions is
+     * inside the conversation while the thing that chooses rooms is outside it.
+     */
+    openRoom: [containerId: string];
+}>();
+
 interface Entry {
     container: Container;
     info: MessageInfo;
@@ -97,6 +113,38 @@ const shown = ref(PAGE);
 
 /** Which message's thread is open beside the transcript. View state: it survives a pane being split. */
 const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId ?? props.ctx.containerId}`, undefined);
+
+/**
+ * Which side panel is up, if either — a **different question** from which thread is open in it.
+ *
+ * **Threads and discussions are two panels.** They share the column, the width and the edge, and
+ * nothing else: a thread hangs off a message and is read beside the transcript it belongs to, a
+ * discussion *is* a room and clicking one leaves this conversation. Two buttons, two lists, two
+ * search boxes; the only thing they have in common is where they are drawn.
+ *
+ * The threads panel has a second page — one thread — reached by clicking a row or straight from a
+ * message's reply count, and left again by the arrow in the corner. That is why this and `threadOf`
+ * are separate: the arrow needs somewhere to go back **to**, so closing the thread has to leave the
+ * panel standing while closing the panel takes the thread with it.
+ *
+ * Keyed by room like `threadOf`, and for the same reason: a panel opened in `#deployments` says
+ * nothing about whether one should be open in the direct message you click next.
+ */
+const panel = props.ctx.view.ref<"threads" | "discussions" | undefined>(
+    `panel:${props.roomId ?? props.ctx.containerId}`,
+    undefined
+);
+
+/** A search box each, because they are two lists and a term typed into one means nothing to the other. */
+const threadFilter = props.ctx.view.ref(`threadFilter:${props.roomId ?? props.ctx.containerId}`, "");
+const discussionFilter = props.ctx.view.ref(`discussionFilter:${props.roomId ?? props.ctx.containerId}`, "");
+
+/** The rooms hanging off this one. Read from the server's own listing; see `loadDiscussions`. */
+const discussions = shallowRef<Container[]>([]);
+
+/** The "new discussion" dialog, and the message it is being started from when it is being started from one. */
+const startingDiscussion = ref(false);
+const discussionFrom = ref<{ messageId: string; preview: string }>();
 
 /**
  * How wide the thread panel is — in the view, like the room rail's width, so that it is remembered
@@ -137,14 +185,38 @@ const people = shallowRef(new Map<string, { containerId: string; status: string 
 /** The person card, and where it is pinned. One at a time: a second click moves this one. */
 const card = ref<{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }>();
 
-async function loadPeople(owner: Container | undefined): Promise<void> {
+/**
+ * The two things this conversation needs from the **server** above it: who the people are, and which
+ * rooms hang off this one.
+ *
+ * One walk for both, because both are sections of the same server and the listing that finds one
+ * finds the other. Neither is worth failing a conversation for — a face without a status dot is the
+ * same face, and a panel that lists threads and no discussions is still a panel — so this swallows
+ * what it cannot read and leaves both empty.
+ */
+async function loadServerParts(owner: Container | undefined): Promise<void> {
     if (!owner) {
         people.value = new Map();
+        discussions.value = [];
         return;
     }
     try {
         const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
         const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
+        const discussionSection = sections.items.find(
+            (entry) =>
+                entry.type === "rocketchat-group" &&
+                ((entry.config as Record<string, unknown> | null)?.group ?? "") === "discussions"
+        );
+
+        // The mirror makes a section the first time a room needs it, so a server with no discussions
+        // in it has no Discussions folder — which is "none", not a failure.
+        discussions.value = discussionSection
+            ? (await props.ctx.containers.children(discussionSection.id, { limit: 300 })).items.filter(
+                  (entry) => entry.type === "rocketchat-channel"
+              )
+            : [];
+
         if (!folder) {
             people.value = new Map();
             return;
@@ -165,21 +237,11 @@ async function loadPeople(owner: Container | undefined): Promise<void> {
     } catch {
         // A face without a dot is the same face. Nothing here is worth failing a conversation for.
         people.value = new Map();
+        discussions.value = [];
     }
 }
-/**
- * Whose messages are mine — the handle the mirror resolved from the session, not the one somebody
- * typed into the account dialog.
- *
- * `username` is the fallback for a server whose mirror has not run since this was added; it is also
- * empty for every account that signs in with a personal access token (ADR 0033), which is the reason
- * the mirrored answer had to exist at all: without it, ↑ never offered a correction to those accounts.
- */
-const self = computed(() => {
-    const config = (server.value?.config as Record<string, unknown> | null) ?? {};
-    const mirrored = typeof config.selfUsername === "string" ? config.selfUsername : "";
-    return mirrored || (typeof config.username === "string" ? config.username : "");
-});
+/** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
+const self = computed(() => readSelf(server.value));
 
 /** Everything said in the room itself — a thread's replies live in the panel, not in the channel. */
 const channel = computed(() => messages.value.filter((entry) => !entry.info.threadId));
@@ -197,6 +259,85 @@ const transcript = computed<Entry[]>(() => {
 });
 
 const threadParent = computed(() => messages.value.find((entry) => entry.container.id === threadOf.value));
+
+/** The panel's front page: every thread in what has been mirrored, newest activity first. */
+const threads = computed(() => threadsIn(messages.value, bodies.value));
+
+/** And the rooms hanging off this one, matched by the upstream id RocketChat calls `prid`. */
+const discussionRows = computed(() => discussionsOf(discussions.value, info.value?.channelId ?? ""));
+
+/**
+ * Whether a discussion may be started here.
+ *
+ * Two rules, and only the first is ours: RocketChat refuses a discussion under a discussion, and a
+ * reader with `view` on somebody else's account may not write to their chat server. A button that is
+ * there and fails is worse than one that is not there, so neither is left to the failure.
+ */
+const canDiscuss = computed(
+    () => props.ctx.permission.value !== "view" && !info.value?.parentRoomId && Boolean(info.value?.channelId)
+);
+
+/**
+ * Whether the **discussions** button is there at all.
+ *
+ * A room that may have one, or already has some. Inside a discussion RocketChat allows neither, so
+ * there is nothing to open and nothing to make, and the button is not drawn.
+ */
+const showsDiscussions = computed(() => canDiscuss.value || discussionRows.value.length > 0);
+
+/** The panel is up when one has been opened, or when a thread has been opened straight from a message. */
+const panelShowing = computed(() => panel.value !== undefined || Boolean(threadParent.value));
+
+/** Which of the two is showing — a thread being the second page of the threads one. */
+const showing = computed<"threads" | "discussions">(() =>
+    threadParent.value ? "threads" : (panel.value ?? "threads")
+);
+
+/**
+ * The buttons in the strip: pressing the one that is open closes it, and pressing the other swaps.
+ *
+ * Swapping rather than stacking, because there is one column: two panels open at once would be two
+ * panels each half the width of a readable one, in a pane that is often half a screen already.
+ */
+function togglePanel(which: "threads" | "discussions"): void {
+    if (panelShowing.value && showing.value === which) {
+        closePanel();
+        return;
+    }
+    threadOf.value = undefined;
+    panel.value = which;
+}
+
+/** The arrow in the corner: out of the thread, back to the list it was found in. */
+function backToList(): void {
+    panel.value = "threads";
+    threadOf.value = undefined;
+}
+
+/** The cross: the whole panel, thread and all. */
+function closePanel(): void {
+    threadOf.value = undefined;
+    panel.value = undefined;
+}
+
+/**
+ * Going to a discussion, which is a **room** and therefore a change of room rather than a change of
+ * panel.
+ *
+ * Two answers, because there are two places this component is drawn. Inside the rail (`roomId` is
+ * passed) the room list is above us and owns the selection, so the ask goes up: the same click that
+ * would have selected the room in the rail. On its own — a room in a tab of its own — there is no
+ * rail, and `ui.open` is the shell's one door. Deliberately **not** `exact` there: the server
+ * captures it (ADR 0087), so the room arrives inside the client with the rail beside it, which is
+ * where a discussion is worth being.
+ */
+function goToRoom(container: Container): void {
+    if (props.roomId !== undefined) {
+        emit("openRoom", container.id);
+        return;
+    }
+    props.ctx.ui.open(container.id);
+}
 
 /** A thread is its parent and everything whose `threadId` names it, oldest first. */
 const threadReplies = computed<Entry[]>(() => {
@@ -502,6 +643,7 @@ async function revealMessage(containerId: string): Promise<boolean> {
             return false;
         }
         threadOf.value = parent.container.id;
+        panel.value = "threads";
         /**
          * The panel's rows, like the transcript's, draw nothing until their text is in hand — and
          * `visible` only counts a thread's replies once `threadOf` names it, which is why this is
@@ -665,7 +807,7 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
         room.value = container;
         server.value = owner;
         messages.value = rows;
-        void loadPeople(owner);
+        void loadServerParts(owner);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -800,12 +942,49 @@ function onScroll(): void {
     }
 }
 
-/** Opening a thread: its replies are fetched before the panel appears, for the same reason. */
+/**
+ * Opening a thread: its replies are fetched before the panel appears, for the same reason.
+ *
+ * It names the **threads** panel as well as the thread, so that the arrow in the corner has a list to
+ * go back to. A thread opened straight from a message — the reply count under it, the hover bar, the
+ * menu — would otherwise close the whole panel on the way back, which reads as the button failing.
+ */
 async function openThread(container: Container): Promise<void> {
     const parent = messages.value.find((entry) => entry.container.id === container.id);
     const replies = parent ? messages.value.filter((entry) => entry.info.threadId === parent.info.messageId) : [];
     await loadBodies([...(parent ? [parent] : []), ...replies]);
     threadOf.value = container.id;
+    panel.value = "threads";
+}
+
+/**
+ * Starting a discussion, from the room or from one of its messages.
+ *
+ * The message is optional and is what RocketChat calls `pmid`: with one, the channel keeps a notice
+ * saying where the conversation went, which is the difference between a discussion somebody can find
+ * later and a room that appears in the rail with no explanation.
+ */
+function startDiscussion(from?: Entry): void {
+    discussionFrom.value = from
+        ? { messageId: from.info.messageId, preview: oneLine(bodyOf(from.container) || from.container.title) }
+        : undefined;
+    startingDiscussion.value = true;
+}
+
+/**
+ * A discussion that has just been made: into the panel's list, and then into the room itself.
+ *
+ * The listing first, because the room is only in the rail once the mirror pass that followed the
+ * create has been read back — and going there before that leaves a click on a container id nothing
+ * has heard of. When the service could not find it either (a subscription that has not landed), the
+ * list is still refreshed and the room turns up on the next pass, which is the honest failure.
+ */
+async function discussionCreated(made: { containerId?: string }): Promise<void> {
+    await loadServerParts(server.value);
+    const container = discussions.value.find((entry) => entry.id === made.containerId);
+    if (container) {
+        goToRoom(container);
+    }
 }
 
 /** "Check now": the platform forwards it to this plugin's service, which reads the server (ADR 0010). */
@@ -1127,6 +1306,16 @@ function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "roo
             icon: "message",
             run: () => void openThread(entry.container)
         });
+        // A thread and a discussion are the two ways a tangent leaves a message, and they are next to
+        // each other here because that is the choice being made: stay in this room, or take it out of
+        // it. RocketChat refuses the second inside a discussion, so it is not offered there.
+        if (canDiscuss.value) {
+            items.push({
+                label: "Start a discussion",
+                icon: "messages-square",
+                run: () => startDiscussion(entry)
+            });
+        }
     }
     items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
     openMenu(root, at.x, at.y, items);
@@ -1224,7 +1413,7 @@ defineExpose({
     >
         <header
             v-if="showHeader"
-            class="flex flex-none items-center gap-2 border-b border-border px-4 [block-size:var(--chat-head)] [&_.chat-icon-button]:ml-auto"
+            class="flex flex-none items-center gap-2 border-b border-border px-4 [block-size:var(--chat-head)]"
         >
             <!-- The name and the topic share a baseline; the group of them is centred in a bar whose
                  height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
@@ -1241,28 +1430,138 @@ defineExpose({
                     {{ info.topic }}
                 </p>
             </div>
-            <Button
-                class="chat-icon-button size-8 text-muted-foreground"
-                variant="ghost"
-                size="icon"
-                type="button"
-                :disabled="refreshing"
-                :data-busy="refreshing || undefined"
-                aria-label="Check for new messages now"
-                data-tip="Check now — the server checks on its own every half minute"
-                @click="refresh"
-            >
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path
-                        d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
-            </Button>
+
+            <!-- One group, so the strip's controls sit together at the right edge. They used to
+                 carry `ml-auto` each, which spaced them across the bar the moment there were two. -->
+            <div class="ml-auto flex flex-none items-center gap-1">
+                <!-- The threads panel. In every room, because any room can have a thread; the badge
+                     is what says whether this one does. -->
+                <Button
+                    class="relative size-8 text-muted-foreground data-[open]:bg-secondary data-[open]:text-secondary-foreground"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    :data-open="(panelShowing && showing === 'threads') || undefined"
+                    :aria-pressed="panelShowing && showing === 'threads'"
+                    aria-label="Threads"
+                    data-tip="Threads"
+                    data-testid="chat-threads-button"
+                    @click="togglePanel('threads')"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                    <!-- The count is the whole reason this button is worth its place: a room with
+                         nine threads in it looks exactly like a room with none until it says so. -->
+                    <span
+                        v-if="threads.length > 0"
+                        class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-[0.625rem]/[1rem] font-semibold text-primary-foreground tabular-nums"
+                        >{{ threads.length }}</span
+                    >
+                </Button>
+
+                <!-- The discussions panel, where there can be one: RocketChat has no discussion under
+                     a discussion, so inside one there is nothing here to open. -->
+                <Button
+                    v-if="showsDiscussions"
+                    class="relative size-8 text-muted-foreground data-[open]:bg-secondary data-[open]:text-secondary-foreground"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    :data-open="(panelShowing && showing === 'discussions') || undefined"
+                    :aria-pressed="panelShowing && showing === 'discussions'"
+                    aria-label="Discussions"
+                    data-tip="Discussions"
+                    data-testid="chat-discussions-button"
+                    @click="togglePanel('discussions')"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                        <path
+                            d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                    <span
+                        v-if="discussionRows.length > 0"
+                        class="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-primary px-1 text-[0.625rem]/[1rem] font-semibold text-primary-foreground tabular-nums"
+                        >{{ discussionRows.length }}</span
+                    >
+                </Button>
+
+                <!-- Only where RocketChat allows one: not inside a discussion, and not for a reader
+                     with `view` on somebody else's account. -->
+                <Button
+                    v-if="canDiscuss"
+                    class="size-8 text-muted-foreground"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    aria-label="New discussion"
+                    data-tip="New discussion"
+                    data-testid="chat-new-discussion-button"
+                    @click="startDiscussion()"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                        <path
+                            d="M18 14h6M21 11v6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                </Button>
+
+                <Button
+                    class="size-8 text-muted-foreground"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    :disabled="refreshing"
+                    :data-busy="refreshing || undefined"
+                    aria-label="Check for new messages now"
+                    data-tip="Check now"
+                    @click="refresh"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </Button>
+            </div>
         </header>
 
         <div class="flex min-h-0 flex-1">
@@ -1344,41 +1643,76 @@ defineExpose({
                  highlight — a third look for the same gesture on one screen is what a reader
                  notices. -->
             <div
-                v-if="threadParent"
+                v-if="panelShowing"
                 class="note-resizer"
                 :data-dragging="threadDragging || undefined"
                 role="separator"
                 aria-orientation="vertical"
                 :aria-valuenow="Math.round(threadWidth)"
-                aria-label="Resize the thread"
+                aria-label="Resize the thread panel"
                 tabindex="0"
                 @pointerdown="startThreadResize"
                 @keydown.left.prevent="nudgeThread(THREAD_STEP)"
                 @keydown.right.prevent="nudgeThread(-THREAD_STEP)"
             ></div>
 
-            <!-- The thread panel: the message that started it, its replies, and a box that answers
-                 into the thread rather than into the room. -->
+            <!--
+                The side panel, which has two pages.
+
+                Its front page is the list of everything going on in this room that is not the
+                transcript; a thread is the subpage, reached from a row here or straight from a
+                message, and left again by the arrow in the corner. One `<aside>` for both, because
+                they are one column with one width and one edge — a second panel would be a second
+                thing to resize and a second thing to close.
+            -->
             <aside
-                v-if="threadParent"
+                v-if="panelShowing"
                 class="relative flex min-h-0 flex-none flex-col"
                 :style="{ flexBasis: `${threadWidth}px` }"
-                aria-label="Thread"
+                :aria-label="threadParent ? 'Thread' : 'Threads and discussions'"
+                data-testid="chat-side-panel"
                 @dragover="overDrop"
                 @drop="onDrop($event, 'thread')"
             >
                 <header
-                    class="flex flex-none items-center justify-between border-b border-border pr-2 pl-[0.85rem] font-semibold [block-size:var(--chat-head)]"
+                    class="flex flex-none items-center gap-1 border-b border-border pr-2 pl-2 font-semibold [block-size:var(--chat-head)]"
                 >
-                    <span>Thread</span>
+                    <!-- Top left, where a back arrow lives in everything that has one. It goes back to
+                         the list and leaves the panel standing; the cross beside it closes both. -->
                     <Button
-                        class="chat-icon-button size-8 text-muted-foreground"
+                        v-if="threadParent"
+                        class="size-8 flex-none text-muted-foreground"
                         variant="ghost"
                         size="icon"
                         type="button"
-                        aria-label="Close the thread"
-                        data-tip="Close the thread"
-                        @click="threadOf = undefined"
+                        aria-label="Back to the list of threads"
+                        data-tip="Back to threads"
+                        data-testid="chat-thread-back"
+                        @click="backToList"
+                    >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path
+                                d="M19 12H5m7-7-7 7 7 7"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                    </Button>
+                    <span class="min-w-0 flex-1 truncate" :class="!threadParent && 'pl-[0.35rem]'">{{
+                        threadParent ? "Thread" : showing === "discussions" ? "Discussions" : "Threads"
+                    }}</span>
+                    <Button
+                        class="size-8 flex-none text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        aria-label="Close the panel"
+                        data-tip="Close the panel"
+                        data-testid="chat-panel-close"
+                        @click="closePanel"
                     >
                         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
                             <path
@@ -1391,65 +1725,91 @@ defineExpose({
                         </svg>
                     </Button>
                 </header>
-                <ScrollArea class="min-h-0 flex-1">
-                    <div class="px-[0.6rem] py-2">
-                        <MessageRow
-                            :ctx="ctx"
-                            :container="threadParent.container"
-                            :info="threadParent.info"
-                            :body="bodyOf(threadParent.container)"
-                            :run="false"
-                            :avatars="avatars"
-                            :people="people"
-                            :server-id="server?.id ?? ''"
-                            :self="self"
-                            :correcting="threadParent.container.id === correctingId"
-                            :flash="threadParent.container.id === landedOn"
-                            :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
-                            @person="card = $event"
-                            @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
-                            @quote="quote($event, 'thread')"
-                            @jump="jumpTo"
-                            @edit="threadComposer?.startCorrection($event.id)"
-                        />
-                        <template v-for="reply in threadReplies" :key="reply.container.id">
-                            <p
-                                v-if="reply.day"
-                                class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
-                            >
-                                <span>{{ reply.day }}</span>
-                            </p>
+
+                <!-- The threads list. `reachedStart` is what makes it complete: the threads it can
+                     find are the ones in the history that has been mirrored. -->
+                <ThreadList
+                    v-if="!threadParent && showing === 'threads'"
+                    v-model:filter="threadFilter"
+                    :ctx="ctx"
+                    :threads="threads"
+                    :avatars="avatars"
+                    :server-id="server?.id ?? ''"
+                    :complete="reachedStart"
+                    @open="openThread"
+                />
+
+                <!-- And the discussions list, which is a list of rooms and shares nothing with it. -->
+                <DiscussionList
+                    v-else-if="!threadParent"
+                    v-model:filter="discussionFilter"
+                    :discussions="discussionRows"
+                    :can-create="canDiscuss"
+                    @open="goToRoom"
+                    @create="startDiscussion()"
+                />
+
+                <template v-else>
+                    <ScrollArea class="min-h-0 flex-1">
+                        <div class="px-[0.6rem] py-2">
                             <MessageRow
                                 :ctx="ctx"
-                                :container="reply.container"
-                                :info="reply.info"
-                                :body="bodyOf(reply.container)"
-                                :run="reply.run && !reply.day"
+                                :container="threadParent.container"
+                                :info="threadParent.info"
+                                :body="bodyOf(threadParent.container)"
+                                :run="false"
                                 :avatars="avatars"
                                 :people="people"
                                 :server-id="server?.id ?? ''"
                                 :self="self"
-                                :correcting="reply.container.id === correctingId"
-                                :flash="reply.container.id === landedOn"
-                                :can-edit="canEdit(reply)"
+                                :correcting="threadParent.container.id === correctingId"
+                                :flash="threadParent.container.id === landedOn"
+                                :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
                                 @person="card = $event"
-                                @menu="openMessageMenu(reply, $event, 'thread')"
+                                @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
                                 @quote="quote($event, 'thread')"
                                 @jump="jumpTo"
                                 @edit="threadComposer?.startCorrection($event.id)"
                             />
-                        </template>
-                    </div>
-                </ScrollArea>
-                <Composer
-                    ref="threadComposer"
-                    :ctx="ctx"
-                    :room-id="roomId"
-                    :thread-id="threadParent.info.messageId"
-                    :site-url="siteUrl"
-                    placeholder="Reply in this thread…"
-                    @correcting="correctingId = $event"
-                />
+                            <template v-for="reply in threadReplies" :key="reply.container.id">
+                                <p
+                                    v-if="reply.day"
+                                    class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                                >
+                                    <span>{{ reply.day }}</span>
+                                </p>
+                                <MessageRow
+                                    :ctx="ctx"
+                                    :container="reply.container"
+                                    :info="reply.info"
+                                    :body="bodyOf(reply.container)"
+                                    :run="reply.run && !reply.day"
+                                    :avatars="avatars"
+                                    :people="people"
+                                    :server-id="server?.id ?? ''"
+                                    :self="self"
+                                    :correcting="reply.container.id === correctingId"
+                                    :flash="reply.container.id === landedOn"
+                                    :can-edit="canEdit(reply)"
+                                    @person="card = $event"
+                                    @menu="openMessageMenu(reply, $event, 'thread')"
+                                    @quote="quote($event, 'thread')"
+                                    @jump="jumpTo"
+                                    @edit="threadComposer?.startCorrection($event.id)"
+                                />
+                            </template>
+                        </div>
+                    </ScrollArea>
+                    <Composer
+                        ref="threadComposer"
+                        :ctx="ctx"
+                        :room-id="roomId"
+                        :thread-id="threadParent.info.messageId"
+                        :site-url="siteUrl"
+                        placeholder="Reply in this thread…"
+                        @correcting="correctingId = $event"
+                    />
+                </template>
             </aside>
         </div>
 
@@ -1460,6 +1820,18 @@ defineExpose({
             :container-id="card.containerId"
             :anchor="card.anchor"
             @close="card = undefined"
+        />
+
+        <NewDiscussionDialog
+            v-if="room && server"
+            v-model:open="startingDiscussion"
+            :ctx="ctx"
+            :room-id="roomId"
+            :room-title="room.title"
+            :server-id="server.id"
+            :from-message-id="discussionFrom?.messageId"
+            :from-preview="discussionFrom?.preview"
+            @created="discussionCreated"
         />
     </div>
 </template>

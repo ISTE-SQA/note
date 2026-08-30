@@ -89,3 +89,27 @@ function byName(left: RoomRow, right: RoomRow): number {
 export function unreadIn(section: Section): number {
     return section.rooms.reduce((total, room) => total + room.info.unread, 0);
 }
+
+/**
+ * A channel name RocketChat will accept, from whatever somebody typed.
+ *
+ * RocketChat validates a room's name against `UTF8_Channel_Names_Validation`, which is
+ * `[0-9a-zA-Z-_.]+` out of the box — so "release planning" is refused, and refused *after* the dialog
+ * has closed, by a server error nobody can act on. Spaces become hyphens because that is what the
+ * person meant and what every other client does with them; anything else outside the set is dropped.
+ *
+ * Shown back **while they type**, rather than applied silently on submit: the name is the one part of
+ * a channel that cannot be changed without everybody noticing, and a client that quietly renames it
+ * has made that decision for them.
+ *
+ * A server with the setting widened accepts more than this. That costs a name with an umlaut in it,
+ * which is a smaller price than a dialog that offers names half the servers in the world refuse.
+ */
+export function roomName(raw: string): string {
+    return raw
+        .trim()
+        .replace(/\s+/g, "-")
+        .replace(/[^0-9a-zA-Z\-_.]/g, "")
+        .replace(/-{2,}/g, "-")
+        .replace(/^[-.]+|[-.]+$/g, "");
+}

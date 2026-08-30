@@ -518,13 +518,14 @@ cannot make anything appear on the server — not a message, not an emoji, not a
 - **Text:** the server's description — URL, the channels mirrored.
 - **Assistant may create:** no (`requiresConfiguration`).
 
-| Operation                           | Class | What it does                                                                                                                                                           |
-| ----------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| reading/writing `password`, `token` | 🔴    | Container secrets.                                                                                                                                                     |
-| `contacts.search` (capability)      | 🟢    | People on this server by name or handle. Reads what is mirrored locally.                                                                                               |
-| `search_upstream`                   | 🔵    | `chat.search`, one request per room — the twelve most recently spoken in, four at a time. RocketChat has no search that spans rooms, so this bound is the whole of it. |
-| `mirror_upstream`                   | 🔵    | Fetches one of those messages and files it in its room, threaded and attached as the mirror would have. Does not tell the server anything was read.                    |
-| `rocketchat.startDirectMessage`     | 🔴    | **Creates a conversation upstream** if one does not exist — visible to the other person as you starting a chat with them. Push.                                        |
+| Operation                           | Class | What it does                                                                                                                                                                                                       |
+| ----------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| reading/writing `password`, `token` | 🔴    | Container secrets.                                                                                                                                                                                                 |
+| `contacts.search` (capability)      | 🟢    | People on this server by name or handle. Reads what is mirrored locally.                                                                                                                                           |
+| `search_upstream`                   | 🔵    | `chat.search`, one request per room — the twelve most recently spoken in, four at a time. RocketChat has no search that spans rooms, so this bound is the whole of it.                                             |
+| `mirror_upstream`                   | 🔵    | Fetches one of those messages and files it in its room, threaded and attached as the mirror would have. Does not tell the server anything was read.                                                                |
+| `rocketchat.startDirectMessage`     | 🔴    | **Creates a conversation upstream** if one does not exist — visible to the other person as you starting a chat with them. Push.                                                                                    |
+| `createChannel` (action)            | 🔴    | **Makes a channel on the server**, visible to everybody who can see it, with whoever was named already in it. Push, and one of the loudest here. Not reachable: there is no tool and no capability, only a button. |
 
 ### `rocketchat-channel` — a room
 
@@ -543,6 +544,7 @@ cannot make anything appear on the server — not a message, not an emoji, not a
 | `send` (action)                    | 🔴    | Posts a message.                                                                                                                                                                                        |
 | `react` (action)                   | 🔴    | Puts an emoji on somebody's message, under your name, visible to the room. Small, public, and not the assistant's to do.                                                                                |
 | `edit` (action)                    | 🔴    | Rewrites a message already posted, upstream.                                                                                                                                                            |
+| `createDiscussion` (action)        | 🔴    | **Makes a room upstream** hanging off this one, and posts its opening message under your name. Push, for the same reasons `send` is. Not reachable: a button, no tool and no capability.                |
 
 ### `rocketchat-message`
 

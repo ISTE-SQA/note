@@ -41,6 +41,18 @@ export const iconPaths = {
     /** Lucide `message-square`: a reply, a thread, a conversation. */
     message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
     /**
+     * Lucide `messages-square`: two bubbles, one behind the other.
+     *
+     * Beside {@link message} rather than instead of it, because a menu that offers both "reply in a
+     * thread" and "start a discussion" is offering a choice between staying in this conversation and
+     * taking it out of one — and two items wearing the same glyph is the version of that choice
+     * nobody reads.
+     */
+    "messages-square": [
+        "M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z",
+        "M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"
+    ],
+    /**
      * A quotation mark, drawn as two solid marks rather than as lucide's open hooks.
      *
      * The hooks are what lucide's `quote` is, and at sixteen pixels inside a row of other icons they

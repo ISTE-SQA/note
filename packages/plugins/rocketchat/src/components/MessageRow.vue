@@ -172,10 +172,9 @@ async function react(emoji: string, on: boolean): Promise<void> {
  *
  * A constant because there are five of them and they are one control repeated — and deliberately not
  * `@note/ui`'s `Button`, which is `size-9` and a `rounded-md`: this is a 1.55rem square on a floating
- * strip and would have to override both. It is not `chat-icon-button` either. That is a layout hook
- * with no look of its own (`Conversation.vue` uses it for `ml-auto`), and the buttons that once
- * expected a style from it were found with no cursor, no hover and no padding. A sixth appearance for
- * a button is the thing this plugin has been careful not to grow.
+ * strip and would have to override both. It is also not the strip buttons' own class: those are the
+ * ghost `Button` at `size-8`, and there is no third look here. A sixth appearance for a button is the
+ * thing this plugin has been careful not to grow.
  */
 /**
  * A button on the bar that rides a message's top right corner.

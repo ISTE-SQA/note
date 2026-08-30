@@ -3,6 +3,7 @@ import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
 import Conversation from "./Conversation.vue";
+import NewChannelDialog from "../components/NewChannelDialog.vue";
 import RoomMark from "../components/RoomMark.vue";
 import { registerNavigator } from "../lib/navigators";
 import { sectionsOf, unreadIn, type GroupedRooms } from "../lib/rooms";
@@ -77,6 +78,9 @@ props.ctx.onDispose(
     })
 );
 
+/** The "new channel" dialog. One at a time, and the rail is the only place it opens from. */
+const makingChannel = ref(false);
+
 const isSection = computed(() => props.ctx.container.value.type === "rocketchat-group");
 const only = computed(() =>
     isSection.value
@@ -84,6 +88,19 @@ const only = computed(() =>
         : undefined
 );
 const sections = computed(() => sectionsOf(groups.value, { filter: filter.value, only: only.value }));
+
+/**
+ * The **server** this rail belongs to, which is not always the container it is drawn for.
+ *
+ * A section's view is this same component one level down (`rocketchat-group`), and a channel is made
+ * on the account rather than on one of its three folders — so "make a channel" asks the parent there.
+ * Empty for a section whose parent is somehow missing, which turns the button off rather than
+ * calling an action on a container that is not a server.
+ */
+const serverId = computed(() => (isSection.value ? (props.ctx.container.value.parentId ?? "") : props.ctx.containerId));
+
+/** A reader with `view` on somebody else's account may not make rooms in it. */
+const canCreate = computed(() => props.ctx.permission.value !== "view" && serverId.value.length > 0);
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const showing = computed(() => (canSplit.value ? selected.value : undefined));
 const anyRooms = computed(() => groups.value.some((group) => group.rooms.length > 0));
@@ -140,6 +157,38 @@ function openRoom(room: Container): void {
     // too narrow to hold a list beside a conversation. Asking for the room without saying so would
     // resolve back to this client, which would be handed the room it just failed to show.
     props.ctx.ui.open(room.id, { exact: true });
+}
+
+/**
+ * A room the **conversation** asked for — a discussion picked out of its side panel.
+ *
+ * It goes through `openRoom` rather than straight into `selected`, so a pane too narrow to hold two
+ * columns still does the right thing: the room opens in a tab of its own, exactly as clicking it in
+ * the rail would. The container is looked up in the rail's own listing first, because a discussion
+ * mirrored a second ago may not be in it yet, and selecting an id no row has leaves an empty column.
+ */
+function selectRoom(containerId: string): void {
+    const found = groups.value.flatMap((group) => group.rooms).find((room) => room.id === containerId);
+    if (found) {
+        openRoom(found);
+        return;
+    }
+    // Not in this rail: a discussion under a room in a section this view does not show, or one the
+    // listing has not caught up with. The shell's door, and the server captures it back (ADR 0087).
+    props.ctx.ui.open(containerId);
+}
+
+/**
+ * A channel that has just been made: into the rail, and then into it.
+ *
+ * The listing is re-read first because the mirror pass ran on the service's side of the call — the
+ * room exists, and this view has not looked since.
+ */
+async function channelCreated(made: { containerId?: string }): Promise<void> {
+    await load();
+    if (made.containerId) {
+        selectRoom(made.containerId);
+    }
 }
 
 function toggleSection(group: string): void {
@@ -294,15 +343,39 @@ async function onDrop(event: DragEvent): Promise<void> {
                         placeholder="Search rooms"
                         aria-label="Search rooms"
                     />
+                    <!-- The only room somebody starts from nothing, so the only creation the rail
+                         offers: a direct message is opened from a person and a discussion from the
+                         room it hangs off. -->
                     <Button
-                        class="chat-icon-button size-8 text-muted-foreground"
+                        v-if="canCreate"
+                        class="size-8 text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        aria-label="New channel"
+                        data-tip="New channel"
+                        data-testid="chat-new-channel-button"
+                        @click="makingChannel = true"
+                    >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path
+                                d="M12 5v14M5 12h14"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        </svg>
+                    </Button>
+                    <Button
+                        class="size-8 text-muted-foreground"
                         variant="ghost"
                         size="icon"
                         type="button"
                         :disabled="refreshing"
                         :data-busy="refreshing || undefined"
                         aria-label="Check for new messages now"
-                        data-tip="Check now — the server checks on its own every half minute"
+                        data-tip="Check now"
                         @click="refresh"
                     >
                         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -373,7 +446,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                          with only these rooms in it. -->
                         <Button
                             v-if="!isSection && sectionContainer(section.group)"
-                            class="chat-icon-button size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+                            class="size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
                             variant="ghost"
                             size="icon"
                             type="button"
@@ -447,9 +520,18 @@ async function onDrop(event: DragEvent): Promise<void> {
             :ctx="ctx"
             :room-id="showing"
             class="min-w-0 flex-1"
+            @open-room="selectRoom"
         />
         <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground">
             Pick a room on the left.
         </p>
+
+        <NewChannelDialog
+            v-if="canCreate"
+            v-model:open="makingChannel"
+            :ctx="ctx"
+            :server-id="serverId"
+            @created="channelCreated"
+        />
     </div>
 </template>

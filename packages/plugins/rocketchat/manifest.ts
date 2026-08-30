@@ -299,7 +299,11 @@ export const manifest = {
                     risk: "write",
                     name: "Check for new messages",
                     icon: "refresh-cw",
-                    description: "The server checks on its own every thirty seconds.",
+                    // Not "every thirty seconds" any more: since ADR 0069 a server with a live socket
+                    // is *told*, and messages land in the time a round trip takes. The tick behind
+                    // this is the fallback for a server whose socket is down, plus a full listing
+                    // every fifteen minutes for the things a message stream does not carry.
+                    description: "New messages arrive on their own. This asks straight away.",
                     permission: "view"
                 }
             ]

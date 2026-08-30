@@ -194,6 +194,28 @@ async function messageContainer(roomId: string, messageId: string): Promise<stri
     return undefined;
 }
 
+/**
+ * The container the mirror keeps for one upstream room, found by the id it files under `channelId`.
+ *
+ * Called straight after a sync by everything that makes a room upstream — a direct message, a
+ * channel, a discussion — because "it exists on the server" is not yet an answer the browser can
+ * open. Undefined is a real answer and not a failure: the room is there, and the subscription this
+ * pass read may simply not have carried it yet.
+ */
+async function roomContainer(serverId: string, upstreamRoomId: string): Promise<string | undefined> {
+    for await (const section of service.client.iterateChildren(serverId)) {
+        if (section.type !== "rocketchat-group") {
+            continue;
+        }
+        for await (const room of service.client.iterateChildren(section.id)) {
+            if (textAt(room, "channelId") === upstreamRoomId) {
+                return room.id;
+            }
+        }
+    }
+    return undefined;
+}
+
 /** A file the browser has already put in the platform: an attachment, or a rendered export (D13). */
 interface OutboundFile {
     blobId: string;
@@ -436,19 +458,106 @@ const rpc = serveRpc({
             await mirror.syncServer(server.id);
 
             // The room the mirror has just made (or already had), found by the upstream id it keeps.
-            for await (const section of service.client.iterateChildren(server.id)) {
-                if (section.type !== "rocketchat-group") {
-                    continue;
-                }
-                for await (const room of service.client.iterateChildren(section.id)) {
-                    if (textAt(room, "channelId") === roomId) {
-                        return { roomId, containerId: room.id };
-                    }
-                }
+            // Upstream knowing about it while this pass did not see it is a subscription that has not
+            // landed yet, and the caller gets that truth rather than an id that is not one.
+            return { roomId, containerId: await roomContainer(server.id, roomId) };
+        },
+
+        /**
+         * Makes a channel — the one room somebody starts from nothing (§7.7).
+         *
+         * Called on the **server**, because that is what the permission question is about: making a
+         * room is an act on the account, not on any room in it. The mirror pass afterwards is what
+         * turns it into a container, and the answer is that container's id so the client can select
+         * the room it just made instead of waiting half a minute for it to appear in the rail.
+         *
+         * Not offered to the agent, and not by accident: §8's rule is that it may draft and never
+         * act on somebody else's system, and a channel appearing in a company's RocketChat is about
+         * as visible an act as this plugin has. There is no capability and no tool — the door is a
+         * button a person presses.
+         */
+        createChannel: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as {
+                name?: string;
+                private?: boolean;
+                topic?: string;
+                members?: string[];
+            };
+            const server = await service.client.getContainer(envelope.containerId);
+            if (server.type !== "rocketchat-server") {
+                throw new Error("createChannel must be called on a server");
             }
-            // Upstream knows about it and this pass did not see it — a subscription that has not
-            // landed yet. The caller gets the truth rather than a container id that is not one.
-            return { roomId, containerId: undefined };
+            const name = (payload.name ?? "").trim();
+            if (!name) {
+                throw new Error("A channel needs a name");
+            }
+            const source = await connect(server);
+            let roomId: string;
+            try {
+                roomId = await source.createChannel({
+                    name,
+                    private: payload.private === true,
+                    topic: payload.topic?.trim() || undefined,
+                    members: payload.members?.filter((entry) => entry.trim().length > 0)
+                });
+            } finally {
+                await source.close();
+            }
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            await mirror.syncServer(server.id);
+            return { roomId, containerId: await roomContainer(server.id, roomId) };
+        },
+
+        /**
+         * Starts a discussion under a room — the tangent that would otherwise take the channel over.
+         *
+         * Called on the **channel** it hangs off, which is both the permission question and half the
+         * arguments: `prid` is that room's upstream id. `parentMessageId` is optional and is what
+         * makes "start a discussion about *this* message" different from starting one about nothing —
+         * RocketChat marks the message, so the channel keeps a pointer to where the conversation went.
+         *
+         * A discussion under a discussion is refused here rather than upstream, because RocketChat's
+         * own answer to it is a 400 with a message nobody can act on.
+         */
+        createDiscussion: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as {
+                name?: string;
+                message?: string;
+                parentMessageId?: string;
+                members?: string[];
+            };
+            const room = await service.client.getContainer(envelope.containerId);
+            if (room.type !== "rocketchat-channel") {
+                throw new Error("createDiscussion must be called on a channel");
+            }
+            const channelId = textAt(room, "channelId");
+            if (!channelId) {
+                throw new Error("That channel has no upstream id");
+            }
+            if (textAt(room, "parentRoomId")) {
+                throw new Error("A discussion cannot hang off another discussion");
+            }
+            const name = (payload.name ?? "").trim();
+            if (!name) {
+                throw new Error("A discussion needs a name");
+            }
+            const server = await serverOf(room.id);
+            const source = await connect(server);
+            let roomId: string;
+            try {
+                roomId = await source.createDiscussion({
+                    parentRoomId: channelId,
+                    name,
+                    parentMessageId: payload.parentMessageId?.trim() || undefined,
+                    message: payload.message?.trim() || undefined,
+                    members: payload.members?.filter((entry) => entry.trim().length > 0)
+                });
+            } finally {
+                await source.close();
+            }
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            await mirror.syncServer(server.id);
+            return { roomId, containerId: await roomContainer(server.id, roomId) };
         },
 
         /**

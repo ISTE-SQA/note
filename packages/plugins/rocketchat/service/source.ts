@@ -131,6 +131,42 @@ export interface ChatHistory {
     mark: string;
 }
 
+/**
+ * A room somebody is about to make (ADR 0010's shape: the browser asks, the service does it).
+ *
+ * `private` rather than a `kind` string, because "public or private" is the only part of RocketChat's
+ * `t` a person creating a room is choosing — a direct message is not made this way and a discussion
+ * has its own shape below.
+ */
+export interface NewChannel {
+    /** What it will be called. RocketChat has rules about this; `roomName` in the browser applies them. */
+    name: string;
+    /** A private group rather than a public channel. */
+    private: boolean;
+    /** Optional, and set in a second call: neither create endpoint takes one. */
+    topic?: string;
+    /** Handles to put in it. The account making it is a member either way, so it need not be here. */
+    members?: string[];
+}
+
+/**
+ * A discussion somebody is about to start, under a room that already exists.
+ *
+ * `parentMessageId` is what makes "start a discussion about *this*" different from "start a
+ * discussion": RocketChat marks the message it came from, so the channel keeps a pointer to where the
+ * tangent went instead of losing it.
+ */
+export interface NewDiscussion {
+    /** The room it hangs off — RocketChat's `prid`. */
+    parentRoomId: string;
+    name: string;
+    /** The message it was started from, when it was started from one. */
+    parentMessageId?: string;
+    /** The first thing said in it, posted as the opening message. */
+    message?: string;
+    members?: string[];
+}
+
 export interface ChatSource {
     /** The rooms this account is in. Never every room on the server. */
     listRooms(): Promise<ChatRoom[]>;
@@ -202,6 +238,26 @@ export interface ChatSource {
      * than a question: pressing it twice reaches the same conversation.
      */
     openDirect(username: string): Promise<string>;
+    /**
+     * Makes a room: a public channel, or a private group.
+     *
+     * One method for both, because they are one decision as far as anybody making a room is
+     * concerned — RocketChat happens to spell them `channels.create` and `groups.create`, which is
+     * this file's problem and nobody else's.
+     *
+     * Answers with the new room's upstream id, which the caller then finds a container for by
+     * mirroring: nothing here writes to the tree, exactly as {@link openDirect} does not.
+     */
+    createChannel(request: NewChannel): Promise<string>;
+    /**
+     * Makes a discussion under a room — RocketChat's own way of taking a tangent out of a channel
+     * without starting a channel for it.
+     *
+     * A discussion **is** a room with a `prid`, which is why this answers the same thing
+     * {@link createChannel} does and why the mirror files what comes back under "Discussions"
+     * without being told (`groupOf`).
+     */
+    createDiscussion(request: NewDiscussion): Promise<string>;
     /**
      * Posts a message. `threadId` makes it a reply inside that thread rather than a new line.
      *

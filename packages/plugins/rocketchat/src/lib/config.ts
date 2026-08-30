@@ -94,6 +94,23 @@ export function readAvatars(server: Container | undefined): Record<string, strin
     return raw && typeof raw === "object" ? (raw as Record<string, string>) : {};
 }
 
+/**
+ * The handle this account is signed in **as**, off the server container.
+ *
+ * `selfUsername` is what the mirror asked the server (`whoami`); `username` is what somebody typed
+ * into the account dialog, and is the fallback for a server whose mirror has not run since it was
+ * added. It is empty for every account signing in with a personal access token (ADR 0033), which is
+ * why the mirrored answer had to exist at all.
+ *
+ * Read in three places — whose messages may be corrected, whose reactions show as pressed, and who
+ * not to offer when picking people for a new room — so it is one function rather than three copies
+ * of the same fallback.
+ */
+export function readSelf(server: Container | undefined): string {
+    const raw = server ? config(server) : {};
+    return text(raw, "selfUsername") || text(raw, "username");
+}
+
 /** Who said it, as a chat labels a message: the display name, falling back to the handle. */
 export function speakerName(info: MessageInfo): string {
     return info.authorName || info.username || "someone";
@@ -135,6 +152,18 @@ export function dayLabel(iso: string): string {
         return "Yesterday";
     }
     return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+}
+
+/**
+ * When something last happened, in the space a list row has for it.
+ *
+ * The clock for today and the day for anything else, which is the rule every list of conversations
+ * uses: "14:32" answers "is this still going on" and "Tuesday" answers "how long ago", and neither
+ * question is asked about the other's answer.
+ */
+export function whenLabel(iso: string): string {
+    const day = dayLabel(iso);
+    return day === "Today" ? timeLabel(iso) : day;
 }
 
 /** Whether two messages fall on the same day, and therefore need no divider between them. */

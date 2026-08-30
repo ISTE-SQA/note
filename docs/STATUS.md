@@ -2,7 +2,54 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-29 (last): a notification looks like what it is about.**
+**2026-08-30 (last): the chat has two side panels, and can make a room.**
+
+Reported: "there should be a button to open a side panel for all threads/discussions (only in the
+applicable ones); the concrete one should then be a subpage with a back button in the top left, like
+the rooms this should also be searchable; for the applicable ones, a button for a new discussion; I
+guess I also need functionality for a new channel." Then, on seeing it: "threads and discussions
+should be completely separate", "the tooltips should not explain what a discussion is", and "the new
+discussion button in that sidepanel should be an icon button right of the search field".
+
+- **Two panels, not one with two headings.** `panel` in `Conversation.vue` is `"threads" |
+"discussions" | undefined`, keyed by room in view state beside `threadOf`. Two buttons in the room's
+  strip, each with its own badge; pressing the open one closes it and pressing the other swaps, since
+  there is one column and two half-width panels are two unreadable ones. `ThreadList.vue` and
+  `DiscussionList.vue` are separate components with a search box each — a term typed into one means
+  nothing to the other.
+- **A thread is the threads panel's second page.** Reached from a row or straight from a message's
+  reply count, and left by an arrow in the top-left corner, which goes back to the list and leaves the
+  panel standing; the cross closes both. That is why `panel` and `threadOf` are two pieces of state.
+- **The lists come from the mirror, not from RocketChat.** A thread is a message with `replyCount > 0`
+  and its replies arrive with the room's history, so the list covers what has been fetched and says so
+  when the room has not been read to its start. Discussions are the sibling rooms whose
+  `config.parentRoomId` is this room's `channelId`, read off the server's Discussions section.
+  `src/lib/threads.ts` holds all of it as pure functions, tested in `test/threads.test.ts`.
+- **`createChannel` and `createDiscussion`** are new RPC actions on the service (`channels.create` /
+  `groups.create` + `channels.setTopic`, and `rooms.createDiscussion` with `prid`, `t_name`, `pmid`,
+  `reply`, `users`). Neither is a tool or a capability: §8's rule is kept by absence, and
+  `docs/agent/operations.md` lists both as 🔴 push, unreachable. A channel is made on the **server**
+  container and a discussion on the **channel**, which is what each permission check is about; both
+  answer with the container the mirror pass made, so the rail selects the new room instead of waiting.
+- **`roomName` in `src/lib/rooms.ts`** applies RocketChat's `[0-9a-zA-Z-_.]+` rule while you type and
+  shows the result, rather than renaming somebody's channel silently on submit. A discussion's name is
+  a display name and is left alone.
+- **The "check now" tooltip was wrong** and the user caught it: since ADR 0069 a connected server is
+  _told_, so "the server checks on its own every half minute" described the fallback poll. Both tips
+  are "Check now" and the `refresh` action's manifest description says messages arrive on their own.
+- `chat-icon-button` is gone. It was a layout hook for one `ml-auto` variant, which the strip's new
+  button group replaced; nothing anywhere had a rule for it.
+
+Verified in a real browser against the dev stack: both panels, the search in each, the subpage and its
+back arrow, the swap and close behaviour, the empty states, and a channel _and_ a discussion created
+through their dialogs — the rail selected each new room and the discussion appeared in its parent's
+panel. The four probe rooms were deleted upstream and locally afterwards. Gates: typecheck, lint,
+format and the plugin/protocol/client unit groups green (1029 + 334 + 14). **e2e was not run** — the
+user's `npm run dev` stack was up on 8080/4242 and the suite deletes its fixtures.
+
+---
+
+**2026-08-29: a notification looks like what it is about.**
 
 ADR 0099. Reported: "there is this weird `Note itself · workflow.notify` below basically every one,
 which is completely useless, as all notifications except a few exceptions are from workflows now."

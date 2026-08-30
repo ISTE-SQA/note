@@ -196,6 +196,10 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
                 roles: ["user"]
             })),
         openDirect: async (username) => `direct-${username}`,
+        // The mirror never makes a room; the two creations are the service's, and this fake is here
+        // so the interface is satisfied rather than because anything under test calls them.
+        createChannel: async (request) => `made-${request.name}`,
+        createDiscussion: async (request) => `made-${request.name}`,
         send: async () => undefined,
         upload: async () => undefined,
         react: async () => undefined,

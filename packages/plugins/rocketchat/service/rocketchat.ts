@@ -6,7 +6,9 @@ import type {
     ChatRoom,
     ChatSource,
     ChatUser,
-    ChatAccountSettings
+    ChatAccountSettings,
+    NewChannel,
+    NewDiscussion
 } from "./source.js";
 import { missingCredential } from "./source.js";
 import { assertAllowedHost } from "@note/plugin-sdk-server";
@@ -453,6 +455,72 @@ export class RocketChatSource implements ChatSource {
         const roomId = answer.room?.rid ?? answer.room?._id;
         if (!roomId) {
             throw new Error("RocketChat did not say which room the conversation is in");
+        }
+        return roomId;
+    }
+
+    /**
+     * Makes a channel or a private group.
+     *
+     * Two endpoints for one gesture, which is RocketChat's shape and not ours: `channels.create` is
+     * public and `groups.create` is private, and they take and answer the same thing. The only thing
+     * neither takes is a **topic**, so that is a second call — best effort, because a room that
+     * exists without its subtitle is a room that exists, and reporting a failure here would make the
+     * person try again and hit "name already taken".
+     *
+     * The account making the room is in it whatever `members` says; RocketChat adds the creator.
+     */
+    async createChannel(request: NewChannel): Promise<string> {
+        const kind = request.private ? "groups" : "channels";
+        const answer = await this.call<{ channel?: { _id?: string }; group?: { _id?: string } }>(`${kind}.create`, {
+            method: "POST",
+            body: JSON.stringify({
+                name: request.name,
+                ...(request.members?.length ? { members: request.members } : {})
+            })
+        });
+        const roomId = answer.channel?._id ?? answer.group?._id;
+        if (!roomId) {
+            throw new Error("RocketChat did not say which room it made");
+        }
+        if (request.topic) {
+            await this.call(`${kind}.setTopic`, {
+                method: "POST",
+                body: JSON.stringify({ roomId, topic: request.topic })
+            }).catch(() => undefined);
+        }
+        return roomId;
+    }
+
+    /**
+     * Starts a discussion under a room.
+     *
+     * `rooms.createDiscussion` is the one endpoint for it — a discussion made by hand as a channel
+     * with a `prid` bolted on afterwards is not the same thing, and the parent channel does not get
+     * the notice that says where the tangent went.
+     *
+     * `t_name` is the display name, spelled that way because a discussion's `name` is the slug
+     * RocketChat generates for the URL. `reply` is the opening message and `pmid` the message it was
+     * started from; both are omitted rather than sent empty, since an empty `pmid` is a 400.
+     *
+     * **Privacy is not ours to choose.** A discussion inherits it from the room it hangs off, which is
+     * RocketChat's rule and the right one — a private group's tangent must not be a public channel —
+     * so there is nothing here to offer and nothing to get wrong.
+     */
+    async createDiscussion(request: NewDiscussion): Promise<string> {
+        const answer = await this.call<{ discussion?: { _id?: string; rid?: string } }>("rooms.createDiscussion", {
+            method: "POST",
+            body: JSON.stringify({
+                prid: request.parentRoomId,
+                t_name: request.name,
+                ...(request.parentMessageId ? { pmid: request.parentMessageId } : {}),
+                ...(request.message ? { reply: request.message } : {}),
+                ...(request.members?.length ? { users: request.members } : {})
+            })
+        });
+        const roomId = answer.discussion?._id ?? answer.discussion?.rid;
+        if (!roomId) {
+            throw new Error("RocketChat did not say which room the discussion is in");
         }
         return roomId;
     }

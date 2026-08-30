@@ -159,7 +159,17 @@ function chooseSubtree(id: string): void {
             testid="filter-type"
             @clear="types = []"
         >
-            <ScrollArea class="max-h-72">
+            <!--
+                The cap is on the *viewport*, not on the ScrollArea around it: the viewport is
+                `size-full`, so a `max-height` on the root leaves its 100% resolving against an auto
+                height and it takes the *content's* — 33 types in a 288px box, never scrolling, with
+                nothing above it clipping the overflow either. It spilled 763px down the page.
+                `--reka-popover-content-available-height` is floating-ui's own number for the room
+                below the pill, less this menu's `p-1` and its two borders.
+            -->
+            <ScrollArea
+                class="[&>[data-slot=scroll-area-viewport]]:max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-10px))]"
+            >
                 <div class="flex flex-col">
                     <button
                         v-for="descriptor in available"
@@ -190,7 +200,7 @@ function chooseSubtree(id: string): void {
             v-if="shows.has('changed')"
             label="Changed"
             :chips="dateChips"
-            menu-class="w-72 p-3"
+            menu-class="w-[23rem] p-3"
             testid="filter-changed"
             @clear="clearDates"
         >
@@ -208,8 +218,15 @@ function chooseSubtree(id: string): void {
                     </Button>
                 </div>
 
-                <div class="flex items-end gap-2">
-                    <div class="flex flex-1 flex-col gap-1">
+                <!--
+                    A native date field will not shrink below the width of `mm/dd/yyyy` and its
+                    picker button — 158px here, in every locale — and `flex-1` cannot make it, since
+                    a flex item's automatic minimum is its content. Two of them in a `w-72` menu drew
+                    49px past the right edge. So the menu is wide enough to hold both, and they wrap
+                    rather than overflow if it is ever squeezed narrower than that.
+                -->
+                <div class="flex flex-wrap items-end gap-2">
+                    <div class="flex min-w-40 flex-1 flex-col gap-1">
                         <Label class="text-xs text-muted-foreground" for="search-from">After</Label>
                         <Input
                             id="search-from"
@@ -220,7 +237,7 @@ function chooseSubtree(id: string): void {
                             @update:model-value="from = String($event) || undefined"
                         />
                     </div>
-                    <div class="flex flex-1 flex-col gap-1">
+                    <div class="flex min-w-40 flex-1 flex-col gap-1">
                         <Label class="text-xs text-muted-foreground" for="search-to">Before</Label>
                         <Input
                             id="search-to"

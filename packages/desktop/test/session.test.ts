@@ -40,6 +40,40 @@ describe("the session store", () => {
         expect(readFileSync(file, "utf8")).not.toContain("secret-value");
     });
 
+    /**
+     * What a sign-in actually sets, which is three cookies and not one: the refresh token, then the
+     * media cookie (ADR 0007) and the download cookie (ADR 0101), both short-lived access tokens.
+     *
+     * Every other test in this file hands over a single header, and that is exactly how this went
+     * wrong: the loop kept whichever came last, so an installation sealed `note_download` where its
+     * refresh token belonged, sent an access token to `/api/auth/refresh` on the next launch, and was
+     * answered 401 — reported as being signed out every time the app was closed.
+     */
+    it("picks its own cookie out of the three a sign-in sets", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies([
+            "note_refresh=the-real-one; Path=/api/auth; HttpOnly; SameSite=Strict",
+            "note_media=an-access-token; Path=/api/blobs; HttpOnly; SameSite=Strict",
+            "note_download=an-access-token; Path=/api/desktop; HttpOnly; SameSite=Strict"
+        ]);
+
+        expect(session.refreshCookie()).toBe("note_refresh=the-real-one");
+    });
+
+    /** And nothing else can sign it out: an access token expiring is not the session ending. */
+    it("is not signed out by a cookie that is not its own", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies(["note_refresh=kept; Path=/api/auth"]);
+        session.absorbCookies([
+            "note_media=; Path=/api/blobs; Max-Age=0",
+            "note_download=; Path=/api/desktop; Max-Age=0"
+        ]);
+
+        expect(session.refreshCookie()).toBe("note_refresh=kept");
+    });
+
     it("survives a restart", () => {
         const file = fresh();
         const first = new Session(file, box(), log);

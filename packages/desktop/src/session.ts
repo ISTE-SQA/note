@@ -1,3 +1,4 @@
+import { refreshCookieName } from "@note/protocol";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -127,8 +128,17 @@ export class Session {
     /**
      * Takes the `Set-Cookie` headers off a proxied response.
      *
-     * Only the refresh cookie is kept — it is the only one the server sets — and a cookie whose value
-     * is empty is the server signing us out, which is honoured rather than ignored.
+     * **Only the one named {@link refreshCookieName}**, and the name is the whole of the fix: a
+     * session response carries three cookies, not one. The refresh token comes first, then the media
+     * cookie (ADR 0007) and the download cookie (ADR 0101), which are short-lived access tokens for
+     * the two things a browser fetches as a navigation. This used to keep whichever came last, so
+     * every installation sealed `note_download=<access token>` where its refresh token belonged and
+     * sent that to `/api/auth/refresh` on the next launch — answered 401, which reads as being signed
+     * out every time the app is closed. Neither of the other two is any use to this process anyway:
+     * the origin authenticates blob reads with the bearer it already holds.
+     *
+     * A cookie whose value is empty is the server signing us out, which is honoured rather than
+     * ignored.
      */
     absorbCookies(headers: readonly string[]): void {
         for (const header of headers) {
@@ -138,6 +148,9 @@ export class Session {
             }
             const separator = pair.indexOf("=");
             if (separator < 0) {
+                continue;
+            }
+            if (pair.slice(0, separator).trim() !== refreshCookieName) {
                 continue;
             }
             const value = pair.slice(separator + 1).trim();

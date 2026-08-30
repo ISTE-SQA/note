@@ -10,6 +10,23 @@ import { idSchema } from "./ids.js";
  * in an httpOnly, SameSite=Strict cookie. The refresh endpoint is the only one that reads the cookie.
  */
 
+/**
+ * The name of the cookie the refresh token travels in.
+ *
+ * Here rather than in the server because the desktop app is a second consumer of it, and one that
+ * cannot use a browser's cookie jar: the main process owns the session (ADR 0039), so it reads the
+ * `Set-Cookie` headers off the responses it proxies and keeps this one itself. It has to be able to
+ * tell it apart from the others — a session response also carries the media cookie (ADR 0007) and
+ * the download cookie (ADR 0101), both of them short-lived access tokens with no business outliving
+ * the process.
+ *
+ * It did not, and kept whichever cookie came last: every desktop installation sealed `note_download`
+ * where its refresh token belonged, sent an access token to `/api/auth/refresh` on the next launch,
+ * and was answered 401. Which read, to the person using it, as being signed out every time the app
+ * was closed.
+ */
+export const refreshCookieName = "note_refresh";
+
 export const userRoles = ["admin", "member"] as const;
 export type UserRole = (typeof userRoles)[number];
 

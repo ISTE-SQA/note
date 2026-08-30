@@ -1,4 +1,4 @@
-import { scopeNeedsAdmin, type TokenScope } from "@note/protocol";
+import { refreshCookieName, scopeNeedsAdmin, type TokenScope } from "@note/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
 import fp from "fastify-plugin";
 import { forbidden, unauthorized } from "../http/errors.js";
@@ -6,7 +6,9 @@ import { serviceTokenPrefix } from "../plugins/registry.js";
 import { apiTokenPrefix, missingScope } from "../tokens/service.js";
 import { verifyAccessToken } from "./tokens.js";
 
-export const refreshCookieName = "note_refresh";
+// Defined in `@note/protocol` because the desktop app has to recognise it in a `Set-Cookie` header
+// as well; see the note there.
+export { refreshCookieName };
 
 /**
  * Whether a session cookie gets the `Secure` attribute.

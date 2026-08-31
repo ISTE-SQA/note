@@ -95,6 +95,14 @@ contextBridge.exposeInMainWorld("note", {
      * exactly the state a person calls "it says it is connected and nothing works".
      */
     server: () => ipcRenderer.invoke("note:server"),
+
+    /**
+     * Reads or sets what the app's *file* log keeps. Pass nothing to read.
+     *
+     * The in-memory ring the diagnostics report carries always holds everything; this is about the
+     * file somebody sends when the ring does not reach far enough back.
+     */
+    log: (level) => ipcRenderer.invoke("note:log", level),
     onServerChanged: (listener) => {
         const wrapped = (_event, online) => listener(Boolean(online));
         ipcRenderer.on("note:server-changed", wrapped);

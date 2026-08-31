@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { buildDiagnostics } from "@/lib/diagnostics";
+import { appLogLevel, buildDiagnostics } from "@/lib/diagnostics";
 import { copyText } from "@note/ui/lib/clipboard";
 import { logger } from "@/lib/logger";
 import { desktopBridge } from "@/lib/desktop-update";
 import { reachability, reachabilityLabel } from "@/state/reachability";
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { Check, ClipboardCopy, RefreshCw } from "@lucide/vue";
+import { Check, ClipboardCopy, RefreshCw, ScrollText } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 
 /**
@@ -27,6 +27,21 @@ import { computed, onMounted, ref } from "vue";
 const report = ref<string>("");
 const copied = ref(false);
 const busy = ref(false);
+/** What the app's file log is keeping. `undefined` while unknown, or where nothing can say. */
+const level = ref<string | undefined>(undefined);
+const verbose = computed(() => level.value === "debug");
+
+/**
+ * Turning the file log up, for a fault that has to be waited for.
+ *
+ * The report above always carries everything the app has said in the last little while — the ring in
+ * the main process keeps every level regardless. This is for the other case: something that happens
+ * once an hour, where what is needed is the *file*, covering the whole hour.
+ */
+async function setVerbose(on: boolean): Promise<void> {
+    level.value = await appLogLevel(on ? "debug" : "info");
+    await refresh();
+}
 
 const isDesktop = computed(() => desktopBridge()?.desktop === true);
 
@@ -53,7 +68,10 @@ async function copy(): Promise<void> {
     logger.warn("could not copy the diagnostics");
 }
 
-onMounted(() => void refresh());
+onMounted(() => {
+    void refresh();
+    void appLogLevel().then((current) => (level.value = current));
+});
 </script>
 
 <template>
@@ -77,10 +95,24 @@ onMounted(() => void refresh());
                 <RefreshCw class="size-4" :class="busy && 'animate-spin'" />
                 Refresh
             </Button>
+            <Button
+                v-if="level"
+                size="sm"
+                :variant="verbose ? 'default' : 'outline'"
+                data-testid="diagnostics-verbose"
+                @click="setVerbose(!verbose)"
+            >
+                <ScrollText class="size-4" />
+                {{ verbose ? "Verbose logging on" : "Verbose logging" }}
+            </Button>
             <span class="text-sm text-muted-foreground" data-testid="diagnostics-reachability">
                 {{ reachabilityLabel }}
             </span>
         </div>
+        <p v-if="verbose" class="text-sm text-muted-foreground">
+            The application is writing every request to its log file. It keeps the last eight megabytes and one previous
+            file, and goes back to normal when the application is restarted.
+        </p>
 
         <!--
             Deliberately the raw text rather than a rendering of it. A field this panel forgot to draw

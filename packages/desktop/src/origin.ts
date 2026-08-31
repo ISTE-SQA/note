@@ -157,6 +157,8 @@ const probeMs = 2_500;
  * the two: a probe the window abandons is an answer nobody reads.
  */
 const probeWhenOfflineMs = 7_000;
+/** How often to repeat "still cannot reach the server", so a log shows an outage's length. */
+const sayItAgainMs = 30_000;
 const probePath = "/api/health";
 
 /**
@@ -1003,7 +1005,10 @@ export class LocalOrigin {
      */
     private reached(): void {
         if (this.impatient()) {
-            this.options.log.info("the server answered again; giving it the patient deadline once more");
+            this.options.log.info(
+                { afterSeconds: Math.round((Date.now() - this.gaveUpFirstAt) / 1000) },
+                "the server answered again; giving it the patient deadline once more"
+            );
         }
         this.reachedAt = Date.now();
         // The sync socket is the other half of being connected and it cannot learn this for itself:
@@ -1028,10 +1033,25 @@ export class LocalOrigin {
                     { path: url.pathname, deadline },
                     "nothing came back within the deadline; giving the server less time from now on"
                 );
+                this.gaveUpFirstAt = now;
+                this.saidSoAt = now;
+            } else if (now - this.saidSoAt >= sayItAgainMs) {
+                // **The transition alone is not enough.** A log that says "offline" once and then
+                // goes quiet for an hour cannot be told from a log of an app that has stopped
+                // running, and the length of an outage is most of what anybody wants from it.
+                this.saidSoAt = now;
+                this.options.log.info(
+                    { path: url.pathname, forSeconds: Math.round((now - this.gaveUpFirstAt) / 1000) },
+                    "still cannot reach the server"
+                );
             }
             this.gaveUpAt = now;
         }
     }
+
+    /** When the current run of not reaching the server began, and when that was last said out loud. */
+    private gaveUpFirstAt = 0;
+    private saidSoAt = 0;
 
     /**
      * What this proxy currently believes, in one object a person can send to somebody.

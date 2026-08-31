@@ -93,6 +93,9 @@ export class LocalStore {
     }
 
     close(): void {
+        // Said out loud, because a closed copy is indistinguishable from a broken one from the
+        // outside — every offline answer becomes a 503 and nothing in the log used to say why.
+        this.log.info("closing the local copy");
         this.db.close();
     }
 

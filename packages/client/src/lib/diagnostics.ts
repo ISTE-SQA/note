@@ -33,12 +33,31 @@ export interface AppDiagnostics {
     outbox?: Record<string, unknown> | null;
     update?: Record<string, unknown> | null;
     shell?: Record<string, unknown> | null;
-    log?: { file?: string | null; recent?: string[] };
+    log?: { file?: string | null; level?: string | null; recent?: string[] };
 }
 
 interface Bridge {
     desktop?: boolean;
     diagnostics?: () => Promise<AppDiagnostics>;
+    log?: (level?: string) => Promise<{ level: string; file: string | null }>;
+}
+
+/**
+ * Turns the app's file log up or down, for when the ring does not reach back far enough.
+ *
+ * `undefined` when this app cannot say, which is every app older than this shell.
+ */
+export async function appLogLevel(level?: "debug" | "info"): Promise<string | undefined> {
+    const note = bridge();
+    if (note?.desktop !== true || typeof note.log !== "function") {
+        return undefined;
+    }
+    try {
+        return (await note.log(level)).level;
+    } catch (error) {
+        logger.warn("the app would not talk about its log", error);
+        return undefined;
+    }
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -139,7 +158,7 @@ export async function buildDiagnostics(): Promise<string> {
             ),
             "",
             `## the app's log — last ${Math.min(recent.length, logLines)} of ${recent.length} lines`,
-            `file: ${report.log?.file ?? "?"}`,
+            `file: ${report.log?.file ?? "?"} (keeping ${report.log?.level ?? "?"}; this list keeps everything)`,
             ...recent.slice(-logLines)
         );
     } catch (error) {

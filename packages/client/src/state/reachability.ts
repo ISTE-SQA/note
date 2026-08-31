@@ -33,10 +33,19 @@ export const reachability: ComputedRef<Reachability> = computed(() => {
     if (connection.state.value === "open") {
         return "online";
     }
-    // `closed` is the socket having given up or never started; everything between — `idle`,
-    // `connecting`, `reconnecting` — is a window that has not been told anything bad yet, and calling
-    // that offline would cry wolf on every reconnect.
-    return connection.state.value === "closed" ? "offline" : "connecting";
+    if (connection.state.value === "closed") {
+        return "offline";
+    }
+    /*
+     * Between the two: `idle`, `connecting`, `reconnecting`. A single dropped frame is a moment's gap,
+     * and crying offline over it is how an indicator earns being ignored — but `reconnecting` is the
+     * same word for the first attempt and the fortieth, so waiting for `closed` would leave an amber
+     * dot on a laptop that has been shut since lunchtime.
+     *
+     * `looksOffline` is the connection's own answer to that, on a short timer rather than a count of
+     * failures — because connecting into a network that has vanished does not fail, it hangs.
+     */
+    return connection.looksOffline.value ? "offline" : "connecting";
 });
 
 /** What the indicator says when somebody points at it. */

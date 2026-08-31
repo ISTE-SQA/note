@@ -113,6 +113,17 @@ export interface Harness {
     setToken: (token: string) => void;
     /** Stops forwarding, so the origin can reach nothing. */
     goOffline: () => Promise<void>;
+    /**
+     * **The network vanishing without saying so**, which is the case a heartbeat exists for and the
+     * one {@link goOffline} does not cover: destroying a socket fires `close` and the shell reconnects
+     * on the spot. A cable pulled, a tunnel dropped, a laptop carried out of range does none of that
+     * — the socket stays `OPEN` at both ends and simply stops carrying anything, for as long as TCP
+     * takes to give up, which is minutes.
+     *
+     * Reading is stopped on the upstream half of every upgraded connection, so nothing the server
+     * says reaches the window and the window is never told why.
+     */
+    goSilent: () => void;
     /** Starts forwarding again on the same port, so the session and the copy are untouched. */
     goOnline: () => Promise<void>;
     stop: () => Promise<void>;
@@ -129,7 +140,21 @@ async function startProxy(port: number): Promise<Server> {
      * awaited `close()` waits for a socket nothing will ever end. That reads as the UI hanging.
      */
     const live = new Set<Socket>();
+    /** The upstream halves of upgraded connections, which {@link Harness.goSilent} stops reading. */
+    const paused = new Set<Socket>();
+    /**
+     * Whether this proxy has become a black hole.
+     *
+     * Pausing the sockets that already exist is not enough on its own: the shell closes a socket it
+     * believes is dead and immediately opens another, and a proxy that still answers *new*
+     * connections would hand it a healthy one and the window would be right back online. A network
+     * that has gone swallows new attempts too, which is what this flag is.
+     */
+    let silent = false;
     const proxy = createServer((incoming, outgoing) => {
+        if (silent) {
+            return;
+        }
         const forwarded = httpRequest(
             {
                 hostname: target.hostname,
@@ -161,6 +186,9 @@ async function startProxy(port: number): Promise<Server> {
      * at all: the whole question it answers is whether this socket is up.
      */
     proxy.on("upgrade", (incoming, socket, head) => {
+        if (silent) {
+            return;
+        }
         const upstream = httpRequest({
             hostname: target.hostname,
             port: target.port,
@@ -176,6 +204,8 @@ async function startProxy(port: number): Promise<Server> {
             if (upstreamHead?.length) {
                 socket.unshift(upstreamHead);
             }
+            paused.add(upstreamSocket);
+            upstreamSocket.on("close", () => paused.delete(upstreamSocket));
             upstreamSocket.pipe(socket).pipe(upstreamSocket);
             upstreamSocket.on("error", () => socket.destroy());
             socket.on("error", () => upstreamSocket.destroy());
@@ -192,6 +222,21 @@ async function startProxy(port: number): Promise<Server> {
         socket.on("close", () => live.delete(socket));
     });
     sockets.set(proxy, live);
+    upstreamSockets.set(proxy, paused);
+    silence.set(proxy, {
+        stop: () => {
+            silent = true;
+            for (const socket of paused) {
+                socket.pause();
+            }
+        },
+        start: () => {
+            silent = false;
+            for (const socket of paused) {
+                socket.resume();
+            }
+        }
+    });
 
     await new Promise<void>((resolve, reject) => {
         proxy.once("error", reject);
@@ -202,6 +247,10 @@ async function startProxy(port: number): Promise<Server> {
 
 /** Which sockets belong to which proxy, so {@link shut} can destroy exactly those. */
 const sockets = new WeakMap<Server, Set<Socket>>();
+/** The upstream half of each upgraded connection, for the silent-network case. */
+const upstreamSockets = new WeakMap<Server, Set<Socket>>();
+/** How to turn each proxy into a black hole, and back. See {@link Harness.goSilent}. */
+const silence = new WeakMap<Server, { stop: () => void; start: () => void }>();
 
 /**
  * Closing it **and dropping what is already connected**.
@@ -267,6 +316,11 @@ export async function startHarness(): Promise<Harness> {
         setToken: (value: string) => {
             token = value;
         },
+        goSilent: () => {
+            if (proxy) {
+                silence.get(proxy)?.stop();
+            }
+        },
         goOffline: async () => {
             if (proxy) {
                 await shut(proxy);
@@ -274,7 +328,17 @@ export async function startHarness(): Promise<Harness> {
             }
         },
         goOnline: async () => {
-            proxy ??= await startProxy(port);
+            /*
+             * Both ways of being unreachable are undone here, and the second one is easy to forget:
+             * a proxy that was *silenced* is still listening, so `??=` alone leaves the black hole in
+             * place and every test after it runs against a network that is never coming back. It cost
+             * two unrelated-looking failures further down the file.
+             */
+            if (proxy) {
+                silence.get(proxy)?.start();
+                return;
+            }
+            proxy = await startProxy(port);
         },
         stop: async () => {
             if (proxy) {

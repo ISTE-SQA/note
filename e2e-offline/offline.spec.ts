@@ -194,18 +194,31 @@ test("says whether it can reach the server, and changes when it cannot", async (
         const dot = page.getByTestId("rail-connection-dot");
         await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
 
+        /*
+         * **Timed, because the number is the requirement.** A WebSocket whose network has gone does
+         * not fire `close` — nothing was shut, so it sits in `OPEN` until TCP gives up, which is
+         * minutes of a shell insisting it is connected while every write fails. The client's own
+         * ping/pong is what closes that gap, and this is the assertion that it does: no clicking
+         * about, no request to prompt it, just the window noticing on its own.
+         */
+        const wentQuietAt = Date.now();
         await harness.goOffline();
-
-        // The socket notices on a backoff, and an answer out of the copy settles it sooner — either
-        // route is a real one, so this waits for the state rather than for a mechanism.
-        await row(page, fixture.title).click({ button: "right" });
-        await page.keyboard.press("Escape");
         await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 30_000 });
+        const noticed = Date.now() - wentQuietAt;
+        // eslint-disable-next-line no-console
+        console.log(`noticed after ${noticed}ms`);
+        expect(noticed, "the window has to notice within seconds, not minutes").toBeLessThan(20_000);
 
+        /*
+         * And back, **without a reload**. This is the half the report was about: a window left open
+         * across a tunnel has to heal itself, and a backoff that has climbed to thirty seconds is not
+         * the same thing as one that never gives up.
+         */
+        const cameBackAt = Date.now();
         await harness.goOnline();
-        await page.reload();
-        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
-        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 30_000 });
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 60_000 });
+        // eslint-disable-next-line no-console
+        console.log(`recovered after ${Date.now() - cameBackAt}ms`);
     } finally {
         await harness.goOnline();
         await removeFixture(fixture.id, fixture.token);
@@ -272,6 +285,38 @@ test("says what was updated since this machine last looked", async ({ page }) =>
     await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(2000);
     await expect(page.getByText("Note was updated to 9.9.9")).toHaveCount(0);
+});
+
+/**
+ * **The network vanishing without saying so**, which is the case that was actually broken.
+ *
+ * A WebSocket whose network has gone does not fire `close`: nothing was shut, so it sits in `OPEN`
+ * until TCP gives up — minutes of a shell insisting it is connected while everything it does quietly
+ * fails. The server has pinged for a long time, but a protocol ping is answered by the browser
+ * runtime and is invisible to the page, so it was the *server* noticing and nobody else.
+ *
+ * `goSilent` is that: the socket stays open at both ends and stops carrying anything.
+ */
+test("notices within seconds when the network goes quiet without closing", async ({ page }) => {
+    await signIn(page);
+    const dot = page.getByTestId("rail-connection-dot");
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+
+    const wentQuietAt = Date.now();
+    harness.goSilent();
+
+    await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 30_000 });
+    const noticed = Date.now() - wentQuietAt;
+    // eslint-disable-next-line no-console
+    console.log(`noticed a silent network after ${noticed}ms`);
+    // The ping is every five seconds with four to answer, and the indicator waits for a second
+    // failure before it says offline rather than reconnecting — so the worst case is a good way under
+    // twenty, and the point of the number is that it is seconds rather than TCP's minutes.
+    expect(noticed, "a silent network has to be noticed in seconds").toBeLessThan(20_000);
+
+    // And put the network back, or every test after this one runs into the same black hole.
+    await harness.goOnline();
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 60_000 });
 });
 
 test("keeps the new row across a reload, still with no server", async ({ page }) => {

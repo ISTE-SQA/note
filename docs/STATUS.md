@@ -9383,3 +9383,60 @@ changed colour, and that gap was the whole bug.
 
 Client-side, so no release — but like anything in `packages/client` it reaches an installed app only on
 a launch where that app can reach the server (ADR 0039).
+
+## 2026-08-31 — the socket nobody was watching (0.1.14)
+
+_"This did not fix anything. Even worse, when in this pseudo-online mode now every loading rocketchat
+channel takes 10s or so."_
+
+Correct on both counts, and the first one is the more interesting: **the fix above is inert in the
+desktop app.** The window's socket ends in the main process (ADR 0042), on loopback, and stays open
+through anything the network does — so `looksOffline` is never true there, `reconnectNow` finds a
+socket that is open, and a backoff ladder that measured beautifully in `e2e-offline` does not exist on
+the machine the report came from. The suite could not say so, because **it never wired the gateway**:
+with none, the origin forwards `/api/ws` byte for byte and the window's own socket is the one that
+dies. Two rounds of reasoning about a socket the product does not have.
+
+**The socket that can die is the app's own, and it had nothing watching it.** No heartbeat, no
+deadline on connecting, and only a `close` event to schedule the next attempt — while a network cut at
+the network layer closes nothing. So it sat in `OPEN` for ever, and `connectUpstream` will not build a
+second one while the first exists: sync stopped permanently, silently, and the dot went green the
+moment the HTTP probe got through. Quitting and reopening was the only thing that ever fixed it,
+because it is the only thing that ever built a new socket — which is exactly what the reporter said
+two rounds ago and I read as being about a _transition_.
+
+The browser client learned all of this already; the lesson simply landed on the wrong socket. So the
+gateway now has the same heartbeat (`ping`/`pong`, any inbound frame disarming it), a deadline on an
+attempt that never opens, and `terminate` rather than `close` for a peer that will not answer. Noticed
+in **8.9s**; back in **0.4s**, because the origin passes on any answer it gets from the server —
+proof, where a backoff is a guess — and that proof outlives a handshake that started while the network
+was still gone.
+
+**And what was written while it was down.** Everything that is not `sync` was forwarded when there was
+a server and dropped when there was not: right for presence, wrong for a prompt somebody typed. The
+shell cannot protect it either — it hands the frame to a socket that is open and believes it sent.
+Held in the gateway now and flushed on the welcome, bounded at fifty, exactly as the window's own
+`Connection` holds frames until its socket is welcomed. Found by wiring the gateway into the suite: the
+offline-prompt test went red immediately, and it was right to.
+
+**The ten seconds.** `forwardJson` had `firstByteMs` written into it while the ordinary path had moved
+to `deadlineFor`. Every plugin call goes through it — not only the sends the outbox exists for,
+because the action's name is in the body and reading the body is how it finds out — so a window that
+already knew it was offline still spent the full patient ten seconds on each one. A channel list, a
+member list and a message page, each waiting out a deadline meant for a server nobody had reason to
+doubt yet. **2.0s** now.
+
+**And impatience must not arm itself.** Any failure used to arm the two-second deadline, and that
+deadline is itself a cause of failure: a server reachable but slower than two seconds failed, which
+armed the two seconds, which failed the next request. A rule that feeds itself, and a plausible
+reading of "pseudo-online mode" all on its own. A failure now counts only when the request had room to
+succeed — the probe, whose deadline nothing else can shorten, or one that waited the full patient
+deadline — and any answer at all clears it.
+
+`e2e-offline` is now wired as `main.ts` wires it, gateway and outbox both, and is 21 tests. Three are
+new: a plugin call answering as fast as anything else, the app noticing its own socket has died and
+building another, and the prompt that survives the moment the shell believes it is online before the
+gateway does. Each was checked by putting the defect back — without the heartbeat the gateway reports
+`online: true` for a full thirty seconds into a black hole.
+
+**Published 0.1.14 (win-x64)**, verified through 4242: 112,652,961 bytes, sha512 matching disk.

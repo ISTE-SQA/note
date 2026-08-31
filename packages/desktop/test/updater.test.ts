@@ -16,10 +16,12 @@ const { Updater, currentPlatform } = await import("../src/updater.js");
 function updaterWith(overrides: {
     serverUrl?: string | undefined;
     bearer?: string | undefined;
+    /** The proxy's own record of whether the last attempt to reach the server failed. */
+    offline?: boolean;
 }): InstanceType<typeof Updater> {
     return new Updater({
         session: { serverUrl: () => overrides.serverUrl } as never,
-        origin: { lastBearer: () => overrides.bearer } as never,
+        origin: { lastBearer: () => overrides.bearer, seemsOffline: () => overrides.offline === true } as never,
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
         onChange: () => {}
     });
@@ -46,6 +48,21 @@ describe("the desktop updater", () => {
      * there is no bearer to borrow, and the alternative — minting one from the refresh cookie — would
      * race the window and revoke the session family (ADR 0101).
      */
+    /**
+     * The wrong sentence, and where it came from.
+     *
+     * A bearer is only ever recorded from a real request the window made through the proxy, and an
+     * *offline* session token is deliberately never recorded — a placeholder must not be presented to
+     * the release feed. So a copy that started with no network has no bearer, and "not signed in" and
+     * "cannot reach anything" are the same observation from in here. The app picked the first, and
+     * told somebody looking at their own signed-in workspace to sign in.
+     */
+    it("says it is offline rather than asking somebody to sign in again", async () => {
+        const state = await updaterWith({ serverUrl: "https://note.example", offline: true }).check();
+        expect(state.state).toBe("unsupported");
+        expect(state.state === "unsupported" && state.reason).toMatch(/offline/i);
+    });
+
     it("waits for a session rather than minting one", async () => {
         const state = await updaterWith({ serverUrl: "http://note.test", bearer: undefined }).check();
         expect(state).toEqual({

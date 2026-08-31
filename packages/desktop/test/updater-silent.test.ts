@@ -52,7 +52,7 @@ const { Updater, currentPlatform } = await import("../src/updater.js");
 function updaterWith(bearer: () => string | undefined): InstanceType<typeof Updater> {
     return new Updater({
         session: { serverUrl: () => "https://note.test" } as never,
-        origin: { lastBearer: bearer } as never,
+        origin: { lastBearer: bearer, seemsOffline: () => false } as never,
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
         onChange: () => {}
     });

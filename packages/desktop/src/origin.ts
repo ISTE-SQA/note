@@ -390,7 +390,13 @@ export class LocalOrigin {
                 ...(hasBody && { duplex: "half" }),
                 redirect: "manual"
             });
+            this.reachedAt = Date.now();
         } catch (error) {
+            // Noted before anything is answered, because everything below this line is a way of
+            // coping with it and none of them is a place a caller would think to look. See
+            // {@link LocalOrigin.seemsOffline}.
+            this.failedAt = Date.now();
+
             // Search is the one thing the copy cannot answer from a stored response — a query it has
             // never seen has no cached answer — so it has an index of its own (ADR 0044).
             if (this.options.search && url.pathname === "/api/search") {
@@ -756,14 +762,24 @@ export class LocalOrigin {
             }
             headers.set(name, Array.isArray(value) ? value.join(", ") : value);
         }
-        return fetch(new URL(url.pathname + url.search, server), {
-            method,
-            headers,
-            // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
-            // declared as here is Node's, and the two disagree only on paper.
-            ...(body.length > 0 && { body: new Uint8Array(body) }),
-            redirect: "manual"
-        });
+        // Both outcomes are recorded, because the paths that come through here — a structural change,
+        // a deferrable send — return before the ordinary proxy is reached. A session spent creating
+        // containers offline would otherwise leave `seemsOffline` reporting nothing was ever tried.
+        try {
+            const answer = await fetch(new URL(url.pathname + url.search, server), {
+                method,
+                headers,
+                // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
+                // declared as here is Node's, and the two disagree only on paper.
+                ...(body.length > 0 && { body: new Uint8Array(body) }),
+                redirect: "manual"
+            });
+            this.reachedAt = Date.now();
+            return answer;
+        } catch (error) {
+            this.failedAt = Date.now();
+            throw error;
+        }
     }
 
     /**
@@ -817,6 +833,30 @@ export class LocalOrigin {
 
     lastBearer(): string | undefined {
         return this.bearer;
+    }
+
+    /** When the server last answered this proxy, and when it last could not be reached. */
+    private reachedAt = 0;
+    private failedAt = 0;
+
+    /**
+     * Whether the last attempt to reach the server failed — the main process's own answer to a
+     * question only it can settle.
+     *
+     * By trying, because there is no other way: a machine with a network interface, a route and a DNS
+     * answer can still be behind a portal, on a VPN that has dropped, or looking at a server that is
+     * being restarted. Every one of those is a `fetch` that throws, and this is the record of it.
+     *
+     * It exists for {@link Updater}, which without it reported "Sign in first" to a person who was
+     * signed in: an offline session token is deliberately never recorded as the bearer, so a copy
+     * that *started* offline has none, and "no bearer" is indistinguishable from "not signed in"
+     * unless something separately knows the network is gone.
+     *
+     * `false` before the first request of a launch, which is the right way round — nothing is known
+     * yet, and guessing offline would make the first check of every launch a wrong one.
+     */
+    seemsOffline(): boolean {
+        return this.failedAt > this.reachedAt;
     }
 
     /**

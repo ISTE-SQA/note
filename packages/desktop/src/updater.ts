@@ -152,6 +152,18 @@ export class Updater {
             this.soon = true;
             return this.set({ state: "unsupported", reason: "No server is configured yet" });
         }
+        // Asked before the bearer, and that order is the whole fix. A copy that started offline has
+        // never recorded one — an offline session token is deliberately not kept as the bearer
+        // (`origin.ts`) — so "no bearer" and "no network" look identical from here, and the app chose
+        // the wrong one of the two: it told somebody sitting in their own signed-in workspace to sign
+        // in. The proxy knows which it is, because it is the thing that tried.
+        if (this.options.origin.seemsOffline()) {
+            this.soon = true;
+            return this.set({
+                state: "unsupported",
+                reason: "Offline — updates resume when this server can be reached"
+            });
+        }
         if (!bearer) {
             this.soon = true;
             return this.set({ state: "unsupported", reason: "Sign in first — the release feed needs a session" });

@@ -1,0 +1,256 @@
+import type { Logger } from "../logger.js";
+import type { WarmedResponse } from "../origin.js";
+
+/**
+ * The plugins' own code, copied before anything needs it (ADR 0041, ADR 0105).
+ *
+ * The local copy is a cache of requests that were actually made, and that model has one hole that
+ * matters more than the rest: **a plugin's bundle is loaded lazily, in pieces, by the browser.** The
+ * entry chunk arrives when a container of that type is first opened; the rest arrives later, or
+ * never — a CodeMirror language mode when somebody writes a code block in Rust, a dialog behind a
+ * menu, a font when a diagram uses it. Every one of those is a request the copy has never seen, so
+ * with no server the plugin loads as far as it got and then throws, which reads as the container
+ * being broken rather than as a file being absent.
+ *
+ * There is no listing to walk — the platform proxies a plugin's origin one file at a time, and the
+ * manifest's `assets` is a prefix — so the bundler declares what it emitted, in `frontend.files`, and
+ * this fetches all of it through the ordinary proxy door.
+ *
+ * ### Why this is not part of the "Everything" walk
+ *
+ * It runs for **any** setting that keeps anything, including the default. What the two are copying is
+ * not the same kind of thing: the walk copies *content*, which is a choice about disk, and this
+ * copies the *machinery that draws it*, without which the content that was copied cannot be shown.
+ * Somebody on "What you have opened" who opens a document on a train has already said they want that
+ * document offline; the document plugin's chunks are part of what that means.
+ *
+ * It is also small and finite — every first-party plugin together is a few tens of megabytes and
+ * about twelve hundred files — where the walk is unbounded. That is what makes doing it in advance,
+ * on every setting but "nothing", an honest trade rather than a surprise on somebody's disk.
+ */
+
+/** What one plugin's registry row says, of the four fields this reads. */
+interface RegistryRow {
+    id: string;
+    enabled: boolean;
+    manifest?: {
+        frontend?: {
+            entry?: string;
+            css?: string[];
+            files?: string[];
+        };
+    };
+}
+
+export interface PluginCopyProgress {
+    /**
+     * `unknown` until a registry has been read at all — which is not `idle`: one means "there is
+     * nothing to do", the other means "nobody has looked yet", and a panel that shows the first for
+     * the second says the copy is complete when it has not started.
+     */
+    state: "unknown" | "copying" | "complete" | "incomplete";
+    /** Files this machine should hold: every file of every enabled plugin with a frontend. */
+    total: number;
+    /** How many of them it does hold. */
+    held: number;
+    /** Plugins whose manifest names no files, so nothing can be promised about them. */
+    undeclared: number;
+    /** Bytes fetched by the last pass. Zero on a pass that found everything already here. */
+    bytes: number;
+    checkedAt?: string;
+    /** Why it is not complete, when it is not. Never set for `complete`. */
+    message?: string;
+}
+
+export interface PluginAssetsOptions {
+    /** Fetches one path and keeps it, exactly as a proxied `GET` would. See `LocalOrigin.warm`. */
+    warm(path: string): Promise<WarmedResponse | undefined>;
+    /** Whether the copy already holds a path, without unsealing what it holds. */
+    holds(path: string): boolean;
+    /** The registry, read from the copy when there is no server to ask. */
+    registry(): RegistryRow[] | undefined;
+    log: Logger;
+}
+
+/** How many files are fetched at once. The same six the container walk uses, for the same reason. */
+const concurrency = 6;
+
+export class PluginAssets {
+    private progressState: PluginCopyProgress = {
+        state: "unknown",
+        total: 0,
+        held: 0,
+        undeclared: 0,
+        bytes: 0
+    };
+    private running = false;
+
+    constructor(private readonly options: PluginAssetsOptions) {}
+
+    progress(): PluginCopyProgress {
+        return { ...this.progressState };
+    }
+
+    /**
+     * One pass: read the registry, work out what is missing, fetch it.
+     *
+     * Cheap when there is nothing to do — a file the copy holds costs one indexed lookup and no
+     * decryption — which is what makes running it on a timer reasonable. Overlapping passes are
+     * refused rather than queued: the second would find the first's work already done.
+     */
+    async run(): Promise<void> {
+        if (this.running) {
+            return;
+        }
+        this.running = true;
+        try {
+            await this.pass();
+        } catch (error) {
+            this.options.log.warn({ err: error }, "the plugin copy could not finish");
+            this.progressState = {
+                ...this.progressState,
+                state: "incomplete",
+                message: "Something went wrong copying the plugins. It tries again later."
+            };
+        } finally {
+            this.running = false;
+        }
+    }
+
+    private async pass(): Promise<void> {
+        // Through `warm`, so the registry this reads is the one the shell reads offline — the outbox
+        // takes `deferrable` out of it, and this takes `files`.
+        const answer = await this.warm("/api/plugins");
+        const online = answer?.status === 200;
+        // Failing that, the copy's own. Offline there is nothing to fetch, but there is still a true
+        // answer to "how much of this is here", and a panel that cannot say it is a panel that goes
+        // blank exactly when somebody is checking whether they can work.
+        const rows = this.rowsFrom(answer) ?? this.options.registry();
+        if (!rows) {
+            this.progressState = {
+                ...this.progressState,
+                message: "Waiting until the app has a signed-in window to copy through."
+            };
+            return;
+        }
+
+        const { wanted, undeclared } = this.wantedFiles(rows);
+        const missing = wanted.filter((path) => !this.options.holds(path));
+        const checkedAt = new Date().toISOString();
+        this.progressState = {
+            state: missing.length === 0 ? "complete" : online ? "copying" : "incomplete",
+            total: wanted.length,
+            held: wanted.length - missing.length,
+            undeclared,
+            bytes: 0,
+            checkedAt,
+            ...(missing.length > 0 &&
+                !online && { message: "The rest needs the server. It carries on when there is one." })
+        };
+        if (missing.length === 0 || !online) {
+            return;
+        }
+        this.options.log.info({ missing: missing.length, of: wanted.length }, "copying plugin code for offline use");
+
+        let bytes = 0;
+        let failed = 0;
+        let gone = false;
+        for (let at = 0; at < missing.length && !gone; at += concurrency) {
+            const chunk = missing.slice(at, at + concurrency);
+            const sizes = await Promise.all(chunk.map((path) => this.fetch(path)));
+            const arrived = sizes.filter((size) => size !== undefined);
+            failed += chunk.length - arrived.length;
+            bytes += arrived.reduce((total, size) => total + size, 0);
+            // Six in a row and not one of them arrived: the network went, rather than one file being
+            // missing. Walking the remaining thousand to be refused a thousand times tells nobody
+            // anything, and the next pass starts from what is here.
+            gone = arrived.length === 0;
+            this.progressState = {
+                ...this.progressState,
+                held: this.progressState.held + arrived.length,
+                bytes
+            };
+        }
+
+        this.progressState = {
+            ...this.progressState,
+            state: failed === 0 ? "complete" : "incomplete",
+            bytes,
+            checkedAt: new Date().toISOString(),
+            // Named rather than rounded away: a plugin whose origin is down copies as far as it can,
+            // and calling that complete would be a promise this machine cannot keep.
+            ...(failed > 0 && {
+                message: gone
+                    ? "The server stopped answering. It carries on from here when there is one."
+                    : `${failed} of ${this.progressState.total} files could not be fetched. It tries again later.`
+            })
+        };
+    }
+
+    /**
+     * Every file this machine should hold, and how many plugins would not say.
+     *
+     * The entry is included even for a plugin that declares nothing, because the entry is the one
+     * file the shell asks for by name and having it is the difference between a plugin that half
+     * works offline and one that does not appear at all.
+     */
+    private wantedFiles(rows: RegistryRow[]): { wanted: string[]; undeclared: number } {
+        const wanted = new Set<string>();
+        let undeclared = 0;
+        for (const row of rows) {
+            const frontend = row.enabled ? row.manifest?.frontend : undefined;
+            if (!frontend?.entry) {
+                continue;
+            }
+            const declared = [...(frontend.files ?? []), ...(frontend.css ?? [])];
+            if (declared.length === 0) {
+                // Built before the build declared its files, or built by somebody else. Nothing can
+                // be promised about the rest of its bundle, so the count says so out loud.
+                undeclared += 1;
+            }
+            for (const file of [frontend.entry, ...declared]) {
+                wanted.add(assetPath(row.id, file));
+            }
+        }
+        return { wanted: [...wanted], undeclared };
+    }
+
+    /** Fetches one file, answering with its size, or `undefined` when it did not arrive. */
+    private async fetch(path: string): Promise<number | undefined> {
+        const answer = await this.warm(path);
+        return answer?.status === 200 ? answer.body.length : undefined;
+    }
+
+    /**
+     * `warm`, with a server that is not there treated as an answer rather than as an exception.
+     *
+     * The proxy's own `warm` lets a failed connection through, which is right for a caller that has
+     * one request to make. This one has a thousand, and a throw out of the first would abandon the
+     * pass — including the part of it that has a true answer with no network at all: how much of the
+     * plugins' code is already here.
+     */
+    private async warm(path: string): Promise<WarmedResponse | undefined> {
+        try {
+            return await this.options.warm(path);
+        } catch {
+            return undefined;
+        }
+    }
+
+    private rowsFrom(answer: WarmedResponse | undefined): RegistryRow[] | undefined {
+        if (!answer || answer.status !== 200) {
+            return undefined;
+        }
+        try {
+            const parsed = JSON.parse(answer.body.toString("utf8")) as unknown;
+            return Array.isArray(parsed) ? (parsed as RegistryRow[]) : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+}
+
+/** `/api/plugins/:id/assets/...`, the one door a plugin's bundle is ever fetched through (§2.3). */
+function assetPath(pluginId: string, file: string): string {
+    return `/api/plugins/${encodeURIComponent(pluginId)}/assets${file}`;
+}

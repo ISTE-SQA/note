@@ -8,6 +8,7 @@ import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { Backfill } from "./store/backfill.js";
+import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { Projection } from "./store/projection.js";
@@ -79,6 +80,8 @@ let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let backfill: Backfill | undefined;
 let backfilling: ReturnType<typeof setInterval> | undefined;
+let pluginAssets: PluginAssets | undefined;
+let copyingPlugins: ReturnType<typeof setInterval> | undefined;
 let courier: Courier | undefined;
 let vpn: VpnRoute | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
@@ -248,6 +251,35 @@ async function start(): Promise<void> {
         setTimeout(consider, 20_000).unref?.();
         backfilling = setInterval(consider, 60_000);
         backfilling.unref?.();
+
+        /*
+         * The plugins' own code (ADR 0105).
+         *
+         * On **every** setting that keeps anything, not only "Everything": the walk above copies
+         * content, and this copies the machinery that draws it. A document copied without the
+         * document plugin's chunks is a container that cannot be opened, which is the same as not
+         * having copied it.
+         *
+         * Its own timer, and a slow one. A pass over a bundle that is already here is an indexed
+         * lookup per file and nothing else, so the cost of asking often is nearly zero — but the
+         * answer only changes when a plugin is installed or upgraded, so there is no reason to ask
+         * often either. Five minutes picks up an upgrade while somebody is still at the machine.
+         */
+        pluginAssets = new PluginAssets({
+            warm: (path) => origin!.warm(path),
+            holds: (path) => origin!.holds(path),
+            registry: () => readRegistry(store!),
+            log
+        });
+        const copyPlugins = (): void => {
+            if (session?.policy().mode === "nothing") {
+                return;
+            }
+            void pluginAssets?.run();
+        };
+        setTimeout(copyPlugins, 25_000).unref?.();
+        copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
+        copyingPlugins.unref?.();
     }
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
@@ -534,6 +566,12 @@ function registerHandlers(): void {
             } else {
                 backfill?.stop("The setting changed, so it stopped where it was.");
             }
+            // The plugins' code follows the same immediacy, in both directions: turning the copy on
+            // starts fetching it now rather than in five minutes, and turning it off has already
+            // thrown it away with everything else.
+            if (policy.mode !== "nothing") {
+                void pluginAssets?.run();
+            }
         }
         return {
             ok: true,
@@ -543,7 +581,10 @@ function registerHandlers(): void {
             available: store !== undefined,
             // What the copy is doing about it, so "Everything" is visibly a thing that happens
             // rather than a checkbox that goes quiet.
-            backfill: backfill ? { ...backfill.progress(), completedAt: backfill.completedAt() } : null
+            backfill: backfill ? { ...backfill.progress(), completedAt: backfill.completedAt() } : null,
+            // And the plugins' own code, which is the half that decides whether what was copied can
+            // be *opened* with no server (ADR 0105).
+            plugins: pluginAssets ? pluginAssets.progress() : null
         };
     });
 
@@ -636,6 +677,7 @@ app.on("before-quit", (event) => {
     shuttingDown = true;
     clearInterval(enforcing);
     clearInterval(backfilling);
+    clearInterval(copyingPlugins);
     backfill?.stop("The app is closing.");
     clearInterval(checkpointing);
     courier?.stop();
@@ -685,6 +727,26 @@ function deferrableActions(pluginId: string): string[] {
         return plugins.find((plugin) => plugin.id === pluginId)?.deferrable ?? [];
     } catch {
         return [];
+    }
+}
+
+/**
+ * The plugin registry as the copy last saw it, for the pass that copies their code with no server.
+ *
+ * Read straight out of the store rather than through the proxy, because the question it answers —
+ * "how much of the plugins' code is here" — has a true answer offline and a panel that cannot give
+ * it goes blank exactly when somebody is checking whether they can work.
+ */
+function readRegistry(store: LocalStore): { id: string; enabled: boolean }[] | undefined {
+    const held = store.get("/api/plugins");
+    if (!held) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(held.body.toString("utf8")) as unknown;
+        return Array.isArray(parsed) ? (parsed as { id: string; enabled: boolean }[]) : undefined;
+    } catch {
+        return undefined;
     }
 }
 

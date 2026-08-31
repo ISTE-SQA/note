@@ -45,6 +45,11 @@ export type OfflinePolicy =
 
 export const defaultPolicy: OfflinePolicy = { mode: "recent", limitBytes: 2 * 1024 * 1024 * 1024 };
 
+/** A plugin's frontend bundle, which the size limit does not evict. See {@link LocalStore.enforce}. */
+function pluginAsset(path: string): boolean {
+    return /^\/api\/plugins\/[^/]+\/assets\//.test(path);
+}
+
 export interface CachedResponse {
     status: number;
     contentType: string;
@@ -206,12 +211,42 @@ export class LocalStore {
             if (bytes <= policy.limitBytes) {
                 break;
             }
+            /*
+             * A plugin's code is not a page, and is not evicted like one.
+             *
+             * Everything else in here is *content* — one container the person can be without — and
+             * dropping the least recently used of those costs them that one thing. A plugin bundle
+             * is the machinery that draws all of them: evict the document plugin's chunks to make
+             * room for a document, and the document no longer opens. It is also small (every
+             * first-party plugin together is a few tens of megabytes, against a limit measured in
+             * gigabytes) and it is fetched deliberately in advance rather than as a side effect of
+             * reading something, so it is not "least recently used" in any sense that means what
+             * the sort means.
+             *
+             * Turning the copy off entirely still takes it: `clear()` is not this loop.
+             */
+            if (pluginAsset(victim.path)) {
+                continue;
+            }
             remove.run(victim.path);
             bytes -= victim.bytes;
             dropped += 1;
         }
         this.log.info({ dropped, bytes }, "brought the local copy within its limit");
         return { dropped, bytes };
+    }
+
+    /**
+     * Whether the copy holds a path at all, without opening what it holds.
+     *
+     * {@link get} unseals the body and stamps the row as used, which is right for answering a
+     * request and wrong for asking a question about a thousand of them: the plugin-asset pass checks
+     * every file of every bundle on a timer, and doing that through `get` would decrypt forty
+     * megabytes to find out that nothing needs fetching — and would reset the eviction order of
+     * every row it touched while it was at it.
+     */
+    has(path: string): boolean {
+        return this.db.prepare("select 1 from response where path = ?").get(path) !== undefined;
     }
 
     /** Every path the copy holds, for the offline index to walk. */

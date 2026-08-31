@@ -918,6 +918,17 @@ export class LocalOrigin {
         return row && { body: row.body, fetchedAt: row.fetchedAt };
     }
 
+    /**
+     * Whether the copy holds a path, without opening it.
+     *
+     * The question the plugin-asset pass asks about a thousand files on a timer. Through
+     * {@link held} that would be a thousand decryptions to learn that nothing needs doing, and would
+     * restamp every row it touched — telling the eviction that the whole bundle was just used.
+     */
+    holds(path: string): boolean {
+        return this.options.store?.has(path) ?? false;
+    }
+
     private rememberBearer(header: string | null): void {
         if (!header?.startsWith("Bearer ")) {
             return;

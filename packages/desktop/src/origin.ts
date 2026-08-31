@@ -1156,6 +1156,8 @@ export class LocalOrigin {
     /** When the current run of not reaching the server began, and when that was last said out loud. */
     private gaveUpFirstAt = 0;
     private saidSoAt = 0;
+    /** What the last look at the network below HTTP found, in words. See {@link canOpenASocket}. */
+    private lastCheck: Record<string, unknown> | undefined;
 
     /**
      * Can this machine open a TCP connection to the server at all?
@@ -1188,14 +1190,29 @@ export class LocalOrigin {
                 resolve(fields);
             };
             socket.setTimeout(socketProbeMs, () => done({ tcp: "timed out", afterMs: Date.now() - at }));
-            socket.once("connect", () => done({ tcp: "connected", inMs: Date.now() - at }));
+            socket.once("connect", () =>
+                done({
+                    tcp: "connected",
+                    inMs: Date.now() - at,
+                    // **Which address answered**, which `localhost` does not tell you. On Windows it
+                    // resolves to `::1` before `127.0.0.1`, so a listener left behind on one family
+                    // accepts every connection while the thing that actually forwards traffic is on
+                    // the other — and the two are indistinguishable in every message above this line.
+                    at: `${socket.remoteAddress ?? "?"}:${socket.remotePort ?? "?"}`
+                })
+            );
             socket.once("error", (error: NodeJS.ErrnoException) =>
                 done({ tcp: "refused", code: error.code, afterMs: Date.now() - at })
             );
         });
         if (outcome.tcp !== "connected") {
+            const verdict =
+                outcome.tcp === "refused"
+                    ? `nothing is listening on ${url.hostname}:${port}`
+                    : `${url.hostname}:${port} does not answer a connection at all — the network between here and there is swallowing it`;
+            this.lastCheck = { at: new Date().toISOString(), verdict, tcp: String(outcome.tcp) };
             this.options.log.info(
-                { host: url.hostname, port, ...outcome },
+                { host: url.hostname, port, ...outcome, verdict },
                 "asked whether a bare socket to the server can be opened at all"
             );
             return;
@@ -1219,8 +1236,35 @@ export class LocalOrigin {
          *   That one is ours, and it is acted on below.
          */
         const control = await this.controlRequest(url, port);
+        /*
+         * **And if that failed, ask each family separately.**
+         *
+         * `localhost` is two addresses on Windows and the runtime picks between them. A forwarder left
+         * listening on one while the working one is on the other produces exactly what is seen above —
+         * a connection accepted in a millisecond and an answer that never comes — and no message
+         * anywhere says which address it was talking to. When one family answers and the other does
+         * not, that is the whole fault, in one line, and it is not one anybody would guess at.
+         */
+        const perFamily =
+            control.answered === true
+                ? undefined
+                : {
+                      ipv4: await this.controlRequest(url, port, 4),
+                      ipv6: await this.controlRequest(url, port, 6)
+                  };
+        /*
+         * And say what it means, in words, because the numbers above are only useful to somebody who
+         * already knows what they are looking at. Every fault in this area has been reported as "it
+         * says offline", and the app has been able to tell these three apart for one release; saying
+         * which is what turns a report into an instruction.
+         */
+        const verdict =
+            control.answered === true
+                ? `requests answer on a connection of their own; this app's HTTP client was the problem`
+                : `something on ${url.hostname}:${port} accepts connections and does not answer — a forwarded port, a tunnel or a proxy whose far end has gone`;
+        this.lastCheck = { at: new Date().toISOString(), verdict, tcp: String(outcome.tcp), control };
         this.options.log.info(
-            { host: url.hostname, port, ...outcome, control },
+            { host: url.hostname, port, ...outcome, control, ...(perFamily && { perFamily }), verdict },
             "asked whether a bare socket to the server can be opened at all"
         );
 
@@ -1238,7 +1282,7 @@ export class LocalOrigin {
      * to share **nothing** with the pooled client that every other request goes through, so that a
      * disagreement between the two is evidence about that client rather than about the network.
      */
-    private async controlRequest(url: URL, port: number): Promise<Record<string, unknown>> {
+    private async controlRequest(url: URL, port: number, family?: 4 | 6): Promise<Record<string, unknown>> {
         const at = Date.now();
         const secure = url.protocol === "https:";
         return new Promise<Record<string, unknown>>((resolve) => {
@@ -1246,6 +1290,7 @@ export class LocalOrigin {
                 {
                     host: url.hostname,
                     port,
+                    ...(family && { family, autoSelectFamily: false }),
                     path: probePath,
                     method: "GET",
                     agent: secure ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false }),
@@ -1288,6 +1333,8 @@ export class LocalOrigin {
             deadlineNowMs: this.deadlineFor(ordinary),
             probeDeadlineNowMs: this.deadlineFor(new URL(probePath, "http://x")),
             hasBearer: this.bearer !== undefined,
+            // The plainest sentence this process can offer about why nothing is getting through.
+            lastCheck: this.lastCheck ?? null,
             copy: this.options.session.policy().mode,
             has: {
                 store: this.options.store !== undefined,

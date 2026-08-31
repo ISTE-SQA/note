@@ -88,7 +88,12 @@ function age(at: number | undefined): string {
  * fix even in the thing you are running" is a real question and a person cannot be expected to
  * answer it. The build emits this beside `index.html`; the window reads it back.
  */
-async function shellBuild(): Promise<string> {
+async function shellBuild(fromTheApp?: string | null): Promise<string> {
+    // The app's answer first: it has the stamp on disk, and a window whose complaint is that requests
+    // do not complete is exactly the one whose fetch below comes back "unknown".
+    if (fromTheApp) {
+        return fromTheApp;
+    }
     try {
         const answer = await fetch("/native-contract.json", { signal: AbortSignal.timeout(2_000) });
         const stamp = (await answer.json()) as { contract?: number; build?: string };
@@ -114,18 +119,26 @@ function shellReport(): string[] {
 }
 
 export async function buildDiagnostics(): Promise<string> {
+    const note = bridge();
+    // Asked first, because the app's answer fills in two lines of the window's own half.
+    const app =
+        note?.desktop === true && typeof note.diagnostics === "function"
+            ? await note.diagnostics().catch((error: unknown) => {
+                  logger.warn("the app could not report on itself", error);
+                  return undefined;
+              })
+            : undefined;
+
     const lines = [
         `Note diagnostics — ${new Date().toISOString()}`,
         "",
         ...shellReport(),
-        `shell build:       ${await shellBuild()}`,
+        `shell build:       ${await shellBuild((app?.shell as { build?: string } | undefined)?.build)}`,
         "",
         "## what this window has seen",
         ...trailLines(),
         ""
     ];
-
-    const note = bridge();
     if (note?.desktop !== true) {
         lines.push("## this app", "Not the desktop app: a browser tab has no local copy and no socket of its own.");
         return lines.join("\n");
@@ -140,8 +153,12 @@ export async function buildDiagnostics(): Promise<string> {
         return lines.join("\n");
     }
 
-    try {
-        const report = await note.diagnostics();
+    if (!app) {
+        lines.push("## this app", "The app was asked and did not answer.");
+        return lines.join("\n");
+    }
+    {
+        const report = app;
         const recent = report.log?.recent ?? [];
         lines.push(
             "## this app",
@@ -164,9 +181,6 @@ export async function buildDiagnostics(): Promise<string> {
             `file: ${report.log?.file ?? "?"} (keeping ${report.log?.level ?? "?"}; this list keeps everything)`,
             ...recent.slice(-logLines)
         );
-    } catch (error) {
-        logger.warn("the app could not report on itself", error);
-        lines.push("## this app", `The app was asked and failed to answer: ${String(error)}`);
     }
     return lines.join("\n");
 }

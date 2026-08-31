@@ -767,7 +767,7 @@ function registerHandlers(): void {
         gateway: gateway?.diagnostics() ?? null,
         outbox: outbox?.count() ?? null,
         update: updater?.current() ?? null,
-        shell: { outdated: shellSource?.outdated ?? null },
+        shell: { outdated: shellSource?.outdated ?? null, build: shellSource?.build ?? null },
         log: { file: log.file?.() ?? null, level: log.level?.() ?? null, recent: log.recent?.() ?? [] }
     }));
 

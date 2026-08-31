@@ -32,6 +32,9 @@ const row = (page: Page, title: string) =>
  * whichever of the two appears rather than insisting on the sign-in screen.
  */
 async function signIn(page: Page): Promise<void> {
+    // What the preload's `server()` answers in the real app, wired to the real gateway. Without it
+    // the stub answers `null`, which the shell reads as "this app cannot say" — the browser case.
+    await page.exposeFunction("__gatewayOnline", () => harness.gateway.online);
     // Before anything loads: the real bridge is a non-configurable property the preload defines, and
     // the shell reads it on mount. See `bridgeScript`.
     await page.addInitScript(bridgeScript);
@@ -899,13 +902,15 @@ test("comes back promptly after a long spell offline, untouched", async ({ page 
         // eslint-disable-next-line no-console
         console.log(`came back from a long spell, untouched, after ${took}ms`);
         /*
-         * One probe interval, one probe and a handshake — about four seconds, and under nine even on
-         * a loaded box. The number it is being told apart from is a rung of the ladder: fifteen to
-         * thirty seconds, landing uniformly, so a window that waits for one is usually well over this
-         * and occasionally lucky. The measurement above is printed for that reason — a regression
-         * shows as the figure trebling, whether or not this line is the thing that catches it.
+         * One probe interval, the probe, the app's own socket coming back behind it, and a handshake.
+         * Four seconds or so; twelve is the ceiling on a loaded box. **Green now means both halves**
+         * — the requests *and* the app's socket to the server — so this measures more than it did
+         * when it was written, and is still nowhere near the thing it is telling apart: a rung of the
+         * backoff ladder is fifteen to thirty seconds and lands uniformly, so a window that waits for
+         * one is usually well over this and occasionally lucky. The measurement is printed for that
+         * reason — a regression shows as the figure trebling, whether or not this line catches it.
          */
-        expect(took, "a window holding proof the server answered must not wait out a backoff").toBeLessThan(9_000);
+        expect(took, "a window holding proof the server answered must not wait out a backoff").toBeLessThan(12_000);
     } finally {
         await harness.goOnline();
     }
@@ -1060,4 +1065,45 @@ test("says what this window and this app believe, and admits when the app cannot
     await page.getByTestId("diagnostics-refresh").click();
     await expect(report).toContainText("older than this shell");
     await expect(report).toContainText("## this window");
+});
+
+/**
+ * The state the whole thing was called by its right name in a log: **pseudo-online**.
+ *
+ * Requests forwarded, upgrades refused — a tunnel that carries the web and not the socket. A real
+ * machine spent two and a half minutes there, and the window said "Connected" for every second of it,
+ * correctly by its own lights: every request came back, nothing came from the copy, and the socket it
+ * can see ends in the main process and never so much as flickered.
+ *
+ * What was missing was any way for the app to say what it knew. It says it now, and the dot is the
+ * shell's own answer to a question it could not previously ask.
+ */
+test("says live updates are paused when the app has lost the server and the web is fine", async ({ page }) => {
+    await signIn(page);
+    const dot = page.getByTestId("rail-connection-dot");
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+    await expect.poll(() => harness.gateway.online, { timeout: 30_000 }).toBe(true);
+    try {
+        harness.refuseSockets();
+        // The app loses its socket and cannot get another; the web goes on working throughout.
+        await expect.poll(() => harness.gateway.online, { timeout: 30_000 }).toBe(false);
+        await expect(dot).toHaveAttribute("data-state", "connecting", { timeout: 20_000 });
+        // And it is *not* offline: requests are still being answered by the server, so nothing here
+        // is coming out of the copy and saying so would be a second lie in place of the first.
+        // `/api/health`, because a bare `fetch` from the page carries no bearer — the shell adds that
+        // itself — and a 401 would say nothing about whether the server was reached. This one is
+        // unauthenticated by design and is the same request the shell's own probe makes.
+        const answered = await page.evaluate(async () => {
+            const response = await fetch("/api/health");
+            return { status: response.status, offline: response.headers.get("x-note-offline") };
+        });
+        expect(answered.status).toBe(200);
+        expect(answered.offline).toBe(null);
+
+        harness.refuseSockets(false);
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 40_000 });
+    } finally {
+        harness.refuseSockets(false);
+        await harness.goOnline();
+    }
 });

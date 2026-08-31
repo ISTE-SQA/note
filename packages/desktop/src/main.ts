@@ -165,6 +165,10 @@ async function start(): Promise<void> {
             documents,
             log,
             route: vpn,
+            // The window's socket ends in this process, so it is open whether or not there is a
+            // server and the shell cannot tell the difference from where it stands. This is the only
+            // way it ever finds out.
+            onChange: (online) => window?.webContents.send("note:server-changed", online),
             // Kept beside the copy rather than in the session file: it describes what is in the
             // store, and it dies with the store's contents (see `LocalStore.clear`).
             registryVersion: {
@@ -662,6 +666,14 @@ function registerHandlers(): void {
      * set to, so a fault that has already happened is still there to be sent without anybody having
      * turned anything on first.
      */
+    /**
+     * Whether this app has a live socket to the server, for the connection indicator.
+     *
+     * `null` when there is no gateway at all — an installation with no local copy forwards the
+     * socket, so the window's own socket *is* the answer and the shell should go on reading it.
+     */
+    ipcMain.handle("note:server", () => (gateway ? gateway.online : null));
+
     ipcMain.handle("note:diagnostics", () => ({
         app: {
             version: app.getVersion(),

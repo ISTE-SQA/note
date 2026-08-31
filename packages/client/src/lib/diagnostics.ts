@@ -1,5 +1,6 @@
 import { answeringOffline } from "@/lib/api";
 import { connection } from "@/lib/connection";
+import { desktopServerSocket } from "@/lib/desktop-server";
 import { lastProbe } from "@/state/probe";
 import { reachability } from "@/state/reachability";
 import { trailLines } from "@/lib/trail";
@@ -83,7 +84,8 @@ function shellReport(): string[] {
         "## this window",
         `reachability:      ${reachability.value}`,
         `answered by copy:  ${answeringOffline.value}`,
-        `socket:            ${connection.state.value} (failures ${connection.failures.value}, looksOffline ${connection.looksOffline.value})`,
+        `socket (window):   ${connection.state.value} (failures ${connection.failures.value}, looksOffline ${connection.looksOffline.value})`,
+        `socket (app):      ${desktopServerSocket.value === undefined ? "cannot say" : desktopServerSocket.value ? "has the server" : "no server"}`,
         `last probe:        ${probe ? `${probe.ok ? "answered" : "failed"} ${age(probe.at)}${probe.detail ? ` — ${probe.detail}` : ""}` : "none yet"}`,
         `page:              ${globalThis.location?.href ?? "?"}`,
         `agent:             ${globalThis.navigator?.userAgent ?? "?"}`

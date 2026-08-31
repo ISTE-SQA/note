@@ -631,9 +631,23 @@ export class LocalOrigin {
             return;
         }
 
-        // The network, not the server. Everything the local copy has is fair game; everything it
-        // does not have is an honest failure the shell can show, rather than a hang.
-        const held = store?.get(path);
+        /*
+         * The network, not the server. Everything the local copy has is fair game; everything it
+         * does not have is an honest failure the shell can show, rather than a hang.
+         *
+         * Wrapped, because **the last thing that may throw here is the fallback**. A store that has
+         * been closed — the teardown on the way out, with a window still asking — threw "database is
+         * not open" out of this method, past the 503 below, into the server's catch-all: a `502` with
+         * no offline header, which reads to the shell as the *server* having answered. Seen in the
+         * field on `/api/health`, which is the one request whose answer the whole verdict is built
+         * from.
+         */
+        let held: ReturnType<LocalStore["get"]> | undefined;
+        try {
+            held = store?.get(path);
+        } catch (storeError) {
+            this.options.log.warn({ err: storeError, path }, "the local copy could not be read");
+        }
         if (held) {
             this.options.log.debug({ path }, "answered from the local copy");
             this.answerFromStore(response, held);

@@ -91,6 +91,24 @@ export const bridgeScript = `
         vpn: async () => ({ ok: true }),
         onVpnChanged: () => () => {},
         info: async () => ({ contract: 2, version: window.__noteAppVersion ?? "9.9.9" }),
+        // Wired to the real gateway through a function the spec exposes, because the shell's whole
+        // question here is what the *app* says about its own socket. Polled rather than pushed: there
+        // is no IPC in this harness, and what is under test is the shell's use of the answer.
+        server: async () => (window.__gatewayOnline ? await window.__gatewayOnline() : null),
+        onServerChanged: (listener) => {
+            let last = undefined;
+            const timer = setInterval(async () => {
+                if (!window.__gatewayOnline) {
+                    return;
+                }
+                const now = await window.__gatewayOnline();
+                if (now !== last) {
+                    last = now;
+                    listener(now);
+                }
+            }, 250);
+            return () => clearInterval(timer);
+        },
         update: async () => ({ state: "unsupported", reason: "not in this harness" }),
         onUpdateChanged: () => () => {},
         setTheme: () => {},
@@ -132,6 +150,12 @@ export interface Harness {
     goStalled: () => void;
     /** Undoes {@link Harness.goStalled}. */
     goUnstalled: () => void;
+    /**
+     * **Requests are forwarded and upgrades are refused** — a tunnel that carries the web and not the
+     * socket. The state a real log showed for two and a half minutes, and the one a person calls
+     * pseudo-online: everything the window can see is working, and nothing live is.
+     */
+    refuseSockets: (value?: boolean) => void;
     /**
      * **The network vanishing without saying so**, which is the case a heartbeat exists for and the
      * one {@link goOffline} does not cover: destroying a socket fires `close` and the shell reconnects
@@ -194,6 +218,15 @@ async function startProxy(port: number): Promise<Server> {
      * difference.
      */
     let stalling = false;
+    /**
+     * **The web works and the socket does not.**
+     *
+     * A tunnel or reverse proxy that forwards requests and refuses upgrades, which is a shape that
+     * turned up in a log from a real machine: two and a half minutes of `1006` on the socket while
+     * every request came back perfectly. It is the state a person calls pseudo-online — the window
+     * has everything it can see working, and sync, presence and the agent are dead.
+     */
+    let socketless = false;
     const proxy = createServer((incoming, outgoing) => {
         if (silent || stalling) {
             return;
@@ -236,6 +269,10 @@ async function startProxy(port: number): Promise<Server> {
      * at all: the whole question it answers is whether this socket is up.
      */
     proxy.on("upgrade", (incoming, socket, head) => {
+        if (socketless) {
+            socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+            return;
+        }
         if (rude) {
             socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
             return;
@@ -288,12 +325,23 @@ async function startProxy(port: number): Promise<Server> {
             silent = false;
             rude = false;
             stalling = false;
+            socketless = false;
             for (const socket of paused) {
                 socket.resume();
             }
         },
         stall: () => {
             stalling = true;
+        },
+        refuseSockets: (value: boolean) => {
+            socketless = value;
+            if (value) {
+                // The one that is already up has to go, or nothing changes for a window that is
+                // already connected — which is the only interesting case.
+                for (const socket of paused) {
+                    socket.destroy();
+                }
+            }
         },
         unstall: () => {
             stalling = false;
@@ -332,6 +380,7 @@ const silence = new WeakMap<
         bePolite: () => void;
         stall: () => void;
         unstall: () => void;
+        refuseSockets: (value: boolean) => void;
     }
 >();
 
@@ -457,6 +506,11 @@ export async function startHarness(): Promise<Harness> {
         goStalled: () => {
             if (proxy) {
                 silence.get(proxy)?.stall();
+            }
+        },
+        refuseSockets: (value = true) => {
+            if (proxy) {
+                silence.get(proxy)?.refuseSockets(value);
             }
         },
         goUnstalled: () => {

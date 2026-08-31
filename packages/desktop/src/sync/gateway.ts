@@ -8,7 +8,8 @@ import {
     encodeVersion,
     decodeVersion,
     type ClientMessage,
-    type DocKind
+    type DocKind,
+    wsCloseCodes
 } from "@note/protocol";
 import type { LocalDocuments } from "./documents.js";
 import type { Logger } from "../logger.js";
@@ -69,8 +70,15 @@ const pongTimeoutMs = 5_000;
  * rung and does so invisibly.
  */
 const openTimeoutMs = 10_000;
-/** The floor under {@link SyncGateway.serverAnswered}, so HTTP traffic cannot become a retry storm. */
-const nudgeFloorMs = 5_000;
+/**
+ * The floor under {@link SyncGateway.serverAnswered}, so HTTP traffic cannot become a retry storm.
+ *
+ * Short, because the shell's probe is what usually carries the proof and it comes round every four
+ * seconds — so this is not the thing setting the pace, it is only the thing stopping a busy window
+ * from setting one. It was five seconds, which added itself to the probe's interval and made coming
+ * back take twice as long as it needed to.
+ */
+const nudgeFloorMs = 2_000;
 /** How many frames written with no server are kept for it. See {@link SyncGateway.holdForServer}. */
 const heldLimit = 50;
 
@@ -83,6 +91,11 @@ export interface GatewayOptions {
      * goes through the VPN comes from; undefined, here or from `agent()`, means straight out.
      */
     route?: { agent(): Agent | undefined };
+    /**
+     * Told whenever this peer gains or loses the server, so the window can stop claiming to be
+     * connected on the strength of a socket that ends in this process.
+     */
+    onChange?: (online: boolean) => void;
     /**
      * Where the plugin registry's version is kept between launches. See {@link SyncGateway.registryVersion}.
      *
@@ -248,6 +261,49 @@ export class SyncGateway {
             return;
         }
 
+        /*
+         * **The window's ping is about the window's socket, and this is the end of it.**
+         *
+         * It was forwarded upstream, so when there was no upstream no pong came back and the shell
+         * concluded — correctly, by its own rule — that a socket which was working perfectly had
+         * died. It then dropped it and opened another every six seconds for as long as the server was
+         * away, and each new one said hello with a fresh token, which is the *only* reason a stale
+         * token upstream ever recovered. An accident holding up two features.
+         */
+        if (message.channel === "system" && message.type === "ping") {
+            window.socket.send(JSON.stringify({ channel: "system", type: "pong" }));
+            return;
+        }
+
+        /*
+         * A fresh credential, which is the thing this process cannot get for itself.
+         *
+         * The token it signs in upstream with is whatever a window last said hello with, and an
+         * access token is good for minutes. So every quarter of an hour the server began closing this
+         * app's socket with `4002 Invalid access token` and the retry ladder dialled again with the
+         * same dead token — twelve minutes of it in one case, all of it invisible, because the
+         * window's own socket ends here and stayed open throughout.
+         *
+         * `reauthRequired` is the protocol's way of asking, and the shell has always answered it.
+         */
+        if (message.channel === "system" && message.type === "reauth") {
+            const fresh = message.accessToken !== window.token;
+            window.token = message.accessToken;
+            if (this.upstreamReady) {
+                // The server asked for this one; pass it on and leave the socket alone.
+                this.toUpstream(JSON.stringify(message));
+                return;
+            }
+            // Only when it is actually a different credential. Dialling again with the token that
+            // was just refused is how a rejection becomes a loop.
+            if (fresh && !isOfflineToken(message.accessToken)) {
+                this.attempt = 0;
+                clearTimeout(this.retry);
+                this.connectUpstream();
+            }
+            return;
+        }
+
         if (message.channel === "sync" && message.type === "subscribe") {
             const { containerId, kind } = message;
             window.subscriptions.add(docKey(containerId, kind));
@@ -386,6 +442,9 @@ export class SyncGateway {
             const wasReady = this.upstreamReady;
             this.upstream = undefined;
             this.upstreamReady = false;
+            if (wasReady) {
+                this.options.onChange?.(false);
+            }
             this.stopHeartbeat();
             clearTimeout(this.openTimer);
             this.openTimer = undefined;
@@ -397,6 +456,11 @@ export class SyncGateway {
                     { code, reason: reason.toString("utf8") },
                     "the server closed the socket before welcoming this app"
                 );
+                // And if it was the credential it refused, ask for a better one. The shell answers
+                // this by refreshing its session, which is something no part of this process can do.
+                if (code === wsCloseCodes.unauthorized) {
+                    this.askWindowsToReauth();
+                }
             }
             this.scheduleRetry();
         });
@@ -435,6 +499,7 @@ export class SyncGateway {
             this.openTimer = undefined;
             this.startHeartbeat();
             this.options.log.info("connected to the server");
+            this.options.onChange?.(true);
             // Re-establish everything this process was watching, each with its own version vector.
             for (const key of [...this.upstreamSubscriptions]) {
                 const [containerId = "", kind = "content"] = key.split("|") as [string, DocKind];
@@ -576,8 +641,12 @@ export class SyncGateway {
      */
     private abandonUpstream(): void {
         const dead = this.upstream;
+        const wasReady = this.upstreamReady;
         this.upstream = undefined;
         this.upstreamReady = false;
+        if (wasReady) {
+            this.options.onChange?.(false);
+        }
         this.stopHeartbeat();
         clearTimeout(this.openTimer);
         this.openTimer = undefined;
@@ -645,6 +714,13 @@ export class SyncGateway {
             subscriptions: this.upstreamSubscriptions.size,
             heldForServer: this.held.length
         };
+    }
+
+    /** Asks every window for a current access token, in the protocol's own words. */
+    private askWindowsToReauth(): void {
+        for (const window of this.windows) {
+            window.socket.send(JSON.stringify({ channel: "system", type: "reauthRequired" }));
+        }
     }
 
     private scheduleRetry(): void {

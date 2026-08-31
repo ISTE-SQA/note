@@ -54,6 +54,16 @@ class FakeServer {
     readonly doc = new LoroDoc();
     /** Frames the schema refused, so a test can say which one rather than only that nothing arrived. */
     readonly rejected: string[] = [];
+    /** Every token this server has been said hello with, in order. */
+    readonly tokensSeen: string[] = [];
+    /**
+     * The only token this server accepts, if it is fussy.
+     *
+     * The platform is: an access token is good for minutes, and after that the socket is closed with
+     * `4002`. A stand-in that welcomes anything cannot reproduce the fifteen-minute outage that put
+     * this here.
+     */
+    accepts: string | undefined;
     private http: Server | undefined;
     private sockets: WebSocketServer | undefined;
     readonly port: number;
@@ -91,6 +101,12 @@ class FakeServer {
                     kind?: "content" | "tree";
                 };
                 if (message.type === "hello") {
+                    const token = (message as { accessToken?: string }).accessToken ?? "";
+                    this.tokensSeen.push(token);
+                    if (this.accepts !== undefined && token !== this.accepts) {
+                        socket.close(4002, "Invalid access token");
+                        return;
+                    }
                     socket.send(
                         JSON.stringify({
                             channel: "system",
@@ -379,5 +395,57 @@ describe("talking to the server", () => {
         } finally {
             await server.stop();
         }
+    });
+
+    /**
+     * The credential this process signs in with is one it cannot renew.
+     *
+     * It is whatever a window last said hello with, and an access token is good for minutes — so
+     * every quarter of an hour a real server began closing this app's socket with `4002 Invalid
+     * access token`, and the retry ladder dialled again with the same dead token. Twelve minutes of
+     * it in one case, seen in a log from a real machine, and invisible throughout: the window's own
+     * socket ends in this process, so it stayed open and the shell went on saying "Connected".
+     *
+     * It used to recover by accident. The window's heartbeat was forwarded upstream, so with no
+     * upstream no pong came back, the shell dropped a socket that was working perfectly, and the new
+     * one said hello with a fresh token. The test below takes that accident away; this one is what
+     * replaces it.
+     */
+    it("asks a window for a new token when the server refuses the one it has", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.accepts = "fresh-token";
+        await server.start();
+
+        try {
+            const socket = await openWindow();
+            // `openWindow` says hello with "token", which this server has never heard of.
+            await until(() => server.tokensSeen.includes("token"), "the app to try the stale token");
+            // The protocol's own question, asked of the window rather than of the network.
+            await nextJson(socket, (message) => message.type === "reauthRequired");
+            socket.send(JSON.stringify({ channel: "system", type: "reauth", accessToken: "fresh-token" }));
+
+            await until(() => gateway.online, "the app to be welcomed with the new token");
+            expect(server.tokensSeen.at(-1)).toBe("fresh-token");
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    /**
+     * The window's heartbeat is about the window's socket, and this is the end of that socket.
+     *
+     * It was forwarded to the server, so with no server there was no answer and the shell concluded
+     * that a connection which was working perfectly had died — dropping it and opening another every
+     * six seconds for as long as the server was away.
+     */
+    it("answers the window's ping itself, with no server anywhere", async () => {
+        const socket = await openWindow();
+        const pong = nextJson(socket, (message) => message.type === "pong");
+        socket.send(JSON.stringify({ channel: "system", type: "ping" }));
+        await pong;
+        socket.close();
     });
 });

@@ -1,5 +1,6 @@
 import { answeringOffline } from "@/lib/api";
 import { connection } from "@/lib/connection";
+import { desktopServerSocket } from "@/lib/desktop-server";
 import { computed, type ComputedRef } from "vue";
 import type { Reachability } from "@note/plugin-api";
 
@@ -31,6 +32,20 @@ export const reachability: ComputedRef<Reachability> = computed(() => {
     if (answeringOffline.value) {
         return "offline";
     }
+    /*
+     * **In the desktop app the window's socket answers a different question.** It ends in the main
+     * process and stays open through anything, so reading it here said "Connected" while the app's
+     * own socket to the server had been dead for minutes — sync stopped, presence stopped, the agent
+     * unreachable, and every request still answered because HTTP was fine.
+     *
+     * So when the app can say, it is the one that is asked. `connecting` rather than `offline`,
+     * because that is exactly what it is: the server is reachable, and this machine is in the middle
+     * of getting its live half back. Undefined — a browser, an older app, an installation that
+     * forwards the socket — falls through to the window's own, which is the right answer for each.
+     */
+    if (desktopServerSocket.value === false) {
+        return "connecting";
+    }
     if (connection.state.value === "open") {
         return "online";
     }
@@ -55,7 +70,9 @@ export const reachabilityLabel: ComputedRef<string> = computed(() => {
         return "Connected";
     }
     if (reachability.value === "connecting") {
-        return "Reconnecting…";
+        // Said in terms of what is missing, because "reconnecting" beside a working window is a
+        // sentence people read as meaningless.
+        return desktopServerSocket.value === false ? "Reconnecting — live updates are paused" : "Reconnecting…";
     }
     // Deliberately about *this machine* rather than about the server, because that is what is known:
     // the server may be perfectly well and unreachable from here.

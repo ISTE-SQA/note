@@ -11,6 +11,7 @@ import { activeGroup, ensureViewGroupsLoaded } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
 import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
 import { watchReachability } from "@/state/probe";
+import { watchDesktopServer } from "@/lib/desktop-server";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import {
     paneAreaWidth,
@@ -39,6 +40,7 @@ const router = useRouter();
 
 /** Stops the reachability probe when this view goes away. See `state/probe.ts`. */
 let stopProbing: (() => void) | undefined;
+let stopWatchingServer: (() => void) | undefined;
 
 onMounted(() => {
     void connection.connect();
@@ -54,12 +56,14 @@ onMounted(() => {
     // Asking on a timer, because a window nobody is touching makes no requests and so used to learn
     // nothing — the socket can be perfectly alive while the rest of the machine reaches nothing.
     stopProbing = watchReachability();
+    stopWatchingServer = watchDesktopServer();
     void openDeepLink();
 });
 
 onBeforeUnmount(() => {
     connection.close();
     stopProbing?.();
+    stopWatchingServer?.();
 });
 
 /**

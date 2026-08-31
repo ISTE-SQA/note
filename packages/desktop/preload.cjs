@@ -88,6 +88,20 @@ contextBridge.exposeInMainWorld("note", {
     diagnostics: () => ipcRenderer.invoke("note:diagnostics"),
 
     /**
+     * Whether this app currently has a socket to the server (ADR 0042), and a subscription to that.
+     *
+     * The window's own socket ends in the main process and stays open through anything, so without
+     * this the shell has no way to know that sync, presence and the agent have stopped — which is
+     * exactly the state a person calls "it says it is connected and nothing works".
+     */
+    server: () => ipcRenderer.invoke("note:server"),
+    onServerChanged: (listener) => {
+        const wrapped = (_event, online) => listener(Boolean(online));
+        ipcRenderer.on("note:server-changed", wrapped);
+        return () => ipcRenderer.off("note:server-changed", wrapped);
+    },
+
+    /**
      * Updating the native half from the instance's own releases (ADR 0101).
      *
      * Called with nothing it reports where the update stands; `{action:"check"}` asks the instance,

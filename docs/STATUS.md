@@ -9256,7 +9256,7 @@ message rather than being disabled up front.
 The 401 was the whole clue: the two failures already covered — a refused connection and a silent one —
 both make `fetch` **throw**, and the proxy's entire test for "is the server there" was whether a
 request came back. What sits between a machine and this server is not always a wire. A forwarded port,
-a dev tunnel, a captive portal and a reverse proxy with a dead upstream all *reply* when the far end
+a dev tunnel, a captive portal and a reverse proxy with a dead upstream all _reply_ when the far end
 is unreachable, so `fetch` resolved, the copy was never consulted, and the 401 on `/api/auth/refresh`
 read as a dead session — the app offered a login form while holding a complete copy of the workspace.
 

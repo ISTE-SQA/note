@@ -121,6 +121,14 @@ export interface Harness {
     /** Undoes {@link Harness.goRude} without touching the session or the copy. */
     goPolite: () => void;
     /**
+     * **New connections go nowhere and the established socket keeps working** — a firewall dropping
+     * new SYNs. The sync socket stays healthy, so nothing about the connection looks wrong, while
+     * every request hangs.
+     */
+    goStalled: () => void;
+    /** Undoes {@link Harness.goStalled}. */
+    goUnstalled: () => void;
+    /**
      * **The network vanishing without saying so**, which is the case a heartbeat exists for and the
      * one {@link goOffline} does not cover: destroying a socket fires `close` and the shell reconnects
      * on the spot. A cable pulled, a tunnel dropped, a laptop carried out of range does none of that
@@ -171,8 +179,19 @@ async function startProxy(port: number): Promise<Server> {
      * serves nothing from the copy it is holding.
      */
     let rude = false;
+    /**
+     * **New connections go nowhere; the socket that is already up keeps working.**
+     *
+     * A firewall that drops new SYNs, or a tunnel that has stopped accepting while its established
+     * connections still flow. The shape a report arrived in, and the one that makes the connection
+     * indicator *right* and the product broken at the same time: the sync socket is genuinely alive,
+     * so it says online, while every request written into a pooled socket whose peer is gone simply
+     * waits. Unlike {@link Harness.goSilent} the upgraded sockets are left alone, which is the whole
+     * difference.
+     */
+    let stalling = false;
     const proxy = createServer((incoming, outgoing) => {
-        if (silent) {
+        if (silent || stalling) {
             return;
         }
         if (rude) {
@@ -264,9 +283,16 @@ async function startProxy(port: number): Promise<Server> {
         start: () => {
             silent = false;
             rude = false;
+            stalling = false;
             for (const socket of paused) {
                 socket.resume();
             }
+        },
+        stall: () => {
+            stalling = true;
+        },
+        unstall: () => {
+            stalling = false;
         },
         beRude: () => {
             rude = true;
@@ -295,7 +321,14 @@ const upstreamSockets = new WeakMap<Server, Set<Socket>>();
 /** How to turn each proxy into a black hole, and back. See {@link Harness.goSilent}. */
 const silence = new WeakMap<
     Server,
-    { stop: () => void; start: () => void; beRude: () => void; bePolite: () => void }
+    {
+        stop: () => void;
+        start: () => void;
+        beRude: () => void;
+        bePolite: () => void;
+        stall: () => void;
+        unstall: () => void;
+    }
 >();
 
 /**
@@ -370,6 +403,16 @@ export async function startHarness(): Promise<Harness> {
         goRude: () => {
             if (proxy) {
                 silence.get(proxy)?.beRude();
+            }
+        },
+        goStalled: () => {
+            if (proxy) {
+                silence.get(proxy)?.stall();
+            }
+        },
+        goUnstalled: () => {
+            if (proxy) {
+                silence.get(proxy)?.unstall();
             }
         },
         goPolite: () => {

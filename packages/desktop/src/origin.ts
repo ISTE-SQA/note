@@ -107,6 +107,17 @@ const storableBytes = 64 * 1024 * 1024;
 export const offlineHeader = "x-note-offline";
 
 /**
+ * How long the server has to begin answering before it is treated as not there.
+ *
+ * Time to first byte, and deliberately generous: a cold search or a large listing on a loaded server
+ * is seconds, and turning a slow answer into "you are offline" would be a worse failure than the one
+ * this fixes. It is not the indicator's clock either — the socket's heartbeat notices a dead
+ * connection in about eight seconds on its own, and this only decides how long one *request* waits
+ * before falling back to the copy.
+ */
+const firstByteMs = 10_000;
+
+/**
  * How long a session stays usable with no server to prove it against (ADR 0045).
  *
  * The number is the whole of the decision, so here is the reasoning. Online, this app signs itself
@@ -380,6 +391,24 @@ export class LocalOrigin {
         }
 
         let upstream: Response;
+        /*
+         * **A request that hangs is the third way to be offline, and the worst.**
+         *
+         * A refused connection throws and a tunnel with nothing behind it answers — both are covered
+         * above. A network that goes while connections are *established* does neither: undici keeps
+         * its sockets pooled, so the next request is written into a socket whose peer is no longer
+         * there and simply waits, and `fetch` neither resolves nor rejects. Nothing here gave up, so
+         * the copy was never consulted and the window sat on a spinner: reported as "the web requests
+         * are just stuck in pending state" — a sidebar item that never expands and a chat that only
+         * ever says loading. It is the transition that does it, which is why a restart looked healthy:
+         * a fresh process has no pooled socket to a dead peer and its first connection fails properly.
+         *
+         * Aborted on **time to first byte**, not on the whole request, and the difference matters:
+         * clearing the timer once the headers are in leaves a 500 MB attachment as long as it needs
+         * while still refusing to wait forever for a server that will never speak.
+         */
+        const giveUp = new AbortController();
+        const waiting = setTimeout(() => giveUp.abort(), firstByteMs);
         try {
             upstream = await fetch(target, {
                 method: request.method,
@@ -388,7 +417,8 @@ export class LocalOrigin {
                 // Required by undici whenever the body is a stream: we are not waiting for the response
                 // before finishing the request.
                 ...(hasBody && { duplex: "half" }),
-                redirect: "manual"
+                redirect: "manual",
+                signal: giveUp.signal
             });
             this.reachedAt = Date.now();
         } catch (error) {
@@ -398,6 +428,8 @@ export class LocalOrigin {
             this.failedAt = Date.now();
             await this.answerWithoutServer(request, url, response, path, store, error);
             return;
+        } finally {
+            clearTimeout(waiting);
         }
 
         /*
@@ -808,6 +840,10 @@ export class LocalOrigin {
         // Both outcomes are recorded, because the paths that come through here — a structural change,
         // a deferrable send — return before the ordinary proxy is reached. A session spent creating
         // containers offline would otherwise leave `seemsOffline` reporting nothing was ever tried.
+        //
+        // And the same deadline as the ordinary path, for the same reason: without it a new directory
+        // made on a network that has gone quiet waits for ever instead of being written down. These
+        // are the two callers where the outbox is standing right there, ready.
         try {
             const answer = await fetch(new URL(url.pathname + url.search, server), {
                 method,
@@ -815,7 +851,8 @@ export class LocalOrigin {
                 // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
                 // declared as here is Node's, and the two disagree only on paper.
                 ...(body.length > 0 && { body: new Uint8Array(body) }),
-                redirect: "manual"
+                redirect: "manual",
+                signal: AbortSignal.timeout(firstByteMs)
             });
             this.reachedAt = Date.now();
             return answer;
@@ -921,9 +958,12 @@ export class LocalOrigin {
         if (!store || !remote || !bearer || this.options.session.policy().mode === "nothing") {
             return undefined;
         }
+        // The backfill's own deadline. It runs on a timer and nobody is watching it, which is exactly
+        // why a hung request here is worth refusing: a walk that stops on one socket stops for good.
         const upstream = await fetch(new URL(path, remote), {
             headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
-            redirect: "manual"
+            redirect: "manual",
+            signal: AbortSignal.timeout(firstByteMs)
         });
         // What the server says is left of this caller's budget, so a walk can spend it rather than
         // guess at it. `@fastify/rate-limit` sends these on every answer, including the 429.

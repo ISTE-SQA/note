@@ -703,3 +703,133 @@ test("passes a real refusal through, rather than reading it as no server", async
     expect(answer.status, "the server's own 401, not this machine's 503").toBe(401);
     expect(answer.offline, "and not marked as having been answered locally").toBeNull();
 });
+
+/**
+ * A panel that does not change its mind while you are looking at it.
+ *
+ * The offline section asks this machine what it keeps, and until the answer arrived it drew the
+ * *default* — "What you have opened", highlighted, with its limit field, above a line reading "Using
+ * 0 B for 0 items on this machine" — then swapped to the real policy. Somebody opening the panel
+ * watched their own setting change in front of them, and read a sentence claiming their copy was
+ * empty. A default is a sensible thing to **apply** when nobody has chosen. It is never a sensible
+ * thing to **display** as though somebody had.
+ *
+ * Slowed deliberately. The real answer takes milliseconds, so a test that let it arrive at its own
+ * pace would pass against the bug — the flicker would be over before anything could look at it. The
+ * bridge is replaced with one that takes its time, which is the only way to stand inside the moment
+ * being fixed.
+ */
+test("says nothing about the offline policy until this machine has said it", async ({ page }) => {
+    await page.addInitScript(bridgeScript);
+    await page.addInitScript(() => {
+        const bridge = (window as unknown as { note: Record<string, unknown> }).note;
+        // Deliberately *not* the old fallback of "recent": an answer of "recent" could not tell a
+        // fixed panel from a broken one, because the broken one guessed "recent".
+        bridge.offline = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            return { ok: true, available: true, policy: { mode: "all" }, usage: { rows: 12, bytes: 3_000_000 } };
+        };
+    });
+    await page.goto(harness.running.url);
+    // `signIn` cannot be used here: it installs the bridge itself, which would overwrite the slow
+    // `offline` above. So the same two lines it ends with, inline.
+    const email = page.getByLabel("Email");
+    const tree = page.getByTestId("container-tree");
+    await expect(email.or(tree).first()).toBeVisible({ timeout: 30_000 });
+    if (await email.isVisible().catch(() => false)) {
+        await email.fill(adminEmail);
+        await page.getByLabel("Password").fill(adminPassword);
+        await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    }
+    await expect(tree).toBeVisible({ timeout: 30_000 });
+
+    await page.getByTestId("rail-settings").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Offline" }).click();
+
+    // The three choices are drawn — and none of them is claimed, because nothing has been said yet.
+    await expect(page.getByTestId("offline-all")).toBeVisible();
+    await expect(page.locator("[data-selected]")).toHaveCount(0);
+    await expect(page.getByTestId("offline-usage")).toHaveCount(0);
+
+    // Then the answer, once.
+    await expect(page.getByTestId("offline-all")).toHaveAttribute("data-selected", "true", { timeout: 20_000 });
+    await expect(page.getByTestId("offline-usage")).toBeVisible();
+    // And the one the panel used to guess never was.
+    await expect(page.getByTestId("offline-recent")).not.toHaveAttribute("data-selected", "true");
+});
+
+/**
+ * **A request that hangs**, which is what a network going while connections are established does.
+ *
+ * The third way to be unreachable and the one that had no answer at all. A refused connection throws,
+ * a tunnel with nothing behind it replies — this does neither: undici keeps its sockets pooled, the
+ * next request is written into one whose peer is gone, and `fetch` never settles. Nothing gave up, so
+ * the copy was never consulted and the window sat on a spinner for ever. Reported as "the web
+ * requests are just stuck in pending state", with a sidebar item that never expands and a chat that
+ * only ever says loading — and a restart looked healthy, because a fresh process has no pooled socket
+ * to a dead peer.
+ *
+ * `goSilent` is that network exactly: it swallows without closing, which is why the request below
+ * would otherwise never come back.
+ */
+test("gives up on a request that never begins, and answers from the copy", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
+
+        harness.goSilent();
+        const asked = Date.now();
+        const answer = await page.evaluate(async () => {
+            const response = await fetch("/api/containers/roots");
+            return { status: response.status, offline: response.headers.get("x-note-offline") };
+        });
+        const waited = Date.now() - asked;
+        // eslint-disable-next-line no-console
+        console.log(`answered a silent network after ${waited}ms`);
+
+        // Answered at all, which is the whole point — and said where the answer came from.
+        expect(answer.offline, "answered by this machine, and marked as such").toBe("1");
+        expect(waited, "a spinner nobody can wait out is the bug").toBeLessThan(20_000);
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
+/**
+ * The green dot, explained — and the reason it was not simply an indicator bug.
+ *
+ * When new connections are dropped but the established socket keeps flowing, the sync socket is
+ * *genuinely* alive: it answers every heartbeat, so the socket has nothing to report and the dot
+ * stays green while nothing in the product works. The indicator was not wrong about the socket. It
+ * was answering a question nobody asked.
+ *
+ * What settles it is the other half of `reachability`: the desktop app marks every answer it serves
+ * out of the local copy, and that is the strong signal. So the fix is the same one — a request that
+ * gives up falls back to the copy, the copy says so on the way past, and the dot goes red on the
+ * evidence that actually matters, which is whether this window is getting anything from the server.
+ */
+test("goes red when the socket is fine and nothing else is", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
+        const dot = page.getByTestId("rail-connection-dot");
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+
+        harness.goStalled();
+        /*
+         * Expanding a directory, which is the interaction the report came from — and it has to be a
+         * real one. The header that settles this is read by the shell's own client on the way past, so
+         * a bare `fetch` from the page proves nothing: the answer arrives correctly marked and nobody
+         * is looking at it. What is being tested is the product, not the proxy.
+         */
+        await page.getByRole("button", { name: `Expand ${fixture.title}` }).click();
+        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 30_000 });
+    } finally {
+        harness.goUnstalled();
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});

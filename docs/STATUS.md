@@ -9311,7 +9311,7 @@ there was no answer to carry it.
 `goStalled()` new connections dropped with the socket left alone. Anything touching reachability
 should be tried against all four.
 
-Also fixed: the offline settings panel drew the *default* policy while waiting for the answer —
+Also fixed: the offline settings panel drew the _default_ policy while waiting for the answer —
 "What you have opened" highlighted above "Using 0 B for 0 items on this machine" — then swapped to the
 real one. A default is a sensible thing to apply when nobody has chosen and never a sensible thing to
 display as though somebody had. The test slows the bridge deliberately, because the real answer

@@ -10,6 +10,7 @@ import { openContainer } from "@/components/search/navigate";
 import { activeGroup, ensureViewGroupsLoaded } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
 import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
+import { watchReachability } from "@/state/probe";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import {
     paneAreaWidth,
@@ -36,6 +37,9 @@ import { findTab, leaves } from "@/lib/layout-tree";
 const route = useRoute();
 const router = useRouter();
 
+/** Stops the reachability probe when this view goes away. See `state/probe.ts`. */
+let stopProbing: (() => void) | undefined;
+
 onMounted(() => {
     void connection.connect();
     // Started here rather than in `main.ts`: the registry endpoint needs a session, and the shell is
@@ -47,11 +51,15 @@ onMounted(() => {
         noticeWhatChanged();
     });
     watchForPluginChanges();
+    // Asking on a timer, because a window nobody is touching makes no requests and so used to learn
+    // nothing — the socket can be perfectly alive while the rest of the machine reaches nothing.
+    stopProbing = watchReachability();
     void openDeepLink();
 });
 
 onBeforeUnmount(() => {
     connection.close();
+    stopProbing?.();
 });
 
 /**

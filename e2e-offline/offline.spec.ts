@@ -791,6 +791,23 @@ test("gives up on a request that never begins, and answers from the copy", async
         // Answered at all, which is the whole point — and said where the answer came from.
         expect(answer.offline, "answered by this machine, and marked as such").toBe("1");
         expect(waited, "a spinner nobody can wait out is the bug").toBeLessThan(20_000);
+
+        /*
+         * **And the next one is quick**, which is the difference between a fix and a complaint.
+         *
+         * Paying the patient deadline again on every request is what made this feel broken rather than
+         * fixed — "a 20s hang is still a lot" was two requests each waiting one out in turn. The
+         * generosity is for doubt, and after a failure there is much less of it. Every request still
+         * goes to the network first; it just stops pretending the last ten seconds did not happen.
+         */
+        const againAt = Date.now();
+        await page.evaluate(async () => {
+            await fetch("/api/containers/roots").catch(() => undefined);
+        });
+        const again = Date.now() - againAt;
+        // eslint-disable-next-line no-console
+        console.log(`and the one after it after ${again}ms`);
+        expect(again, "the second wait is the one people actually sit through").toBeLessThan(5_000);
     } finally {
         await harness.goOnline();
         await removeFixture(fixture.id, fixture.token);
@@ -818,15 +835,32 @@ test("goes red when the socket is fine and nothing else is", async ({ page }) =>
         const dot = page.getByTestId("rail-connection-dot");
         await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
 
-        harness.goStalled();
         /*
-         * Expanding a directory, which is the interaction the report came from — and it has to be a
-         * real one. The header that settles this is read by the shell's own client on the way past, so
-         * a bare `fetch` from the page proves nothing: the answer arrives correctly marked and nobody
-         * is looking at it. What is being tested is the product, not the proxy.
+         * **Nothing is clicked.** That is the whole assertion.
+         *
+         * The window learns it is offline from a header the desktop app puts on an answer it served
+         * from the copy — and a window nobody is touching asks for nothing, so there is no answer and
+         * no header. Reported as "without me clicking on anything, it does not even detect offline
+         * after 30s", and before the probe that was exactly right: the shell would have sat there
+         * looking connected until somebody touched it, and the thing they touched would have been the
+         * thing that waited.
          */
-        await page.getByRole("button", { name: `Expand ${fixture.title}` }).click();
-        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 30_000 });
+        const noticedAt = Date.now();
+        harness.goStalled();
+        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
+        // eslint-disable-next-line no-console
+        console.log(`noticed a stalled network, untouched, after ${Date.now() - noticedAt}ms`);
+
+        /*
+         * And back, also untouched. This was the other half of the same report — "once offline, even
+         * when there is network it does not come online for a rather long time" — and it has the same
+         * cause read backwards: the offline mark is only cleared by an answer that does not carry it.
+         */
+        harness.goUnstalled();
+        const backAt = Date.now();
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 40_000 });
+        // eslint-disable-next-line no-console
+        console.log(`came back, untouched, after ${Date.now() - backAt}ms`);
     } finally {
         harness.goUnstalled();
         await harness.goOnline();

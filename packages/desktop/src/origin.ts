@@ -109,13 +109,36 @@ export const offlineHeader = "x-note-offline";
 /**
  * How long the server has to begin answering before it is treated as not there.
  *
- * Time to first byte, and deliberately generous: a cold search or a large listing on a loaded server
- * is seconds, and turning a slow answer into "you are offline" would be a worse failure than the one
- * this fixes. It is not the indicator's clock either — the socket's heartbeat notices a dead
- * connection in about eight seconds on its own, and this only decides how long one *request* waits
- * before falling back to the copy.
+ * Time to first byte, and generous **while there is any reason to think the server is well**: a cold
+ * search or a large listing on a loaded server is seconds, and turning a slow answer into "you are
+ * offline" is a worse failure than the one this exists for.
  */
 const firstByteMs = 10_000;
+
+/**
+ * The same deadline once the last attempt has already failed.
+ *
+ * Paying ten seconds again for every request after the first is what made this feel broken rather
+ * than fixed — "a 20s hang is still a lot", and it was two requests each waiting out the full patient
+ * deadline. The generosity is for **doubt**, and after a failure there is much less of it: the copy is
+ * right there, the answer it gives is the one the window is going to get anyway, and a server that
+ * has just come back proves it on the next attempt rather than on this one.
+ *
+ * Not zero, and not a hard "we are offline, do not try". Every request still goes to the network
+ * first, because a reachable server must always be the one that decides.
+ */
+const firstByteAfterFailureMs = 2_000;
+
+/**
+ * And the deadline for a request whose entire purpose is to find out.
+ *
+ * The shell asks `/api/health` on a timer so that being offline is noticed by somebody who is not
+ * clicking on anything. A probe that waits ten seconds is not a probe — it is the delay it was meant
+ * to measure — and this one is unauthenticated, tiny, and answered by the platform before it does any
+ * work at all.
+ */
+const probeMs = 2_500;
+const probePath = "/api/health";
 
 /**
  * How long a session stays usable with no server to prove it against (ADR 0045).
@@ -408,7 +431,7 @@ export class LocalOrigin {
          * while still refusing to wait forever for a server that will never speak.
          */
         const giveUp = new AbortController();
-        const waiting = setTimeout(() => giveUp.abort(), firstByteMs);
+        const waiting = setTimeout(() => giveUp.abort(), this.deadlineFor(url));
         try {
             upstream = await fetch(target, {
                 method: request.method,
@@ -913,6 +936,19 @@ export class LocalOrigin {
 
     lastBearer(): string | undefined {
         return this.bearer;
+    }
+
+    /**
+     * How long this particular request may wait for the first byte.
+     *
+     * Three answers, and the middle one is the fix for "a 20s hang is still a lot": the patient
+     * deadline is for doubt, and once an attempt has failed there is little left to doubt.
+     */
+    private deadlineFor(url: URL): number {
+        if (url.pathname === probePath) {
+            return probeMs;
+        }
+        return this.seemsOffline() ? firstByteAfterFailureMs : firstByteMs;
     }
 
     /** When the server last answered this proxy, and when it last could not be reached. */

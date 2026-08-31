@@ -187,15 +187,27 @@ describe("deferrable actions", () => {
     }
 
     /**
-     * The two that are, and the reason they are the only two. Written as an expectation rather than
-     * left implicit so that adding a third is a decision somebody makes in a diff — the ADR's list is
-     * short because every entry is a message this product puts on somebody else's server.
+     * The ones that are, and the reason the list is short. Written as an expectation rather than left
+     * implicit so that adding one is a decision somebody makes in a diff — every entry is something
+     * this product puts on somebody else's server.
+     *
+     * `react` and `edit` were added on 2026-08-31 after the twenty `core.rpc` actions were inventoried
+     * against the rule: an action may wait when doing it an hour later is the same act and nobody is
+     * reading its result. Those two pass; the three that create a room do not, because each returns an
+     * id the caller immediately navigates to, and they would need caller-chosen ids first (ADR 0045
+     * set that precedent for containers). Everything else is a read.
      */
     it("is exactly the sends, across every first-party plugin", () => {
         const all = Object.entries(manifests).flatMap(([name, manifest]) =>
             (manifest.backend?.deferrable ?? []).map((action) => `${name}.${action}`)
         );
-        expect(all.sort()).toEqual(["mail.send", "mail.sendInvitation", "rocketchat.send"]);
+        expect(all.sort()).toEqual([
+            "mail.send",
+            "mail.sendInvitation",
+            "rocketchat.edit",
+            "rocketchat.react",
+            "rocketchat.send"
+        ]);
     });
 });
 

@@ -32,7 +32,18 @@ export const manifest = {
          * reconnect is the same message. A **reaction** is not on this list on purpose: it is cheap,
          * it is ambiguous three days later, and ADR 0035 already treats it as a push.
          */
-        deferrable: ["send"]
+        /*
+         * Three, and each is a thing this product puts on somebody else's server that is the same act
+         * an hour later. `react` and `edit` join `send` because neither is read from: the composer
+         * emits an id it already had, and a reaction only ever toasts on failure. Both are replayed
+         * with the key they were queued with, so a drained outbox cannot double-post a correction or
+         * flip a reaction back off.
+         *
+         * A late edit landing over somebody else's is not a conflict to resolve — mirrors of external
+         * systems are one-way last-write-wins by decision (Note.md §1), and that is as true for a
+         * correction written on a train as for one written at a desk.
+         */
+        deferrable: ["send", "react", "edit"]
     },
     triggers: [
         {

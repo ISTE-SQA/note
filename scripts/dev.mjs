@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { reap } from "./strays.mjs";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +18,21 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const processes = [
     { name: "tsc", color: "[35m", command: "npm", args: ["run", "watch"] },
     { name: "server", color: "[36m", command: "npm", args: ["run", "dev:server"] },
-    { name: "client", color: "[32m", command: "npm", args: ["run", "dev:client"] },
+    // The client is **built and previewed**, never served by `vite dev` — see the comment on
+    // `preview` in `packages/client/vite.config.ts`. What answers at `CLIENT_PORT` has to be the real
+    // application, because the desktop app deletes any shell cache it took from a development server
+    // and can therefore never go offline against one. The cost is a couple of seconds and a reload
+    // per change instead of hot replacement, which is the trade the whole stack is making on purpose.
+    { name: "shell-build", color: "[32m", command: "npm", args: ["run", "dev:client:watch"] },
+    // Started only once there is something to serve. `vite preview` exits immediately on an empty
+    // `dist`, and on a fresh clone that is every first `npm run dev`.
+    {
+        name: "client",
+        color: "[32m",
+        command: "npm",
+        args: ["run", "dev:client"],
+        waitFor: "packages/client/dist/index.html"
+    },
     // The plugins are served from a separate origin in development too, so the asset proxy and the
     // CSP are exercised here rather than only in production. Each plugin rebuilds on change.
     { name: "plugins", color: "[33m", command: "npm", args: ["run", "dev:plugins"] },
@@ -126,7 +142,38 @@ function prefix(name, color, chunk) {
 // simply "its parent is init".
 await reap({ log: (line) => process.stdout.write(`${"[36m"}[dev]${reset} ${line}\n`) });
 
-for (const { name, color, command, args, optional } of processes) {
+/**
+ * Waits for a file one of the other processes is going to write.
+ *
+ * Only the preview server needs this, and it needs it because `vite preview` does not wait: an empty
+ * `dist` is an immediate exit, which the supervisor reads as a process dying and takes the whole
+ * stack down with it. On a warm tree the file is already there and this returns on the first poll;
+ * on a fresh clone it is the length of one client build.
+ *
+ * It gives up rather than waiting for ever, because a build that is never going to finish should
+ * fail as a stack that did not start, not as one that is still starting.
+ */
+async function waitForFile(relative, name, color) {
+    const path = join(root, relative);
+    if (existsSync(path)) {
+        return true;
+    }
+    process.stdout.write(`${color}[${name}]${reset} waiting for ${relative}\n`);
+    for (let waited = 0; waited < 180_000; waited += 250) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (shuttingDown) {
+            return false;
+        }
+        if (existsSync(path)) {
+            return true;
+        }
+    }
+    process.stdout.write(`${color}[${name}]${reset} gave up waiting for ${relative}\n`);
+    shutdown(1);
+    return false;
+}
+
+function start({ name, color, command, args, optional }) {
     // Its own process group, so `shutdown` can signal the whole tree. A plugin's watcher is four
     // levels down — npm, then `plugin-dev.mjs`, then vite — and a SIGTERM to the npm at the top of
     // that reaches none of them (see `scripts/plugin-dev.mjs`, and `npm run dev:doctor`).
@@ -148,6 +195,19 @@ for (const { name, color, command, args, optional } of processes) {
         }
     });
     children.push(child);
+}
+
+for (const spec of processes) {
+    if (spec.waitFor) {
+        // Not awaited: everything else starts now, and this one joins when its input exists.
+        void waitForFile(spec.waitFor, spec.name, spec.color).then((ready) => {
+            if (ready && !shuttingDown) {
+                start(spec);
+            }
+        });
+        continue;
+    }
+    start(spec);
 }
 
 /** Signals a child's whole group, falling back to the process alone if it has already lost one. */

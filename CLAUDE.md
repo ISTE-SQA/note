@@ -117,11 +117,11 @@ npm install                  # workspaces
 docker compose -f infra/docker-compose.yaml up -d    # postgres, redis, rustfs, litellm
 npm run db:migrate           # apply Drizzle migrations
 npm run seed:admin           # create the first admin account (interactive/env-driven)
-npm run dev                  # server + client together
+npm run dev                  # the whole stack; the client is built and served, not hot-reloaded
 npm run typecheck            # tsc -b + vue-tsc
 npm run lint:check           # eslint
 npm test                     # vitest
-npm run test:e2e             # playwright, against the real server + Vite
+npm run test:e2e             # playwright, against the real server and the built shell
 npm run test:desktop         # playwright, the Electron app against a running server
 npm run desktop:package -- --linux   # build an installer for this machine
 npm run desktop:build        # the Windows installer, in Docker (Wine); artefacts in dist/desktop
@@ -132,6 +132,32 @@ npm run check                # everything above except test:desktop; the stand-i
 
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
+
+### 4242 is the real application, and there is no second one
+
+`npm run dev` **does not run `vite dev`.** It runs `vite build --watch` and serves the output with
+`vite preview`, so what answers on `CLIENT_PORT` (4242) is the shell as it is actually shipped:
+content-hashed assets, the real CSP, and `native-contract.json` beside `index.html`.
+
+That is not a preference, it is what makes half a feature testable. **The desktop app cannot use a
+development server.** `packages/desktop/src/shell-source.ts` detects a shell with `/@vite/client` in
+it, serves it live, refuses to write it down, and _deletes_ any cache an earlier launch left — because
+a Vite module graph is the server, and a cached `/src/main.ts` imports a dependency URL whose hash
+died with the last restart. Pointed at `vite dev`, the app can therefore never cache a shell and never
+go offline, and nothing on screen says so: ADR 0039, 0041, 0043 and 0046 are all simply unreachable.
+The same port is what `PUBLIC_ORIGIN`, the render service, `CLIENT_URL` and the e2e suite name, so
+there is one address and one answer.
+
+**The cost, stated plainly:** no hot module replacement. A client change is a rebuild — about two
+seconds warm, eight from cold — and then a reload in the browser. The `[shell-build]` lines in the dev
+log are that build; wait for `built in …` before reloading, or you are looking at the previous one.
+The stack starts `[client]` only once `packages/client/dist/index.html` exists, so the first
+`npm run dev` on a fresh clone waits one build before 4242 answers.
+
+`npm run -w @note/client dev` still exists for a session of dense CSS work where the reload is the
+cost that matters. It is on `CLIENT_DEV_PORT` (4243) so that starting one cannot take the address the
+built shell is meant to answer at — **and nothing else knows about that port**: a desktop app, an
+export or an e2e run pointed there is pointed at something that is not the product.
 
 **Nothing enters the tree until it has been on the registry for two days.** `min-release-age=2` in
 `.npmrc` is the enforcement — npm resolves as though today were two days ago, so a version published

@@ -87,7 +87,12 @@ export class Courier {
                 method: item.method,
                 headers: {
                     authorization: `Bearer ${token}`,
-                    "content-type": "application/json",
+                    // **Only when there is a body.** Fastify refuses a request that declares JSON and
+                    // sends nothing — "Body cannot be empty when content-type is set to
+                    // 'application/json'" — so a bodiless item (a queued delete) would be rejected
+                    // 400 for a reason that has nothing to do with what it was asking for, and a 4xx
+                    // is where the courier stops trying.
+                    ...(item.payload !== null && { "content-type": "application/json" }),
                     // The same key on every attempt, which is what makes a replay interrupted halfway
                     // a replay rather than a second send.
                     "idempotency-key": item.key

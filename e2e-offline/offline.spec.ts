@@ -248,6 +248,111 @@ test("renames one with no server, and the tree shows the new name after a reload
     }
 });
 
+test("deletes one with no server, and it stays gone across a reload", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        await expandOnline(page, fixture);
+        await harness.goOffline();
+
+        await row(page, fixture.title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "New…" }).click();
+        await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
+        const name = `Doomed ${Date.now()}`;
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused({ timeout: 15_000 });
+        await editor.fill(name);
+        await editor.press("Enter");
+        await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
+
+        const problems: string[] = [];
+        page.on("console", (message) => {
+            if (message.type() === "error") {
+                problems.push(message.text());
+            }
+        });
+
+        await row(page, name).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Delete" }).click();
+        // The confirmation, which delete asks for and the other three gestures do not.
+        const confirm = page.getByRole("button", { name: /delete/i }).last();
+        if (await confirm.isVisible().catch(() => false)) {
+            await confirm.click();
+        }
+
+        await expect(page.getByRole("treeitem", { name, exact: true })).toHaveCount(0, { timeout: 15_000 });
+        /*
+         * The row going is not by itself proof: the shell removes it optimistically and puts it back
+         * when the request fails, and what the person reported was a 503 in the console beside a row
+         * that had already gone. So the console is the assertion.
+         *
+         * The socket is excluded, and only the socket. It cannot connect with no server and says so
+         * on a timer — that is the feature working, not a symptom.
+         */
+        const socket = /websocket|ws:\/\//i;
+        expect(problems.filter((line) => !socket.test(line))).toEqual([]);
+
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await row(page, fixture.title).getByRole("button").first().click();
+        await expect(row(page, fixture.child)).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByRole("treeitem", { name, exact: true })).toHaveCount(0);
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
+test("takes it off the server too, once there is one again", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    harness.setToken(fixture.token);
+    try {
+        await signIn(page);
+        await expandOnline(page, fixture);
+        await harness.goOffline();
+
+        // The child the fixture already had, which exists on the server: deleting something that was
+        // only ever local would prove nothing about the queue.
+        const problems: string[] = [];
+        page.on("console", (message) => {
+            if (message.type() === "error" && !/websocket|ws:\/\//i.test(message.text())) {
+                problems.push(message.text());
+            }
+        });
+
+        await row(page, fixture.child).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Delete" }).click();
+        const confirm = page.getByRole("button", { name: /delete/i }).last();
+        if (await confirm.isVisible().catch(() => false)) {
+            await confirm.click();
+        }
+        await expect(page.getByRole("treeitem", { name: fixture.child, exact: true })).toHaveCount(0, {
+            timeout: 15_000
+        });
+        expect(problems).toEqual([]);
+
+        // It is queued, and it is queued as a bodiless DELETE: the courier declares JSON only when
+        // it has something to send, because Fastify refuses an empty body that says it is JSON — and
+        // a 4xx is where the courier gives up on an item for good.
+        const queued = harness.outbox.pending();
+        expect(queued.map((item) => item.method)).toContain("DELETE");
+        expect(queued.find((item) => item.method === "DELETE")?.payload).toBeNull();
+
+        await harness.goOnline();
+        await harness.courier.drain();
+        expect(harness.outbox.pending()).toEqual([]);
+
+        const listed = await fetch(`${serverUrl}/api/containers/${fixture.id}/children?limit=500`, {
+            headers: { authorization: `Bearer ${fixture.token}` }
+        });
+        const level = (await listed.json()) as { items: { title: string }[] };
+        expect(level.items.map((item) => item.title)).not.toContain(fixture.child);
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
 test("makes the row on the server once there is one again", async ({ page }) => {
     const fixture = await makeFixtureRoot();
     harness.setToken(fixture.token);

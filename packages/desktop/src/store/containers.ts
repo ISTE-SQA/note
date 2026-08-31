@@ -178,16 +178,51 @@ export class OfflineContainers {
         return updated;
     }
 
-    /** The trash, which is a flag in the tree document and therefore also not queued. */
+    /**
+     * The trash: a flag in the tree document, and therefore not queued — **when there is a document.**
+     *
+     * There often is not, and that was a plain refusal until it reached somebody as a 503 on a row
+     * they had just made. The tree document arrives over the sync socket, so a peer holds one for a
+     * root it has synced and none at all for a root it has not; and a container *created* offline
+     * only got into a document if one for its parent was already here (see {@link create}, which goes
+     * ahead regardless because a container that cannot be placed is still a container). Deleting one
+     * of those had nowhere to write the flag, so it answered "this machine has no copy of that
+     * container" about something the person was looking straight at.
+     *
+     * So the document is used where it exists, because it is the mechanism that converges (ADR 0040),
+     * and the **outbox is the fallback where it does not** — the same shape `create` and the rename
+     * already use, and no risk of the change being made twice, because the two cases are exclusive.
+     * Either way the copy loses it now: the row has to go from the tree at once, or the gesture looks
+     * like it failed.
+     */
     remove(containerId: string): boolean {
-        const docId = this.documentOf(containerId);
-        if (!docId) {
-            return false;
-        }
-        const doc = this.documents.open(docId, "tree");
-        new ContainerTree(doc, docId).setDeleted(containerId, new Date().toISOString());
-        doc.commit();
         const existing = this.read(containerId);
+        const docId = this.documentOf(containerId);
+        if (docId) {
+            const doc = this.documents.open(docId, "tree");
+            new ContainerTree(doc, docId).setDeleted(containerId, new Date().toISOString());
+            doc.commit();
+        } else {
+            /*
+             * **Not conditional on the copy holding a row for it**, which is the trap this fell into
+             * once already. A container the tree is showing usually has no row of its own here: the
+             * sidebar drew it from its *parent's* listing, and one request answered for the whole
+             * level. Requiring `existing` therefore refused exactly the rows a person is most likely
+             * to delete — everything they did not make on this machine — and did it as a 503.
+             *
+             * The id is the whole of what the request needs. If the server does not have it either,
+             * the 404 stops the item, which is the right end for a delete of something already gone.
+             */
+            this.outbox.add({
+                method: "DELETE",
+                // `null`, not `{}`: the route takes no body, and the courier sends one for anything
+                // that is not null — which Fastify refuses outright for an empty JSON body.
+                payload: null,
+                path: `/api/containers/${containerId}`,
+                label: `Delete ${existing?.title || existing?.type || "a container"}`,
+                containerId
+            });
+        }
         this.store.forget(`/api/containers/${containerId}`);
         for (const path of this.store.pathsUnder(`/api/containers/${containerId}/children`)) {
             this.store.forget(path);

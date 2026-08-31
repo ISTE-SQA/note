@@ -1,4 +1,33 @@
 import { createRequire } from "node:module";
+import { readdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
+/**
+ * Every file under a directory, as paths relative to it.
+ *
+ * Recursive because a plugin's assets are not flat: Excalidraw's fonts land in
+ * `assets/excalidraw/fonts/<family>/`, and a listing that stopped at the top would declare the
+ * bundle and miss the very files that made this necessary. A missing directory is not an error —
+ * a plugin with no assets at all is a legitimate thing to build.
+ */
+async function walk(root, prefix = "") {
+    let entries;
+    try {
+        entries = await readdir(join(root, prefix), { withFileTypes: true });
+    } catch {
+        return [];
+    }
+    const found = [];
+    for (const entry of entries) {
+        const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+            found.push(...(await walk(root, name)));
+        } else {
+            found.push(name);
+        }
+    }
+    return found;
+}
 
 /**
  * The build half of the plugin contract. Every plugin in `packages/plugins/*` uses this and nothing
@@ -64,6 +93,12 @@ async function shimFor(specifier, runtimeKey) {
 export function notePlugin({ manifest, entry = "src/index.ts" }) {
     /** @type {Map<string, string>} */
     const shims = new Map();
+    /**
+     * What `generateBundle` worked out, held until the output directory is finished.
+     *
+     * @type {{ dir: string, manifest: Record<string, unknown> } | undefined}
+     */
+    let pending;
 
     return [
         {
@@ -144,7 +179,7 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
                     }
                 };
             },
-            generateBundle(_options, bundle) {
+            generateBundle(options, bundle) {
                 const entryChunk = Object.values(bundle).find((output) => output.type === "chunk" && output.isEntry);
                 if (!entryChunk) {
                     this.error("No entry chunk in the bundle; the plugin manifest cannot be written");
@@ -165,33 +200,59 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
                  * plugin failed to load at the moment there was nothing to load it from.
                  *
                  * A prefix cannot be enumerated and an origin serving a plugin offers no listing, so
-                 * the list has to come from the only thing that knows it: the bundler, here. Source
-                 * maps are left out on purpose — they are two thirds of the bytes and nothing needs
-                 * them to run.
+                 * the list has to come from the only thing that knows it. That used to be the bundle
+                 * object — and the bundle is not the same thing as the output directory.
+                 *
+                 * **A file copied in `writeBundle` is not in the bundle**, and Excalidraw's fonts are
+                 * exactly that: its own vite config copies them out of the library in `writeBundle`,
+                 * because the alternative is the library fetching them from a public CDN that
+                 * `connect-src 'self'` blocks. They were served happily online, declared nowhere, and
+                 * so never copied — offline the drawing plugin waited on `Excalifont-Regular.woff2`
+                 * and then failed, which reads as the container being broken.
+                 *
+                 * So the list is read off the disk in `closeBundle`, after every plugin's
+                 * `writeBundle` has run. What is written down is then what is actually there, by
+                 * construction, rather than what one hook happened to know about. Source maps are
+                 * left out on purpose — they are two thirds of the bytes and nothing needs them to
+                 * run.
                  */
-                const files = Object.values(bundle)
-                    .map((output) => output.fileName)
-                    .filter((name) => name.startsWith("assets/") && !name.endsWith(".map"))
-                    .sort()
-                    .map((name) => `/${name}`);
-
-                const full = {
-                    ...manifest,
-                    frontend: {
-                        entry: `/${entryChunk.fileName}`,
-                        css,
-                        // The proxy matches a trailing `*` as a prefix, so this allowlists exactly
-                        // the build output and nothing else the plugin's origin happens to serve.
-                        assets: ["/assets/*"],
-                        files
+                pending = {
+                    dir: options.dir ?? "dist",
+                    manifest: {
+                        ...manifest,
+                        frontend: {
+                            entry: `/${entryChunk.fileName}`,
+                            css,
+                            // The proxy matches a trailing `*` as a prefix, so this allowlists exactly
+                            // the build output and nothing else the plugin's origin happens to serve.
+                            assets: ["/assets/*"]
+                        }
                     }
                 };
-
-                this.emitFile({
-                    type: "asset",
-                    fileName: "plugin.json",
-                    source: `${JSON.stringify(full, null, 2)}\n`
-                });
+            },
+            /**
+             * Written last, when the output directory is finished.
+             *
+             * `closeBundle` runs after every `writeBundle`, which is the whole point: a plugin that
+             * copies files in one — fonts, a wasm blob, anything a library insists on fetching for
+             * itself — has finished doing so by now, and those files are as necessary offline as any
+             * chunk Rollup emitted.
+             */
+            async closeBundle() {
+                if (!pending) {
+                    return;
+                }
+                const { dir, manifest: full } = pending;
+                pending = undefined;
+                const root = resolve(dir, "assets");
+                const files = (await walk(root))
+                    .filter((name) => !name.endsWith(".map"))
+                    .sort()
+                    .map((name) => `/assets/${name}`);
+                await writeFile(
+                    join(dir, "plugin.json"),
+                    `${JSON.stringify({ ...full, frontend: { ...full.frontend, files } }, null, 2)}\n`
+                );
             }
         }
     ];

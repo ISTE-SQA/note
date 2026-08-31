@@ -9281,3 +9281,40 @@ comes back, so there is an id the caller reads, and an action whose result is re
 
 **Published 0.1.11 (win-x64)**, verified the way ADR 0101 asks: sha512 against the bytes on disk and a
 112,644,716-byte download through 4242.
+
+## 2026-08-31 — the third way to be offline: a request that hangs (0.1.12)
+
+**"The web requests are just stuck in pending state."** A sidebar item that never expanded, a chat
+that only ever said loading, and a green connection dot throughout. A restart was healthy, which was
+the clue: this is the **transition**, not the state.
+
+There are three ways to be unreachable and the app now handles all three. A refused connection
+**throws**. A tunnel with nothing behind it **replies** (fixed earlier today). A network that goes
+while connections are established does neither: undici keeps its sockets pooled, so the next request
+is written into one whose peer is gone and simply waits — `fetch` never settles, nothing gives up, and
+the copy is never consulted. A fresh process has no pooled socket to a dead peer, which is exactly why
+relaunching looked like a fix.
+
+`firstByteMs` (10s) is now a deadline on **time to first byte**, not on the whole request: clearing
+the timer once the headers are in leaves a 500 MB attachment as long as it needs. It goes on the
+ordinary proxy path, on `forwardJson` — where the outbox is standing right there — and on the
+backfill's walk, which stops for good on one hung socket.
+
+**The green dot had the same cause and needed no separate fix.** When new connections are dropped but
+the established socket keeps flowing, the sync socket is genuinely alive and has nothing to report:
+the indicator was not wrong about the socket, it was answering a question nobody asked. What settles
+it is the offline header on an answer served from the copy — and until a request could come back,
+there was no answer to carry it.
+
+`e2e-offline` now has **four** ways to be unreachable, and they are not interchangeable:
+`goOffline()` refused, `goSilent()` swallowed with no close, `goRude()` answered by an impostor,
+`goStalled()` new connections dropped with the socket left alone. Anything touching reachability
+should be tried against all four.
+
+Also fixed: the offline settings panel drew the *default* policy while waiting for the answer —
+"What you have opened" highlighted above "Using 0 B for 0 items on this machine" — then swapped to the
+real one. A default is a sensible thing to apply when nobody has chosen and never a sensible thing to
+display as though somebody had. The test slows the bridge deliberately, because the real answer
+arrives too fast for the flicker to be caught otherwise.
+
+**Published 0.1.12 (win-x64)**, verified through 4242: 112,645,752 bytes, sha512 matching disk.

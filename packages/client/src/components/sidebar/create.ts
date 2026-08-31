@@ -2,8 +2,8 @@ import { openContainer } from "@/components/search/navigate";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import { api } from "@/state/auth";
 import { requestConfiguration } from "@/state/configure";
-import { creatableIn, describeType } from "@/state/container-types";
-import { create } from "@/state/containers";
+import { creatableIn, describeType, isStructural } from "@/state/container-types";
+import { create, reveal } from "@/state/containers";
 import type { Container } from "@note/protocol";
 import { requestRename } from "./state";
 
@@ -11,12 +11,17 @@ import { requestRename } from "./state";
  * Making a container from the sidebar, shared by the two places that offer it: a row's context menu,
  * and the empty space below the tree, which is the inside of the private root nobody sees.
  *
- * Both need the same three steps in the same order, and the order is the point: create, open it as a
- * *permanent* tab (something just made is something meant to be worked in, not glanced at), then ask
- * the new row to start renaming itself. The rename is a request rather than a call because the row
- * that will host the input does not exist yet — it appears when the listing refreshes. A structural
- * type has no tab to open; `openContainer` knows that and reveals it in the tree instead, so the
- * sequence here is the same either way.
+ * Both need the same three steps in the same order, and the order is the point: create, put it in
+ * front of the person, then ask the new row to start renaming itself. The rename is a request rather
+ * than a call because the row that will host the input does not exist yet — it appears when the
+ * listing refreshes.
+ *
+ * **What "in front of the person" means depends on what was made.** A thing is opened as a
+ * *permanent* tab: something just made is something meant to be worked in, not glanced at. A
+ * **place** — a directory, and anything else a plugin declares `structural` — is revealed in the
+ * tree and not opened at all, because a pane listing the nothing inside a directory made one second
+ * ago is the tree repeating itself, and because the next thing that happens is the person typing its
+ * name into the row.
  *
  * Opened `exact` (ADR 0087). Something just made in a place **is** that thing; a container created
  * inside a subtree that captures would otherwise open the application above it and be handed itself.
@@ -28,12 +33,12 @@ export function creatableTypes(parentType: string): ContainerTypeDescriptor[] {
 }
 
 /**
- * Creates, opens and starts renaming. Returns whether anything was created.
+ * Creates, shows and starts renaming. Returns whether anything was created.
  *
  * A type that {@link ContainerTypeDescriptor.requiresConfiguration} takes the other road: it is asked
  * for its answers first (ADR 0010), and the rename is skipped because the dialog already asked for a
  * name. Everything after that is the same, which is why the two share this function rather than the
- * caller choosing between them — a mail account is opened and revealed exactly like a directory.
+ * caller choosing between them — a mail account is shown exactly like a directory.
  */
 export async function createInto(parentId: string, descriptor: ContainerTypeDescriptor): Promise<boolean> {
     if (descriptor.requiresConfiguration) {
@@ -48,7 +53,20 @@ export async function createInto(parentId: string, descriptor: ContainerTypeDesc
     if (!created) {
         return false;
     }
-    void openContainer(created.id, { exact: true });
+    if (descriptor.structural || isStructural(descriptor.type)) {
+        // A place, not a thing. Making a directory and being shown a pane listing the nothing that is
+        // in it is the tree repeating itself in a worse place — the same reason a single click on such
+        // a row expands rather than opens (`ContainerRow.open`) — and it puts a tab between the person
+        // and the one thing they are certainly about to do, which is type the name. So it is revealed
+        // where it was made, and the rename below has the row to itself.
+        //
+        // Not the same call as `openContainer`'s own structural branch, which only declines to open a
+        // type whose plugin draws nothing for it: a directory *has* a view, and double-clicking one
+        // deliberately opens that listing. Creating one is not that gesture.
+        reveal(created.id);
+    } else {
+        void openContainer(created.id, { exact: true });
+    }
     requestRename(created.id);
     return true;
 }

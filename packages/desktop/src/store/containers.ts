@@ -98,6 +98,10 @@ export class OfflineContainers {
         };
 
         this.remember(container);
+        // The two answers the sidebar asks for next, which nothing used to write (ADR 0046). See
+        // {@link putInParentListing}.
+        this.rememberChildren(id, []);
+        this.putInParentListing(container);
         this.outbox.add({
             method: "POST",
             path: "/api/containers",
@@ -128,6 +132,7 @@ export class OfflineContainers {
             updatedAt: new Date().toISOString()
         };
         this.remember(updated);
+        this.putInParentListing(updated);
         this.outbox.add({
             method: "PATCH",
             path: `/api/containers/${containerId}`,
@@ -166,6 +171,10 @@ export class OfflineContainers {
             updatedAt: new Date().toISOString()
         };
         this.remember(updated);
+        if (existing.parentId && existing.parentId !== parentId) {
+            this.dropFromListing(existing.parentId, containerId);
+        }
+        this.putInParentListing(updated);
         return updated;
     }
 
@@ -178,7 +187,14 @@ export class OfflineContainers {
         const doc = this.documents.open(docId, "tree");
         new ContainerTree(doc, docId).setDeleted(containerId, new Date().toISOString());
         doc.commit();
+        const existing = this.read(containerId);
         this.store.forget(`/api/containers/${containerId}`);
+        for (const path of this.store.pathsUnder(`/api/containers/${containerId}/children`)) {
+            this.store.forget(path);
+        }
+        if (existing?.parentId) {
+            this.dropFromListing(existing.parentId, containerId);
+        }
         return true;
     }
 
@@ -214,6 +230,122 @@ export class OfflineContainers {
             return JSON.parse(held.body.toString("utf8")) as OfflineContainer;
         } catch {
             return undefined;
+        }
+    }
+
+    /**
+     * A page of a container's children, as `/api/containers/:id/children` answers it.
+     *
+     * Only the two fields this file touches. The items are whole container DTOs — a listing's items
+     * *are* containers, which is what lets the sidebar draw a level from one request — so what goes
+     * in is an {@link OfflineContainer} and the shell cannot tell it from the server's.
+     */
+    private static readonly emptyPage = { items: [] as OfflineContainer[], nextCursor: null };
+
+    /**
+     * Puts a container into its parent's stored children listing, replacing any entry already there.
+     *
+     * **This is what makes a row appear.** Making one offline wrote the container under its own path
+     * and nothing else, so the sidebar — which refetches the parent's children the moment it has
+     * created something — was answered out of the copy with the listing from before, and the new row
+     * was simply absent. It looked like the create had failed, and offline there is nothing to
+     * refresh against that would ever have corrected it. Renaming and moving had the same hole one
+     * step further on: the row came back with its old title the next time that level was loaded.
+     *
+     * The listing is paged, so the entry goes in the page that already holds it, or — for something
+     * new — in the **last** page, which is where a container placed at the end of its parent belongs.
+     * A parent with no stored listing at all gets one: an answer of "just this" is right, and beats
+     * the 503 that a container the copy has never listed would otherwise get.
+     */
+    private putInParentListing(container: OfflineContainer): void {
+        if (!container.parentId) {
+            return;
+        }
+        const pages = this.pagesOf(container.parentId);
+        if (pages.length === 0) {
+            this.rememberChildren(container.parentId, [container]);
+            this.markHasChildren(container.parentId, true);
+            return;
+        }
+        const holder = pages.find((page) => page.items.some((item) => item.id === container.id));
+        const target = holder ?? pages[pages.length - 1]!;
+        target.items = holder
+            ? target.items.map((item) => (item.id === container.id ? container : item))
+            : [...target.items, container];
+        this.writePage(target);
+        this.markHasChildren(container.parentId, true);
+    }
+
+    /** Takes it out again — a move to somewhere else, or the trash. */
+    private dropFromListing(parentId: string, containerId: string): void {
+        const pages = this.pagesOf(parentId);
+        let left = 0;
+        for (const page of pages) {
+            const kept = page.items.filter((item) => item.id !== containerId);
+            if (kept.length !== page.items.length) {
+                page.items = kept;
+                this.writePage(page);
+            }
+            left += page.items.length;
+        }
+        if (pages.length > 0) {
+            this.markHasChildren(parentId, left > 0);
+        }
+    }
+
+    /** Every stored page of one container's children, in the order they were fetched. */
+    private pagesOf(parentId: string): { path: string; items: OfflineContainer[]; nextCursor: unknown }[] {
+        const pages = [];
+        for (const path of this.store.pathsUnder(`/api/containers/${parentId}/children`)) {
+            const held = this.store.get(path);
+            if (!held) {
+                continue;
+            }
+            try {
+                const page = JSON.parse(held.body.toString("utf8")) as {
+                    items: OfflineContainer[];
+                    nextCursor: unknown;
+                };
+                if (Array.isArray(page.items)) {
+                    pages.push({ path, items: page.items, nextCursor: page.nextCursor ?? null });
+                }
+            } catch {
+                // Not a listing this understands. Left exactly as it is: the copy is allowed to hold
+                // something written by a version that knew more than this one.
+            }
+        }
+        return pages;
+    }
+
+    private writePage(page: { path: string; items: OfflineContainer[]; nextCursor: unknown }): void {
+        this.store.put(page.path, {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from(JSON.stringify({ items: page.items, nextCursor: page.nextCursor ?? null }))
+        });
+    }
+
+    /**
+     * The first page of a container's children, written where the server's answer would have been.
+     *
+     * Used for something just made, whose children are known to be none. Without it the pane that
+     * opens on a new container asks for a listing the copy has never seen and is told 503 — which is
+     * how a directory made offline came up saying it could not load its contents, the emptiest
+     * possible container reporting a failure to be empty.
+     */
+    private rememberChildren(containerId: string, items: OfflineContainer[]): void {
+        this.store.put(`/api/containers/${containerId}/children`, {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from(JSON.stringify({ ...OfflineContainers.emptyPage, items }))
+        });
+    }
+
+    /** Keeps the parent's own DTO honest about whether it has anything in it — the chevron reads it. */
+    private markHasChildren(parentId: string, hasChildren: boolean): void {
+        const parent = this.read(parentId);
+        if (parent && parent.hasChildren !== hasChildren) {
+            this.remember({ ...parent, hasChildren });
         }
     }
 

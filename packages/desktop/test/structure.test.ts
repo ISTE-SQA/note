@@ -141,6 +141,104 @@ interface Container {
     sortKey: string;
 }
 
+/**
+ * The sidebar's own question, which is not "did that work" but "what is in here now".
+ *
+ * Making a container offline used to write it under its own path and stop there, so the very next
+ * thing the tree does — refetch the parent's children, which is how a new row is drawn at all — was
+ * answered out of the copy with the listing from **before**, and the row was simply not there. With
+ * no server there is nothing that would ever have corrected it. What it looked like from outside was
+ * a create that had silently failed, on the one code path where a person cannot try again.
+ */
+describe("the level a container was made in", () => {
+    /** What the walk kept while there was a server: the folder, listed, empty. */
+    function listingIs(items: unknown[]): void {
+        store.put(`/api/containers/${folderId}/children`, {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from(JSON.stringify({ items, nextCursor: null }))
+        });
+    }
+
+    const childrenOf = async (id: string): Promise<{ items: Container[] }> =>
+        (await (await call("GET", `/api/containers/${id}/children`)).json()) as { items: Container[] };
+
+    it("lists what was just made in it", async () => {
+        listingIs([]);
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Offline note" })
+        ).json()) as Container;
+
+        const page = await childrenOf(folderId);
+        expect(page.items.map((item) => item.id)).toEqual([made.id]);
+        expect(page.items[0]?.title).toBe("Offline note");
+    });
+
+    it("keeps the listing when the parent has never been listed", async () => {
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "First one" })
+        ).json()) as Container;
+
+        expect((await childrenOf(folderId)).items.map((item) => item.id)).toEqual([made.id]);
+    });
+
+    it("says the parent has something in it, so the row gets a chevron", async () => {
+        listingIs([]);
+        store.put(`/api/containers/${folderId}`, {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from(JSON.stringify({ id: folderId, type: "directory", title: "Project", hasChildren: false }))
+        });
+
+        await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Something" });
+
+        const parent = (await (await call("GET", `/api/containers/${folderId}`)).json()) as {
+            hasChildren: boolean;
+        };
+        expect(parent.hasChildren).toBe(true);
+    });
+
+    it("shows the new title after a rename, not the one it was made with", async () => {
+        listingIs([]);
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "New Document" })
+        ).json()) as Container;
+
+        await call("PATCH", `/api/containers/${made.id}`, { title: "The one I meant" });
+
+        expect((await childrenOf(folderId)).items[0]?.title).toBe("The one I meant");
+    });
+
+    it("stops listing one that was deleted", async () => {
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Gone" })
+        ).json()) as Container;
+        // Stated rather than inherited from the create above, so that this is a test about the
+        // delete: the row is in the level, and the question is whether taking it away takes it out.
+        listingIs([made]);
+
+        expect((await call("DELETE", `/api/containers/${made.id}`)).status).toBe(204);
+
+        expect((await childrenOf(folderId)).items).toEqual([]);
+    });
+
+    /**
+     * A directory made offline opened a pane that said it could not load its contents: the emptiest
+     * container there is, reporting a failure to be empty. Nothing had ever answered for a listing of
+     * something that did not exist a moment ago, so the copy said 503 — which is the honest answer for
+     * a container it has never seen, and the wrong one for the container it has just made.
+     */
+    it("answers for the new container's own contents instead of failing", async () => {
+        const made = (await (
+            await call("POST", "/api/containers", { type: "directory", parentId: folderId, title: "Offline dir" })
+        ).json()) as Container;
+
+        const response = await call("GET", `/api/containers/${made.id}/children`);
+        expect(response.status).toBe(200);
+        expect(((await response.json()) as { items: Container[] }).items).toEqual([]);
+    });
+});
+
 describe("making a container with no server", () => {
     it("answers with a container the shell cannot tell from the server's", async () => {
         const response = await call("POST", "/api/containers", {

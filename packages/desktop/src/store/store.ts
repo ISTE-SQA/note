@@ -169,6 +169,21 @@ export class LocalStore {
         this.db.prepare("delete from response where path = ?").run(path);
     }
 
+    /**
+     * Every stored path beginning with a prefix, in insertion order.
+     *
+     * For the one caller that has to find a *set* of related answers rather than one: a container's
+     * children listing is paged, so it is stored under `/children`, `/children?after=…`, and so on,
+     * and a structural change made offline has to amend whichever page holds the row. Deliberately
+     * not a `get` — it returns paths, and the bodies are still sealed until somebody asks for one.
+     */
+    pathsUnder(prefix: string): string[] {
+        const rows = this.db
+            .prepare("select path from response where path = ? or path like ? order by rowid")
+            .all(prefix, `${prefix}?%`) as { path: string }[];
+        return rows.map((row) => row.path);
+    }
+
     /** Everything, for a sign-out or a change of account. The file stays; what was in it does not. */
     clear(): void {
         this.db.exec("delete from response");

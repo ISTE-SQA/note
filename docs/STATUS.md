@@ -9476,3 +9476,47 @@ the second half of its test. And `localStorage.noteDebug = "1"` turns the shell'
 on in a production build, because the packaged app is where faults happen.
 
 **Published 0.1.15 (win-x64)**, verified through 4242: 112,660,642 bytes, sha512 matching disk.
+
+## 2026-08-31 — what the log said (0.1.16)
+
+One `desktop.log` from the reporter's machine settled in a single reading what three rounds of
+reasoning had got wrong. Three faults in it, all of them real.
+
+**1. The app cannot renew the credential its socket signs in with.** Every fifteen minutes:
+
+```
+17:27:27 warn the server closed the socket before welcoming this app  code=4002 "Invalid access token"
+   … thirty-nine more, over twelve minutes …
+17:39:19 info connected to the server
+```
+
+The token this process signs in upstream with is whatever a window last said hello with, and an access
+token is good for minutes. So the server closed the socket and the ladder dialled again with the same
+dead token — twelve minutes in the first burst, then again at 17:54, 18:09, 18:25. **Invisible
+throughout**, because the window's own socket ends in this process and stayed open.
+
+It recovered by _accident_. The window's `ping` was forwarded upstream, so with no upstream no pong
+came back, the shell concluded a socket that was working perfectly had died, dropped it, and opened
+another — whose hello carried a fresh token. An accident holding up a feature, at the cost of a
+reconnect every six seconds for as long as the server was away. The ping is answered here now, where
+that socket ends, and a refusal asks the windows for a better credential with `reauthRequired` — the
+protocol's own word for this, which the shell has always answered. Only a _different_ token dials
+again; retrying with the one just refused is how a rejection becomes a loop.
+
+**2. Pseudo-online, named exactly.** The other interesting stretch is two and a half minutes of `1006`
+on the socket while every request came back perfectly — the web forwarded, upgrades refused, which is
+a tunnel shape. The shell had no way to know: everything it could see was working. The gateway reports
+its state over the bridge now and `reachability` reads it — `connecting`, not `offline`, because the
+server is right there and it is the live half that is missing. _"Reconnecting — live updates are
+paused"_.
+
+**3. The fallback could throw.** `answerWithoutServer` read the local copy without a guard, so a store
+closed on the way out threw `database is not open` past the 503 and into the server's catch-all: a
+**502 with no offline header**, which reads to the shell as the _server_ having answered. On
+`/api/health`, which is the one request the whole verdict is built from.
+
+`e2e-offline` is 22 tests, with a mode for the shape in the log — requests forwarded, upgrades refused
+— and a harness stub that answers `server()` from the real gateway. Both socket fixes were checked by
+putting them back out: without them the app never asks for a token and never answers a ping.
+
+**Published 0.1.16 (win-x64)**, verified through 4242: 112,663,515 bytes, sha512 matching disk.

@@ -9568,3 +9568,42 @@ means starting the app from a terminal, which is a different application from th
 problem with.
 
 **Published 0.1.17 (win-x64)**, verified through 4242: 112,667,319 bytes, sha512 matching disk.
+
+## 2026-08-31 — slow to come back was never coming back (0.1.18)
+
+_"I made the server offline and then online again, but it never reconnected."_
+
+**"Gone" and "slower than I am willing to wait" are the same observation from inside the app**, and the
+only way to tell them apart is to wait longer — which is exactly what an app that has already decided
+to be impatient will not do. A server behind a tunnel, a forwarded port or a VPN is slow on its _first_
+request while the thing underneath it is rebuilt. That is the one request that would have proved it
+was back; it was cut off at seven seconds, and the failure kept the impatience armed. A rule that
+feeds itself — and the reason restarting the app always worked, because a fresh process has never
+failed and so waits the full ten seconds and gets through.
+
+Patience now grows with the length of the outage. Under a minute this is still "is it there" and stays
+brief; past a minute the question has become "is it _coming back_", and that one is worth twenty
+seconds of nobody waiting. The window's own backstop moves out of its way (25s).
+
+Reproduced before it was fixed: with the escalation taken back out, an app that has been offline for a
+minute never reconnects to a server answering in nine seconds. Ninety seconds of red dot beside a
+working network — the report, in a test.
+
+**And the field the log was missing.** `fetch` reports every network failure as the same three words,
+`TypeError: fetch failed`, and puts what actually happened in `cause` — which the logger dropped. A
+refused connection, a timeout, a DNS failure and a deadline of our own all reached the log as one
+useless sentence, and a whole round went on being unable to say which. Causes are serialised now, two
+deep, with `code`, `errno`, `syscall`, `address` and `port`:
+
+```
+connect ECONNREFUSED 127.0.0.1:45999      ← nothing is listening
+The operation was aborted due to timeout  ← we cut it off; the deadline is on the same line
+```
+
+The window's own trail goes into the app's log over the bridge, so one file has both halves on one
+clock — what the window believed and what the app was doing, which until now lived in two places, one
+of them a browser console nobody has open on the machine where it happens. And the updater speaks only
+when it changes, rather than repeating itself every thirty seconds and doubling the length of the log
+of an outage.
+
+**Published 0.1.18 (win-x64)**, verified through 4242: 112,669,259 bytes, sha512 matching disk.

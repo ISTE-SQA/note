@@ -9056,3 +9056,64 @@ install asked for, and the app replaced itself as it closed.
 
 Windows remains unexecuted here — the `/S` NSIS path stands on the unit test, the templates, and now a
 Linux run of the same code. The first Windows copy to take this is still its first real test.
+
+## 2026-08-31 — the tree stops offering what it cannot do
+
+Three reports, and the third one turned out to be sitting on top of a fourth that made the shell
+unusable in development.
+
+**A row a person did not name no longer pretends otherwise.** Rename, Appearance…, Cut, Copy and
+Delete were on every row in the tree. On a mirrored one each was between useless and untrue, and the
+three failure modes are worth keeping apart, because only one of them looks like a bug:
+
+- Reverted. `mediawiki`'s `ensureRow` writes the wiki's title back on every pass, and `rocketchat`'s
+  room sync writes back the title **and the icon** whenever either differs upstream. A rename or a
+  custom icon survived until the next check for changes.
+- Meaningless. `rocketchat-group` ("Channels", "Discussions", "Direct messages"), `rocketchat-people`,
+  `mediawiki-media` and `calendar-period` are shelves a plugin makes and names.
+- **Kept**, which is the bad one. Nothing overwrites a `mail-message`'s title, so a rename stuck — and
+  a message's title _is_ its Subject header, so search, the agent's `write-a-reply` skill and every
+  reply built from one afterwards read a subject the mail does not have.
+
+`containerTypeManifestSchema.derived` is the declaration; thirteen types carry it (the list is asserted
+in `manifests.test.ts`, so a plugin that starts mirroring something new fails until it has said so).
+It stops at the root of each mirror: a mail account, a chat server and a wiki site are a connection
+somebody made and named, and renaming or disconnecting one is how you manage it.
+
+It deliberately does not touch **New…**. That is containment's question and was already answered
+right — a draft replying into a mirrored thread is exactly what mail is for. Checking that did turn up
+one real hole: `mediawiki-page` declared no `contains`, so it defaulted to `"*"` and every mirrored
+article offered to hold a new document.
+
+**Making a container offline put no row in the sidebar.** ADR 0046 wrote the new container under its
+own path and stopped, so the sidebar's next move — refetch the parent's children, which is how a row is
+drawn at all — was answered from the copy with the listing from _before_. Offline nothing would ever
+have corrected it, and it read as a create that had silently failed on the one path where a person
+cannot try again. Its _own_ listing had never been written either, so the pane that opened asked for
+children the copy had never seen and got a 503: a directory reporting a failure to be empty. Create,
+rename, move and delete now amend the stored listings the same way they already amend the stored
+container.
+
+**And a new directory no longer opens.** A pane listing the nothing inside a directory made one second
+ago is the tree repeating itself, and it stood between the person and the rename they were about to
+type. Structural types are revealed where they were made; a document still opens as a permanent tab.
+
+### The one that was in the way
+
+`npm run dev` could not sign in at all. `packages/client/src/lib/native-contract.ts` re-exported the
+contract number from `packages/client/native-contract.ts` — the **Vite plugin** that emits it, which
+reads the build output off the disk — so importing it from `settings/DownloadsSection.vue` pulled
+`node:crypto`, `node:fs` and `node:path` into the browser graph. Vite externalises those in dev: the
+chunk threw on evaluation, the login POST returned 200, and the screen said "Something went wrong. Try
+again."
+
+A production build tree-shook the offending imports away and emitted `native-contract.json` correctly,
+which is why `npm run check` was green throughout. The number now lives under `src/`, and the build-time
+plugin imports it from there. **Raising `nativeContract` is now `packages/client/src/lib/native-contract.ts`**
+plus the two desktop files; CLAUDE.md says so.
+
+Verified in a browser, not only in the suites: menus read back item by item with their disabled state,
+before and after, on a received mail, a mail folder and thread, a wiki site and page, a RocketChat
+server, group, channel and message, and a directory for contrast. The offline half is
+`packages/desktop/test/structure.test.ts` against the real `LocalOrigin` over real HTTP — this box has
+no keyring, so the app itself cannot reach that code.

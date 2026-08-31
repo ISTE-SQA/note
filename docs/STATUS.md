@@ -9440,3 +9440,39 @@ gateway does. Each was checked by putting the defect back — without the heartb
 `online: true` for a full thirty seconds into a black hole.
 
 **Published 0.1.14 (win-x64)**, verified through 4242: 112,652,961 bytes, sha512 matching disk.
+
+## 2026-08-31 — stop guessing: let the app say what it believes (0.1.15)
+
+_"Still broken. I think its time for debug logging I can provide you."_
+
+Right on both counts. Three rounds of this fault were diagnosed from the outside and answered wrongly
+three times, and **every one of those answers was about something the application knew for certain and
+had no way to say.** The half that knows is the main process: invisible from the window, writing to a
+file on a machine nobody debugging it is sitting at. Reasoning harder was not going to fix that.
+
+**Settings → Diagnostics**, one report and one Copy button:
+
+- What this window believes — reachability, the offline header, the socket, the last probe and what
+  came back from it.
+- **What it has seen**, which is the part a snapshot cannot give: a trail of reachability and socket
+  transitions with the probe's results in among them. Every fault in this sequence has turned on an
+  _order_ of events rather than on a state.
+- **Which build of the shell it is running.** A client-side fix reaches an installed app only on a
+  launch where it could reach the server (ADR 0039), so "is the fix even in the thing you are running"
+  is a real question, has already mattered twice, and could not be answered from inside the window.
+- What the app believes: the origin's verdict and its ages in seconds, whether the gateway's socket is
+  `ready`, `connecting` or `none`, its attempt count, what it is holding for the server, the outbox
+  depth, the copy's mode.
+- The last four hundred lines of the app's log, and the path to the rest.
+
+The log is a **ring in memory**, and it keeps every level whatever the file is set to. A flag somebody
+has to turn on before reproducing costs a round trip with a person who has better things to do, and an
+intermittent fault does not always come back on request — so the last few minutes are always there to
+be handed over.
+
+`diagnostics` is optional on the bridge for ever, and an app older than the shell says so **in words**:
+a report that looks complete while missing the half that knows is worse than no report at all. That is
+the second half of its test. And `localStorage.noteDebug = "1"` turns the shell's own console logging
+on in a production build, because the packaged app is where faults happen.
+
+**Published 0.1.15 (win-x64)**, verified through 4242: 112,660,642 bytes, sha512 matching disk.

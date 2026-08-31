@@ -733,6 +733,10 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         configSchema: z.record(z.string(), z.unknown()).nullable(),
         secrets: z.array(z.string()),
         structural: z.boolean(),
+        // Something other than the user decides this container's name and place — a mirrored mail, a
+        // wiki page, a section of a document. The sidebar offers no rename, appearance, cut or delete
+        // over one; see the manifest's `derived`.
+        derived: z.boolean(),
         openCapture: z.boolean(),
         // Sent so the client can answer "what may be put here" for every level of the tree from one
         // listing, instead of a request per menu. The filtering it does with these is cosmetic:
@@ -771,6 +775,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 configSchema: descriptor.configSchema ?? null,
                 secrets: descriptor.secrets,
                 structural: descriptor.structural,
+                derived: descriptor.derived,
                 openCapture: descriptor.openCapture,
                 creatableIn: descriptor.creatableIn,
                 contains: descriptor.contains,

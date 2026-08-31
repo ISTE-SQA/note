@@ -281,6 +281,8 @@ is no such event, there is nothing to apply.`
              * calendar away and already knows how to draw it.
              */
             type: "calendar-period",
+            // A year, a month, a day. The date names it, and there is nothing else it could be called.
+            derived: true,
             name: "Period",
             icon: "folder-clock",
             creatableIn: ["calendar", "calendar-period"],

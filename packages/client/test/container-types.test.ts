@@ -39,6 +39,7 @@ function registry(): ContainerTypeDescriptor[] {
         referencable: true,
         copyable: true,
         openCapture: false,
+        derived: false,
         actions: []
     };
     return [
@@ -117,6 +118,53 @@ describe("canContain", () => {
         // A type nobody declares any more: the registry is loaded and simply does not have it. The
         // tree still has to be able to move it, or an uninstalled plugin strands everything it made.
         expect(types.canContain("directory", "mystery")).toBe(true);
+    });
+});
+
+describe("a derived type", () => {
+    /** A mirrored page beside the three ordinary types. */
+    function withAMirror(): ContainerTypeDescriptor[] {
+        const [directory] = registry();
+        return [
+            ...registry(),
+            {
+                ...directory!,
+                type: "mediawiki-page",
+                label: "Wiki page",
+                structural: false,
+                derived: true,
+                creatableIn: ["mediawiki-site"],
+                contains: []
+            }
+        ];
+    }
+
+    it("says so, and says nothing of the kind about a type the person owns", async () => {
+        listContainerTypes.mockResolvedValue(withAMirror());
+        const types = await freshModule();
+        await types.ensureContainerTypesLoaded();
+
+        expect(types.isDerived("mediawiki-page")).toBe(true);
+        expect(types.isDerived("directory")).toBe(false);
+    });
+
+    /**
+     * The direction the wrong answer has to fall in. A container whose plugin is gone, or one asked
+     * about before the listing lands, must stay renamable and deletable: a menu item that fails is
+     * recoverable, and a tree that has quietly gone read-only tells nobody why.
+     */
+    it("is not what an unknown type is, nor what one is before the registry lands", async () => {
+        listContainerTypes.mockImplementation(() => new Promise(() => {}));
+        const types = await freshModule();
+        void types.ensureContainerTypesLoaded();
+
+        expect(types.isDerived("mediawiki-page")).toBe(false);
+        expect(types.isDerived(undefined)).toBe(false);
+
+        listContainerTypes.mockResolvedValue(withAMirror());
+        const loaded = await freshModule();
+        await loaded.ensureContainerTypesLoaded();
+        expect(loaded.isDerived("a-plugin-nobody-installed")).toBe(false);
     });
 });
 

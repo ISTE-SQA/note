@@ -363,6 +363,50 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * **The sidebar offers nothing over a row it does not own** (D3).
+     *
+     * A section exists because a heading was typed and is renamed by `DocumentProjection` whenever
+     * that heading changes, so a rename typed into the tree survived until the next time anybody
+     * touched the document. It was offered anyway, along with the appearance dialog, Cut and Delete,
+     * on this row and on every mirrored one — a received mail, a wiki page, a chat message. A section
+     * is the one derived type an end-to-end test can make for itself, and the shell reads the same
+     * `derived` flag for all of them.
+     */
+    test("offers no rename, appearance, cut or delete over a section it did not name", async ({ page }) => {
+        const title = `Owned ${Date.now()}`;
+        await signIn(page);
+        await createDocument(page, title);
+
+        // Two top-level headings, so that neither is adopted as the document's own title and both
+        // become sections — the same shape the test above relies on.
+        await type(page, "# Overview\nintro\n# Results\nwhat\n");
+
+        const chevron = row(page, title).getByRole("button").first();
+        await expect(chevron).toBeVisible({ timeout: 20_000 });
+        await chevron.click();
+        await expect(row(page, "Overview")).toBeVisible({ timeout: 20_000 });
+
+        await row(page, "Overview").click({ button: "right" });
+        const menu = page.getByRole("menu").first();
+        await expect(menu).toBeVisible();
+
+        for (const gone of ["Rename", "Appearance…", "Cut", "Copy", "Delete"]) {
+            await expect(menu.getByRole("menuitem", { name: gone, exact: true })).toHaveCount(0);
+        }
+
+        // And what is left is what a row still legitimately offers: a favourite is this person's own
+        // shortcut, and needs no permission over the thing it points at.
+        await expect(menu.getByRole("menuitem", { name: "Add to favourites", exact: true })).toBeVisible();
+
+        // The document above it is the person's, and keeps everything.
+        await page.keyboard.press("Escape");
+        await row(page, title).click({ button: "right" });
+        await expect(
+            page.getByRole("menu").first().getByRole("menuitem", { name: "Rename", exact: true })
+        ).toBeVisible();
+    });
+
+    /**
      * **A section opens in the page it is part of** (ADR 0087).
      *
      * A section, a code fence and a table are containers with ids and backlinks, and every one of them

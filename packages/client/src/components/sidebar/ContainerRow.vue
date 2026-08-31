@@ -22,6 +22,7 @@ import {
     canContain,
     describeType,
     isCopyable,
+    isDerived,
     isReferencable,
     isStructural
 } from "@/state/container-types";
@@ -148,6 +149,24 @@ const isDragging = computed(() => activeDrag.value?.containerId === props.contai
  * in; the row is a place in the tree rather than a document.
  */
 const structural = computed(() => isStructural(subject.value.type));
+
+/**
+ * **Something other than the person looking at it decides this row's name and place** — a mirrored
+ * mail, folder or thread, a wiki page, a RocketChat room or message, a section of a document.
+ *
+ * Rename, the appearance dialog, Cut and Delete come off the menu for one. Each of those was offered
+ * on every row in the tree, and on these rows each was between useless and untrue: a renamed wiki
+ * page was reverted by the next mirror pass, a custom icon on a RocketChat channel by the next, and
+ * a renamed mail *stuck* — which is the worst of the three, because a message's title is its subject
+ * line and everything downstream then read a subject the mail does not have.
+ *
+ * Asked of `container`, not `subject`. A **link** to a mirrored page is a row somebody put there
+ * themselves: cutting or deleting it takes away that second name and touches nothing upstream, which
+ * is the whole point of having one. Rename and appearance are already refused for a link on their own
+ * grounds — a link wears its target's name — so following the link here would only take away the two
+ * gestures a link exists to allow.
+ */
+const derived = computed(() => isDerived(props.container.type));
 
 /**
  * **Where the chevron is drawn**, which follows from what a click on the row already does.
@@ -971,8 +990,10 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 </ContextMenuSub>
                 <!--
                     The plugin's own items (ADR 0023), directly under "New…" because they are the
-                    reason somebody opened this menu on a mirrored container: cut, copy and rename are
-                    what a row can always do, and "fetch the whole history" is what *this* row does.
+                    reason somebody opened this menu on a mirrored container — and, since `derived`
+                    took rename, appearance, cut and delete off these rows, very nearly the only
+                    reason. "Fetch the whole history" is what *this* row does; the rest of the menu is
+                    what any row does.
                 -->
                 <template v-if="pluginActions.actions.length > 0">
                     <ContextMenuSeparator />
@@ -988,11 +1009,18 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     </ContextMenuItem>
                 </template>
                 <ContextMenuSeparator />
-                <ContextMenuItem :disabled="!canEdit" @select="cutToClipboard(container.id)">
+                <ContextMenuItem v-if="!derived" :disabled="!canEdit" @select="cutToClipboard(container.id)">
                     <Scissors class="size-4 text-muted-foreground" />
                     Cut
                 </ContextMenuItem>
-                <ContextMenuItem :disabled="!canCopy" @select="copyToClipboard(container.id)">
+                <!--
+                    Hidden rather than greyed on a derived row, where it can never come back: every
+                    such type is `copyable: false`, because a second copy of a mirror is a copy of
+                    nothing. Paste and its reference below stay, greyed, because those two are about
+                    the clipboard rather than about this row — the answer changes as soon as somebody
+                    copies something.
+                -->
+                <ContextMenuItem v-if="!derived" :disabled="!canCopy" @select="copyToClipboard(container.id)">
                     <Copy class="size-4 text-muted-foreground" />
                     Copy
                 </ContextMenuItem>
@@ -1005,7 +1033,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     Paste reference
                 </ContextMenuItem>
                 <ContextMenuSeparator />
-                <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">
+                <ContextMenuItem v-if="!derived" :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">
                     <Pencil class="size-4 text-muted-foreground" />
                     Rename
                 </ContextMenuItem>
@@ -1015,7 +1043,11 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     <Settings2 class="size-4 text-muted-foreground" />
                     Configure…
                 </ContextMenuItem>
-                <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="appearanceOpen = true">
+                <ContextMenuItem
+                    v-if="!derived"
+                    :disabled="!canEdit || linkTo !== null"
+                    @select="appearanceOpen = true"
+                >
                     <Palette class="size-4 text-muted-foreground" />
                     Appearance…
                 </ContextMenuItem>
@@ -1025,7 +1057,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     <component :is="favourited ? StarOff : Star" class="size-4 text-muted-foreground" />
                     {{ favourited ? "Remove from favourites" : "Add to favourites" }}
                 </ContextMenuItem>
-                <ContextMenuItem variant="destructive" :disabled="!canEdit" @select="deleteSelf">
+                <ContextMenuItem v-if="!derived" variant="destructive" :disabled="!canEdit" @select="deleteSelf">
                     <Trash2 class="size-4" />
                     Delete
                 </ContextMenuItem>

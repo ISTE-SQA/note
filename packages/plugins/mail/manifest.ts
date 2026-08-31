@@ -392,6 +392,8 @@ run: there is no such operation, in a graph or anywhere else.`
         },
         {
             type: "mail-folder",
+            // The mailbox names its folders; a folder renamed here would stop matching the IMAP path it is.
+            derived: true,
             // Its text is the subject line of every conversation in it — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,
@@ -418,6 +420,8 @@ run: there is no such operation, in a graph or anywhere else.`
         },
         {
             type: "mail-thread",
+            // A conversation is named by its subject, which the people writing it decide.
+            derived: true,
             // Its text is every message in the conversation — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,
@@ -431,6 +435,10 @@ run: there is no such operation, in a graph or anywhere else.`
         },
         {
             type: "mail-message",
+            // The title **is** the Subject header. A rename stuck — nothing overwrote it — and that is the
+            // worse outcome: search, the agent's `write-a-reply` skill and every reply built from it then
+            // read a subject the mail does not have.
+            derived: true,
             name: "Mail message",
             icon: "mail",
             // A conversation and nothing else (ADR 0090). A message's parent *is* the conversation

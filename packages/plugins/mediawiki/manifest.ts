@@ -205,9 +205,17 @@ mode, and not through any action here.`
         },
         {
             type: "mediawiki-page",
+            // The wiki decides. `ensureRow` writes the page's title back on every pass, so a rename typed
+            // here was reverted the next time the site was checked for changes.
+            derived: true,
             name: "Wiki page",
             icon: "file-text",
             creatableIn: ["mediawiki-site"],
+            // Nothing. A page's contents are the wiki's, and the mirror files what it fetches under
+            // the site or under `mediawiki-media` — never under an article. Left undeclared it
+            // defaulted to `"*"`, which put a "New…" offering a document inside every mirrored page:
+            // a note filed where the next pass has no idea it is.
+            contains: [],
             offered: false,
             referencable: true,
             // Copying a mirrored page would make a second one that no longer tracks the wiki. Reading
@@ -225,6 +233,8 @@ mode, and not through any action here.`
             // from another origin (`connect-src 'self'`, D9): an `<img>` pointed at the wiki is a
             // broken image in every reader's browser.
             type: "mediawiki-media",
+            // A drawer the mirror makes to put the wiki's uploads in, named by it.
+            derived: true,
             name: "Wiki files",
             icon: "image",
             creatableIn: ["mediawiki-site"],

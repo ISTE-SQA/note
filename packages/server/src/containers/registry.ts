@@ -64,6 +64,13 @@ export interface ContainerTypeDescriptor {
      */
     structural: boolean;
     /**
+     * Something other than the user decides this container exists, what it is called and where it
+     * sits — a mirrored mail, a wiki page, a section of a document. The shell offers no rename, no
+     * appearance, no cut and no delete over one. Declared per type in the manifest, where the
+     * reasoning is.
+     */
+    derived: boolean;
+    /**
      * This type is an application over everything beneath it (ADR 0087): opening anything in its
      * subtree opens **it**, and hands it what was asked for through `reveal`. Declared per type in
      * the manifest.
@@ -126,6 +133,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: true,
+        derived: false,
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -153,6 +161,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
+        derived: false,
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -184,6 +193,10 @@ const builtIn: ContainerTypeDescriptor[] = [
         // Not structural: a section has something to show — the slice of the document under its
         // heading — so clicking one opens it rather than merely expanding it.
         structural: false,
+        // The heading decides it. `DocumentProjection` rewrites a section's title whenever the
+        // heading above it changes (see `containers/projection.ts`), so a rename typed in the
+        // sidebar survives exactly until the next time anybody touches the document.
+        derived: true,
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -218,6 +231,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         /** It has something to show — the fence's contents — so clicking one opens it. */
         structural: false,
+        // The fence decides it, by the same writer and on the same terms as a section.
+        derived: true,
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -251,6 +266,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
+        derived: false,
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -272,6 +288,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
+        derived: false,
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -355,6 +372,7 @@ export class ContainerTypeRegistry {
                     copyable: declared.copyable,
                     requiresConfiguration: declared.requiresConfiguration,
                     structural: declared.structural,
+                    derived: declared.derived,
                     textSummarisesChildren: declared.textSummarisesChildren,
                     openCapture: declared.openCapture,
                     crdtSchema: declared.crdt?.schema,

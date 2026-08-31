@@ -233,6 +233,8 @@ export const manifest = {
              * is grouped, and a group is a thing you can collapse and look at on its own.
              */
             type: "rocketchat-group",
+            // One of three fixed headings the mirror creates — Channels, Discussions, Direct messages.
+            derived: true,
             // Its text is the names of the rooms in this section — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,
@@ -247,6 +249,9 @@ export const manifest = {
         },
         {
             type: "rocketchat-channel",
+            // The server names the room. The mirror writes **the title and the icon** back whenever either
+            // differs from upstream, so both halves of the appearance dialog were undone by the next sync.
+            derived: true,
             // Its text is the whole transcript — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,
@@ -317,6 +322,8 @@ export const manifest = {
              * opening it shows what is in it.
              */
             type: "rocketchat-people",
+            // The heading the mirror files people under.
+            derived: true,
             name: "People",
             icon: "users",
             creatableIn: ["rocketchat-server"],
@@ -338,6 +345,8 @@ export const manifest = {
              * human can be reached either way.
              */
             type: "rocketchat-user",
+            // A person is named by their account on the server, not here.
+            derived: true,
             name: "Person",
             icon: "user",
             creatableIn: ["rocketchat-people"],
@@ -366,6 +375,8 @@ export const manifest = {
         },
         {
             type: "rocketchat-message",
+            // What somebody said. A record of it that this instance may rewrite is not a record.
+            derived: true,
             name: "Message",
             icon: "message-square",
             creatableIn: ["rocketchat-channel"],

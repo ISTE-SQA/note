@@ -223,6 +223,39 @@ export const containerTypeManifestSchema = z.object({
      */
     structural: z.boolean().default(false),
     /**
+     * **Something other than the user decides this container exists, what it is called and where it
+     * sits.** A mirrored mail, a wiki page, a chat message, a section of a document.
+     *
+     * The tree is full of containers a person did not make. Most of them arrive by mirroring — one-way
+     * and last-write-wins, silently (D3) — and the rest are projections of something else in this
+     * instance: a `document.section` exists because a heading was typed and is renamed by the
+     * projection whenever that heading changes. What the two have in common is the thing the sidebar
+     * needs to know: **the row's identity is not this instance's to edit.**
+     *
+     * The shell reads it as "do not offer to change or move this one". Rename, the appearance dialog,
+     * Cut and Delete come off the context menu, because each of them either does nothing, is quietly
+     * undone by the next sync, or takes a row out of a structure that is going to put it back. Before
+     * this existed all four were offered on every row: renaming a wiki page was reverted on the next
+     * mirror pass, a custom icon on a RocketChat channel on the next, and renaming a received mail
+     * stuck — which is worse, because a `mail-message`'s title **is** its subject line, and everything
+     * that reads one afterwards (search, the agent) was told a different subject than the mail has.
+     *
+     * Three things it deliberately does not mean.
+     *
+     * It does not mean read-only. A mirror's own actions stay — fetch this room's history, check for
+     * changes — and so does everything the platform offers over a row rather than to it: a favourite
+     * is this person's shortcut, and a link or an embed pointing here is made somewhere else.
+     *
+     * It does not stop things being **made inside** one. That is containment's question ({@link
+     * contains}), and it is already answered: a reply drafted into a mirrored thread is exactly the
+     * gesture mail is for. A type that holds nothing says so by holding nothing.
+     *
+     * It is not enforcement. The mirror renames these containers constantly — that is its job — so
+     * the server cannot refuse a rename without knowing who is asking. This is what the *interface*
+     * offers, and the plugin that owns the type is the thing that keeps it true.
+     */
+    derived: z.boolean().default(false),
+    /**
      * This type is **an application over everything beneath it** (ADR 0087).
      *
      * A RocketChat message opened from anywhere opens the RocketChat client with that room and that

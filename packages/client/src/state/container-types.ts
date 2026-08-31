@@ -54,6 +54,24 @@ export function isStructural(type: string | undefined): boolean {
     return !loaded.value && type === "directory";
 }
 
+/**
+ * Whether something other than the user decides this container's name and place (D3).
+ *
+ * A mirrored mail, folder or thread; a wiki page; a RocketChat room or message; a section of a
+ * document. The sidebar offers no rename, no appearance, no cut and no delete over one — see the
+ * manifest's `derived` for what each of those did before, which was between nothing and quietly
+ * lying.
+ *
+ * An **unknown** type is not derived, for the same reason it is not structural: a container whose
+ * plugin is missing is one the person may still need to move out of the way or throw away, and a
+ * shell that has not loaded the registry yet must not spend that moment refusing gestures. The cost
+ * of being wrong in this direction is a menu item that fails; in the other it is a tree that has
+ * quietly gone read-only and says nothing about why.
+ */
+export function isDerived(type: string | undefined): boolean {
+    return describeType(type)?.derived ?? false;
+}
+
 /** The types a "New…" menu may offer under a parent of the given type. */
 export function creatableIn(parentType: string): ContainerTypeDescriptor[] {
     return containerTypes.value.filter((descriptor) => descriptor.offered && canContain(parentType, descriptor.type));

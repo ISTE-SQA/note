@@ -291,6 +291,78 @@ describe("text that summarises a subtree", () => {
  * checked against a real registry in `workflows.integration.test.ts` — for the platform's own skills,
  * which are the ones that ship with every deployment.
  */
+/**
+ * The rows whose name and place are decided somewhere else (D3).
+ *
+ * The sidebar used to offer rename, the appearance dialog, cut and delete over every container in the
+ * tree, which on these was between useless and untrue: a renamed wiki page was put back by the next
+ * mirror pass, a custom icon on a RocketChat channel by the next, and a renamed mail *stuck* — the
+ * worst of the three, because a message's title is its subject line and search, the agent and every
+ * reply built from one then read a subject that mail does not have.
+ *
+ * The list below is therefore the inventory, written down. A plugin that starts mirroring something
+ * new fails here until it has said so.
+ */
+describe("a derived type", () => {
+    const typesOf = (manifest: (typeof manifests)[keyof typeof manifests]) =>
+        manifest.containerTypes.map((type) => containerTypeManifestSchema.parse(type));
+
+    const declared = Object.entries(manifests).flatMap(([name, manifest]) =>
+        typesOf(manifest)
+            .filter((type) => type.derived)
+            .map((type) => `${name}.${type.type}`)
+    );
+
+    it("is exactly the containers this instance did not name", () => {
+        expect(declared.sort()).toEqual([
+            // The shelves the plugin files entries onto: a year, a month. The date names them.
+            "calendar.calendar-period",
+            // The mailbox's own folder names, the conversations' subjects, and the Subject header.
+            "mail.mail-folder",
+            "mail.mail-message",
+            "mail.mail-thread",
+            // The drawer the mirror puts the wiki's uploads in, and the articles themselves.
+            "mediawiki.mediawiki-media",
+            "mediawiki.mediawiki-page",
+            // The room, the three headings rooms are filed under, a person, and what they said.
+            "rocketchat.rocketchat-channel",
+            "rocketchat.rocketchat-group",
+            "rocketchat.rocketchat-message",
+            "rocketchat.rocketchat-people",
+            "rocketchat.rocketchat-user"
+        ]);
+    });
+
+    /**
+     * Not the account, the server or the site. Those are a connection the person made and named
+     * themselves, and renaming or disconnecting one is the whole way to manage it — so the rule stops
+     * at the root of each mirror rather than covering it.
+     */
+    it("is never the root a person configured", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            for (const type of typesOf(manifest)) {
+                if (type.requiresConfiguration) {
+                    expect(
+                        type.derived,
+                        `${name}.${type.type}: somebody typed this one's name into the configure dialog`
+                    ).toBe(false);
+                }
+            }
+        }
+    });
+
+    /** A duplicate of a mirror tracks nothing and is a record of nothing. */
+    it("is never copyable", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            for (const type of typesOf(manifest)) {
+                if (type.derived) {
+                    expect(type.copyable, `${name}.${type.type}: a copy of a mirror is not a mirror`).toBe(false);
+                }
+            }
+        }
+    });
+});
+
 describe("a skill teaches something that exists", () => {
     const platformTriggerIds = new Set(platformTriggers.map((trigger) => trigger.id));
 

@@ -125,6 +125,11 @@ export interface ContainerTypeDescriptor {
     /** Pure structure: a container of containers, with no view to open. See `state/container-types`. */
     structural: boolean;
     /**
+     * Something other than the user decides this container exists, what it is called and where it
+     * sits — a mirrored mail, a wiki page, a section of a document. See `state/container-types`.
+     */
+    derived: boolean;
+    /**
      * This type is an application over everything beneath it (ADR 0087): opening anything in its
      * subtree opens **it**, and hands it what was asked for to reveal. Where two nest, the
      * outermost wins.

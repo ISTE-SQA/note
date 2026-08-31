@@ -9318,3 +9318,37 @@ display as though somebody had. The test slows the bridge deliberately, because 
 arrives too fast for the flicker to be caught otherwise.
 
 **Published 0.1.12 (win-x64)**, verified through 4242: 112,645,752 bytes, sha512 matching disk.
+
+## 2026-08-31 — asking, rather than waiting to find out (0.1.13)
+
+Three complaints with one shape: **the shell only ever learned it was offline from a header on a
+request it happened to make**, and a window nobody is touching makes none.
+
+- *"Without me clicking on anything, it does not even detect offline after 30s"* — now about ten
+  seconds, untouched. `state/probe.ts` asks `/api/health` every 8s while visible, 4s while offline,
+  and immediately on `visibilitychange`. The socket cannot answer this: when new connections are
+  dropped and established ones keep flowing, the sync socket is **genuinely alive** and answers every
+  heartbeat truthfully. It is not the product's connection, it is *a* connection.
+- *"Once offline, even when there is network it does not come online for a rather long time"* — the
+  same question backwards, three seconds now. The offline mark is only cleared by an answer that does
+  not carry it, so a window with nothing to ask stayed offline. Asking more often while offline is not
+  tuning: online this is a smoke alarm, offline somebody is waiting.
+- *"A 20s hang is still a lot"* — `firstByteMs` (10s) is for **doubt**, and after a failure there is
+  much less of it: `firstByteAfterFailureMs` is 2s, and with the probe running the first click is
+  usually already in that state. `/api/health` gets `probeMs` of its own, because a probe that waits
+  ten seconds *is* the delay it was meant to measure.
+
+The probe carries its own `AbortSignal`, which is not decoration: in a browser nothing sits between it
+and the network to give up on it, so without one the first probe into a stalled network would never
+settle and the timer chain would stop on the one occasion it exists for.
+
+**And the plugin assets.** Offline, the drawing plugin waited on `Excalifont-Regular.woff2` and then
+failed — the container reads as broken rather than the file as absent. `frontend.files` is what the
+copy fetches in advance and it was read off the **rollup bundle**, but a file copied in `writeBundle`
+is not in the bundle: Excalidraw's own vite config copies its fonts out of the library there, because
+the alternative is the library fetching them from a CDN that `connect-src 'self'` blocks. 25 of its
+204 files were invisible this way. `scripts/vite-note-plugin.mjs` now reads the output directory in
+`closeBundle`, after every `writeBundle` has run, so what is declared is what is there by
+construction. Any plugin copying a font or a wasm blob is covered without having to remember to say so.
+
+**Published 0.1.13 (win-x64)**, verified through 4242: 112,648,552 bytes, sha512 matching disk.

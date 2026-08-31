@@ -295,7 +295,27 @@ export const pluginFrontendSchema = z.object({
     entry: assetPath,
     css: z.array(assetPath).default([]),
     /** Paths eligible for immutable caching in the service worker. */
-    assets: z.array(assetGlob).default([])
+    assets: z.array(assetGlob).default([]),
+    /**
+     * Every file the bundle is made of, named rather than matched.
+     *
+     * {@link assets} allowlists by prefix, which is everything a *proxy* needs: it is asked for one
+     * file and only has to decide whether to fetch it. It is not enough for anything that must fetch
+     * the bundle **before** it is asked for — the desktop app's offline copy is a cache of requests
+     * that were actually made (ADR 0041), so a chunk nobody has triggered yet is a chunk that is not
+     * there when the server goes away, and a plugin that code-splits then fails to load at exactly
+     * the moment nothing can load it. A prefix cannot be enumerated and a plugin origin offers no
+     * listing, so the list comes from the only thing that knows it: the bundler
+     * (`scripts/vite-note-plugin.mjs`).
+     *
+     * Optional, and treated as "this plugin does not say" rather than "this plugin has no files": a
+     * manifest written before this existed is not a claim that the bundle is one file.
+     *
+     * The ceiling is a ceiling on a row, not a judgement about bundles. A manifest is fetched from a
+     * URL the platform does not control, and an unbounded array in it is an unbounded registry row;
+     * the largest first-party plugin declares about two hundred.
+     */
+    files: z.array(assetPath).max(2000).default([])
 });
 
 export const pluginBackendSchema = z.object({

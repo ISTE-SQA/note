@@ -153,6 +153,28 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
                     .filter((output) => output.type === "asset" && output.fileName.endsWith(".css"))
                     .map((output) => `/${output.fileName}`);
 
+                /*
+                 * Every file the bundle is made of, named.
+                 *
+                 * `assets` above allowlists `/assets/*` by prefix, which is all a *proxy* needs to
+                 * know — it is asked for one file at a time and only has to decide whether to fetch
+                 * it. It is not enough for anything that has to fetch the bundle *before* it is
+                 * asked for: the desktop app's offline copy (ADR 0041) can only keep a request it
+                 * has already seen, so a chunk nobody has triggered yet — a CodeMirror language
+                 * mode, a dialog behind a menu, a font — was simply missing with no server, and the
+                 * plugin failed to load at the moment there was nothing to load it from.
+                 *
+                 * A prefix cannot be enumerated and an origin serving a plugin offers no listing, so
+                 * the list has to come from the only thing that knows it: the bundler, here. Source
+                 * maps are left out on purpose — they are two thirds of the bytes and nothing needs
+                 * them to run.
+                 */
+                const files = Object.values(bundle)
+                    .map((output) => output.fileName)
+                    .filter((name) => name.startsWith("assets/") && !name.endsWith(".map"))
+                    .sort()
+                    .map((name) => `/${name}`);
+
                 const full = {
                     ...manifest,
                     frontend: {
@@ -160,7 +182,8 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
                         css,
                         // The proxy matches a trailing `*` as a prefix, so this allowlists exactly
                         // the build output and nothing else the plugin's origin happens to serve.
-                        assets: ["/assets/*"]
+                        assets: ["/assets/*"],
+                        files
                     }
                 };
 

@@ -80,6 +80,14 @@ contextBridge.exposeInMainWorld("note", {
     info: () => ipcRenderer.invoke("note:info"),
 
     /**
+     * Everything this app believes about the server, plus the last of its log.
+     *
+     * Optional for ever, like every other field here: a shell newer than the app it is running in
+     * must render its absence as *this app cannot say*, never as an empty report.
+     */
+    diagnostics: () => ipcRenderer.invoke("note:diagnostics"),
+
+    /**
      * Updating the native half from the instance's own releases (ADR 0101).
      *
      * Called with nothing it reports where the update stands; `{action:"check"}` asks the instance,

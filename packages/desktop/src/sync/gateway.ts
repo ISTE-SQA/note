@@ -332,6 +332,7 @@ export class SyncGateway {
         }
 
         this.lastAttemptAt = Date.now();
+        this.options.log.info({ attempt: this.attempt }, "dialling the server");
         const url = new URL("/api/ws", this.options.session.serverUrl()!);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         // Asked for each time rather than kept: the tunnel comes and goes underneath this, and an
@@ -626,6 +627,24 @@ export class SyncGateway {
             this.held.shift();
             this.options.log.warn("too much was written with no server; the oldest was dropped");
         }
+    }
+
+    /** What this peer currently believes about its own socket, for somebody reporting a fault. */
+    diagnostics(): Record<string, unknown> {
+        const now = Date.now();
+        return {
+            online: this.upstreamReady,
+            socket: this.upstream ? (this.upstreamReady ? "ready" : "connecting") : "none",
+            attempt: this.attempt,
+            secondsSinceAttempt: this.lastAttemptAt === 0 ? null : Math.round((now - this.lastAttemptAt) / 100) / 10,
+            retryPending: this.retry !== undefined,
+            heartbeatRunning: this.heartbeatTimer !== undefined,
+            awaitingPong: this.pongTimer !== undefined,
+            hasToken: this.token !== undefined,
+            windows: this.windows.size,
+            subscriptions: this.upstreamSubscriptions.size,
+            heldForServer: this.held.length
+        };
     }
 
     private scheduleRetry(): void {

@@ -3,6 +3,8 @@ import { api } from "@/state/auth";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { reachability } from "@/state/reachability";
+import { trail } from "@/lib/trail";
+import { ref, type Ref } from "vue";
 
 /**
  * Asking, on a timer, so that being offline is something the window notices rather than discovers.
@@ -70,6 +72,16 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let asking = false;
 
 /**
+ * How the last one went, for the diagnostics report.
+ *
+ * The probe is the shell's whole answer to "can this machine reach the server", and until this it
+ * left no trace: it either changed the dot or it did not, and a window sitting on the wrong answer
+ * could not say when it had last asked or what came back. That is exactly the sentence somebody
+ * reporting a fault needs to be able to hand over.
+ */
+export const lastProbe: Ref<{ at: number; ok: boolean; detail?: string } | undefined> = ref(undefined);
+
+/**
  * `/api/health`, which is the only route that answers this question without asking another.
  *
  * Unauthenticated, tiny, and answered by the platform before it does any work — so a probe cannot be
@@ -92,10 +104,14 @@ async function ask(): Promise<void> {
         // server itself. Nothing else in the shell knows that as certainly, so it is worth spending
         // on the socket as well — `reconnectNow` does nothing when one is open or being opened, which
         // is what keeps this from becoming a retry every four seconds.
+        lastProbe.value = { at: Date.now(), ok: true, ...(answeringOffline.value && { detail: "from the copy" }) };
+        trail(answeringOffline.value ? "probe answered from the copy" : "probe answered by the server");
         if (!answeringOffline.value) {
             connection.reconnectNow("this machine has just had an answer from the server");
         }
     } catch (error) {
+        lastProbe.value = { at: Date.now(), ok: false, detail: error instanceof Error ? error.message : String(error) };
+        trail(`probe failed: ${error instanceof Error ? error.message : String(error)}`);
         // Expected, and not worth a warning: offline this is a 503 the desktop app wrote itself, and
         // in a browser it is a network error. Both have already said what they had to say — in the
         // header, or by there being no header at all.

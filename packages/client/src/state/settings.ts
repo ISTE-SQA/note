@@ -17,6 +17,7 @@ export const settingsSections = [
     "account",
     "tokens",
     "plugins",
+    "diagnostics",
     "admin"
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number];

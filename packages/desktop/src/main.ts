@@ -650,6 +650,37 @@ function registerHandlers(): void {
         update: updater?.current() ?? { state: "idle" }
     }));
 
+    /**
+     * Everything this process believes about the server, in one object, with the log behind it.
+     *
+     * **For handing over.** Three rounds of a reconnection fault went by on reasoning about what the
+     * app *must* be doing, each one wrong in a way the app itself could have settled in a sentence —
+     * and none of it was visible from the window, because the half that knows is this one. The shell
+     * puts this beside its own state under Settings → Diagnostics, behind one Copy button.
+     *
+     * The log is the ring rather than the file: it holds every level regardless of what the file is
+     * set to, so a fault that has already happened is still there to be sent without anybody having
+     * turned anything on first.
+     */
+    ipcMain.handle("note:diagnostics", () => ({
+        app: {
+            version: app.getVersion(),
+            contract: nativeContract,
+            electron: process.versions.electron,
+            chrome: process.versions.chrome,
+            platform: `${process.platform}-${process.arch}`,
+            packaged: app.isPackaged,
+            uptimeSeconds: Math.round(process.uptime())
+        },
+        server: session?.serverUrl() ?? null,
+        origin: origin?.diagnostics() ?? null,
+        gateway: gateway?.diagnostics() ?? null,
+        outbox: outbox?.count() ?? null,
+        update: updater?.current() ?? null,
+        shell: { outdated: shellSource?.outdated ?? null },
+        log: { file: log.file?.() ?? null, recent: log.recent?.() ?? [] }
+    }));
+
     ipcMain.on("note:theme", (_event, dark: unknown) => {
         // Windows and Linux only: on macOS the traffic lights are the system's own and follow the
         // system appearance, and there is nothing to set.

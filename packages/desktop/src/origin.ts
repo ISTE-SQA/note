@@ -988,6 +988,9 @@ export class LocalOrigin {
      * every request that follows, while only some failures are allowed to settle it the other way.
      */
     private reached(): void {
+        if (this.impatient()) {
+            this.options.log.info("the server answered again; giving it the patient deadline once more");
+        }
         this.reachedAt = Date.now();
         // The sync socket is the other half of being connected and it cannot learn this for itself:
         // it may be sitting on a thirty-second backoff, or holding one that has silently died. This
@@ -1006,8 +1009,45 @@ export class LocalOrigin {
         const now = Date.now();
         this.failedAt = now;
         if (url.pathname === probePath || deadline >= firstByteMs) {
+            if (!this.impatient()) {
+                this.options.log.info(
+                    { path: url.pathname, deadline },
+                    "nothing came back within the deadline; giving the server less time from now on"
+                );
+            }
             this.gaveUpAt = now;
         }
+    }
+
+    /**
+     * What this proxy currently believes, in one object a person can send to somebody.
+     *
+     * Every number here is an *age in seconds* rather than a timestamp, because the question being
+     * asked of it is always "when did that last happen, relative to the thing I just saw go wrong",
+     * and a reader should not have to subtract clocks in their head to find out.
+     */
+    diagnostics(): Record<string, unknown> {
+        const now = Date.now();
+        const since = (at: number): number | null => (at === 0 ? null : Math.round((now - at) / 100) / 10);
+        const ordinary = new URL("/api/containers/roots", "http://x");
+        return {
+            serverUrl: this.options.session.serverUrl() ?? null,
+            secondsSinceAnswer: since(this.reachedAt),
+            secondsSinceFailure: since(this.failedAt),
+            secondsSinceGaveUp: since(this.gaveUpAt),
+            impatient: this.impatient(),
+            deadlineNowMs: this.deadlineFor(ordinary),
+            probeDeadlineNowMs: this.deadlineFor(new URL(probePath, "http://x")),
+            hasBearer: this.bearer !== undefined,
+            copy: this.options.session.policy().mode,
+            has: {
+                store: this.options.store !== undefined,
+                search: this.options.search !== undefined,
+                outbox: this.options.outbox !== undefined,
+                containers: this.options.containers !== undefined,
+                gateway: this.options.gateway !== undefined
+            }
+        };
     }
 
     /**

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AccountSection from "@/components/settings/AccountSection.vue";
 import AdminSection from "@/components/settings/AdminSection.vue";
+import DiagnosticsSection from "@/components/settings/DiagnosticsSection.vue";
 import DownloadsSection from "@/components/settings/DownloadsSection.vue";
 import GeneralSection from "@/components/settings/GeneralSection.vue";
 import OfflineSection from "@/components/settings/OfflineSection.vue";
@@ -14,7 +15,18 @@ import { cn } from "@note/ui/lib/utils";
 import { currentUser } from "@/state/auth";
 import { offlineSupported } from "@/lib/offline";
 import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
-import { Bell, HardDrive, KeyRound, MonitorDown, Network, Puzzle, Settings, Shield, User } from "@lucide/vue";
+import {
+    Bell,
+    HardDrive,
+    KeyRound,
+    MonitorDown,
+    Network,
+    Puzzle,
+    Settings,
+    Shield,
+    Stethoscope,
+    User
+} from "@lucide/vue";
 import { computed, type Component } from "vue";
 
 /**
@@ -50,6 +62,7 @@ const allSections: SectionEntry[] = [
     { key: "account", label: "Account", icon: User, component: AccountSection },
     { key: "tokens", label: "Access tokens", icon: KeyRound, component: TokensSection },
     { key: "plugins", label: "Plugins", icon: Puzzle, component: PluginsSection },
+    { key: "diagnostics", label: "Diagnostics", icon: Stethoscope, component: DiagnosticsSection },
     { key: "admin", label: "Admin", icon: Shield, component: AdminSection, adminOnly: true }
 ];
 

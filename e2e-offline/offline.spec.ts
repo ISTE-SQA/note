@@ -997,3 +997,67 @@ test("notices when its own socket to the server has died, and builds another", a
         await harness.goOnline();
     }
 });
+
+/**
+ * The report somebody hands over, and the two shapes it has to have.
+ *
+ * Written after a reconnection fault was diagnosed from the outside three times and answered wrongly
+ * three times. What settles those questions lives in the main process — invisible from the window,
+ * written to a file on a machine nobody debugging it is sitting at — so the panel's job is to put both
+ * halves on one clipboard.
+ *
+ * The **second** half of this test is the one that matters more. An app is allowed to be older than
+ * the shell it is serving, permanently (ADR 0039), so `diagnostics` is optional on the bridge for
+ * ever, and a panel that renders its absence as an empty report is worse than useless: it would send
+ * somebody a report with nothing in it and no sign that anything was missing.
+ */
+test("says what this window and this app believe, and admits when the app cannot say", async ({ page }) => {
+    await page.addInitScript(bridgeScript);
+    await page.addInitScript(() => {
+        const bridge = (window as unknown as { note: Record<string, unknown> }).note;
+        bridge.diagnostics = async () => ({
+            app: { version: "9.9.9", packaged: true },
+            server: "http://example.invalid",
+            origin: { impatient: false, deadlineNowMs: 10000 },
+            gateway: { online: true, attempt: 0, heldForServer: 0 },
+            outbox: { waiting: 0, failed: 0 },
+            log: { file: "C:\\note\\desktop.log", recent: ['{"level":"info","msg":"dialling the server"}'] }
+        });
+    });
+    await page.goto(harness.running.url);
+    const email = page.getByLabel("Email");
+    const tree = page.getByTestId("container-tree");
+    await expect(email.or(tree).first()).toBeVisible({ timeout: 30_000 });
+    if (await email.isVisible().catch(() => false)) {
+        await email.fill(adminEmail);
+        await page.getByLabel("Password").fill(adminPassword);
+        await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    }
+    await expect(tree).toBeVisible({ timeout: 30_000 });
+
+    await page.getByTestId("rail-settings").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Diagnostics" }).click();
+
+    const report = page.getByTestId("diagnostics-report");
+    // The window's half, which is all a browser would have.
+    await expect(report).toContainText("## this window");
+    await expect(report).toContainText("reachability:");
+    await expect(report).toContainText("last probe:");
+    // And the app's, including its log.
+    await expect(report).toContainText("## this app");
+    await expect(report).toContainText('"gateway"');
+    await expect(report).toContainText("dialling the server");
+    await expect(report).toContainText("desktop.log");
+
+    /*
+     * Now an app that has never heard of any of this — every installed copy older than today. The
+     * panel has to say so in words, because the alternative is a report that looks complete and is
+     * missing the half that knows.
+     */
+    await page.evaluate(() => {
+        delete (window as unknown as { note: Record<string, unknown> }).note.diagnostics;
+    });
+    await page.getByTestId("diagnostics-refresh").click();
+    await expect(report).toContainText("older than this shell");
+    await expect(report).toContainText("## this window");
+});

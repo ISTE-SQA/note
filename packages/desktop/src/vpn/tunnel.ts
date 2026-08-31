@@ -432,6 +432,11 @@ export class VpnRoute {
      * directly, connects. That combination means the network is fine and the fault is on this side of
      * it, which is the same thing restarting the app fixes — this is that, without the restart.
      */
+    /** Whether requests are going out directly. See the option of the same name on the origin. */
+    direct(): boolean {
+        return this.state !== "up";
+    }
+
     resetHttp(why: string): void {
         this.options.log.warn({ why, tunnel: this.state }, "putting this app's HTTP client back on the direct path");
         setGlobalDispatcher(new Agent());

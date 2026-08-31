@@ -1,7 +1,16 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import {
+    Agent as HttpAgent,
+    createServer,
+    request as httpRequest,
+    type IncomingMessage,
+    type Server,
+    type ServerResponse
+} from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { connect as connectTcp, type Socket } from "node:net";
 import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
+import { Agent } from "undici";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
 import type { Logger } from "./logger.js";
@@ -106,6 +115,14 @@ export interface OriginOptions {
          * always fixed.
          */
         resetHttp?(why: string): void;
+        /**
+         * Whether requests are going out directly rather than through a tunnel.
+         *
+         * The probe dials on a connection of its own when this is true, and must not when it is not:
+         * a machine that needs the VPN cannot reach the server directly, and a probe that tried would
+         * fail for ever while everything else worked.
+         */
+        direct?(): boolean;
     };
 }
 
@@ -190,6 +207,8 @@ const probeWhenLongOfflineMs = 20_000;
 const sayItAgainMs = 30_000;
 /** How long the bare-socket question may take. See {@link LocalOrigin.canOpenASocket}. */
 const socketProbeMs = 5_000;
+/** And the control request beside it, which shares nothing with the client everything else uses. */
+const controlMs = 8_000;
 const probePath = "/api/health";
 
 /**
@@ -485,8 +504,28 @@ export class LocalOrigin {
         const giveUp = new AbortController();
         const deadline = this.deadlineFor(url);
         const waiting = setTimeout(() => giveUp.abort(), deadline);
+        /*
+         * **The one request that decides gets a connection of its own.**
+         *
+         * Everything in this process shares one pooled HTTP client, and a client can be in a state no
+         * request of ours can get out of — a dispatcher pointing somewhere that cannot deliver, a pool
+         * whose sockets are gone. From in here that is indistinguishable from a network that has died,
+         * and the only cure anybody found was restarting the application, which is exactly "use a
+         * client that has never failed".
+         *
+         * So while this proxy believes the server is unreachable, the probe — and only the probe —
+         * dials fresh, unpooled, sharing nothing. It costs one connection every few seconds during an
+         * outage and it makes coming back **structurally** independent of whatever state the shared
+         * client is in. Not while a tunnel is up: through one, direct is the wrong way out.
+         */
+        const alone =
+            url.pathname === probePath && this.impatient() && this.options.route?.direct?.() !== false
+                ? new Agent({ connections: 1, keepAliveTimeout: 1, keepAliveMaxTimeout: 1 })
+                : undefined;
+        const wasImpatient = this.impatient();
         try {
             upstream = await fetch(target, {
+                ...(alone && ({ dispatcher: alone } as object)),
                 method: request.method,
                 headers,
                 body: hasBody ? (Readable.toWeb(request) as ReadableStream<Uint8Array>) : undefined,
@@ -497,6 +536,15 @@ export class LocalOrigin {
                 signal: giveUp.signal
             });
             this.reached();
+            if (alone && wasImpatient) {
+                /*
+                 * It answered on a connection of its own while nothing through the shared client did.
+                 * That is not a network fault at all: the path is clear and the client is the thing
+                 * that cannot use it. Everything else in this process is still pointed at it, so put
+                 * it back — this is the restart, without the restart.
+                 */
+                this.options.route?.resetHttp?.("the probe answered on a connection of its own");
+            }
         } catch (error) {
             // Noted before anything is answered, because everything below this line is a way of
             // coping with it and none of them is a place a caller would think to look. See
@@ -506,6 +554,7 @@ export class LocalOrigin {
             return;
         } finally {
             clearTimeout(waiting);
+            void alone?.close();
         }
 
         /*
@@ -1144,24 +1193,79 @@ export class LocalOrigin {
                 done({ tcp: "refused", code: error.code, afterMs: Date.now() - at })
             );
         });
+        if (outcome.tcp !== "connected") {
+            this.options.log.info(
+                { host: url.hostname, port, ...outcome },
+                "asked whether a bare socket to the server can be opened at all"
+            );
+            return;
+        }
+
+        /*
+         * **The socket opened, so ask the next question: is it HTTP, or is it us?**
+         *
+         * A control request, deliberately not through `fetch`: `node:http` on a fresh agent, so
+         * nothing about it is shared with the client every other request in this process uses. That
+         * is the whole point of it. `fetch` failing while this succeeds is not a network fault at
+         * all — it is our HTTP client, wedged, and the only cure anybody had found for that was
+         * restarting the application.
+         *
+         * Three outcomes, three different owners, and one line in the log that says which:
+         *
+         * - **refused** — nothing is listening there. The app is right and the server is not up.
+         * - **connected**, control **timed out** — something accepts and never answers. A forwarded
+         *   port or a tunnel whose far end has gone: the app is right, and the fault is between.
+         * - **connected**, control **answered** — the path is clear and only *our* requests fail.
+         *   That one is ours, and it is acted on below.
+         */
+        const control = await this.controlRequest(url, port);
         this.options.log.info(
-            { host: url.hostname, port, ...outcome },
+            { host: url.hostname, port, ...outcome, control },
             "asked whether a bare socket to the server can be opened at all"
         );
 
-        /*
-         * **The network is fine and we are not.**
-         *
-         * A socket opens, directly, to the address every failing request was for — so nothing between
-         * this machine and the server is refusing or swallowing anything, and the requests are dying
-         * on this side of the wire. That is what a stale dispatcher looks like (a tunnel whose helper
-         * started and whose far end cannot deliver), and what a wedged HTTP client looks like, and
-         * both are cured by the thing a person discovers on their own: restart the app. This is that,
-         * without the restart, and it is rate-limited by the rhythm this runs on.
-         */
-        if (outcome.tcp === "connected" && this.impatient()) {
-            this.options.route?.resetHttp?.("a socket to the server opens, and no request completes");
+        if (control.answered === true && this.impatient()) {
+            this.options.route?.resetHttp?.(
+                "a plain request to the server answered while nothing through the usual client does"
+            );
         }
+    }
+
+    /**
+     * One request to `/api/health`, on a connection nothing else in this process has touched.
+     *
+     * `node:http` rather than `fetch`, with `keepAlive: false` and an agent of its own: the point is
+     * to share **nothing** with the pooled client that every other request goes through, so that a
+     * disagreement between the two is evidence about that client rather than about the network.
+     */
+    private async controlRequest(url: URL, port: number): Promise<Record<string, unknown>> {
+        const at = Date.now();
+        const secure = url.protocol === "https:";
+        return new Promise<Record<string, unknown>>((resolve) => {
+            const request = (secure ? httpsRequest : httpRequest)(
+                {
+                    host: url.hostname,
+                    port,
+                    path: probePath,
+                    method: "GET",
+                    agent: secure ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false }),
+                    timeout: controlMs
+                },
+                (answer) => {
+                    answer.resume();
+                    resolve({ answered: true, status: answer.statusCode, inMs: Date.now() - at });
+                    request.destroy();
+                }
+            );
+            request.on("timeout", () => {
+                resolve({ answered: false, why: "timed out", afterMs: Date.now() - at });
+                request.destroy();
+            });
+            request.on("error", (error: NodeJS.ErrnoException) =>
+                resolve({ answered: false, why: error.code ?? error.message, afterMs: Date.now() - at })
+            );
+            request.end();
+        });
     }
 
     /**

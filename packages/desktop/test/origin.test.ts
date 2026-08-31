@@ -320,7 +320,12 @@ describe("when it cannot reach the server", () => {
      * The evidence is the pair: requests failing, *and* a bare socket to the same address opening on
      * the first try. Here that is a server which accepts connections and never answers a word.
      */
-    it("puts its HTTP client back on the direct path when the socket opens and nothing completes", async () => {
+    /**
+     * A server that accepts connections and never answers is **not** our fault, and must not be
+     * treated as if it were. This is the counter-test to the one below it, and it is the one that
+     * keeps the cure from being applied to a network that is genuinely broken between here and there.
+     */
+    it("does not blame its own client when nothing answers on a fresh connection either", async () => {
         const quiet = netServer();
         await new Promise<void>((resolve) => quiet.listen(0, "127.0.0.1", resolve));
         const port = (quiet.address() as { port: number }).port;
@@ -350,8 +355,65 @@ describe("when it cannot reach the server", () => {
             await fetch(new URL("/api/health", there.url), { headers: { [launchHeader]: there.secret } }).catch(
                 () => undefined
             );
+            // Long enough for the socket probe and the control request to have run and said nothing.
+            await new Promise((resolve) => setTimeout(resolve, 11_000));
+            expect(reset).toEqual([]);
+        } finally {
+            await lonely.stop();
+            quiet.close();
+            rmSync(dead, { recursive: true, force: true });
+        }
+    }, 30_000);
+
+    /**
+     * And the state that *is* ours: a plain request answers on a fresh connection while every request
+     * through the pooled client hangs.
+     *
+     * The two are told apart here by a header — the control request sends no `user-agent` and
+     * `fetch` sends one — which is a stand-in and is worth naming as such: a genuinely wedged undici
+     * client cannot be produced to order inside a test. What is being tested is the **rule**, which is
+     * the part that was wrong for a week: that a disagreement between the shared client and a fresh
+     * connection is evidence about the client and not about the network.
+     */
+    it("puts its HTTP client back on the direct path when a plain request answers and its own does not", async () => {
+        const quiet = createServer((request, response) => {
+            if (request.headers["user-agent"]) {
+                // Everything through the pooled client: accepted, and never answered.
+                return;
+            }
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end("{}");
+        });
+        await new Promise<void>((resolve) => quiet.listen(0, "127.0.0.1", resolve));
+        const port = (quiet.address() as { port: number }).port;
+        const reset: string[] = [];
+        const dead = mkdtempSync(join(tmpdir(), "note-origin-answers-"));
+        mkdirSync(join(dead, "bundled"), { recursive: true });
+        writeFileSync(join(dead, "bundled", "index.html"), "<!doctype html>");
+        const its = new Session(join(dead, "session.json"), box, log);
+        its.setServerUrl(`http://127.0.0.1:${port}`);
+        const shell = new ShellSource({
+            bundled: join(dead, "bundled"),
+            cacheRoot: join(dead, "cache"),
+            session: its,
+            log
+        });
+        const lonely = new LocalOrigin({
+            session: its,
+            shell,
+            log,
+            route: {
+                connect: () => Promise.reject(new Error("not used here")),
+                resetHttp: (why: string) => reset.push(why)
+            }
+        });
+        const there = await lonely.start();
+        try {
+            await fetch(new URL("/api/health", there.url), { headers: { [launchHeader]: there.secret } }).catch(
+                () => undefined
+            );
             await vi.waitFor(() => expect(reset.length).toBeGreaterThan(0), { timeout: 15_000 });
-            expect(reset[0]).toContain("no request completes");
+            expect(reset[0]).toContain("plain request to the server answered");
         } finally {
             await lonely.stop();
             quiet.close();

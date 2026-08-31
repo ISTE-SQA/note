@@ -9158,3 +9158,50 @@ suite met a built shell.
 
 Both are worth reading as a pair: the suite was measuring the development pipeline in one case and a
 race in the other, and neither could have been found while 4242 was Vite. 125 passed, 0 failed.
+
+## 2026-08-31 — the offline copy is keyed by the query, and nothing was testing that
+
+The directory-made-offline fix earlier today was written against a request shape **nothing in the
+product sends**, and the user found it in a minute: `GET /api/containers/:id/children` was still 503,
+the pane still said it could not load its contents, and the row still did not appear.
+
+`GET .../children` is asked with a `limit` by nearly everyone who asks it, and the number is the
+caller's preference rather than anything about the answer — the sidebar and the directory plugin page
+with 200, `editor-document`'s block source and three plugin views ask with 500, and the walk that
+fills the copy stores 200. The copy is keyed by path _and_ query (`backfill.ts` says so out loud), so
+one stored level was a miss for two callers out of three. `store/paths.ts` now drops `limit` from the
+key on both sides and keeps `after`, which is not a preference but the name of a page.
+
+**The tests were the other half of the bug**, and that is the part worth keeping. They wrote
+`/children` and read `/children`, so both halves agreed with each other and neither agreed with the
+caller. Putting the bug back did not catch it either — it dutifully proved the mechanism I had just
+written. A cache test composed by the same hand that wrote the cache is not evidence.
+
+### `npm run test:offline`
+
+So there is a third suite. `e2e-offline/` is the real `LocalOrigin` with a real `LocalStore` under a
+fake `SecretBox`, serving the shell out of `packages/client/dist` and driven by Chromium: everything
+except Electron. A throwaway proxy sits in front of the API and closing it is what "offline" means, so
+the dev stack is never touched. Five tests, about fifteen seconds, each red without the fix it is
+about — the row appears with its rename open and opens no tab, its contents read as empty rather than
+as a failure, it survives a reload, a rename survives one, the queued create lands when there is a
+server again, and no service worker is asked for.
+
+It had to be a third suite: the browser suite owns a stack and deletes fixtures, and `e2e-desktop`
+launches Electron, which on a box with no OS keyring is constructed with **no local copy at all** and
+quietly behaves like a browser tab with a proxy. That is why nothing was covering this.
+
+Two things the harness has to get right, each of which cost a round: the shell needs a stubbed
+`window.note` or it believes it is a browser tab and tests a different product, and going offline has
+to drop live connections — `server.close()` waits for open sockets, the sync socket is a WebSocket and
+by design does not end, so an awaited plain close never resolves and the run hangs somewhere
+unrelated.
+
+### And the service worker
+
+The same report carried a 404 for `/sw.js?build=…&mode=…` on every launch. Serving it would have been
+the wrong fix: the main process already answers from `ShellSource` and `LocalStore`, so a worker there
+is a second cache in front of that one, filled from it. And it would not even be one cache — the
+loopback origin takes a fresh port every launch, so each launch registers a new worker on a new origin
+and abandons the last one's in the profile. The shell now registers none when `window.note.desktop`
+is true.

@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerResponse } from "node:http";
@@ -57,18 +58,49 @@ let upstreamUrl: string;
 let contract = nativeContract;
 let dir: string;
 let session: Session;
+/** What `/index.html` says, so a test can change the shell under a running app. */
+let indexHtml = "<!doctype html><title>server shell</title>";
+/** What `/src/main.ts` says, which is a development server's answer and changes under its own name. */
+let mainTs = "import '/node_modules/.vite/deps/vue.js?v=first';";
+/**
+ * A server that answers every unknown path with the shell.
+ *
+ * Not an exotic configuration — it is what a single-page app *is*. `infra/docker/nginx-client.conf`
+ * ends in `try_files $uri $uri/ /index.html` and Vite does the same in memory, which is why
+ * `/native-contract.json` comes back as HTML from a development server rather than as a 404.
+ */
+let singlePageFallback = false;
 
 beforeEach(async () => {
     contract = nativeContract;
+    indexHtml = "<!doctype html><title>server shell</title>";
+    mainTs = "import '/node_modules/.vite/deps/vue.js?v=first';";
+    singlePageFallback = false;
     upstream = createServer((request, response) => {
-        if (request.url === "/native-contract.json") {
+        if (request.url === "/native-contract.json" && !singlePageFallback) {
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify({ contract }));
             return;
         }
         if (request.url === "/index.html") {
             response.writeHead(200, { "content-type": "text/html" });
-            response.end("<!doctype html><title>server shell</title>");
+            response.end(indexHtml);
+            return;
+        }
+        if (request.url === "/src/main.ts") {
+            response.writeHead(200, { "content-type": "text/javascript" });
+            response.end(mainTs);
+            return;
+        }
+        if (request.url === "/assets/app-abc123.js") {
+            response.writeHead(200, { "content-type": "text/javascript" });
+            response.end("export const built = 1;");
+            return;
+        }
+        if (singlePageFallback) {
+            // Everything it does not have is a client route, answered with the shell.
+            response.writeHead(200, { "content-type": "text/html" });
+            response.end(indexHtml);
             return;
         }
         response.writeHead(404);
@@ -88,6 +120,9 @@ beforeEach(async () => {
 afterEach(async () => {
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
 });
+
+/** What Vite serves: its own client, injected into the page, and modules under `/src/`. */
+const viteShell = '<!doctype html><script type="module" src="/@vite/client"></script><title>dev</title>';
 
 function source(): ShellSource {
     return new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
@@ -144,6 +179,108 @@ describe("the shell source", () => {
         const answer = capture();
         await shell.serve("/", answer.response);
         expect(answer.body()).toContain("server shell");
+    });
+
+    /**
+     * The bug this pair exists for. A path that is not content-hashed can say something different
+     * tomorrow under the same name, and a cache that answers it without asking is a file frozen at
+     * whatever it happened to say the first time — for ever, because nothing revalidates it.
+     */
+    it("asks again for a name whose contents can change", async () => {
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/src/main.ts", capture().response);
+
+        mainTs = "import '/node_modules/.vite/deps/vue.js?v=second';";
+        const again = capture();
+        await shell.serve("/src/main.ts", again.response);
+        expect(again.body()).toContain("v=second");
+    });
+
+    it("answers a content-hashed asset from the cache without asking", async () => {
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/assets/app-abc123.js", capture().response);
+
+        // A name Vite hashed cannot describe two files, so a server that is gone changes nothing.
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
+        const offline = capture();
+        await shell.serve("/assets/app-abc123.js", offline.response);
+        expect(offline.body()).toContain("export const built = 1;");
+    });
+
+    /**
+     * A development server is not a deployment: its shell needs the module graph behind it, so a
+     * cached copy is a blank window on the next launch with no server — which is exactly what one
+     * was, with a console full of 404s for dependency URLs whose hashes had moved on.
+     */
+    it("never keeps a development server's shell", async () => {
+        indexHtml = viteShell;
+        singlePageFallback = true;
+        const shell = source();
+        await shell.refresh();
+
+        const live = capture();
+        await shell.serve("/", live.response);
+        expect(live.body()).toContain("/@vite/client");
+
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
+        const offline = capture();
+        await shell.serve("/", offline.response);
+        expect(offline.body()).toContain("bundled shell");
+    });
+
+    /**
+     * The recovery, for a cache an older build of this file already filled from Vite. It is
+     * recognised on the way out and thrown away, so the app is fixed by being opened rather than by
+     * somebody being told to delete a directory.
+     */
+    it("throws away a cache that was written from a development server", async () => {
+        const cached = join(dir, "cache", createHash("sha256").update(upstreamUrl).digest("hex").slice(0, 16));
+        mkdirSync(cached, { recursive: true });
+        writeFileSync(join(cached, "index.html"), viteShell);
+        writeFileSync(join(cached, "src.js"), "stale");
+
+        // Offline, so nothing can refresh it: the poisoned copy is all there is, and it is refused.
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
+        const shell = source();
+        await shell.refresh();
+
+        const answer = capture();
+        await shell.serve("/", answer.response);
+        expect(answer.body()).toContain("bundled shell");
+        expect(existsSync(join(cached, "src.js"))).toBe(false);
+    });
+
+    /**
+     * A server that answers every unknown path with the shell — which every single-page deployment
+     * does — used to throw `JSON.parse` out of the contract check and abandon the whole refresh, so
+     * the app went on serving whatever it had cached and never picked up another shell again.
+     */
+    it("reads no contract from a server that answers the shell instead", async () => {
+        singlePageFallback = true;
+        indexHtml = "<!doctype html><title>server shell</title>";
+        const shell = source();
+        await shell.refresh();
+
+        expect(shell.outdated).toBeUndefined();
+        // Cached, which is the half that was lost: the throw happened before `/index.html` was ever
+        // fetched, so the refresh that a launch depends on quietly did nothing at all.
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
+        const answer = capture();
+        await shell.serve("/", answer.response);
+        expect(answer.body()).toContain("server shell");
+    });
+
+    /** ...and the same fallback must not fill the cache with copies of the page under other names. */
+    it("does not keep the shell under the name of a file the server does not have", async () => {
+        singlePageFallback = true;
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/theme.js", capture().response);
+
+        const cached = join(dir, "cache", createHash("sha256").update(upstreamUrl).digest("hex").slice(0, 16));
+        expect(existsSync(join(cached, "theme.js"))).toBe(false);
     });
 
     it("refuses to be walked out of its own directory", async () => {

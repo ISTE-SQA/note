@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import type { ServerResponse } from "node:http";
 import type { Logger } from "./logger.js";
@@ -20,7 +20,25 @@ import type { Session } from "./session.js";
  *   deploy is picked up on the next launch and a server that is down is not a blank window.
  * - Everything under `/assets/` is **cache-first, for ever**, because Vite content-hashes every file
  *   it emits. A name that is in the cache cannot have changed.
- * - Anything else is fetched and cached on first use.
+ * - **Everything else is network-first too**, and the cache is what answers when the network does
+ *   not. A path that is not content-hashed is a path whose contents can change under its name, and a
+ *   cache-first answer for one of those is a file frozen at whatever it said the first time it was
+ *   ever asked for — for ever, because nothing revalidates it.
+ *
+ * ### A development server is not a deployment
+ *
+ * `npm run desktop:dev` points the app at Vite on 4242, and that server is a different animal: its
+ * `index.html` pulls in `/@vite/client`, its modules live at `/src/*` and change on every keystroke,
+ * and the dependency URLs they import carry a hash that a restart of Vite invalidates. None of that
+ * can be cached — the client's own service worker says so in as many words and refuses to precache a
+ * development shell — and none of it can work with no server, because a Vite module graph *is* the
+ * server.
+ *
+ * So a shell with Vite's client in it is **used live and never written down**, and what a launch with
+ * no server falls back to is the installer's build, which is a real one. Caching one cost a day:
+ * yesterday's `/src/main.ts` was served from the cache today, importing
+ * `/node_modules/.vite/deps/vue.js?v=<yesterday's hash>` — 404, and a blank window with a console
+ * full of Vite talking to itself.
  *
  * ### The contract, and why a shell can be refused
  *
@@ -58,9 +76,23 @@ export interface ShellSourceOptions {
     log: Logger;
 }
 
+/**
+ * How long a failure to reach the server stands for.
+ *
+ * One page load asks for the shell and then for everything it imports, and with no server every one
+ * of those would otherwise wait for its own connection to fail — on a remote address, a timeout each.
+ * The first failure answers for the rest of the load; a few seconds later something may try again,
+ * which is what makes a server that comes back mid-session reachable without a restart.
+ */
+const unreachableFor = 5_000;
+
 export class ShellSource {
     /** Set when the server's shell asked for more than this installer offers. */
     private refused: { needs: number } | undefined;
+    /** Set when what the server is serving is a Vite development shell. See the class comment. */
+    private development = false;
+    /** When the network is worth asking again, after one attempt failed. */
+    private unreachableUntil = 0;
     private readonly typeIndex = new Map<string, Record<string, string>>();
     private checked = false;
 
@@ -84,9 +116,8 @@ export class ShellSource {
             return;
         }
         try {
-            const contract = await this.fetchText(new URL("/native-contract.json", server), 4000);
-            const needs = contract ? (JSON.parse(contract) as { contract?: number }).contract : 0;
-            if (typeof needs === "number" && needs > nativeContract) {
+            const needs = declaredContract(await this.fetchText(new URL("/native-contract.json", server), 4000));
+            if (needs > nativeContract) {
                 this.refused = { needs };
                 this.options.log.warn(
                     { needs, have: nativeContract },
@@ -97,17 +128,52 @@ export class ShellSource {
             this.refused = undefined;
 
             const html = await this.fetchText(new URL("/index.html", server), 4000);
-            if (html) {
-                this.write("/index.html", Buffer.from(html, "utf8"), "text/html; charset=utf-8");
-                this.options.log.info("refreshed the shell from the server");
+            if (!html) {
+                return;
             }
+            if (isDevelopmentShell(html)) {
+                this.developmentServer();
+                return;
+            }
+            this.development = false;
+            this.write("/index.html", Buffer.from(html, "utf8"), "text/html; charset=utf-8");
+            this.options.log.info("refreshed the shell from the server");
         } catch (error) {
+            // Nothing else this launch should wait on the same address to fail again.
+            this.unreachableUntil = Date.now() + unreachableFor;
             this.options.log.info({ err: error }, "could not reach the server for the shell; using what is here");
         }
     }
 
     /**
-     * Answers one request for a shell file: the cache, then the server, then the installer's copy.
+     * What to do about a server that is serving a development shell: use it, keep nothing, and throw
+     * away anything an earlier launch kept.
+     *
+     * The second half is the recovery. A cache filled from Vite is not merely useless — it is
+     * actively wrong, because it answers `/src/main.ts` with a copy from a session whose dependency
+     * hashes are gone. Dropping the whole directory is safe by construction: every file in it can be
+     * fetched again, and the one that cannot is the installer's, which is not in here.
+     */
+    private developmentServer(): void {
+        if (!this.development) {
+            this.development = true;
+            this.options.log.info("the server is a development server; its shell is used live and never cached");
+        }
+        const dir = this.cacheDir();
+        if (!dir || !existsSync(dir)) {
+            return;
+        }
+        try {
+            rmSync(dir, { recursive: true, force: true });
+            this.typeIndex.delete(dir);
+            this.options.log.info({ dir }, "dropped a shell cache written from a development server");
+        } catch (error) {
+            this.options.log.warn({ err: error, dir }, "could not drop the development shell cache");
+        }
+    }
+
+    /**
+     * Answers one request for a shell file, from whichever of the three sources {@link sources} says.
      *
      * **The content type is the one the server sent**, not one guessed from the extension. Guessing
      * works for a built shell, where everything is a hashed file under `/assets/`, and falls apart
@@ -122,9 +188,7 @@ export class ShellSource {
     async serve(pathname: string, response: ServerResponse): Promise<void> {
         const wanted = this.resolve(pathname);
         const found =
-            (await this.fromCache(wanted)) ??
-            (await this.fromServer(wanted)) ??
-            this.fromBundle(wanted) ??
+            (await this.sources(wanted)) ??
             // Nothing by that name, offline: if it could be a client route, it is one.
             (extname(wanted) === "" ? await this.index() : undefined);
 
@@ -140,9 +204,23 @@ export class ShellSource {
             // same division of labour the production nginx image has.
             "content-security-policy": "frame-ancestors 'none';",
             "x-content-type-options": "nosniff",
-            "cache-control": wanted.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-store"
+            "cache-control": contentHashed(wanted) ? "public, max-age=31536000, immutable" : "no-store"
         });
         response.end(found.bytes);
+    }
+
+    /**
+     * The cache, the server and the installer's copy, in the order this particular path deserves.
+     *
+     * Content-hashed names are asked of the cache first because the answer cannot have changed and a
+     * request would be a round trip to be told so. Everything else is asked of the server first,
+     * because everything else *can* have changed and the cache is a fallback rather than a record.
+     */
+    private async sources(wanted: string): Promise<Answer | undefined> {
+        if (contentHashed(wanted)) {
+            return (await this.fromCache(wanted)) ?? (await this.fromServer(wanted)) ?? this.fromBundle(wanted);
+        }
+        return (await this.fromServer(wanted)) ?? (await this.fromCache(wanted)) ?? this.fromBundle(wanted);
     }
 
     /** The shell itself, for a path that named no file and no server answered. */
@@ -193,7 +271,7 @@ export class ShellSource {
     }
 
     private async fromCache(pathname: string): Promise<Answer | undefined> {
-        if (this.refused) {
+        if (this.refused || this.development) {
             return undefined;
         }
         const dir = this.cacheDir();
@@ -205,7 +283,15 @@ export class ShellSource {
         if (!existsSync(file)) {
             return undefined;
         }
-        return { bytes: readFileSync(file), type: this.types(dir)[key] ?? contentType(key) };
+        const bytes = readFileSync(file);
+        // A cache written before this file refused to keep a development shell, or by a launch that
+        // never reached the server to find out it was one. It is recognised on the way out and thrown
+        // away, so the app recovers by being opened rather than by somebody deleting a directory.
+        if (key === "/index.html" && isDevelopmentShell(bytes.toString("utf8"))) {
+            this.developmentServer();
+            return undefined;
+        }
+        return { bytes, type: this.types(dir)[key] ?? contentType(key) };
     }
 
     private async fromServer(pathname: string): Promise<Answer | undefined> {
@@ -216,8 +302,13 @@ export class ShellSource {
         if (!server) {
             return undefined;
         }
+        if (Date.now() < this.unreachableUntil) {
+            return undefined;
+        }
         try {
             const response = await fetch(new URL(pathname, server), { signal: AbortSignal.timeout(10_000) });
+            // It answered, whatever it answered. The next request may go straight out.
+            this.unreachableUntil = 0;
             if (!response.ok) {
                 return undefined;
             }
@@ -226,6 +317,7 @@ export class ShellSource {
             this.write(pathname, bytes, type);
             return { bytes, type };
         } catch {
+            this.unreachableUntil = Date.now() + unreachableFor;
             return undefined;
         }
     }
@@ -242,9 +334,21 @@ export class ShellSource {
     }
 
     private write(pathname: string, bytes: Buffer, type: string): void {
+        if (this.development) {
+            return;
+        }
         const dir = this.cacheDir();
         const key = this.cachePath(pathname);
         if (!dir || !key) {
+            return;
+        }
+        // The shell, under a name that is not the shell's. Every server this app talks to answers an
+        // unknown path with `index.html` — that is what a single-page app is (`nginx-client.conf`
+        // ends in `try_files $uri $uri/ /index.html`, and Vite does the same in memory) — so a file
+        // the shell asked for and the server does not have comes back 200, as HTML. Keeping that
+        // would put a copy of the page under the name of a stylesheet or a module, and serve it there
+        // long after the real file appeared.
+        if (key !== "/index.html" && type.startsWith("text/html")) {
             return;
         }
         const file = join(dir, key.replaceAll("/", sep));
@@ -316,4 +420,44 @@ const types: Record<string, string> = {
 
 function contentType(pathname: string): string {
     return types[extname(pathname).toLowerCase()] ?? "application/octet-stream";
+}
+
+/**
+ * Whether a name is one Vite content-hashed, and therefore one the cache may answer without asking.
+ *
+ * The directory is the whole test: everything the build emits lands in `/assets/` with a hash in its
+ * name, and nothing else does.
+ */
+function contentHashed(wanted: string): boolean {
+    return wanted.startsWith("/assets/");
+}
+
+/**
+ * Whether an `index.html` came from a development server.
+ *
+ * Vite injects its own client into every page it serves and a build never contains it, so the tag is
+ * both the marker and the reason: a page that loads `/@vite/client` needs the module graph behind it.
+ */
+function isDevelopmentShell(html: string): boolean {
+    return html.includes("/@vite/client");
+}
+
+/**
+ * The contract a server declares, or zero when it declares none.
+ *
+ * **A body that is not JSON is not a refusal.** A development server answers every path it does not
+ * have with the shell, so `/native-contract.json` comes back as `<!doctype html>` — which used to
+ * throw out of `JSON.parse` and abandon the whole refresh, leaving the app on whatever shell it had
+ * cached and never picking up another one.
+ */
+function declaredContract(body: string | undefined): number {
+    if (!body) {
+        return 0;
+    }
+    try {
+        const declared = (JSON.parse(body) as { contract?: unknown }).contract;
+        return typeof declared === "number" ? declared : 0;
+    } catch {
+        return 0;
+    }
 }

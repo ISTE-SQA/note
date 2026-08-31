@@ -9,6 +9,7 @@ import { connection } from "@/lib/connection";
 import { openContainer } from "@/components/search/navigate";
 import { activeGroup, ensureViewGroupsLoaded } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
+import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import {
     paneAreaWidth,
@@ -39,7 +40,13 @@ onMounted(() => {
     void connection.connect();
     // Started here rather than in `main.ts`: the registry endpoint needs a session, and the shell is
     // the first place we are certain there is one.
-    void ensurePluginsLoaded();
+    void ensurePluginsLoaded().then(() => {
+        // **After** the listing, or the comparison runs against nothing and reports that every plugin
+        // has been removed. The desktop app, the shell and the plugins each update themselves on
+        // their own schedule and none of them used to say so — see `state/what-changed.ts`.
+        noticeWhatChanged();
+    });
+    watchForPluginChanges();
     void openDeepLink();
 });
 

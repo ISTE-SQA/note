@@ -212,6 +212,68 @@ test("says whether it can reach the server, and changes when it cannot", async (
     }
 });
 
+/**
+ * Saying that the thing on screen is not the thing that was on screen last time.
+ *
+ * The app installs on the way out (ADR 0104), and the shell and the plugins are fetched from whichever
+ * server this is pointed at and cached (ADR 0039) — so all three update themselves, deliberately
+ * without anybody reinstalling anything, and until now without anybody being told. The failure that
+ * causes is not a crash: it is somebody deciding they misremembered where a button was.
+ *
+ * Driven by rewriting what this browser last saw, because the alternative is publishing a release in
+ * the middle of a test.
+ */
+test("says what was updated since this machine last looked", async ({ page }) => {
+    await signIn(page);
+
+    // The first run records and says nothing — there is no "was updated" without a previous version —
+    // so this reads what it wrote and puts older numbers in it.
+    const stored = await page
+        .waitForFunction(
+            () => {
+                const at = Object.keys(localStorage).find((name) => name.startsWith("note.last-seen."));
+                return at ? { at, value: localStorage.getItem(at) } : null;
+            },
+            undefined,
+            { timeout: 20_000 }
+        )
+        .then((handle) => handle.jsonValue())
+        .catch(() => undefined);
+    expect(stored, "the first launch has to record what it is running").toBeTruthy();
+
+    const seen = JSON.parse(stored!.value!) as { app?: string; shell?: string; plugins: Record<string, string> };
+    expect(seen.app, "the desktop app's own version, through the bridge").toBe("9.9.9");
+    expect(Object.keys(seen.plugins).length, "and every plugin it is running").toBeGreaterThan(0);
+
+    const [firstPlugin] = Object.keys(seen.plugins);
+    await page.evaluate(
+        ([at, older]) => localStorage.setItem(at!, older!),
+        [
+            stored!.at,
+            JSON.stringify({
+                ...seen,
+                app: "9.9.8",
+                plugins: { ...seen.plugins, [firstPlugin!]: "0.0.1" }
+            })
+        ]
+    );
+
+    await page.reload();
+    await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+
+    // The app first, and the plugin beside it. The shell's own version is deliberately *not*
+    // announced when the app moved too: a new installer usually brings a new shell with it, and two
+    // notices about one update is one too many.
+    await expect(page.getByText("Note was updated to 9.9.9")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/was updated$/).first()).toBeVisible();
+
+    // And it says it once: the second launch has nothing left to compare against.
+    await page.reload();
+    await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2000);
+    await expect(page.getByText("Note was updated to 9.9.9")).toHaveCount(0);
+});
+
 test("keeps the new row across a reload, still with no server", async ({ page }) => {
     const fixture = await makeFixtureRoot();
     try {

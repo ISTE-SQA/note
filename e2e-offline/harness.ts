@@ -89,7 +89,7 @@ export const bridgeScript = `
         survival: async () => ({ ok: true }),
         vpn: async () => ({ ok: true }),
         onVpnChanged: () => () => {},
-        info: async () => ({ contract: 2 }),
+        info: async () => ({ contract: 2, version: window.__noteAppVersion ?? "9.9.9" }),
         update: async () => ({ state: "unsupported", reason: "not in this harness" }),
         onUpdateChanged: () => () => {},
         setTheme: () => {},

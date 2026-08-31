@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import type { ServerResponse } from "node:http";
 import type { Logger } from "./logger.js";
@@ -20,10 +20,18 @@ import type { Session } from "./session.js";
  *   deploy is picked up on the next launch and a server that is down is not a blank window.
  * - Everything under `/assets/` is **cache-first, for ever**, because Vite content-hashes every file
  *   it emits. A name that is in the cache cannot have changed.
- * - **Everything else is network-first too**, and the cache is what answers when the network does
- *   not. A path that is not content-hashed is a path whose contents can change under its name, and a
- *   cache-first answer for one of those is a file frozen at whatever it said the first time it was
- *   ever asked for — for ever, because nothing revalidates it.
+ * - **Everything else is asked about once per launch, not once per request.** A path that is not
+ *   content-hashed can change under its name, so a cache-first answer for one is a file frozen at
+ *   whatever it said the first time — but re-fetching each of them on every request is the same
+ *   question asked a hundred times, and the answer is almost always "the same shell as before".
+ *
+ *   So the build says which build it is. `native-contract.json` carries a digest of the whole output
+ *   (`packages/client/native-contract.ts`), this compares it with the one the cache was filled from,
+ *   and **a matching stamp means the whole cache is this build's** —
+ *   served without asking anything, for every file, for the life of the launch. A stamp that has
+ *   moved drops the entries whose names are not their identity and keeps the hashed ones, which
+ *   cannot have changed. A server that declares no stamp at all — a development server, or one older
+ *   than this — falls back to asking every time, which is what this did before.
  *
  * ### A development server is not a deployment
  *
@@ -66,6 +74,8 @@ interface Answer {
 
 /** Where the cache remembers what each file was served as. */
 const typeIndexName = ".note-types.json";
+/** Where it remembers which build it was filled from. See {@link ShellSource.trusted}. */
+const stampName = ".note-shell.json";
 
 export interface ShellSourceOptions {
     /** Where the installer's copy of the shell lives. Read-only, and always present. */
@@ -91,6 +101,13 @@ export class ShellSource {
     private refused: { needs: number } | undefined;
     /** Set when what the server is serving is a Vite development shell. See the class comment. */
     private development = false;
+    /**
+     * Set when the server named a build and the cache was filled from that same build.
+     *
+     * The whole point of the stamp: it turns "has this file changed?", asked per request and
+     * answerable only by asking the server, into "is this the same shell?", asked once at launch.
+     */
+    private trusted = false;
     /** When the network is worth asking again, after one attempt failed. */
     private unreachableUntil = 0;
     private readonly typeIndex = new Map<string, Record<string, string>>();
@@ -116,7 +133,8 @@ export class ShellSource {
             return;
         }
         try {
-            const needs = declaredContract(await this.fetchText(new URL("/native-contract.json", server), 4000));
+            const contract = await this.fetchText(new URL("/native-contract.json", server), 4000);
+            const needs = declaredContract(contract);
             if (needs > nativeContract) {
                 this.refused = { needs };
                 this.options.log.warn(
@@ -127,6 +145,20 @@ export class ShellSource {
             }
             this.refused = undefined;
 
+            /*
+             * The cheap question first. A build that matches the one the cache was filled from needs
+             * no further conversation at all: not the index, not the stylesheet, not `theme.js`.
+             * That is the difference between a launch that costs one request and a launch that costs
+             * one per file, and between a *request* that costs a round trip and one that does not.
+             */
+            const build = declaredBuild(contract);
+            if (build && build === this.stamp()) {
+                this.development = false;
+                this.trusted = true;
+                this.options.log.info({ build }, "the server is serving the shell this machine has");
+                return;
+            }
+
             const html = await this.fetchText(new URL("/index.html", server), 4000);
             if (!html) {
                 return;
@@ -136,8 +168,17 @@ export class ShellSource {
                 return;
             }
             this.development = false;
+            if (build) {
+                // A different build. What Vite hashed is safe by name and stays; everything else is
+                // a name that can now mean different bytes, so it goes rather than being revalidated
+                // one request at a time — and it goes *before* the new index is written, or the
+                // first thing dropped is the file just fetched.
+                this.dropMutable();
+                this.rememberStamp(build);
+                this.trusted = true;
+            }
             this.write("/index.html", Buffer.from(html, "utf8"), "text/html; charset=utf-8");
-            this.options.log.info("refreshed the shell from the server");
+            this.options.log.info({ ...(build && { build }) }, "refreshed the shell from the server");
         } catch (error) {
             // Nothing else this launch should wait on the same address to fail again.
             this.unreachableUntil = Date.now() + unreachableFor;
@@ -217,7 +258,7 @@ export class ShellSource {
      * because everything else *can* have changed and the cache is a fallback rather than a record.
      */
     private async sources(wanted: string): Promise<Answer | undefined> {
-        if (contentHashed(wanted)) {
+        if (this.trusted || contentHashed(wanted)) {
             return (await this.fromCache(wanted)) ?? (await this.fromServer(wanted)) ?? this.fromBundle(wanted);
         }
         return (await this.fromServer(wanted)) ?? (await this.fromCache(wanted)) ?? this.fromBundle(wanted);
@@ -387,6 +428,69 @@ export class ShellSource {
         return parsed;
     }
 
+    /** The build this cache was filled from, or nothing when it has never been told. */
+    private stamp(): string | undefined {
+        const dir = this.cacheDir();
+        if (!dir) {
+            return undefined;
+        }
+        try {
+            return (JSON.parse(readFileSync(join(dir, stampName), "utf8")) as { build?: string }).build;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private rememberStamp(build: string): void {
+        const dir = this.cacheDir();
+        if (!dir) {
+            return;
+        }
+        try {
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, stampName), JSON.stringify({ build }));
+        } catch (error) {
+            this.options.log.warn({ err: error }, "could not record which shell build the cache holds");
+        }
+    }
+
+    /**
+     * Throws away every cached file whose name is not its identity, keeping `/assets/`.
+     *
+     * The hashed ones cannot have changed — that is what a content hash is — so they are left, both
+     * because re-downloading them would be pointless and because a cache that is emptied on every
+     * deploy is a cache that is empty on the one launch where the server then goes away. What is
+     * dropped is the handful that a new build can change silently: the index, `theme.js`, an icon.
+     */
+    private dropMutable(): void {
+        const dir = this.cacheDir();
+        if (!dir || !existsSync(dir)) {
+            return;
+        }
+        const known = this.types(dir);
+        let dropped = 0;
+        for (const entry of readdirSync(dir)) {
+            if (entry === typeIndexName || entry === stampName || statSync(join(dir, entry)).isDirectory()) {
+                continue;
+            }
+            try {
+                rmSync(join(dir, entry));
+                delete known[`/${entry}`];
+                dropped += 1;
+            } catch (error) {
+                this.options.log.warn({ err: error, entry }, "could not drop a cached shell file");
+            }
+        }
+        if (dropped > 0) {
+            try {
+                writeFileSync(join(dir, typeIndexName), JSON.stringify(known));
+            } catch {
+                // The index is a convenience: a type it no longer knows is guessed from the name.
+            }
+            this.options.log.info({ dropped }, "the shell build moved; dropped what its name cannot vouch for");
+        }
+    }
+
     private async fetchText(url: URL, timeoutMs: number): Promise<string | undefined> {
         const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
         return response.ok ? response.text() : undefined;
@@ -450,6 +554,25 @@ function isDevelopmentShell(html: string): boolean {
  * throw out of `JSON.parse` and abandon the whole refresh, leaving the app on whatever shell it had
  * cached and never picking up another one.
  */
+/**
+ * The build the server names, or nothing when it names none.
+ *
+ * Absent is the answer from a development server (which does not serve this file at all) and from a
+ * deployment older than the stamp. Both are read as "cannot say", never as a build called nothing —
+ * a stamp of `undefined` matching a cache of `undefined` would certify every stale copy there is.
+ */
+function declaredBuild(body: string | undefined): string | undefined {
+    if (!body) {
+        return undefined;
+    }
+    try {
+        const declared = (JSON.parse(body) as { build?: unknown }).build;
+        return typeof declared === "string" && declared.length > 0 ? declared : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 function declaredContract(body: string | undefined): number {
     if (!body) {
         return 0;

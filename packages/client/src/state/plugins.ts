@@ -36,6 +36,7 @@ import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
 import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
+import { reachability } from "@/state/reachability";
 import { requestContainer } from "@/state/picker";
 import { reserveSpace } from "@/state/reserved";
 import { attachTooltip } from "@/state/tooltip";
@@ -1244,8 +1245,40 @@ function createSettingsApi(pluginId: string): SettingsApi {
  * `/api/workflows/:id/runs` and never `/api/workflows-admin`. Query strings are part of the path as
  * written and are matched with it.
  */
+/**
+ * The one place a plugin action is stopped for want of a server.
+ *
+ * **Why here and not on the buttons.** Twenty-one actions across five plugins go through `rpc`, and
+ * exactly three of them may be queued — mail's `send` and `sendInvitation`, rocketchat's `send`. A
+ * rule spread over twenty-one call sites is one that is wrong in a few of them within a month, and
+ * the list of who may wait is not the plugin's to hold anyway: it is the manifest's, published to the
+ * shell precisely so that the offline half can read it.
+ *
+ * The desktop app already answers this on its own — `origin.ts` refuses a non-deferrable action with
+ * a 503 that says why — and this does **not** replace it. The app is the authority, because it is the
+ * thing that finds out by trying whether the server is there. This is the same answer given earlier
+ * and more cheaply, and it is the *only* answer in a browser, where a lost network is a `TypeError`
+ * from `fetch` with nothing in it for a person to read.
+ *
+ * Deliberately silent on `connecting`. A reconnection is usually over before a click lands, and
+ * refusing during one would turn every deploy into a minute of a product that says no.
+ */
+function refuseWhenUnreachable(pluginId: string, action: string): void {
+    if (reachability.value !== "offline") {
+        return;
+    }
+    const deferrable = loaded.get(pluginId)?.runtime.deferrable ?? [];
+    if (deferrable.includes(action)) {
+        // It may wait. The desktop app queues it and answers 202; a browser has nowhere to put it and
+        // fails on its own, which is the honest outcome there.
+        return;
+    }
+    throw new Error("This needs the server, and this machine cannot reach it.");
+}
+
 function createCoreApi(pluginId: string): CoreApi {
     return {
+        reachability,
         async request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
             const granted = loaded.get(pluginId)?.runtime.platformApi ?? [];
             if (!granted.some((prefix) => path === prefix || path.startsWith(prefix.replace(/\/$/, "") + "/"))) {
@@ -1389,7 +1422,10 @@ export function createPluginContext(
         // The plugin's own service, reached the only way a browser can reach one: through the
         // platform, which checks the permission first (ADR 0010). `pluginId` comes from the context
         // rather than from the caller, so a plugin cannot address somebody else's service.
-        rpc: (request) => api.callPlugin(pluginId, request),
+        rpc: (request) => {
+            refuseWhenUnreachable(pluginId, request.action);
+            return api.callPlugin(pluginId, request);
+        },
         document: (id: string) => openDocument(id, disposers)
     };
 }

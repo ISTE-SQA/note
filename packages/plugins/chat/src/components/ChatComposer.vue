@@ -96,12 +96,15 @@ const box = useTemplateRef<InstanceType<typeof NoteEditor>>("box");
 
 const empty = computed(() => text.value.trim() === "");
 
+/** No server, no model. See the send button below. */
+const offline = computed(() => platform().core.reachability.value === "offline");
+
 /** The shell mounts what a reference in a half-written prompt names. */
 const embed = platform().ui.embed;
 
 function submit(): void {
     const body = text.value.trim();
-    if (!body || props.busy || props.pending) {
+    if (!body || props.busy || props.pending || offline.value) {
         return;
     }
     text.value = "";
@@ -220,11 +223,18 @@ watch(
                 >
                     <Square />
                 </Button>
+                <!--
+                    Offline the agent is not slow, it is absent: the model is reached from the server
+                    and there is no server. Only the button goes — the box stays live, because a draft
+                    written on a train is exactly the thing somebody wants waiting for them when the
+                    connection comes back, and `view.ref("draft")` already keeps it.
+                -->
                 <Button
                     v-else
                     size="icon-sm"
                     aria-label="Send"
-                    :disabled="empty || pending"
+                    :disabled="empty || pending || offline"
+                    :data-tip="offline ? 'The agent needs the server, and this machine cannot reach it.' : undefined"
                     data-testid="agent-send"
                     @click="submit"
                 >

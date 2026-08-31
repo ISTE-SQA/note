@@ -528,3 +528,52 @@ test("makes the row on the server once there is one again", async ({ page }) => 
         await removeFixture(fixture.id, fixture.token);
     }
 });
+
+/**
+ * A control that needs the server, while there is no server.
+ *
+ * **The complaint this comes from was not "it failed", it was "it did nothing sensible".** Pressing
+ * Check for updates offline answered *Sign in first* — to somebody sitting in their own signed-in
+ * workspace — because the app records a bearer only from a real request through the proxy and
+ * deliberately never records an offline session token, so "no bearer" and "no network" are the same
+ * observation from inside the updater unless something else knows.
+ *
+ * The agent is the same shape and the one people meet most: the model is reached from the server,
+ * there is no server, and a Send button that looks ordinary is a promise the product cannot keep.
+ * So this asserts the button, not the error — the fix is that the failure never gets a chance to
+ * happen, and asserting a message would pass just as well on the version that let you press it.
+ *
+ * The box itself stays live on purpose, and that is asserted too: a draft written on a train is
+ * exactly the thing somebody wants waiting for them, and the view keeps it.
+ */
+test("takes away what needs the server, and gives it back", async ({ page }) => {
+    await signIn(page);
+
+    await page.getByTestId("corner-agent").click();
+    const panel = page.locator("[data-testid=layout-instance][data-kind=chat]");
+    await expect(panel).toBeVisible();
+    await panel.getByTestId("agent-new").click();
+
+    // Something to send, so that `empty` is not the reason it is disabled — the point of the test is
+    // the other reason.
+    await panel.getByTestId("agent-composer").locator(".cm-content").click();
+    await page.keyboard.type("what changed here today");
+    const send = panel.getByTestId("agent-send");
+    await expect(send).toBeEnabled();
+
+    try {
+        await harness.goOffline();
+        await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "offline", {
+            timeout: 30_000
+        });
+        await expect(send).toBeDisabled();
+        // Still typeable, and still holding what was typed.
+        await page.keyboard.type(" and yesterday");
+        await expect(panel.getByTestId("agent-composer")).toContainText("what changed here today and yesterday");
+    } finally {
+        await harness.goOnline();
+    }
+
+    await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "online", { timeout: 60_000 });
+    await expect(send).toBeEnabled();
+});

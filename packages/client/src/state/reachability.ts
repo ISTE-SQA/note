@@ -1,6 +1,7 @@
 import { answeringOffline } from "@/lib/api";
 import { connection } from "@/lib/connection";
 import { computed, type ComputedRef } from "vue";
+import type { Reachability } from "@note/plugin-api";
 
 /**
  * Whether this window is talking to the server, as one answer the whole shell can read.
@@ -22,7 +23,7 @@ import { computed, type ComputedRef } from "vue";
  * So the copy answering is the strong signal and the socket is the weak one, and "connecting" is its
  * own state rather than either.
  */
-export type Reachability = "online" | "connecting" | "offline";
+export type { Reachability };
 
 export const reachability: ComputedRef<Reachability> = computed(() => {
     // The desktop app has said, in a header on the last answer, that it served it out of the copy.

@@ -9,6 +9,7 @@ import {
     type UpdateState
 } from "@/lib/desktop-update";
 import { shellNativeContract } from "@/lib/native-contract";
+import { reachability } from "@/state/reachability";
 import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
 import { releasePlatformLabels, type DesktopRelease, type ReleasePlatform } from "@note/protocol";
@@ -96,8 +97,25 @@ async function act(action: "check" | "download" | "install"): Promise<void> {
  * sentence asks for a click: `available` is momentary because the download starts itself, and `ready`
  * says when it will be installed rather than offering to install it. The panel is a report.
  */
+/**
+ * Whether asking is even possible.
+ *
+ * Every one of the states below is about a conversation with the server, and offline there is no
+ * conversation to have. Leaving the button live produced the worst kind of wrong answer: the app
+ * records a bearer only from a request the window actually made through the proxy, and an *offline*
+ * session token is deliberately not recorded (`origin.ts` — a placeholder must never be presented to
+ * the release feed), so a copy that started offline has never had one and the check returned "Sign in
+ * first" to somebody who was signed in and looking at their own workspace.
+ */
+const offline = computed(() => reachability.value === "offline");
+
 const updateLine = computed<string>(() => {
     const state: UpdateState | undefined = desktopUpdate.value;
+    // Except for the two that are about bytes already on this machine, which stay true with the
+    // network gone — and `ready` in particular is the one sentence here somebody may be waiting for.
+    if (offline.value && state?.state !== "ready" && state?.state !== "downloading") {
+        return "Offline — updates resume when this machine can reach the server.";
+    }
     switch (state?.state) {
         case "checking":
             return "Checking with the server…";
@@ -191,11 +209,16 @@ onUnmounted(() => stop?.());
                     "check for updates" beside a line saying "downloading — 40%" is asking a question
                     that has visibly been answered.
                 -->
+                <!--
+                    Disabled offline rather than hidden: the button is how somebody learns this panel
+                    has a check in it at all, and a control that vanishes reads as a feature that was
+                    removed. The line beneath it says why it cannot be pressed.
+                -->
                 <Button
                     v-else-if="!working"
                     size="sm"
                     variant="outline"
-                    :disabled="busy"
+                    :disabled="busy || offline"
                     data-testid="update-check"
                     @click="act('check')"
                 >

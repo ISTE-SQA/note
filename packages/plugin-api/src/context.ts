@@ -753,7 +753,35 @@ export interface PluginLogger {
  * (§2.4.3) — but reach, and the reach is declared: `platform.api` in the manifest lists the path
  * prefixes, and anything outside them is refused here rather than sent.
  */
+/**
+ * Whether the window can reach the server — the shell's one answer, shared with every plugin.
+ *
+ * Three values rather than a boolean, because "not connected" covers two situations that deserve
+ * opposite treatment: the moment after a deploy or a resumed laptop, which resolves itself in under a
+ * second, and a network that is gone. Only the second is worth taking a control away for.
+ */
+export type Reachability = "online" | "connecting" | "offline";
+
 export interface CoreApi {
+    /**
+     * Whether this window can reach the server, as the shell's own single answer.
+     *
+     * A plugin needs this because most of what a plugin does is talk to its service, and until now
+     * there was no way to ask before trying. The failure that produces is not an error message, it is
+     * a button that looks ordinary, does nothing anybody can see, and reports "that did not happen" —
+     * the platform cannot tell a service that refused from a service it could not reach, so a plugin
+     * that guesses guesses wrong.
+     *
+     * The three states are the shell's, not the socket's: `connecting` is a moment's gap and is
+     * deliberately **not** offline, because a control that greys out on every reconnect is one people
+     * learn to work around. Disable on `offline`.
+     *
+     * What this does **not** decide is whether an action may be *queued*. That is the manifest's
+     * `deferrable` list, and {@link CoreApi.rpc} already applies it — a deferred send resolves rather
+     * than rejecting, and says so (ADR 0043). So a composer stays usable offline while a refresh
+     * button does not, and neither plugin has to know why.
+     */
+    readonly reachability: Readonly<Ref<Reachability>>;
     /**
      * `GET` unless `method` says otherwise. Resolves with the parsed body, rejects on any non-2xx
      * with the platform's error message.

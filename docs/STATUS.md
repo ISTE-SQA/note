@@ -2,7 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-31 (last): the plugins' own code is copied before anything needs it.**
+**2026-08-31 (last): 0.1.8, and a panel that says when the app is too old to answer.**
+
+Reported as "I waited forever and nothing appeared" — the plugin line was simply not drawn. Two
+separate things, and only one of them was a bug in the app.
+
+- **The panel treated "this app did not say" as "nothing to report" and drew nothing.** That is the
+  worst possible rendering of ADR 0039's standing condition: the shell comes from the server and the
+  main process does not, so an app that predates a field is the _normal_ case, and what it looked
+  like from outside was a feature that had been announced and was not there. Absent now reads
+  `not in this app` with the sentence that has something to do about it; a pass that has not run yet
+  says `checking…` and the panel polls until it has.
+- **The app was 0.1.7**, which has never heard of copying plugin code — the report was correct about
+  its own installation. Diagnosed by finding no Note user-data directory anywhere on this machine:
+  the app runs on the reporter's, reaching this box's ports through a forward.
+- **0.1.8 is built and published** for `win-x64` (`Note Setup 0.1.8.exe`, 107.4 MB), with the shell
+  fixes and the plugin copy in it. Verified after publishing: the feed's sha512 matches the bytes on
+  disk, and the whole 112,622,785-byte artefact downloads through **4242** — the address the app
+  actually talks to, which is a `vite preview` in front of the API today, not the dev server.
+
+Before the release, the copy itself was proved against the running instance with the app's own
+compiled main-process code: 1167 files, 35.5 MB, 2.3 seconds, and then, with the server pointed at a
+dead address, `dev.note.document`'s `python-B_1Jd8HM.js` — a CodeMirror language mode nobody has ever
+loaded — answered 200 with `x-note-offline: 1`.
+
+**2026-08-31: the plugins' own code is copied before anything needs it.**
 
 Asked: "this needs to store all the js for all the plugins, right? and it does need to do so in
 advance, e.g. if some plugin dynamically loads some stuff — is this already correctly implemented?"

@@ -178,6 +178,40 @@ test("asks for no service worker, and logs nothing about one", async ({ page }) 
     expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(false);
 });
 
+/**
+ * Saying which of the two it is, which the product did not do at all.
+ *
+ * Somebody working offline found out from a 503 in the console. The dot is on the settings tile —
+ * the one that already stands for this session and this machine — and it is drawn green as well as
+ * red on purpose: an indicator that appears only when something is wrong cannot be told apart from
+ * one that is broken, and the question people ask is "is it just me", which needs an answer both
+ * ways.
+ */
+test("says whether it can reach the server, and changes when it cannot", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        const dot = page.getByTestId("rail-connection-dot");
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+
+        await harness.goOffline();
+
+        // The socket notices on a backoff, and an answer out of the copy settles it sooner — either
+        // route is a real one, so this waits for the state rather than for a mechanism.
+        await row(page, fixture.title).click({ button: "right" });
+        await page.keyboard.press("Escape");
+        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 30_000 });
+
+        await harness.goOnline();
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 30_000 });
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
 test("keeps the new row across a reload, still with no server", async ({ page }) => {
     const fixture = await makeFixtureRoot();
     try {

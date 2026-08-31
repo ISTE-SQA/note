@@ -28,6 +28,7 @@ import {
     type RailDropSide,
     type RailItem
 } from "@/state/rail";
+import { reachability, reachabilityLabel } from "@/state/reachability";
 import { openSettings } from "@/state/settings";
 import { sidebarVisible, toggleSidebar } from "@/state/shell";
 import type { ViewGroup } from "@note/protocol";
@@ -385,15 +386,39 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
             <TooltipTrigger as-child>
                 <button
                     type="button"
-                    :class="railButton"
-                    aria-label="Settings and account"
+                    :class="cn(railButton, 'relative')"
+                    :aria-label="`Settings and account — ${reachabilityLabel.toLowerCase()}`"
                     data-testid="rail-settings"
                     @click="openSettings()"
                 >
                     <Settings class="size-5" />
+                    <!--
+                        Whether this window is talking to the server, on the tile that already stands
+                        for "this session and this machine" — the same corner the workspace tiles put
+                        their unsaved dot in, so the vocabulary is one a reader has already learnt.
+
+                        Green is drawn as well as red on purpose. An indicator that is only ever there
+                        when something is wrong cannot be told apart from one that is broken, and the
+                        question people actually ask is "is it just me" — which needs an answer in both
+                        directions. It is small and dim while everything is fine and only loud when it
+                        is not.
+                    -->
+                    <span
+                        :class="
+                            cn(
+                                'absolute right-0.5 bottom-0.5 rounded-full ring-2 ring-background transition-all',
+                                reachability === 'online' && 'size-1.5 bg-emerald-500/70',
+                                reachability === 'connecting' && 'size-2 animate-pulse bg-amber-500',
+                                reachability === 'offline' && 'size-2 bg-red-500'
+                            )
+                        "
+                        aria-hidden="true"
+                        :data-state="reachability"
+                        data-testid="rail-connection-dot"
+                    />
                 </button>
             </TooltipTrigger>
-            <TooltipContent side="right">Settings and account</TooltipContent>
+            <TooltipContent side="right">Settings and account · {{ reachabilityLabel }}</TooltipContent>
         </Tooltip>
     </nav>
 </template>

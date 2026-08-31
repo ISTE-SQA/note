@@ -1,4 +1,5 @@
 import { createServer, request as httpRequest, type Server } from "node:http";
+import type { Socket } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,6 +121,14 @@ export interface Harness {
 /** A proxy that forwards to the dev server until it is asked not to. Closing it *is* going offline. */
 async function startProxy(port: number): Promise<Server> {
     const target = new URL(serverUrl);
+    /**
+     * Every socket this proxy has accepted, so that going offline can destroy them.
+     *
+     * `closeAllConnections()` does not reach an **upgraded** one: a WebSocket is detached from the
+     * HTTP server the moment it stops being a request, so the server no longer counts it and an
+     * awaited `close()` waits for a socket nothing will ever end. That reads as the UI hanging.
+     */
+    const live = new Set<Socket>();
     const proxy = createServer((incoming, outgoing) => {
         const forwarded = httpRequest(
             {
@@ -142,12 +151,57 @@ async function startProxy(port: number): Promise<Server> {
         });
         incoming.pipe(forwarded);
     });
+
+    /**
+     * The sync socket, which a `request` handler alone does not carry.
+     *
+     * Without this the shell can reach the API and never opens its WebSocket, so the window sits in
+     * "connecting" for ever — and every test in this file would have been running against a
+     * half-offline app while believing it was online. It is also what makes the *indicator* testable
+     * at all: the whole question it answers is whether this socket is up.
+     */
+    proxy.on("upgrade", (incoming, socket, head) => {
+        const upstream = httpRequest({
+            hostname: target.hostname,
+            port: target.port,
+            path: incoming.url,
+            method: incoming.method,
+            headers: { ...incoming.headers, host: target.host }
+        });
+        upstream.on("upgrade", (answer, upstreamSocket, upstreamHead) => {
+            const lines = Object.entries(answer.headers).flatMap(([name, value]) =>
+                (Array.isArray(value) ? value : [value]).map((one) => `${name}: ${String(one)}`)
+            );
+            socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join("\r\n")}\r\n\r\n`);
+            if (upstreamHead?.length) {
+                socket.unshift(upstreamHead);
+            }
+            upstreamSocket.pipe(socket).pipe(upstreamSocket);
+            upstreamSocket.on("error", () => socket.destroy());
+            socket.on("error", () => upstreamSocket.destroy());
+        });
+        upstream.on("error", () => socket.destroy());
+        if (head?.length) {
+            upstream.write(head);
+        }
+        upstream.end();
+    });
+
+    proxy.on("connection", (socket) => {
+        live.add(socket);
+        socket.on("close", () => live.delete(socket));
+    });
+    sockets.set(proxy, live);
+
     await new Promise<void>((resolve, reject) => {
         proxy.once("error", reject);
         proxy.listen(port, "127.0.0.1", resolve);
     });
     return proxy;
 }
+
+/** Which sockets belong to which proxy, so {@link shut} can destroy exactly those. */
+const sockets = new WeakMap<Server, Set<Socket>>();
 
 /**
  * Closing it **and dropping what is already connected**.
@@ -163,6 +217,9 @@ async function startProxy(port: number): Promise<Server> {
 async function shut(server: Server): Promise<void> {
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
     server.closeAllConnections();
+    for (const socket of sockets.get(server) ?? []) {
+        socket.destroy();
+    }
     await closed;
 }
 

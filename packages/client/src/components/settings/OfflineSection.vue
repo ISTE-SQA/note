@@ -47,7 +47,11 @@ onMounted(async () => {
         if (
             backfill.value?.state === "running" ||
             backfill.value?.state === "waiting" ||
-            pluginCopy.value?.state === "copying"
+            pluginCopy.value?.state === "copying" ||
+            // `unknown` is included for the same reason `waiting` is: the first pass runs a few
+            // seconds after the app starts, and somebody who opened this panel before it did would
+            // otherwise sit in front of "checking…" for as long as they cared to look.
+            pluginCopy.value?.state === "unknown"
         ) {
             void loadOfflineState();
         }
@@ -137,19 +141,26 @@ const receivingNote = computed(() => {
  * has triggered — a language mode, a dialog behind a menu — was never in the copy, and the container
  * that needed it failed to load at exactly the moment nothing could fetch it.
  *
- * Guarded the same way the bar above is, and for the same reason: this shell runs against whatever
- * main process the person has installed (ADR 0039), and one that predates this reports nothing. An
- * app that cannot say draws no line at all, rather than a line claiming nothing is copied.
+ * **Every case draws something.** This shell runs against whatever main process the person happens
+ * to have installed (ADR 0039), so "the app did not say" is a real and common answer — and the first
+ * version of this treated it the way it treated "nothing to report" and drew nothing at all. What
+ * that looks like from the outside is a feature that was announced and is not there, which is the
+ * bug report this line exists to prevent. An app that cannot answer is *named* as one.
  */
 const pluginCopy = computed(() => {
-    const progress = offlineState.value?.plugins;
-    if (!progress || mode.value === "nothing" || progress.state === "unknown") {
+    if (mode.value === "nothing" || !offlineState.value) {
         return undefined;
     }
-    const total = Number.isFinite(progress.total) ? progress.total : undefined;
+    const progress = offlineState.value.plugins;
+    // The field is absent, which is not the same as being zero: this app is older than this shell
+    // and has never heard of copying plugin code. It is the one case with something to *do* about it.
+    if (!progress) {
+        return { state: "unsupported" as const };
+    }
+    const total = Number.isFinite(progress.total) ? progress.total : 0;
     const held = Number.isFinite(progress.held) ? progress.held : 0;
-    if (total === undefined || total === 0) {
-        return undefined;
+    if (progress.state === "unknown" || total === 0) {
+        return { state: "unknown" as const };
     }
     return {
         state: progress.state,
@@ -172,6 +183,12 @@ const pluginCopyNote = computed(() => {
     const copy = pluginCopy.value;
     if (!copy) {
         return undefined;
+    }
+    if (copy.state === "unsupported") {
+        return "This desktop app is older than the shell it is running and cannot copy plugin code. Update it under Desktop app, and it will fetch every plugin's files.";
+    }
+    if (copy.state === "unknown") {
+        return "Checking what is here. It looks a few seconds after the app starts, and again every few minutes.";
     }
     if (copy.message) {
         return copy.message;
@@ -415,11 +432,16 @@ const options = [
             <div class="flex items-baseline justify-between gap-3 text-sm">
                 <span class="font-medium">Plugin code</span>
                 <span class="text-xs text-muted-foreground tabular-nums" data-testid="offline-plugins-count">
-                    <template v-if="pluginCopy.state === 'complete'">all {{ pluginCopy.total }} files</template>
+                    <template v-if="pluginCopy.state === 'unsupported'">not in this app</template>
+                    <template v-else-if="pluginCopy.state === 'unknown'">checking…</template>
+                    <template v-else-if="pluginCopy.state === 'complete'">all {{ pluginCopy.total }} files</template>
                     <template v-else>{{ pluginCopy.held }} of {{ pluginCopy.total }} files</template>
                 </span>
             </div>
-            <Progress v-if="pluginCopy.state !== 'complete'" :model-value="pluginCopy.percent" />
+            <Progress
+                v-if="pluginCopy.state === 'copying' || pluginCopy.state === 'incomplete'"
+                :model-value="pluginCopy.percent"
+            />
             <p class="text-xs text-muted-foreground" data-testid="offline-plugins-note">
                 {{ pluginCopyNote }}
             </p>

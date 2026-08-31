@@ -9433,7 +9433,7 @@ reading of "pseudo-online mode" all on its own. A failure now counts only when t
 succeed — the probe, whose deadline nothing else can shorten, or one that waited the full patient
 deadline — and any answer at all clears it.
 
-`e2e-offline` is now wired as `main.ts` wires it, gateway and outbox both, and is 21 tests. Three are
+`e2e-offline` is now wired as `main.ts` wires it, gateway and outbox both, and is 20 tests. Three are
 new: a plugin call answering as fast as anything else, the app noticing its own socket has died and
 building another, and the prompt that survives the moment the shell believes it is online before the
 gateway does. Each was checked by putting the defect back — without the heartbeat the gateway reports

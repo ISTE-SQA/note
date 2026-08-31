@@ -58,8 +58,13 @@ const whenOfflineMs = 4_000;
  * deadline for this path, a browser has none. Without this the first probe into a stalled network
  * would never settle, `asking` would stay true for ever and the timer chain would stop on the one
  * occasion it exists for.
+ *
+ * A backstop, and therefore **longer than the deadline the desktop app puts on the same request**: the
+ * answer this is waiting for is often the app's own, saying it could not get through, and a window
+ * that hangs up before that arrives learns nothing at all. Nobody is waiting on this one, so patience
+ * costs nothing here — it is the requests a person made that must not wait.
  */
-const patienceMs = 3_000;
+const patienceMs = 8_000;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let asking = false;

@@ -9678,3 +9678,36 @@ Both halves are tested, **including the counter-test**: a server that accepts an
 not be read as our fault, or the cure gets applied to a network that is genuinely broken.
 
 **Published 0.1.20 (win-x64)**, verified through 4242: 112,672,346 bytes, sha512 matching disk.
+
+## 2026-09-01 — it is not the client, and now it says so (0.1.21)
+
+The report answered the question 0.1.20 was built to ask:
+
+```
+tcp: "connected", inMs: 1,  control: { answered: false, why: "ECONNRESET", afterMs: 3 }
+tcp: "connected", inMs: 2,  control: { answered: false, why: "timed out",  afterMs: 8006 }
+```
+
+A plain `node:http` request on a fresh agent — sharing nothing with the pooled client — fails exactly
+as everything else does. **It is not this app's HTTP client.** Something on `localhost:4242` accepts a
+connection in one millisecond and never delivers it, and the first failure of the outage names it
+outright: `UND_ERR_SOCKET: other side closed`. Five rounds of theories, ended by two lines.
+
+So the app says it in a **sentence** now, rather than leaving three numbers for somebody who already
+knows how to read them — `nothing is listening there`, or `something accepts connections and does not
+answer — a forwarded port, a tunnel or a proxy whose far end has gone`, or `requests answer on a
+connection of their own; this app's HTTP client was the problem`. `origin.lastCheck` carries it into
+the report. Every fault in this area has been reported as "it says offline"; which of the three it is
+turns a report into an instruction.
+
+Two more things the report showed:
+
+- **`localhost` is two addresses and nothing said which one answered.** On Windows it resolves to
+  `::1` before `127.0.0.1`, so a forwarder left listening on one family accepts every connection while
+  the working one is on the other — indistinguishable in every line above. The bare socket records the
+  address it reached, and when the control request fails each family is asked separately.
+- **`shell build: unknown`**, because the window fetched `native-contract.json` to find out — and a
+  window whose whole complaint is that requests do not complete is exactly the one that gets nothing
+  back. The app has the stamp on disk and answers it now.
+
+**Published 0.1.21 (win-x64)**, verified through 4242: 112,673,669 bytes, sha512 matching disk.

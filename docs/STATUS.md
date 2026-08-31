@@ -9520,3 +9520,51 @@ closed on the way out threw `database is not open` past the 503 and into the ser
 putting them back out: without them the app never asks for a token and never answers a ping.
 
 **Published 0.1.16 (win-x64)**, verified through 4242: 112,663,515 bytes, sha512 matching disk.
+
+## 2026-08-31 — the app dismantled itself and kept running (0.1.17)
+
+Seven lines, two minutes after a clean launch:
+
+```
+19:29:43 info  connected to the server
+19:31:46 info  nothing came back within the deadline …   path=/api/health
+19:32:45 warn  the local copy could not be read           path=/api/health
+               database is not open
+```
+
+**Nothing had quit.** The teardown ran on `before-quit` — the event that can be _cancelled_, by this
+handler itself while it holds the quit for a last checkpoint, and by anything else in the process with
+an opinion. A cancelled quit left an app still running and still serving its window, with its local
+copy, its outbox and its socket to the server already closed. Every offline answer after that is a
+503, and the shell cannot tell that from a server that has gone: exactly the reported fault, and
+exactly why closing and reopening always fixed it.
+
+It is on `will-quit` now, which fires only once the quit is really going to happen — fully alive or on
+the way out, never the half-dismantled thing in between. And the quit is never held open while an
+installer waits for this process to exit (ADR 0104): the index is a cache and can be rebuilt, an
+interrupted installation cannot. **Not covered by a test, and said plainly rather than papered over:**
+it is Electron's own lifecycle, the desktop suite cannot cancel a quit, and the fix is shaped to make
+the state unreachable rather than to catch it.
+
+**And far more logging, which is what was actually asked for.** Every one of these was missing while
+the fault it explains was being guessed at:
+
+- the quit being asked for, the last window closing, the window closing, the renderer going away, the
+  window going unresponsive and coming back, a subresource failing to load;
+- **the operating system suspending and resuming.** A machine that has slept wakes with every socket
+  dead on the far side and nothing having closed them — the exact shape of everything in this area,
+  and until now indistinguishable in the log from a network that simply went. Resume and unlock now
+  nudge the socket as well as being recorded;
+- the updater's every state, because an update installs on the way out and "what was the updater
+  doing" is a question about anything that happens near a quit;
+- the store saying when it is closed, which is the line that would have ended the round above in one
+  reading;
+- `still cannot reach the server` every thirty seconds with the duration on it. A log that says
+  "offline" once and then goes quiet cannot be told from the log of an app that stopped running.
+
+The file rotates at 8 MB keeping one previous, and **Settings → Diagnostics can turn it up to `debug`
+at runtime** — every request, without asking anybody to set an environment variable, which on Windows
+means starting the app from a terminal, which is a different application from the one they have the
+problem with.
+
+**Published 0.1.17 (win-x64)**, verified through 4242: 112,667,319 bytes, sha512 matching disk.

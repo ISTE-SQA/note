@@ -9643,3 +9643,38 @@ socket reports `refused` on a dead port, and `connected` plus a failing proxy pu
 back on the direct path.
 
 **Published 0.1.19 (win-x64)**, verified through 4242: 112,671,315 bytes, sha512 matching disk.
+
+## 2026-09-01 — a client that has never failed (0.1.20)
+
+Two facts from the reporter close off everything the last three rounds assumed: **no VPN**, and the
+outage is a port forward switched off and on again. So the dispatcher theory is dead — and the shape
+in the report is unchanged. A live socket to the server for 835 seconds beside `AbortError` on every
+request, and restarting the app is the only cure anybody has found.
+
+**"Restarting is the only cure" has a precise meaning: use a client that has never failed.** Everything
+in this process shares one pooled HTTP client, and a client can get into a state that no request of
+ours can get it out of. From inside `fetch` that is indistinguishable from a network that has died —
+which is why five rounds of reading failures could not tell them apart.
+
+So while the proxy believes the server is unreachable, the probe — the one request whose whole job is
+to decide — dials **fresh and unpooled, sharing nothing** (`dispatcher` per request, which the
+built-in `fetch` honours). Coming back is now structurally independent of whatever state the shared
+client is in, at a cost of one connection every few seconds during an outage. Not while a tunnel is
+up: through one, direct is the wrong way out, and `route.direct()` is what says so. And when that
+probe answers while nothing through the shared client does, the shared client is replaced. **That is
+the restart, without the restart.**
+
+Beside it, the evidence — because a fix nobody can see working is one that has now been shipped four
+times this week. On failure the proxy opens a bare socket, and if that connects it sends one plain
+`node:http` request on an agent of its own. Three outcomes, three owners, one line in the log:
+
+| what it says                           | who it is                                                 |
+| -------------------------------------- | --------------------------------------------------------- |
+| `tcp: refused`                         | nothing is listening; the app is right                    |
+| `tcp: connected`, `control: timed out` | something accepts and never answers; the fault is between |
+| `tcp: connected`, `control: answered`  | only _our_ requests fail; ours — and now acted on         |
+
+Both halves are tested, **including the counter-test**: a server that accepts and never answers must
+not be read as our fault, or the cure gets applied to a network that is genuinely broken.
+
+**Published 0.1.20 (win-x64)**, verified through 4242: 112,672,346 bytes, sha512 matching disk.

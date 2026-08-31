@@ -160,7 +160,21 @@ async function start(): Promise<void> {
                 log.error({ err: error }, "the local database could not be opened; searching needs the server");
             });
         snapshots = new Snapshots(store, documents, session, log);
-        gateway = new SyncGateway({ session, documents, log, route: vpn });
+        gateway = new SyncGateway({
+            session,
+            documents,
+            log,
+            route: vpn,
+            // Kept beside the copy rather than in the session file: it describes what is in the
+            // store, and it dies with the store's contents (see `LocalStore.clear`).
+            registryVersion: {
+                read: () => {
+                    const written = Number(store!.meta(registryVersionKey));
+                    return Number.isInteger(written) && written >= 0 ? written : undefined;
+                },
+                write: (version) => store!.setMeta(registryVersionKey, String(version))
+            }
+        });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
         offlineContainers = new OfflineContainers(store, documents, outbox, log);
         courier = new Courier({
@@ -269,6 +283,12 @@ async function start(): Promise<void> {
             warm: (path) => origin!.warm(path),
             holds: (path) => origin!.holds(path),
             registry: () => readRegistry(store!),
+            // The socket is told when the plugins change, so nothing here has to go and look.
+            version: () => gateway?.registryVersion,
+            watermark: {
+                read: () => store!.meta(pluginAssetsKey),
+                write: (value) => store!.setMeta(pluginAssetsKey, value)
+            },
             log
         });
         const copyPlugins = (): void => {
@@ -729,6 +749,10 @@ function deferrableActions(pluginId: string): string[] {
         return [];
     }
 }
+
+/** What the plugin registry was at when the socket last said, and what the copy did about it. */
+const registryVersionKey = "plugin-registry-version";
+const pluginAssetsKey = "plugin-assets";
 
 /**
  * The plugin registry as the copy last saw it, for the pass that copies their code with no server.

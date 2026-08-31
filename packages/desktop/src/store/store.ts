@@ -172,6 +172,10 @@ export class LocalStore {
     /** Everything, for a sign-out or a change of account. The file stays; what was in it does not. */
     clear(): void {
         this.db.exec("delete from response");
+        // And the watermarks with it. Every one of them is a statement *about the contents* — how far
+        // the walk got, which registry version's plugin files are all here — and the contents are now
+        // gone. Left behind, they would tell the next pass that its work was already done.
+        this.db.exec("delete from meta");
     }
 
     size(): { bytes: number; rows: number } {

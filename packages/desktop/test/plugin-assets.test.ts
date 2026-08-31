@@ -33,7 +33,7 @@ const box = {
 };
 
 /** One plugin that code-splits and one that does not, which is the shape of the real registry. */
-const registry = [
+const registryRows = [
     {
         id: "dev.note.document",
         enabled: true,
@@ -67,24 +67,29 @@ let answering = true;
 let limiting = false;
 /** Every asset path the server was asked for, so a second pass can be shown to ask for nothing. */
 let asked: string[] = [];
+/** What the socket has been told the registry is at. `undefined` is "nothing has said yet". */
+let announced: number | undefined = 100;
+/** Where a complete pass writes down what it found. In the store's `meta`, as the app wires it. */
+const watermarkKey = "plugin-assets";
 
 beforeEach(async () => {
     answering = true;
     limiting = false;
     asked = [];
+    announced = 100;
     upstream = createServer((request, response) => {
         if (!answering) {
             request.socket.destroy();
             return;
         }
+        asked.push(request.url ?? "");
         if (request.url === "/api/plugins") {
             response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify(registry));
+            response.end(JSON.stringify(registryRows));
             return;
         }
         const asset = /^\/api\/plugins\/([^/]+)\/assets(\/.+)$/.exec(request.url ?? "");
         if (asset) {
-            asked.push(request.url!);
             if (limiting) {
                 response.writeHead(429, { "content-type": "application/json", "retry-after": "60" });
                 response.end(JSON.stringify({ code: "rate_limited" }));
@@ -112,12 +117,7 @@ beforeEach(async () => {
     const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
     origin = new LocalOrigin({ session, shell, log, store });
     running = await origin.start();
-    plugins = new PluginAssets({
-        warm: (path) => origin.warm(path),
-        holds: (path) => origin.holds(path),
-        registry: () => undefined,
-        log
-    });
+    plugins = pass();
     // The walk copies through the window's own bearer, so there has to have been a window.
     await ask("/api/plugins", { headers: { authorization: "Bearer test-token" } });
 });
@@ -127,6 +127,21 @@ afterEach(async () => {
     store?.close();
     await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
 });
+
+/** A pass with the fixture's version and watermark, so two of them share one machine's memory. */
+function pass(registry: () => typeof registryRows | undefined = () => undefined): PluginAssets {
+    return new PluginAssets({
+        warm: (path) => origin.warm(path),
+        holds: (path) => origin.holds(path),
+        registry,
+        version: () => announced,
+        watermark: {
+            read: () => store.meta(watermarkKey),
+            write: (value) => store.setMeta(watermarkKey, value)
+        },
+        log
+    });
+}
 
 const ask = (path: string, init: RequestInit = {}): Promise<Response> =>
     fetch(`http://127.0.0.1:${running.port}${path}`, {
@@ -188,12 +203,10 @@ describe("copying the plugins' code", () => {
         await plugins.run();
         disconnect();
         // A fresh pass with the registry only in the copy: the count is still true.
-        const offlinePass = new PluginAssets({
-            warm: (path) => origin.warm(path),
-            holds: (path) => origin.holds(path),
-            registry: () => registry,
-            log
-        });
+        // Nothing has announced a version to this one, so it does the work rather than trusting a
+        // watermark — which is the state a launch is in before its socket has connected.
+        announced = undefined;
+        const offlinePass = pass(() => registryRows);
         await offlinePass.run();
 
         const progress = offlinePass.progress();
@@ -222,6 +235,55 @@ describe("copying the plugins' code", () => {
         limiting = false;
         await plugins.run();
         expect(plugins.progress().state).toBe("complete");
+    });
+
+    /**
+     * The check the whole design is for: a registry that has not moved is not looked at again. Not
+     * a request, and not a thousand lookups to be told that a thousand files are where they were put.
+     */
+    it("asks nothing at all while the registry has not moved", async () => {
+        await plugins.run();
+        expect(plugins.progress().state).toBe("complete");
+
+        // A second launch: a new pass, the same machine's watermark, the same announced version.
+        asked = [];
+        const later = pass();
+        await later.run();
+
+        expect(asked).toEqual([]);
+        const progress = later.progress();
+        expect(progress.state).toBe("complete");
+        // And it can still say what it holds, out of what the last pass wrote down.
+        expect(progress.total).toBe(4);
+        expect(progress.held).toBe(4);
+    });
+
+    it("looks again the moment the registry moves", async () => {
+        await plugins.run();
+        asked = [];
+
+        // A plugin was installed, upgraded, enabled or disabled: the number the socket carries moves.
+        announced = 101;
+        const later = pass();
+        await later.run();
+
+        expect(asked).toContain("/api/plugins");
+        expect(later.progress().state).toBe("complete");
+    });
+
+    /**
+     * A copy that was thrown away takes its watermarks with it, or the next pass is told its work is
+     * already done about files that are no longer there.
+     */
+    it("does not trust a watermark that outlived the copy", async () => {
+        await plugins.run();
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
+
+        store.clear();
+        const later = pass();
+        await later.run();
+
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
     });
 
     /**

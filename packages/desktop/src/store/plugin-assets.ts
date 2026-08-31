@@ -69,7 +69,26 @@ export interface PluginAssetsOptions {
     holds(path: string): boolean;
     /** The registry, read from the copy when there is no server to ask. */
     registry(): RegistryRow[] | undefined;
+    /**
+     * What the server last said the plugin registry is at (`max(updated_at)`, announced on the
+     * socket), or nothing when nothing has ever said.
+     *
+     * This is the whole of the cheap check. It moves when — and only when — a plugin is installed,
+     * upgraded, enabled or disabled, so a pass whose watermark matches it has nothing to find out
+     * and does not go looking: no request, and no thousand lookups to be told that all thousand
+     * files are still where they were put.
+     */
+    version(): number | undefined;
+    /** Where the result of the last complete pass is kept, so a launch can skip repeating it. */
+    watermark: { read(): string | undefined; write(value: string): void };
     log: Logger;
+}
+
+/** What is written down when a pass finds everything: at *this* registry, *this* was all of it. */
+interface Watermark {
+    version: number;
+    total: number;
+    undeclared: number;
 }
 
 /** How many files are fetched at once. The same six the container walk uses, for the same reason. */
@@ -100,6 +119,21 @@ export class PluginAssets {
      */
     async run(): Promise<void> {
         if (this.running) {
+            return;
+        }
+        // The cheap check, and the only one most passes make. A registry that has not moved cannot
+        // have changed what the plugins are made of, and the last pass already wrote down that it
+        // had all of it — so the answer is the one it wrote, and nothing is asked of anything.
+        const settled = this.settled();
+        if (settled) {
+            this.progressState = {
+                state: "complete",
+                total: settled.total,
+                held: settled.total,
+                undeclared: settled.undeclared,
+                bytes: 0,
+                checkedAt: new Date().toISOString()
+            };
             return;
         }
         this.running = true;
@@ -147,7 +181,11 @@ export class PluginAssets {
             ...(missing.length > 0 &&
                 !online && { message: "The rest needs the server. It carries on when there is one." })
         };
-        if (missing.length === 0 || !online) {
+        if (missing.length === 0) {
+            this.remember(wanted.length, undeclared);
+            return;
+        }
+        if (!online) {
             return;
         }
         this.options.log.info({ missing: missing.length, of: wanted.length }, "copying plugin code for offline use");
@@ -185,6 +223,9 @@ export class PluginAssets {
             };
         }
 
+        if (failed === 0) {
+            this.remember(wanted.length, undeclared);
+        }
         this.progressState = {
             ...this.progressState,
             state: failed === 0 ? "complete" : "incomplete",
@@ -225,6 +266,41 @@ export class PluginAssets {
             }
         }
         return { wanted: [...wanted], undeclared };
+    }
+
+    /**
+     * What the last complete pass wrote down, when it still stands.
+     *
+     * It stands while the registry version it names is the one the server is announcing now. Absent
+     * on either side means "cannot say" and the pass runs: before a socket has ever connected there
+     * is no announced version, and a copy that was thrown away took its watermarks with it.
+     */
+    private settled(): Watermark | undefined {
+        const version = this.options.version();
+        if (version === undefined) {
+            return undefined;
+        }
+        const written = this.options.watermark.read();
+        if (!written) {
+            return undefined;
+        }
+        try {
+            const parsed = JSON.parse(written) as Watermark;
+            return parsed.version === version && parsed.total > 0 ? parsed : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** Writes down that at this registry version, this many files were all of them. */
+    private remember(total: number, undeclared: number): void {
+        const version = this.options.version();
+        if (version === undefined) {
+            // Nothing has announced a version, so there is nothing this could be true *at*. The next
+            // pass with a socket up writes one.
+            return;
+        }
+        this.options.watermark.write(JSON.stringify({ version, total, undeclared } satisfies Watermark));
     }
 
     /**

@@ -48,6 +48,14 @@ export interface GatewayOptions {
      * goes through the VPN comes from; undefined, here or from `agent()`, means straight out.
      */
     route?: { agent(): Agent | undefined };
+    /**
+     * Where the plugin registry's version is kept between launches. See {@link SyncGateway.registryVersion}.
+     *
+     * The socket is the only thing that is ever told this number, which is why it is held here rather
+     * than fetched by whoever needs it — and it has to outlive a launch, or the first question of
+     * every session is one whose answer has not changed since the last.
+     */
+    registryVersion?: { read(): number | undefined; write(version: number): void };
 }
 
 interface Downstream {
@@ -73,6 +81,7 @@ export class SyncGateway {
 
     constructor(private readonly options: GatewayOptions) {
         this.server = new WebSocketServer({ noServer: true });
+        this.knownRegistryVersion = options.registryVersion?.read();
     }
 
     /** Whether there is a live connection to the real server. Read by the offline banner, later. */
@@ -95,6 +104,33 @@ export class SyncGateway {
      */
     get token(): string | undefined {
         return [...this.windows].map((window) => window.token).find((token) => token && !isOfflineToken(token));
+    }
+
+    /**
+     * What the server last said the plugin registry is at, or the last thing it said before this
+     * launch — which is the same number, unless somebody changed a plugin while this app was closed.
+     *
+     * Kept across launches on purpose. Starting from "unknown" would mean the first pass of the
+     * plugin copy running on every launch to discover that nothing had changed, which is the work
+     * this number exists to avoid; and it would mean telling the window's service worker that the
+     * registry is `0`, which it reads as a change and answers by dropping its whole asset cache.
+     */
+    get registryVersion(): number | undefined {
+        return this.knownRegistryVersion;
+    }
+
+    private knownRegistryVersion: number | undefined;
+
+    private rememberRegistryVersion(version: number | undefined): void {
+        if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
+            return;
+        }
+        if (version === this.knownRegistryVersion) {
+            return;
+        }
+        this.knownRegistryVersion = version;
+        this.options.registryVersion?.write(version);
+        this.options.log.info({ version }, "the plugin registry moved");
     }
 
     /** Takes over an HTTP upgrade the loopback origin accepted. */
@@ -156,7 +192,11 @@ export class SyncGateway {
                     type: "welcome",
                     userId: message.clientId,
                     serverTime: new Date().toISOString(),
-                    pluginRegistryVersion: 0
+                    // The last one the server named, not zero. The shell's service worker treats a
+                    // change in this number as "the plugins moved" and drops its asset cache; a
+                    // launch that says zero and is then corrected by the upstream welcome makes it
+                    // do that twice, every time, for nothing.
+                    pluginRegistryVersion: this.knownRegistryVersion ?? 0
                 })
             );
             this.connectUpstream();
@@ -287,11 +327,26 @@ export class SyncGateway {
     }
 
     private fromUpstreamJson(raw: string): void {
-        let parsed: { channel?: string; type?: string; containerId?: string; kind?: DocKind; version?: string };
+        let parsed: {
+            channel?: string;
+            type?: string;
+            containerId?: string;
+            kind?: DocKind;
+            version?: string;
+            pluginRegistryVersion?: number;
+            registryVersion?: number;
+        };
         try {
             parsed = JSON.parse(raw) as typeof parsed;
         } catch {
             return;
+        }
+
+        if (parsed.channel === "system" && (parsed.type === "welcome" || parsed.type === "pluginChanged")) {
+            // What the plugins are, as a number that only moves when they do. The server announces it
+            // on the welcome and again whenever the registry changes, which is what lets the copy of
+            // the plugins' code (ADR 0105) ask "is there anything new?" without asking anything.
+            this.rememberRegistryVersion(parsed.pluginRegistryVersion ?? parsed.registryVersion);
         }
 
         if (parsed.channel === "system" && parsed.type === "welcome") {

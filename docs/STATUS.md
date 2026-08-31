@@ -9213,16 +9213,16 @@ connection dot never went red and Check for updates "did nothing".
 
 - **The dot was never there.** It, the update notices and the fast dead-socket detection are all in
   `packages/client`, which is fetched from the server and cached (ADR 0039) — so they need no
-  release, but the app only picks up a new shell on a launch where it *can reach* the server.
+  release, but the app only picks up a new shell on a launch where it _can reach_ the server.
   Offline it serves `fromCache("/index.html") ?? fromBundle(...)`, and the bundled fallback was baked
   into the installer. An app that has not started online since the shell changed is running one
   without the feature in it. This is the ADR 0101 rule from the other direction: the client half
   reaches everybody eventually, but not while they are offline, which is exactly when they look.
 - **"Sign in first" was a network failure wearing a session's clothes.** `LocalOrigin` records a
   bearer only from a real request the window made through the proxy and deliberately never records an
-  offline session token, so a copy that *started* offline has none — and from inside `Updater` "not
+  offline session token, so a copy that _started_ offline has none — and from inside `Updater` "not
   signed in" and "cannot reach anything" are one observation. It now keeps the outcome of every
-  upstream attempt (`seemsOffline`), on the ordinary proxy path *and* in `forwardJson`, because a
+  upstream attempt (`seemsOffline`), on the ordinary proxy path _and_ in `forwardJson`, because a
   structural change or a deferrable send returns before the ordinary path is reached.
 
 **And the general form, which is what the report was really about.** Twenty plugin actions across four plugins go

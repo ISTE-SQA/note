@@ -13,7 +13,7 @@ import { asFarAsItIsWritten } from "../lib/streaming-markdown.js";
 import type { EmbedRenderer } from "@note/editor-document";
 import { MarkdownView } from "@note/editor-document/render";
 import { platform } from "../lib/context.js";
-import { Check, ChevronLeft, ChevronRight, CircleAlert, Copy, GitBranch, Pencil, RotateCcw } from "@lucide/vue";
+import { Check, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, GitBranch, Pencil, RotateCcw } from "@lucide/vue";
 import { computed, createApp, nextTick, ref, useTemplateRef } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
 
@@ -41,8 +41,16 @@ const props = withDefaults(
          * conversation and not about a message.
          */
         approvals?: ApprovalRequest[];
+        /**
+         * Written with no server, and still waiting for one (ADR 0043's rule, applied to a prompt).
+         *
+         * Said on the message rather than anywhere else, because that is what the person is uncertain
+         * about: not whether the machine is online — the rail's dot says that — but whether *this
+         * sentence* went. A banner over the conversation would answer the question they did not ask.
+         */
+        unsent?: boolean;
     }>(),
-    { approvals: () => [] }
+    { approvals: () => [], unsent: false }
 );
 
 const emit = defineEmits<{
@@ -233,6 +241,20 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
             -->
             <div class="max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground">
                 <MarkdownView :source="body" :embed="embed" />
+            </div>
+
+            <!--
+                Not an error, and drawn as one would be wrong: nothing has failed, and the one thing
+                asked of the reader is patience. Always visible rather than on hover, unlike the row of
+                actions below it — this is the state of the message, not something to do to it.
+            -->
+            <div
+                v-if="unsent"
+                class="flex items-center gap-1 text-xs text-muted-foreground"
+                data-testid="chat-message-unsent"
+            >
+                <Clock class="size-3" />
+                Waiting for a connection
             </div>
 
             <div class="flex h-6 items-center gap-0.5 text-muted-foreground">

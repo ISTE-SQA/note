@@ -100,9 +100,12 @@ defineExpose({ focusComposer });
         <div class="min-h-0 flex-1 overflow-hidden">
             <div class="mx-auto flex h-full w-full max-w-3xl flex-col justify-center gap-6 px-4 py-8">
                 <ChatBlurb />
+                <!-- `requires-server`: a draft has no chat behind it yet, and making one is an HTTP call whose
+                     result this view immediately switches the tab to. See the prop. -->
                 <ChatComposer
                     ref="composer"
                     v-model:model="model"
+                    requires-server
                     :view="view"
                     :busy="false"
                     :pending="draftChatPending"

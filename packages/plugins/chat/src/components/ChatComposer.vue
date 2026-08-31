@@ -36,6 +36,15 @@ const props = withDefaults(
          * live in. Distinct from {@link busy}: there is nothing running, so there is nothing to stop.
          */
         pending?: boolean;
+        /**
+         * This composer can only send with a server, whatever the outbox would otherwise allow.
+         *
+         * True on a **draft** — a chat tab with no container behind it yet. Its first message has to
+         * create the chat over HTTP and then switch the tab to what came back, so there is an id the
+         * caller reads and branches on, and an action whose result is read is not one that may wait
+         * (ADR 0043). The same reason `createChannel` and `createDiscussion` are not deferrable.
+         */
+        requiresServer?: boolean;
         /** How many containers the next turn will be told about. */
         contextCount: number;
         placeholder?: string;
@@ -53,7 +62,7 @@ const props = withDefaults(
          */
         docked?: boolean;
     }>(),
-    { placeholder: undefined, pending: false, docked: true, view: undefined }
+    { placeholder: undefined, pending: false, requiresServer: false, docked: true, view: undefined }
 );
 
 const model = defineModel<string | null>("model", { required: true });
@@ -96,15 +105,24 @@ const box = useTemplateRef<InstanceType<typeof NoteEditor>>("box");
 
 const empty = computed(() => text.value.trim() === "");
 
-/** No server, no model. See the send button below. */
+/** Why the button is what it is, said only when it is not the ordinary case. */
+const tip = computed(() => {
+    if (refuses.value) {
+        return "A new conversation has to be started with a server. This one can wait.";
+    }
+    return offline.value ? "No server: this is sent when the connection comes back." : undefined;
+});
+
+/** No server: what is written still goes, late — unless this box is the one that cannot wait. */
 const offline = computed(() => platform().core.reachability.value === "offline");
+const refuses = computed(() => offline.value && props.requiresServer);
 
 /** The shell mounts what a reference in a half-written prompt names. */
 const embed = platform().ui.embed;
 
 function submit(): void {
     const body = text.value.trim();
-    if (!body || props.busy || props.pending || offline.value) {
+    if (!body || props.busy || props.pending || refuses.value) {
         return;
     }
     text.value = "";
@@ -224,17 +242,18 @@ watch(
                     <Square />
                 </Button>
                 <!--
-                    Offline the agent is not slow, it is absent: the model is reached from the server
-                    and there is no server. Only the button goes — the box stays live, because a draft
-                    written on a train is exactly the thing somebody wants waiting for them when the
-                    connection comes back, and `view.ref("draft")` already keeps it.
+                    Enabled offline, deliberately, and this replaced a version that greyed it out. The
+                    agent cannot answer with no server — but a prompt is worth writing down and doing
+                    late, which is the rule the outbox already applies to a mail (ADR 0043). The tip is
+                    what makes pressing it an informed act rather than a surprise: the message waits in
+                    the transcript, marked, and goes when the connection does.
                 -->
                 <Button
                     v-else
                     size="icon-sm"
                     aria-label="Send"
-                    :disabled="empty || pending || offline"
-                    :data-tip="offline ? 'The agent needs the server, and this machine cannot reach it.' : undefined"
+                    :disabled="empty || pending || refuses"
+                    :data-tip="tip"
                     data-testid="agent-send"
                     @click="submit"
                 >

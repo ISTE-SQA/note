@@ -12,7 +12,7 @@ import type {
     ChatSummary,
     ChatTranscript
 } from "@note/protocol";
-import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
+import { computed, nextTick, ref, shallowRef, triggerRef, watch, type ComputedRef, type Ref } from "vue";
 import { randomUUID } from "@note/ui/lib/ids";
 
 let channel: PlatformChannel | undefined;
@@ -101,6 +101,15 @@ export interface ChatSession {
     readonly turns: ComputedRef<ChatTurn[]>;
     readonly loading: Ref<boolean>;
     readonly streaming: ComputedRef<boolean>;
+    /**
+     * A prompt written with no server, waiting for one. See {@link UnsentPrompt}.
+     *
+     * The composer is shut while this is set, and the transcript says so on the message itself rather
+     * than anywhere else — the person needs to know about *that sentence*, not about the connection.
+     */
+    readonly unsent: Ref<UnsentPrompt | undefined>;
+    /** Which message has not gone anywhere yet, for the row that says so. */
+    readonly waitingFor: ComputedRef<string | undefined>;
     readonly model: ComputedRef<string | undefined>;
     load(): Promise<void>;
     send(text: string, options?: { parentId?: string | null; context?: string[] }): void;
@@ -154,6 +163,15 @@ function createChatSession(chatId: string): ChatSession {
     const nodes = shallowRef(new Map<string, ChatNode>());
     const live = ref<LiveTurn | undefined>(undefined);
     const loading = ref(false);
+    /**
+     * The one prompt this conversation is holding for want of a server.
+     *
+     * One, not a list. The agent answers a turn at a time and the server refuses a second in the same
+     * chat, so a second prompt written offline would be a reply to a conversation that has not
+     * happened — the composer is shut while this is set, for the same reason it is shut while a turn
+     * is running.
+     */
+    const unsent = ref<UnsentPrompt | undefined>(undefined);
     /** The context the *next* turn carries; set by the panel from its view group. */
     let context: string[] = [];
     let loaded = false;
@@ -311,6 +329,7 @@ function createChatSession(chatId: string): ChatSession {
             }
             nodes.value = map;
             loaded = true;
+            restoreUnsent();
         } catch (error) {
             report("Could not open this chat", error);
         } finally {
@@ -318,12 +337,73 @@ function createChatSession(chatId: string): ChatSession {
         }
     }
 
+    /**
+     * A prompt that outlived the window it was written in.
+     *
+     * Put back into the tree rather than back into the composer. What somebody wrote is part of the
+     * conversation the moment they press Send — putting it back in the box would read as the app
+     * having lost it, and would ask them to decide again about something they had already decided.
+     *
+     * Only when the parent it was written under is still there. A prompt whose branch was edited away
+     * on another machine has nowhere to hang, and the transcript is the server's to describe.
+     */
+    function restoreUnsent(): void {
+        const prompt = readUnsent(chatId);
+        if (!prompt) {
+            return;
+        }
+        if (prompt.parentId !== null && !nodes.value.has(prompt.parentId)) {
+            writeUnsent(chatId, undefined);
+            return;
+        }
+        if (nodes.value.has(prompt.userNodeId)) {
+            // It went after all — the server has it, and this is a record of a moment that has passed.
+            writeUnsent(chatId, undefined);
+            return;
+        }
+        put({
+            id: prompt.userNodeId,
+            chatId,
+            parentId: prompt.parentId,
+            activeChildId: null,
+            role: "user",
+            content: prompt.text,
+            steps: [],
+            status: "done",
+            model: null,
+            containerId: null,
+            error: null,
+            context: prompt.context,
+            createdAt: prompt.writtenAt
+        });
+        link(prompt.parentId, prompt.userNodeId);
+        unsent.value = prompt;
+        drain();
+    }
+
+    /*
+     * Watched rather than hooked to the socket's `welcome`, because what has to be true before a
+     * prompt goes is that the *shell* considers itself online — which is `answeringOffline` as well as
+     * the socket, since the desktop app can be serving this window out of the local copy with a socket
+     * that has not noticed yet (ADR 0041).
+     */
+    watch(
+        // `bound` because a session can be constructed before the plugin is activated — a draft tab
+        // exists before there is a conversation in it — and a watcher's source runs immediately.
+        () => (bound() ? platform().core.reachability.value : undefined),
+        (now) => {
+            if (now === "online") {
+                drain();
+            }
+        }
+    );
+
     function send(text: string, options: { parentId?: string | null; context?: string[] } = {}): void {
         const body = text.trim();
         // A turn the server is still carrying counts, whether or not this window can see it stream:
         // the server refuses a second one in the same chat, and asking for one would be an error the
         // person never caused.
-        if (!body || live.value || unfinished()) {
+        if (!body || live.value || unsent.value || unfinished()) {
             return;
         }
         const parentId = options.parentId !== undefined ? options.parentId : (turns.value.at(-1)?.node.id ?? null);
@@ -354,25 +434,67 @@ function createChatSession(chatId: string): ChatSession {
             createdAt: new Date().toISOString()
         });
         link(parentId, userNodeId);
-        live.value = {
-            nodeId: agentNodeId,
-            parentId: userNodeId,
-            answer: "",
-            thinking: "",
-            steps: [],
-            startedAt: Date.now()
-        };
 
-        socket().send({
-            type: "agentSend",
-            chatId,
+        dispatch({
             userNodeId,
             agentNodeId,
             parentId,
             text: body,
             ...(chat.value?.model ? { model: chat.value.model } : {}),
-            context
+            context,
+            writtenAt: new Date().toISOString()
         });
+    }
+
+    /**
+     * Say it now, or write it down.
+     *
+     * The whole of the offline behaviour is this branch. Online it is what it always was. Offline the
+     * frame is *not* handed to the socket — see {@link UnsentPrompt} for why the socket's own queue is
+     * the wrong owner — and no {@link live} is started, because a spinner under a prompt that has not
+     * been sent anywhere says the agent is thinking about it. It is not. Nobody has told it.
+     */
+    function dispatch(prompt: UnsentPrompt): void {
+        if (platform().core.reachability.value === "offline") {
+            unsent.value = prompt;
+            writeUnsent(chatId, prompt);
+            return;
+        }
+        live.value = {
+            nodeId: prompt.agentNodeId,
+            parentId: prompt.userNodeId,
+            answer: "",
+            thinking: "",
+            steps: [],
+            startedAt: Date.now()
+        };
+        socket().send({
+            type: "agentSend",
+            chatId,
+            userNodeId: prompt.userNodeId,
+            agentNodeId: prompt.agentNodeId,
+            parentId: prompt.parentId,
+            text: prompt.text,
+            ...(prompt.model ? { model: prompt.model } : {}),
+            context: prompt.context
+        });
+    }
+
+    /**
+     * The reconnection, which is the half the person is waiting for.
+     *
+     * Sent from here rather than left to the socket's queue so that a prompt written before a restart
+     * goes the same way as one written a minute ago: there is one owner, and it is the one thing that
+     * survives the window being closed.
+     */
+    function drain(): void {
+        const prompt = unsent.value;
+        if (!prompt || platform().core.reachability.value !== "online") {
+            return;
+        }
+        unsent.value = undefined;
+        writeUnsent(chatId, undefined);
+        dispatch(prompt);
     }
 
     function edit(nodeId: string, text: string): void {
@@ -644,6 +766,10 @@ function createChatSession(chatId: string): ChatSession {
          * the same reason the streaming one does.
          */
         streaming: computed(() => live.value !== undefined || unfinished()),
+        /** The prompt this conversation is holding for want of a server, if any. */
+        unsent,
+        /** The id of the message that has not gone anywhere yet, for the row that says so. */
+        waitingFor: computed(() => unsent.value?.userNodeId),
         model: computed(() => chat.value?.model ?? undefined),
         load,
         send,
@@ -667,6 +793,64 @@ function createChatSession(chatId: string): ChatSession {
 function report(message: string, error: unknown): void {
     logger.warn(message, error);
     platform().ui.toast(message, { kind: "error", description: describeError(error) });
+}
+
+/**
+ * A prompt written with no server, kept until there is one.
+ *
+ * **Why this is not the outbox.** The desktop app's outbox (ADR 0043) replays *HTTP requests*, and a
+ * prompt is not one: `agentSend` is a socket frame, because a turn has to stream and a request that
+ * returns once cannot. So the queue for this lives here, in the plugin that owns the conversation.
+ *
+ * It is not the socket's own queue either, though that would nearly work — {@link Connection.send}
+ * holds frames while the socket is down and flushes them on `welcome`, which is why a prompt written
+ * offline already reached the agent on reconnect *within one session*. What it cannot survive is a
+ * reload or a restart, which is most of what "offline" means to somebody who closed a laptop. Two
+ * queues would then double-send, so this one is the only one: nothing goes to the socket until there
+ * is a socket to go to.
+ *
+ * In `localStorage` because it is a fact about this browser and this machine rather than about the
+ * account — the same reasoning as the offline setting and the what-changed record — and keyed by chat
+ * so that two conversations do not overwrite each other's waiting prompt.
+ */
+interface UnsentPrompt {
+    userNodeId: string;
+    agentNodeId: string;
+    parentId: string | null;
+    text: string;
+    model?: string;
+    context: string[];
+    writtenAt: string;
+}
+
+const unsentPrefix = "note.agent.unsent";
+
+function unsentKey(chatId: string): string {
+    return `${unsentPrefix}.${chatId}`;
+}
+
+function readUnsent(chatId: string): UnsentPrompt | undefined {
+    try {
+        const held = localStorage.getItem(unsentKey(chatId));
+        return held ? (JSON.parse(held) as UnsentPrompt) : undefined;
+    } catch {
+        // A private window, cleared site data, a policy. The cost is one prompt not restored, which is
+        // strictly better than a throw on the way into a conversation.
+        return undefined;
+    }
+}
+
+function writeUnsent(chatId: string, prompt: UnsentPrompt | undefined): void {
+    try {
+        if (prompt) {
+            localStorage.setItem(unsentKey(chatId), JSON.stringify(prompt));
+        } else {
+            localStorage.removeItem(unsentKey(chatId));
+        }
+    } catch {
+        // Full, or refused. It still goes on reconnect within this session; only the restart survives
+        // it, and there is nothing useful to tell somebody about that here.
+    }
 }
 
 /** The `agent` channel, opened on first use so that a session built before `activate` still works. */

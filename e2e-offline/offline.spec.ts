@@ -529,51 +529,123 @@ test("makes the row on the server once there is one again", async ({ page }) => 
     }
 });
 
-/**
- * A control that needs the server, while there is no server.
- *
- * **The complaint this comes from was not "it failed", it was "it did nothing sensible".** Pressing
- * Check for updates offline answered *Sign in first* — to somebody sitting in their own signed-in
- * workspace — because the app records a bearer only from a real request through the proxy and
- * deliberately never records an offline session token, so "no bearer" and "no network" are the same
- * observation from inside the updater unless something else knows.
- *
- * The agent is the same shape and the one people meet most: the model is reached from the server,
- * there is no server, and a Send button that looks ordinary is a promise the product cannot keep.
- * So this asserts the button, not the error — the fix is that the failure never gets a chance to
- * happen, and asserting a message would pass just as well on the version that let you press it.
- *
- * The box itself stays live on purpose, and that is asserted too: a draft written on a train is
- * exactly the thing somebody wants waiting for them, and the view keeps it.
- */
-test("takes away what needs the server, and gives it back", async ({ page }) => {
-    await signIn(page);
+/** A chat container of this test's own, so no run inherits another's conversation. */
+async function makeChat(): Promise<{ id: string; title: string; token: string }> {
+    const login = await fetch(`${serverUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: adminEmail, password: adminPassword })
+    });
+    const { accessToken } = (await login.json()) as { accessToken: string };
+    const title = `Offline chat ${Date.now()}`;
+    const made = await fetch(`${serverUrl}/api/chats`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ title })
+    });
+    const { containerId } = (await made.json()) as { containerId: string };
+    return { id: containerId, title, token: accessToken };
+}
 
+/**
+ * A prompt written with no server, and the agent picking it up when there is one.
+ *
+ * **This replaced a version that greyed the button out**, which was the wrong answer to the right
+ * observation: the agent cannot answer offline, but a prompt is worth writing down and doing late —
+ * exactly the rule the outbox already applies to a mail (ADR 0043). What is asserted is therefore the
+ * whole round trip: it can be written, it is visibly *not sent*, no spinner claims the agent is
+ * thinking about it, and it goes on its own when the connection comes back.
+ *
+ * The last part is the point. Nothing is clicked after `goOnline` — a queue somebody has to poke is
+ * not a queue.
+ *
+ * An existing conversation, deliberately. A **draft** cannot do this and is not meant to: its first
+ * message has to create the chat over HTTP and switch the tab to what comes back, which is an id the
+ * caller reads, and an action whose result is read may not wait. That case is asserted below.
+ */
+test("keeps a prompt written with no server, and sends it when there is one", async ({ page }) => {
+    const chat = await makeChat();
+    try {
+        await signIn(page);
+        await page.getByTestId("corner-agent").click();
+        const panel = page.locator("[data-testid=layout-instance][data-kind=chat]");
+        await expect(panel).toBeVisible();
+        await panel.getByTestId("agent-history").click();
+        await page.getByRole("menuitem", { name: chat.title }).click();
+        await expect(panel.getByTestId("agent-composer")).toBeVisible();
+
+        await harness.goOffline();
+        await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "offline", {
+            timeout: 30_000
+        });
+
+        await panel.getByTestId("agent-composer").locator(".cm-content").click();
+        await page.keyboard.type("what did I change today");
+        await panel.getByTestId("agent-send").click();
+
+        // In the transcript, said back, and marked as having gone nowhere.
+        const mine = panel.locator("[data-testid=chat-message][data-role=user]");
+        await expect(mine).toContainText("what did I change today");
+        await expect(panel.getByTestId("chat-message-unsent")).toBeVisible();
+        // And no answer being written: a spinner under a prompt nobody has been told about is the
+        // product claiming the agent is thinking, which is the specific lie this avoids.
+        await expect(panel.getByTestId("agent-stop")).toHaveCount(0);
+
+        await harness.goOnline();
+        await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "online", {
+            timeout: 60_000
+        });
+        // Sent on its own, with nothing clicked: the marker goes because the prompt did.
+        await expect(panel.getByTestId("chat-message-unsent")).toHaveCount(0, { timeout: 30_000 });
+
+        /*
+         * **And the server has it**, which is the assertion that means anything. A marker
+         * disappearing proves only that this window stopped drawing it; the transcript after a reload
+         * is read back from `/api/chats/:id`, so a prompt that is still there was written down by the
+         * thing the whole feature is about reaching.
+         */
+        await page.reload();
+        await expect(mine).toContainText("what did I change today", { timeout: 30_000 });
+        /*
+         * And the agent picked it up, which is the sentence the request was written in. An agent node
+         * exists in this conversation only because the server accepted `agentSend` and opened a turn
+         * against it — nobody in this test asked for one after the reconnection.
+         */
+        await expect(panel.locator("[data-testid=chat-message][data-role=agent]")).toHaveCount(1, {
+            timeout: 30_000
+        });
+    } finally {
+        await harness.goOnline();
+        await removeFixture(chat.id, chat.token);
+    }
+});
+
+/**
+ * The one composer that may not queue, saying so instead of failing.
+ *
+ * A draft is a chat tab with nothing behind it. Letting Send look ordinary here would produce the
+ * failure this whole change is about — a control that looks live and only reveals itself on the press.
+ */
+test("says a new conversation needs a server, rather than pretending to start one", async ({ page }) => {
+    await signIn(page);
     await page.getByTestId("corner-agent").click();
     const panel = page.locator("[data-testid=layout-instance][data-kind=chat]");
     await expect(panel).toBeVisible();
     await panel.getByTestId("agent-new").click();
 
-    // Something to send, so that `empty` is not the reason it is disabled — the point of the test is
-    // the other reason.
     await panel.getByTestId("agent-composer").locator(".cm-content").click();
-    await page.keyboard.type("what changed here today");
-    const send = panel.getByTestId("agent-send");
-    await expect(send).toBeEnabled();
+    await page.keyboard.type("start something new");
+    await expect(panel.getByTestId("agent-send")).toBeEnabled();
 
     try {
         await harness.goOffline();
         await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "offline", {
             timeout: 30_000
         });
-        await expect(send).toBeDisabled();
-        // Still typeable, and still holding what was typed.
-        await page.keyboard.type(" and yesterday");
-        await expect(panel.getByTestId("agent-composer")).toContainText("what changed here today and yesterday");
+        await expect(panel.getByTestId("agent-send")).toBeDisabled();
     } finally {
         await harness.goOnline();
     }
-
     await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "online", { timeout: 60_000 });
-    await expect(send).toBeEnabled();
+    await expect(panel.getByTestId("agent-send")).toBeEnabled();
 });

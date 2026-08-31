@@ -184,9 +184,13 @@ The app then updates itself from that instance, installing on the way out (ADR 0
 Settings → Desktop app lists what is available. "Latest" is `publishedAt desc` rather than highest
 semver, so each publish supersedes what came before and there is no delete route.
 
-Raising `nativeContract` is three files in one commit: `packages/client/native-contract.ts`,
+Raising `nativeContract` is three files in one commit: `packages/client/src/lib/native-contract.ts`,
 `packages/desktop/src/shell-source.ts` and `packages/desktop/preload.cjs`. The comment at the top of
-the first one is the rule.
+the first one is the rule. The number lives under `src/` — and not beside the Vite plugin that emits
+it, `packages/client/native-contract.ts`, which is where it used to be — because the shell imports it
+too, and that module reads the build output off the disk: importing it from a component pulled
+`node:crypto` into the browser graph and broke the dev sign-in screen while a production build
+tree-shook the evidence away.
 
 `npm run test:desktop` is **not** in `check` — it attaches to a server that is already running
 (`NOTE_URL`, which `npm run dev` provides) rather than starting one, so it cannot follow `test:e2e`,

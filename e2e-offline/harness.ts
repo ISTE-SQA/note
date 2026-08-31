@@ -114,6 +114,13 @@ export interface Harness {
     /** Stops forwarding, so the origin can reach nothing. */
     goOffline: () => Promise<void>;
     /**
+     * **Something answers, and it is not the server.** A forwarded port whose far end has gone
+     * replies 401 rather than failing, so every test the app makes for reachability passes.
+     */
+    goRude: () => void;
+    /** Undoes {@link Harness.goRude} without touching the session or the copy. */
+    goPolite: () => void;
+    /**
      * **The network vanishing without saying so**, which is the case a heartbeat exists for and the
      * one {@link goOffline} does not cover: destroying a socket fires `close` and the shell reconnects
      * on the spot. A cable pulled, a tunnel dropped, a laptop carried out of range does none of that
@@ -151,8 +158,28 @@ async function startProxy(port: number): Promise<Server> {
      * that has gone swallows new attempts too, which is what this flag is.
      */
     let silent = false;
+    /**
+     * Whether this proxy answers *instead of* the server — a dead tunnel, a captive portal, a reverse
+     * proxy whose upstream is gone.
+     *
+     * The case {@link Harness.goOffline} and {@link Harness.goSilent} both miss, and the one a real
+     * report arrived about. Neither of those produces an **answer**: one refuses the connection and
+     * the other swallows it, and the desktop app treats both correctly because its `fetch` throws.
+     * A machine reached through a forwarded port does something else entirely when the far end goes
+     * — it replies, with a 401 of its own — and an app whose whole test for "is the server there" is
+     * whether a request came back then believes it is online, forwards the 401 to the window, and
+     * serves nothing from the copy it is holding.
+     */
+    let rude = false;
     const proxy = createServer((incoming, outgoing) => {
         if (silent) {
+            return;
+        }
+        if (rude) {
+            // What a dev-tunnel endpoint says when it cannot reach the machine behind it. Note's own
+            // 401 is JSON in the platform's error shape; this is deliberately not.
+            outgoing.writeHead(401, { "content-type": "text/html" });
+            outgoing.end("<html><body>401 Unauthorized</body></html>");
             return;
         }
         const forwarded = httpRequest(
@@ -186,6 +213,10 @@ async function startProxy(port: number): Promise<Server> {
      * at all: the whole question it answers is whether this socket is up.
      */
     proxy.on("upgrade", (incoming, socket, head) => {
+        if (rude) {
+            socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+            return;
+        }
         if (silent) {
             return;
         }
@@ -232,9 +263,21 @@ async function startProxy(port: number): Promise<Server> {
         },
         start: () => {
             silent = false;
+            rude = false;
             for (const socket of paused) {
                 socket.resume();
             }
+        },
+        beRude: () => {
+            rude = true;
+            // The live connections go too, or the socket that is already open keeps working and the
+            // window has no reason to ask this proxy anything.
+            for (const socket of live) {
+                socket.destroy();
+            }
+        },
+        bePolite: () => {
+            rude = false;
         }
     });
 
@@ -250,7 +293,10 @@ const sockets = new WeakMap<Server, Set<Socket>>();
 /** The upstream half of each upgraded connection, for the silent-network case. */
 const upstreamSockets = new WeakMap<Server, Set<Socket>>();
 /** How to turn each proxy into a black hole, and back. See {@link Harness.goSilent}. */
-const silence = new WeakMap<Server, { stop: () => void; start: () => void }>();
+const silence = new WeakMap<
+    Server,
+    { stop: () => void; start: () => void; beRude: () => void; bePolite: () => void }
+>();
 
 /**
  * Closing it **and dropping what is already connected**.
@@ -319,6 +365,16 @@ export async function startHarness(): Promise<Harness> {
         goSilent: () => {
             if (proxy) {
                 silence.get(proxy)?.stop();
+            }
+        },
+        goRude: () => {
+            if (proxy) {
+                silence.get(proxy)?.beRude();
+            }
+        },
+        goPolite: () => {
+            if (proxy) {
+                silence.get(proxy)?.bePolite();
             }
         },
         goOffline: async () => {

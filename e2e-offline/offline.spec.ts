@@ -649,3 +649,57 @@ test("says a new conversation needs a server, rather than pretending to start on
     await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "online", { timeout: 60_000 });
     await expect(panel.getByTestId("agent-send")).toBeEnabled();
 });
+
+/**
+ * **Something answers, and it is not the server.**
+ *
+ * The case the other two ways of being unreachable do not cover, and the one a report arrived about:
+ * a machine reached through a forwarded port does not fail when the far end goes — the forwarder
+ * replies, `401`, with a page of its own. The desktop app's whole test for "is the server there" is
+ * whether a request came back, so it believes it is online, hands the 401 to the window, and serves
+ * nothing out of the copy it is holding. The console fills with 401s on `/api/containers/roots`,
+ * `/api/plugins/runtime` and the rest, and nothing anywhere says the word offline.
+ *
+ * A reload, because that is when it is worst: every one of those requests is a startup request, and
+ * an app that cannot answer them has no tree, no plugins and no session.
+ */
+test("goes offline when something else answers for the server", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
+
+        harness.goRude();
+        await page.reload();
+
+        // The copy answers, exactly as it does when the network is simply gone.
+        await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "offline", {
+            timeout: 30_000
+        });
+    } finally {
+        harness.goPolite();
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
+/**
+ * The other half of the rule above: a **real** refusal still gets through.
+ *
+ * The risk in treating a 401 as evidence of an impostor is that every genuine one stops working too —
+ * an expired session would answer from the copy for ever and nobody could be signed out. The platform
+ * answers every failure in its own envelope, which is exactly what tells the two apart, so this asks
+ * the server something it will really refuse and insists on hearing the refusal.
+ */
+test("passes a real refusal through, rather than reading it as no server", async ({ page }) => {
+    await signIn(page);
+    const answer = await page.evaluate(async () => {
+        const response = await fetch("/api/containers/roots", {
+            headers: { authorization: "Bearer nonsense.that.is.not.a.token" }
+        });
+        return { status: response.status, offline: response.headers.get("x-note-offline") };
+    });
+    expect(answer.status, "the server's own 401, not this machine's 503").toBe(401);
+    expect(answer.offline, "and not marked as having been answered locally").toBeNull();
+});

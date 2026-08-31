@@ -396,36 +396,32 @@ export class LocalOrigin {
             // coping with it and none of them is a place a caller would think to look. See
             // {@link LocalOrigin.seemsOffline}.
             this.failedAt = Date.now();
+            await this.answerWithoutServer(request, url, response, path, store, error);
+            return;
+        }
 
-            // Search is the one thing the copy cannot answer from a stored response — a query it has
-            // never seen has no cached answer — so it has an index of its own (ADR 0044).
-            if (this.options.search && url.pathname === "/api/search") {
-                await this.answerSearch(url, response);
-                return;
-            }
-
-            // The session, which this process is holding and the server is not there to renew.
-            if (request.method === "POST" && url.pathname === "/api/auth/refresh") {
-                this.answerRefreshOffline(response);
-                return;
-            }
-
-            // The network, not the server. Everything the local copy has is fair game; everything it
-            // does not have is an honest failure the shell can show, rather than a hang.
-            const held = store?.get(path);
-            if (held) {
-                this.options.log.debug({ path }, "answered from the local copy");
-                this.answerFromStore(response, held);
-                return;
-            }
-            this.options.log.debug({ err: error, path }, "no server and nothing stored");
-            response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
-            response.end(
-                JSON.stringify({
-                    code: "offline",
-                    message: "This machine cannot reach the server, and does not have a copy of this."
-                })
+        /*
+         * **An answer is not proof that the server answered.**
+         *
+         * Every test this proxy made for "is the server there" was whether a request came back, and
+         * the thing between this machine and the server is not always a wire. A forwarded port, a
+         * dev tunnel, a captive portal and a reverse proxy whose upstream has gone all *reply* when
+         * the far end is unreachable — with a 401 of their own — so `fetch` resolves, this code
+         * concluded the server was fine, and the window was handed the 401. The copy was never
+         * consulted, nothing said the word offline, and the 401 on `/api/auth/refresh` read as a dead
+         * session: the app fell back to the sign-in screen while holding a complete local copy of the
+         * workspace. Reported as "offline detection is still broken", and it was.
+         *
+         * So a reply that could only have come from something in between is treated exactly as a
+         * refused connection is. {@link fromThePlatform} is the test, and it is deliberately narrow.
+         */
+        if (!(await fromThePlatform(upstream))) {
+            this.failedAt = Date.now();
+            this.options.log.info(
+                { path, status: upstream.status },
+                "something answered for the server; treating it as unreachable"
             );
+            await this.answerWithoutServer(request, url, response, path, store);
             return;
         }
 
@@ -530,6 +526,53 @@ export class LocalOrigin {
      * completed one; and a session last proven longer ago than the grace period is one this app
      * should stop vouching for on its own.
      */
+    /**
+     * Everything this machine can do when the server is not reachable, whether it said so or not.
+     *
+     * Extracted so that a connection which is refused and a connection which is *answered by
+     * something else* take the same path. They are the same situation — the platform did not hear the
+     * request — and the only difference is how loudly the network lied about it.
+     */
+    private async answerWithoutServer(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        path: string,
+        store: LocalStore | undefined,
+        error?: unknown
+    ): Promise<void> {
+        // Search is the one thing the copy cannot answer from a stored response — a query it has
+        // never seen has no cached answer — so it has an index of its own (ADR 0044).
+        if (this.options.search && url.pathname === "/api/search") {
+            await this.answerSearch(url, response);
+            return;
+        }
+
+        // The session, which this process is holding and the server is not there to renew. This is
+        // the line that keeps somebody signed in through a tunnel that answers 401 to everything.
+        if (request.method === "POST" && url.pathname === "/api/auth/refresh") {
+            this.answerRefreshOffline(response);
+            return;
+        }
+
+        // The network, not the server. Everything the local copy has is fair game; everything it
+        // does not have is an honest failure the shell can show, rather than a hang.
+        const held = store?.get(path);
+        if (held) {
+            this.options.log.debug({ path }, "answered from the local copy");
+            this.answerFromStore(response, held);
+            return;
+        }
+        this.options.log.debug({ err: error, path }, "no server and nothing stored");
+        response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
+        response.end(
+            JSON.stringify({
+                code: "offline",
+                message: "This machine cannot reach the server, and does not have a copy of this."
+            })
+        );
+    }
+
     private answerRefreshOffline(response: ServerResponse): void {
         const session = this.options.session;
         const user = session.user();
@@ -1067,6 +1110,47 @@ export class LocalOrigin {
  */
 function immutableAsset(url: URL): boolean {
     return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && /-[0-9a-f]{8,}\./.test(url.pathname);
+}
+
+/**
+ * The statuses something in between invents when it cannot reach the machine behind it.
+ *
+ * Narrow on purpose. Every one of these is a status the platform *also* uses, so none of them is
+ * evidence on its own — what follows is a look at the body, and the list exists only to keep that
+ * look off the ordinary path. A 200, a 404, a 429 are answers nothing but the platform would give to
+ * these routes.
+ */
+const spokenFor = new Set([401, 403, 407, 502, 503, 504, 511]);
+
+/**
+ * Whether this answer came from a Note server, judged from the answer alone.
+ *
+ * There is no header to check — the platform stamps nothing that identifies it, and inferring it from
+ * the security headers would be reading a library's defaults as a signature. What it does do, without
+ * exception, is answer every failure in one shape: `{"error":{"code":…}}`. A dev tunnel with no
+ * machine behind it, a captive portal and a reverse proxy with a dead upstream all answer in their
+ * own, and none of them has ever heard of that envelope.
+ *
+ * Cloned rather than read, so the body is still there for the window when the answer turns out to be
+ * genuine. These bodies are one short sentence; nothing here is streamed.
+ *
+ * Wrong in the safe direction by construction: anything it cannot parse is treated as an impostor,
+ * which costs an answer from the local copy instead of an error the window could not have used
+ * anyway.
+ */
+async function fromThePlatform(upstream: Response): Promise<boolean> {
+    if (!spokenFor.has(upstream.status)) {
+        return true;
+    }
+    if (!(upstream.headers.get("content-type") ?? "").includes("json")) {
+        return false;
+    }
+    try {
+        const body = (await upstream.clone().json()) as { error?: { code?: unknown } };
+        return typeof body?.error?.code === "string";
+    } catch {
+        return false;
+    }
 }
 
 /** The platform's error shape, so a failure offline reads like any other failure. */

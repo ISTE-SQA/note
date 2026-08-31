@@ -9117,3 +9117,44 @@ before and after, on a received mail, a mail folder and thread, a wiki site and 
 server, group, channel and message, and a directory for contrast. The offline half is
 `packages/desktop/test/structure.test.ts` against the real `LocalOrigin` over real HTTP — this box has
 no keyring, so the app itself cannot reach that code.
+
+## 2026-08-31 — 4242 is the application, not a development server
+
+`npm run dev` ran `vite dev` on 4242, and that quietly made half the desktop app
+undevelopable against a checkout. `shell-source.ts` detects a shell with `/@vite/client` in it,
+serves it live, refuses to write it down, and **deletes** any cache an earlier launch left — correctly,
+because a Vite module graph _is_ the server and a cached `/src/main.ts` imports a dependency URL whose
+hash died with the last restart. Pointed at 4242 the app therefore could never cache a shell and never
+go offline, and nothing on screen said so: ADR 0039, 0041, 0043 and 0046 were all out of reach of the
+one command anybody runs.
+
+The `preview` block in `packages/client/vite.config.ts` had been written for exactly this and was
+never wired up. Now `vite build --watch` feeds `vite preview` on `CLIENT_PORT`, so what answers at the
+address `PUBLIC_ORIGIN`, the render service, `CLIENT_URL` and a desktop installation all name is the
+shell as it ships — hashed assets, the real CSP, and `native-contract.json` beside `index.html`, which
+is what the app's cheap "same build?" check reads.
+
+**One client setup, deliberately.** No hot module replacement: a change is a rebuild — about two
+seconds warm, eight from cold — and a reload. Watch for `built in …` on the `[shell-build]` lines
+before reloading, or you are looking at the previous one. `npm run -w @note/client dev` is still there
+by hand on `CLIENT_DEV_PORT` (4243) for dense CSS work, and nothing else knows that port exists.
+`[client]` waits for `packages/client/dist/index.html`, because `vite preview` exits on an empty
+`dist` and the supervisor reads any exit as a reason to stop everything.
+
+### What running e2e on the real thing turned up
+
+Two specs had been green for reasons that were not about the product, and both failed the moment the
+suite met a built shell.
+
+- The notification badge asserted `/^(oklch|rgb)/` on its tint. The production CSS minifier rewrites
+  `oklch()` to `lab()` — the same colour, a syntax `vite dev` never emits — so the assertion was
+  really about which pipeline served the stylesheet.
+- The capture spec reset the layout and reloaded, expecting no tabs, and got two. `resetLayout`
+  deletes what the _server_ has, and **a workspace is not on the server until somebody saves it**: the
+  tabs were a `local-…` group in `localStorage`, which `load()` adopts before it asks the server
+  anything. Clearing the keys and reloading does not work either — navigating away fires `pagehide`,
+  the shell flushes its layout on the way out, and they are rewritten before the new document reads
+  them. `resetWorkspaces` clears them from inside the new document with an init script.
+
+Both are worth reading as a pair: the suite was measuring the development pipeline in one case and a
+race in the other, and neither could have been found while 4242 was Vite. 125 passed, 0 failed.

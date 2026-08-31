@@ -9225,8 +9225,10 @@ connection dot never went red and Check for updates "did nothing".
   upstream attempt (`seemsOffline`), on the ordinary proxy path *and* in `forwardJson`, because a
   structural change or a deferrable send returns before the ordinary path is reached.
 
-**And the general form, which is what the report was really about.** Twenty-one plugin actions go
+**And the general form, which is what the report was really about.** Twenty plugin actions across four plugins go
 through `core.rpc`; exactly three may be queued (mail `send`, `sendInvitation`; rocketchat `send`).
+The agent is not among them — it reaches the server through `core.request`, so the guard does not
+cover it and its Send button is disabled directly.
 The guard is at the call, not on the buttons — the list of who may wait is the manifest's, already
 published to the shell for the offline half to read — and `core.reachability` lets a plugin take a
 control away before it is pressed rather than after. The agent's Send is the first to use it; its

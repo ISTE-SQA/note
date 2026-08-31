@@ -63,7 +63,20 @@ onMounted(async () => {
     }
 });
 
-const mode = computed(() => offlineState.value?.policy.mode ?? "recent");
+/**
+ * Which of the three is chosen — **`undefined` until this machine has said**, which it is for the
+ * first moment the panel is open.
+ *
+ * It used to fall back to `"recent"`, and that read as an answer: the panel opened with "What you
+ * have opened" highlighted and its limit field showing, then both jumped the instant the real policy
+ * arrived. Somebody watching that saw their setting change in front of them. A default is a sensible
+ * thing to *apply* when nobody has chosen — it is not a sensible thing to *display* as though
+ * somebody had, and the distinction is the whole of this bug.
+ *
+ * The wait is milliseconds, and it is the difference between a panel that settles and one that
+ * appears to change its mind.
+ */
+const mode = computed(() => offlineState.value?.policy.mode);
 const usage = computed(() => offlineState.value?.usage ?? { bytes: 0, rows: 0 });
 
 /**
@@ -348,7 +361,7 @@ const options = [
                 type="button"
                 class="flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50"
                 :class="mode === option.mode && 'border-brand bg-accent/40'"
-                :disabled="offlineBusy || offlineState?.available === false"
+                :disabled="mode === undefined || offlineBusy || offlineState?.available === false"
                 :data-testid="`offline-${option.mode}`"
                 :data-selected="mode === option.mode || undefined"
                 @click="option.mode === 'recent' ? chooseRecent() : choose({ mode: option.mode })"
@@ -379,7 +392,12 @@ const options = [
             </Button>
         </div>
 
-        <p class="text-sm text-muted-foreground" data-testid="offline-usage">
+        <!--
+            The same rule as the three options above: nothing is said until this machine has said it.
+            The fallback here reads "Using 0 B for 0 items on this machine", which is not a placeholder
+            — it is a sentence claiming the copy is empty, shown to somebody whose copy is not.
+        -->
+        <p v-if="offlineState" class="text-sm text-muted-foreground" data-testid="offline-usage">
             Using {{ formatBytes(usage.bytes) }} for {{ usage.rows }} {{ usage.rows === 1 ? "item" : "items" }} on this
             machine.
         </p>

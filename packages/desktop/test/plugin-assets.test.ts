@@ -63,11 +63,14 @@ let store: LocalStore;
 let plugins: PluginAssets;
 let dir: string;
 let answering = true;
+/** Set to answer every asset with a 429, which is what a default instance does part-way through. */
+let limiting = false;
 /** Every asset path the server was asked for, so a second pass can be shown to ask for nothing. */
 let asked: string[] = [];
 
 beforeEach(async () => {
     answering = true;
+    limiting = false;
     asked = [];
     upstream = createServer((request, response) => {
         if (!answering) {
@@ -82,6 +85,11 @@ beforeEach(async () => {
         const asset = /^\/api\/plugins\/([^/]+)\/assets(\/.+)$/.exec(request.url ?? "");
         if (asset) {
             asked.push(request.url!);
+            if (limiting) {
+                response.writeHead(429, { "content-type": "application/json", "retry-after": "60" });
+                response.end(JSON.stringify({ code: "rate_limited" }));
+                return;
+            }
             response.writeHead(200, { "content-type": "text/javascript" });
             response.end(`// ${asset[1]}${asset[2]}`);
             return;
@@ -192,6 +200,28 @@ describe("copying the plugins' code", () => {
         expect(progress.total).toBe(4);
         expect(progress.held).toBe(4);
         expect(progress.state).toBe("complete");
+    });
+
+    /**
+     * The asset route has a budget of its own and a bundle is more files than a page load, so a
+     * default instance says "slow down" part-way through. Spending the rest of the minute being
+     * refused would take the shell's own plugin loading down with it, in the window somebody is
+     * using — so the pass gives up its turn, and says so in those words rather than as a failure.
+     */
+    it("gives up its turn when the server says to slow down", async () => {
+        limiting = true;
+        await plugins.run();
+
+        const progress = plugins.progress();
+        expect(progress.state).toBe("incomplete");
+        expect(progress.message).toContain("limit");
+        // One chunk was tried, not all four files, and certainly not a thousand.
+        expect(asked.length).toBeLessThanOrEqual(6);
+
+        // And the next pass, on a fresh minute's budget, finishes the job.
+        limiting = false;
+        await plugins.run();
+        expect(plugins.progress().state).toBe("complete");
     });
 
     /**

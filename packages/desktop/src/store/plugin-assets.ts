@@ -154,17 +154,30 @@ export class PluginAssets {
 
         let bytes = 0;
         let failed = 0;
-        let gone = false;
-        for (let at = 0; at < missing.length && !gone; at += concurrency) {
+        let stop: string | undefined;
+        for (let at = 0; at < missing.length && !stop; at += concurrency) {
             const chunk = missing.slice(at, at + concurrency);
-            const sizes = await Promise.all(chunk.map((path) => this.fetch(path)));
-            const arrived = sizes.filter((size) => size !== undefined);
+            const answers = await Promise.all(chunk.map((path) => this.fetch(path)));
+            const arrived = answers.filter((answer): answer is { bytes: number } => typeof answer === "object");
             failed += chunk.length - arrived.length;
-            bytes += arrived.reduce((total, size) => total + size, 0);
-            // Six in a row and not one of them arrived: the network went, rather than one file being
-            // missing. Walking the remaining thousand to be refused a thousand times tells nobody
-            // anything, and the next pass starts from what is here.
-            gone = arrived.length === 0;
+            bytes += arrived.reduce((total, answer) => total + answer.bytes, 0);
+            if (answers.includes("limited")) {
+                /*
+                 * The asset route has a budget of its own — address-keyed, because it is
+                 * unauthenticated (§2.3) — and a bundle is more files than a page load. Spending the
+                 * rest of it on requests that will be refused would take the *shell's* plugin
+                 * loading down with it, in the window somebody is using right now.
+                 *
+                 * So the pass gives up its turn rather than grinding through, and the timer brings it
+                 * back a few minutes later to a fresh minute's budget. What it copied stays copied,
+                 * so each pass starts further on than the last.
+                 */
+                stop = "The server's limit for plugin files was reached. It carries on in a few minutes.";
+            } else if (arrived.length === 0) {
+                // Six in a row and not one arrived: the network went, rather than one file being
+                // missing. Being refused another thousand times tells nobody anything.
+                stop = "The server stopped answering. It carries on from here when there is one.";
+            }
             this.progressState = {
                 ...this.progressState,
                 held: this.progressState.held + arrived.length,
@@ -180,9 +193,8 @@ export class PluginAssets {
             // Named rather than rounded away: a plugin whose origin is down copies as far as it can,
             // and calling that complete would be a promise this machine cannot keep.
             ...(failed > 0 && {
-                message: gone
-                    ? "The server stopped answering. It carries on from here when there is one."
-                    : `${failed} of ${this.progressState.total} files could not be fetched. It tries again later.`
+                message:
+                    stop ?? `${failed} of ${this.progressState.total} files could not be fetched. It tries again later.`
             })
         };
     }
@@ -215,10 +227,22 @@ export class PluginAssets {
         return { wanted: [...wanted], undeclared };
     }
 
-    /** Fetches one file, answering with its size, or `undefined` when it did not arrive. */
-    private async fetch(path: string): Promise<number | undefined> {
+    /**
+     * Fetches one file: its size, `"limited"` when the server said to slow down, or nothing.
+     *
+     * A 429 is told apart from a failure because the two deserve different sentences and different
+     * behaviour — one is "wait", the other is "this file is not there" — and a panel that calls a
+     * rate limit an error is a panel that reports a working system as broken.
+     */
+    private async fetch(path: string): Promise<{ bytes: number } | "limited" | undefined> {
         const answer = await this.warm(path);
-        return answer?.status === 200 ? answer.body.length : undefined;
+        if (!answer) {
+            return undefined;
+        }
+        if (answer.status === 429) {
+            return "limited";
+        }
+        return answer.status === 200 ? { bytes: answer.body.length } : undefined;
     }
 
     /**

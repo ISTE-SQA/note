@@ -2,7 +2,44 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-30 (last): the chat has two side panels, and can make a room.**
+**2026-08-31 (last): the desktop app stops caching a development server, and stays signed in.**
+
+Reported: opening the app with the server down showed a sign-in screen "even though I signed in
+yesterday, which does not make any sense"; starting the server then gave a blank window and a console
+full of 404s for `/node_modules/.vite/deps/vue.js?v=036c2404` and a Vite HMR socket to 4242.
+
+- **A development shell is used live and never written down** (`shell-source.ts`). The app had cached
+  Vite's `index.html`, `/@vite/client` and the whole `/src/*` module graph, so the second launch
+  served yesterday's `main.ts` — which imports a dependency URL whose hash Vite had since moved on
+  from — and a launch with no server served a page whose module graph _is_ the server. A cache that
+  an older build already filled that way is recognised on the way out and dropped, so the app is
+  fixed by being opened. With no server it now falls back to the installer's build, which works.
+- **Everything that is not content-hashed is network-first.** The file's own comment said so; the
+  code was cache-first for every path, which freezes a mutable name at whatever it said the first
+  time it was ever fetched. `/assets/` stays cache-first for ever, because Vite hashes those names.
+- **A contract that is not JSON is not a refusal.** Every single-page deployment answers an unknown
+  path with `index.html` (`try_files $uri $uri/ /index.html`; Vite does the same), so
+  `/native-contract.json` came back as HTML and threw out of `JSON.parse` — abandoning the refresh
+  before `index.html` was ever fetched. And a `text/html` answer is no longer cached under the name
+  of a file the server does not have.
+- **The session survives the server being gone for a fortnight** (`origin.ts`, ADR 0045's "offline
+  session grace period", which `lastOnline` was being written for and nothing read). `POST
+/api/auth/refresh` with no network is answered by this process out of the refresh token in the
+  keyring and the user it remembers from the last answer that carried one — sealed in `session.json`
+  beside the token, because `/api/auth/*` is the one thing the local copy must not keep. The access
+  token is a `note-offline.` placeholder: nothing offline reads a bearer, and the updater, the
+  socket and the restore all treat one as not being signed in, so it is never spoken upstream.
+- Refusals are separate and honest: no token, no remembered user, or a session last proven more than
+  14 days ago (inside the server's own 30-day `REFRESH_TOKEN_TTL`) each answer 401. A machine with no
+  OS keyring keeps no token and no user, so it signs in again every launch, as it always has — the
+  log line is "no OS keyring".
+
+Verified against the real app on the dev stack: a profile poisoned by the old build is purged on the
+next launch and loads live; nothing is written to `shell-cache` while pointed at Vite; with the server
+taken away the window is the bundled shell rather than a blank page. The desktop e2e suite is green,
+and each new unit test was checked against the old code first.
+
+**2026-08-30: the chat has two side panels, and can make a room.**
 
 Reported: "there should be a button to open a side panel for all threads/discussions (only in the
 applicable ones); the concrete one should then be a subpage with a back button in the top left, like

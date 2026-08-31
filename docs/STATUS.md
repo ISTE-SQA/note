@@ -9246,3 +9246,38 @@ and no UI reads it), and the same behaviour when RocketChat or the mail server i
 up, which has no server-side retry queue at all. The remaining online-only plugin buttons — the
 `refresh` actions in mail, rocketchat and mediawiki, and literature's lookups — now fail with a clear
 message rather than being disabled up front.
+
+## 2026-08-31 — an answer is not proof the server answered (0.1.11)
+
+**The offline half was never entered, and the app fell back to the sign-in screen.** Reported as
+"offline detection is still broken", with a console full of 401s on every startup route
+(`/api/containers/roots`, `/api/plugins/runtime`, `/api/notifications`) and nothing saying offline.
+
+The 401 was the whole clue: the two failures already covered — a refused connection and a silent one —
+both make `fetch` **throw**, and the proxy's entire test for "is the server there" was whether a
+request came back. What sits between a machine and this server is not always a wire. A forwarded port,
+a dev tunnel, a captive portal and a reverse proxy with a dead upstream all *reply* when the far end
+is unreachable, so `fetch` resolved, the copy was never consulted, and the 401 on `/api/auth/refresh`
+read as a dead session — the app offered a login form while holding a complete copy of the workspace.
+
+There is no header to check. The platform stamps nothing that identifies it, and reading helmet's
+defaults as a signature would be inventing one. What it does do without exception is answer every
+failure as `{"error":{"code":…}}`, which nothing in between has heard of. So on the handful of
+statuses an intermediary invents (401, 403, 407, 502, 503, 504, 511) the **body** decides, and an
+answer that could only have come from something else takes the path a refused connection takes. The
+fallback is extracted rather than duplicated: the two are one situation, differing only in how loudly
+the network lied.
+
+`e2e-offline` gained `goRude()` — a proxy that answers 401 instead of failing — and two tests: the
+copy answers through it, and a **genuine** 401 still reaches the window. Without the second, an
+expired session would answer from the copy for ever and nobody could ever be signed out.
+
+Also in this round: `rocketchat.react` and `rocketchat.edit` are deferrable (the pinned list in
+`manifests.test.ts` is the record of that decision), and a prompt written in an agent chat with no
+server now waits in the transcript and is picked up on reconnect — its queue is in the chat plugin,
+not the outbox, because `agentSend` is a socket frame rather than an HTTP request. A **draft** chat is
+the exception and says so: its first message creates the chat over HTTP and switches the tab to what
+comes back, so there is an id the caller reads, and an action whose result is read may not wait.
+
+**Published 0.1.11 (win-x64)**, verified the way ADR 0101 asks: sha512 against the bytes on disk and a
+112,644,716-byte download through 4242.

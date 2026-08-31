@@ -146,11 +146,43 @@ ago, so the tree can be spotless while the control has never once been in force.
 the npm that is running it and fails on this, because it is the failure that is invisible otherwise.
 `scripts/dependency-cooldown.mjs` has the reasoning.
 
-**Desktop releases go through the instance** (ADR 0101). Build with `desktop:build` (Windows, in
-Docker) or `desktop:package -- --linux`, then `desktop:publish --endpoint <url>` with `NOTE_TOKEN`
-set to a personal access token carrying `releases:write` (ADR 0100) — Settings → Access tokens mints
-one, and only an administrator may hold that scope. The app then updates itself from whichever
-instance it is pointed at, and Settings → Desktop app lists the installers for every platform.
+### Releasing the desktop app (ADR 0101)
+
+**Work out which half you changed, before anything else.** `packages/client` and `packages/plugins/*`
+are fetched from whichever server the app is pointed at and cached (ADR 0039), so a change there
+reaches every installed app on its next launch — rebuild the client, and that is the whole of it.
+`packages/desktop/src`, `preload.cjs` and everything else in the main process reach **nobody** until
+an installer is built and published. A feature that spans both halves is therefore half-delivered by
+default, and looks from outside like a feature that does not work: on 2026-08-31 a shell shipped a
+settings panel for something the installed main process had never heard of, and the report was "I
+waited forever and nothing appeared".
+
+The rule that follows: a field added to an IPC answer is **optional for ever** — every app older than
+it sends nothing — and the shell must render that absence as _this app cannot say_, never as zero and
+never as silence.
+
+Four steps, in this order:
+
+1. **Bump `packages/desktop/package.json`**, in a commit of its own (`desktop: 0.1.9`). Without a new
+   version there is nothing for electron-updater to offer, however good the build is.
+2. **Build.** `npm run desktop:build` (Windows, in Docker with Wine) or
+   `npm run desktop:package -- --linux`. Minutes, and **run it alone**: a workspace build inside the
+   container beside a test run outside it has OOM-killed this machine and taken the API with it.
+3. **Publish.** `NOTE_TOKEN=<pat> npm run desktop:publish -- --endpoint <url> --dir dist/desktop`,
+   with `--dry-run` first — `dist/desktop` accumulates, and that line names the artefact it picked
+   beside the version it would give it. The token needs `releases:write` (ADR 0100), which only an
+   administrator may hold: Settings → Access tokens mints one, and a session with no browser can
+   `POST /api/tokens {"scopes":["releases:write"],"expiresInDays":1}` as the seed admin. The secret
+   comes back exactly once. `DELETE /api/tokens/:id` when the upload is done.
+4. **Check what you published, not that the command exited.** The `sha512` in
+   `/api/desktop/updates/<platform>/latest.yml` against the bytes on disk, and a download of the
+   artefact **through the address the app is actually pointed at** rather than the API's own port —
+   in a development setup that is a proxy in front of the API, and it is the one hop nothing else has
+   exercised.
+
+The app then updates itself from that instance, installing on the way out (ADR 0104), and
+Settings → Desktop app lists what is available. "Latest" is `publishedAt desc` rather than highest
+semver, so each publish supersedes what came before and there is no delete route.
 
 Raising `nativeContract` is three files in one commit: `packages/client/native-contract.ts`,
 `packages/desktop/src/shell-source.ts` and `packages/desktop/preload.cjs`. The comment at the top of

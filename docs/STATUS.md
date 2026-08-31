@@ -9607,3 +9607,39 @@ when it changes, rather than repeating itself every thirty seconds and doubling 
 of an outage.
 
 **Published 0.1.18 (win-x64)**, verified through 4242: 112,669,259 bytes, sha512 matching disk.
+
+## 2026-09-01 — the question with nothing of ours in the answer (0.1.19)
+
+The diagnostics report settled what a week of reasoning could not. The app had held a **live,
+ping-answered socket to the server for 835 seconds** — `gateway.online: true`, `awaitingPong: false`,
+`secondsSinceAttempt: 834.9` — while every HTTP request ended the same way:
+
+```
+still cannot reach the server   deadline=20000   AbortError
+```
+
+So the server was up and answering, and only _new requests_ were dying. And from inside `fetch` those
+look identical whether nothing is listening, something accepted and never spoke, or **our own HTTP
+client never dialled at all**. Three faults, three different owners, no way to choose.
+
+So the proxy opens a **bare socket** to the same address and says what happened — connected, refused,
+or timed out. Nothing is sent, nothing is read; it runs on the first failure and then on the
+thirty-second rhythm of the line beside it.
+
+**And when the answer is "connected" while requests keep failing, the app acts on it.**
+`setGlobalDispatcher` — which `VpnRoute` calls — replaces the client every `fetch` in this process
+uses, and if what it points at cannot carry traffic then every request hangs while a socket opened
+earlier goes on working perfectly. That is the observed state exactly, and it is what restarting the
+app has always fixed. On that evidence and only that, the HTTP client goes back to a fresh direct one,
+and a tunnel that was up is stood down so `auto` decides again from what is true now.
+
+**The VPN said nothing in the log and nothing in the report.** It is the one thing this process does to
+its own networking, it changes where every request goes, and it was invisible — which is most of why
+this took as long as it did. Every state change is logged now, the dispatcher swap loudest of all, and
+the diagnostics carry it.
+
+Both halves are tested against a server that accepts connections and never says a word: the bare
+socket reports `refused` on a dead port, and `connected` plus a failing proxy puts the HTTP client
+back on the direct path.
+
+**Published 0.1.19 (win-x64)**, verified through 4242: 112,671,315 bytes, sha512 matching disk.

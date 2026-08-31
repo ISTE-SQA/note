@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createLogger } from "../packages/desktop/src/logger.js";
+import { createLogger, type Level } from "../packages/desktop/src/logger.js";
 import { LocalOrigin, type RunningOrigin } from "../packages/desktop/src/origin.js";
 import { Session } from "../packages/desktop/src/session.js";
 import { ShellSource } from "../packages/desktop/src/shell-source.js";
@@ -362,7 +362,10 @@ async function freePort(): Promise<number> {
 
 export async function startHarness(): Promise<Harness> {
     const dir = mkdtempSync(join(tmpdir(), "note-offline-e2e-"));
-    const log = createLogger({ level: "error", console: false });
+    // Quiet by default; `OFFLINE_LOG=debug` turns the origin's own account of every request on,
+    // which is the only way to see whether a window that is doing nothing is still asking anything.
+    const level = (process.env.OFFLINE_LOG as Level | undefined) ?? "error";
+    const log = createLogger({ level, console: level !== "error" });
 
     const port = await freePort();
     let proxy: Server | undefined = await startProxy(port);

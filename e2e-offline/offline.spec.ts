@@ -867,3 +867,46 @@ test("goes red when the socket is fine and nothing else is", async ({ page }) =>
         await removeFixture(fixture.id, fixture.token);
     }
 });
+
+/**
+ * Coming back after a long spell, with nobody touching anything.
+ *
+ * **The number that matters is how long the ladder is.** Every test above goes offline for a few
+ * seconds, and a socket that has failed twice is a second away from trying again — so they all came
+ * back promptly and none of them was measuring the thing the report was about: "when it starts online
+ * and transitions to offline, even after waiting for 2min it does not reconnect automatically". A
+ * window that has been offline for a minute is at the top of a thirty-second backoff, and it could
+ * hold a fresh answer from the server in its hand and still show red until that timer came round.
+ *
+ * So this one sits there first. The minute is the test.
+ */
+test("comes back promptly after a long spell offline, untouched", async ({ page }) => {
+    test.setTimeout(240_000);
+    await signIn(page);
+    const dot = page.getByTestId("rail-connection-dot");
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+    try {
+        await harness.goOffline();
+        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
+        // Long enough for the reconnection backoff to reach the top of its ladder, which is where a
+        // person who has been on a train is.
+        await page.waitForTimeout(60_000);
+
+        const backAt = Date.now();
+        await harness.goOnline();
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 60_000 });
+        const took = Date.now() - backAt;
+        // eslint-disable-next-line no-console
+        console.log(`came back from a long spell, untouched, after ${took}ms`);
+        /*
+         * One probe interval, one probe and a handshake — about four seconds, and under nine even on
+         * a loaded box. The number it is being told apart from is a rung of the ladder: fifteen to
+         * thirty seconds, landing uniformly, so a window that waits for one is usually well over this
+         * and occasionally lucky. The measurement above is printed for that reason — a regression
+         * shows as the figure trebling, whether or not this line is the thing that catches it.
+         */
+        expect(took, "a window holding proof the server answered must not wait out a backoff").toBeLessThan(9_000);
+    } finally {
+        await harness.goOnline();
+    }
+});

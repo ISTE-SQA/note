@@ -1,4 +1,6 @@
+import { answeringOffline } from "@/lib/api";
 import { api } from "@/state/auth";
+import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { reachability } from "@/state/reachability";
 
@@ -28,6 +30,20 @@ import { reachability } from "@/state/reachability";
  * Only while the window is visible. A hidden window is not being read, its timers are throttled by the
  * runtime anyway, and the first thing that happens when somebody looks at it again is a probe —
  * `visibilitychange` runs one immediately, so returning to a window is never a wait.
+ *
+ * ### The socket, which is the other half of coming back
+ *
+ * Clearing the offline mark is not on its own enough to say online: `reachability` also asks the sync
+ * socket, and a socket that has been failing for a minute is somewhere on a backoff ladder that ends
+ * at thirty seconds. So a window could have **proof** the server was answering — this probe, gone
+ * through and back — and go on showing a red dot for another half minute while a timer somewhere
+ * counted down to an attempt. Reported as "when it starts online and transitions to offline, even
+ * after waiting for 2min it does not reconnect automatically", and the asymmetry in that report is
+ * the ladder itself: a window that has only just started has climbed one or two rungs and comes back
+ * in a second, and one that has been offline a while is at the top of it.
+ *
+ * A backoff is a guess about when the network might be back. An answer is not a guess, so this is the
+ * third thing that empties the ladder — see the two beside it at the foot of `connection.ts`.
  */
 
 /** How often to ask while everything looks well. Cheap enough to be frequent, rare enough to be free. */
@@ -67,6 +83,13 @@ async function ask(): Promise<void> {
     asking = true;
     try {
         await api.request("/api/health", { signal: AbortSignal.timeout(patienceMs) });
+        // Through, and *not* out of the local copy: this window has just been handed something by the
+        // server itself. Nothing else in the shell knows that as certainly, so it is worth spending
+        // on the socket as well — `reconnectNow` does nothing when one is open or being opened, which
+        // is what keeps this from becoming a retry every four seconds.
+        if (!answeringOffline.value) {
+            connection.reconnectNow("this machine has just had an answer from the server");
+        }
     } catch (error) {
         // Expected, and not worth a warning: offline this is a 503 the desktop app wrote itself, and
         // in a browser it is a network error. Both have already said what they had to say — in the

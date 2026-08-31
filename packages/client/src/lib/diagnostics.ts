@@ -29,6 +29,8 @@ export interface AppDiagnostics {
     app?: Record<string, unknown>;
     server?: string | null;
     origin?: Record<string, unknown> | null;
+    /** Where this app's requests go: the VPN replaces the client every one of them uses. */
+    vpn?: Record<string, unknown> | null;
     gateway?: Record<string, unknown> | null;
     outbox?: Record<string, unknown> | null;
     update?: Record<string, unknown> | null;
@@ -148,6 +150,7 @@ export async function buildDiagnostics(): Promise<string> {
                     app: report.app,
                     server: report.server,
                     origin: report.origin,
+                    vpn: report.vpn,
                     gateway: report.gateway,
                     outbox: report.outbox,
                     update: report.update,

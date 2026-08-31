@@ -409,8 +409,37 @@ export class VpnRoute {
     }
 
     private announce(state: VpnState["state"]): void {
+        if (state !== this.state) {
+            // Said out loud, at last. Every one of these changes **where every request in this
+            // process goes**, and none of them was in the log — so an app that had quietly put its
+            // whole HTTP client behind a tunnel looked exactly like an app whose network had gone.
+            this.options.log.info({ from: this.state, to: state, reason: this.reason }, "the VPN changed state");
+        }
         this.state = state;
         this.options.onChange?.();
+    }
+
+    /**
+     * Puts every request in this process back on the direct path.
+     *
+     * **The one thing this app does to itself that it cannot see.** `setGlobalDispatcher` replaces the
+     * client every `fetch` uses, and if the thing it points at cannot carry traffic then every request
+     * hangs while a socket opened earlier goes on working perfectly — an app insisting it cannot reach
+     * a server that is demonstrably there. A tunnel whose helper started but whose far end is
+     * unreachable does exactly that, and so does an HTTP client wedged for any other reason.
+     *
+     * Called only on evidence: the proxy has been failing *and* a bare socket to the server, dialled
+     * directly, connects. That combination means the network is fine and the fault is on this side of
+     * it, which is the same thing restarting the app fixes — this is that, without the restart.
+     */
+    resetHttp(why: string): void {
+        this.options.log.warn({ why, tunnel: this.state }, "putting this app's HTTP client back on the direct path");
+        setGlobalDispatcher(new Agent());
+        if (this.state === "up") {
+            // And stand the tunnel down, so `auto` gets to decide again from what is true now rather
+            // than from what was true when it went up.
+            this.down("requests were not getting through the tunnel");
+        }
     }
 
     /**

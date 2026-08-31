@@ -1,8 +1,9 @@
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as netServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
@@ -245,5 +246,116 @@ describe("the shell", () => {
         const response = await withSecret("/container/01a0-not-a-real-id");
         expect(response.status).toBe(200);
         expect(await response.text()).toContain("<!doctype html>");
+    });
+});
+
+/**
+ * The question with nothing of ours in the answer.
+ *
+ * Every failure this proxy records is a `fetch` that did not finish, and from inside `fetch` there is
+ * no telling "nothing is listening" from "something accepted and never spoke" from "our own client
+ * never dialled". Three faults, three different owners, and a log full of `AbortError` cannot choose
+ * between them — which is where a week of this stalled: an app insisting it could not reach a server
+ * that was demonstrably up, while holding a live socket to it.
+ *
+ * So the proxy opens a bare socket and says what happened. Nothing is sent and nothing is read.
+ */
+describe("when it cannot reach the server", () => {
+    it("says whether a socket to it can be opened at all", async () => {
+        const lines: { msg: string; fields: Record<string, unknown> }[] = [];
+        const loud = {
+            debug: () => {},
+            info: (fields: Record<string, unknown> | string, message?: string) =>
+                lines.push({
+                    msg: typeof fields === "string" ? fields : (message ?? ""),
+                    fields: typeof fields === "string" ? {} : fields
+                }),
+            warn: () => {},
+            error: () => {}
+        };
+        const dead = mkdtempSync(join(tmpdir(), "note-origin-dead-"));
+        const its = new Session(join(dead, "session.json"), box, loud);
+        // A port with nothing behind it: a connection there is refused rather than swallowed, which
+        // is one of the three answers this exists to tell apart.
+        its.setServerUrl("http://127.0.0.1:9");
+        const shell = new ShellSource({
+            bundled: join(dead, "bundled"),
+            cacheRoot: join(dead, "cache"),
+            session: its,
+            log: loud
+        });
+        mkdirSync(join(dead, "bundled"), { recursive: true });
+        writeFileSync(join(dead, "bundled", "index.html"), "<!doctype html>");
+        const lonely = new LocalOrigin({ session: its, shell, log: loud });
+        const there = await lonely.start();
+        try {
+            // `new URL`, not string concatenation: `running.url` carries the launch secret as a
+            // query, so appending a path to it produces a request for `/` — which the shell answers,
+            // cheerfully, and nothing about the proxy runs at all.
+            await fetch(new URL("/api/health", there.url), { headers: { [launchHeader]: there.secret } }).catch(
+                () => undefined
+            );
+            // The probe is started beside the failure rather than awaited by it: the request must not
+            // wait on a diagnostic.
+            await vi.waitFor(() => expect(lines.some((line) => line.msg.includes("bare socket"))).toBe(true), {
+                timeout: 10_000
+            });
+            const said = lines.find((line) => line.msg.includes("bare socket"))!;
+            expect(said.fields.tcp).toBe("refused");
+            expect(said.fields.port).toBe(9);
+        } finally {
+            await lonely.stop();
+            rmSync(dead, { recursive: true, force: true });
+        }
+    });
+
+    /**
+     * **The network is fine and we are not**, which is a state this app can reach on its own.
+     *
+     * `setGlobalDispatcher` replaces the client every `fetch` uses — the VPN does it — so if what it
+     * points at cannot carry traffic, every request hangs while a socket opened earlier goes on
+     * working perfectly. That is an app insisting it cannot reach a server that is demonstrably
+     * there, and the only thing that fixed it was restarting.
+     *
+     * The evidence is the pair: requests failing, *and* a bare socket to the same address opening on
+     * the first try. Here that is a server which accepts connections and never answers a word.
+     */
+    it("puts its HTTP client back on the direct path when the socket opens and nothing completes", async () => {
+        const quiet = netServer();
+        await new Promise<void>((resolve) => quiet.listen(0, "127.0.0.1", resolve));
+        const port = (quiet.address() as { port: number }).port;
+        const reset: string[] = [];
+        const dead = mkdtempSync(join(tmpdir(), "note-origin-quiet-"));
+        mkdirSync(join(dead, "bundled"), { recursive: true });
+        writeFileSync(join(dead, "bundled", "index.html"), "<!doctype html>");
+        const its = new Session(join(dead, "session.json"), box, log);
+        its.setServerUrl(`http://127.0.0.1:${port}`);
+        const shell = new ShellSource({
+            bundled: join(dead, "bundled"),
+            cacheRoot: join(dead, "cache"),
+            session: its,
+            log
+        });
+        const lonely = new LocalOrigin({
+            session: its,
+            shell,
+            log,
+            route: {
+                connect: () => Promise.reject(new Error("not used here")),
+                resetHttp: (why: string) => reset.push(why)
+            }
+        });
+        const there = await lonely.start();
+        try {
+            await fetch(new URL("/api/health", there.url), { headers: { [launchHeader]: there.secret } }).catch(
+                () => undefined
+            );
+            await vi.waitFor(() => expect(reset.length).toBeGreaterThan(0), { timeout: 15_000 });
+            expect(reset[0]).toContain("no request completes");
+        } finally {
+            await lonely.stop();
+            quiet.close();
+            rmSync(dead, { recursive: true, force: true });
+        }
     });
 });

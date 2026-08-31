@@ -63,6 +63,8 @@ export interface OriginOptions {
         handleUpgrade(request: IncomingMessage, socket: Socket, head: Buffer): void;
         /** Told when a request came back from the server, so its own socket need not wait out a backoff. */
         serverAnswered?(): void;
+        /** Whether this app has a live socket to the server, which is evidence the server exists. */
+        readonly online?: boolean;
     };
     /**
      * What is waiting to be sent (ADR 0043), and which actions may wait at all.
@@ -94,7 +96,17 @@ export interface OriginOptions {
      * hand, and so the one place the VPN cannot be applied by swapping a dispatcher. Absent means
      * straight out, which is what a machine that is already on the right network wants.
      */
-    route?: { connect(host: string, port: number, secure: boolean): Promise<Socket> };
+    route?: {
+        connect(host: string, port: number, secure: boolean): Promise<Socket>;
+        /**
+         * Puts every request in this process back on the direct path.
+         *
+         * Called when the proxy has been failing *and* a bare socket to the server opens: the network
+         * is fine and the fault is on this side of it, which is the one thing restarting the app has
+         * always fixed.
+         */
+        resetHttp?(why: string): void;
+    };
 }
 
 /**
@@ -176,6 +188,8 @@ const longOfflineMs = 60_000;
 const probeWhenLongOfflineMs = 20_000;
 /** How often to repeat "still cannot reach the server", so a log shows an outage's length. */
 const sayItAgainMs = 30_000;
+/** How long the bare-socket question may take. See {@link LocalOrigin.canOpenASocket}. */
+const socketProbeMs = 5_000;
 const probePath = "/api/health";
 
 /**
@@ -1056,16 +1070,27 @@ export class LocalOrigin {
                 );
                 this.gaveUpFirstAt = now;
                 this.saidSoAt = now;
+                // At the start of an outage as well as during it: the first failure is when what
+                // kind of failure it is matters most.
+                void this.canOpenASocket();
             } else if (now - this.saidSoAt >= sayItAgainMs) {
                 // **The transition alone is not enough.** A log that says "offline" once and then
                 // goes quiet for an hour cannot be told from a log of an app that has stopped
                 // running, and the length of an outage is most of what anybody wants from it.
                 this.saidSoAt = now;
+                // At the same rhythm, the question underneath all of this, asked at the level where
+                // there is nothing of ours to blame. See {@link LocalOrigin.canOpenASocket}.
+                void this.canOpenASocket();
                 this.options.log.info(
                     {
                         path: url.pathname,
                         forSeconds: Math.round((now - this.gaveUpFirstAt) / 1000),
                         deadline,
+                        // Whether the app's *own* socket to the server is alive at this moment. When
+                        // it is, the server exists and is answering — it is new connections that are
+                        // not getting through, which is a network doing something specific rather
+                        // than a server that has gone.
+                        socketAlive: this.options.gateway?.online === true,
                         // **The whole diagnosis is in here**: refused is a server that is not
                         // listening, timed out is one that is and did not answer, and an abort is
                         // this proxy cutting off a request that might have succeeded. Three
@@ -1082,6 +1107,62 @@ export class LocalOrigin {
     /** When the current run of not reaching the server began, and when that was last said out loud. */
     private gaveUpFirstAt = 0;
     private saidSoAt = 0;
+
+    /**
+     * Can this machine open a TCP connection to the server at all?
+     *
+     * **The one question with nothing of ours in the answer.** Every failure above is a `fetch` that
+     * did not finish, and from inside `fetch` there is no telling "nothing is listening" from
+     * "something accepted and never spoke" from "our own HTTP client is wedged and never dialled".
+     * Those are three faults with three different owners, and a log full of `AbortError` cannot
+     * choose between them — which is precisely where an investigation stalled.
+     *
+     * A bare socket, opened and immediately closed, answers it: **connected** means the path is
+     * clear and the fault is above this line; **refused** means nothing is listening there;
+     * **timed out** means something along the way is swallowing connections. Nothing is sent and
+     * nothing is read, so it cannot disturb a server, and it runs only on the thirty-second rhythm of
+     * the line beside it.
+     */
+    private async canOpenASocket(): Promise<void> {
+        const remote = this.options.session.serverUrl();
+        if (!remote) {
+            return;
+        }
+        const url = new URL(remote);
+        const secure = url.protocol === "https:";
+        const port = Number(url.port || (secure ? 443 : 80));
+        const at = Date.now();
+        const outcome = await new Promise<Record<string, unknown>>((resolve) => {
+            const socket = connectTcp({ host: url.hostname, port });
+            const done = (fields: Record<string, unknown>): void => {
+                socket.destroy();
+                resolve(fields);
+            };
+            socket.setTimeout(socketProbeMs, () => done({ tcp: "timed out", afterMs: Date.now() - at }));
+            socket.once("connect", () => done({ tcp: "connected", inMs: Date.now() - at }));
+            socket.once("error", (error: NodeJS.ErrnoException) =>
+                done({ tcp: "refused", code: error.code, afterMs: Date.now() - at })
+            );
+        });
+        this.options.log.info(
+            { host: url.hostname, port, ...outcome },
+            "asked whether a bare socket to the server can be opened at all"
+        );
+
+        /*
+         * **The network is fine and we are not.**
+         *
+         * A socket opens, directly, to the address every failing request was for — so nothing between
+         * this machine and the server is refusing or swallowing anything, and the requests are dying
+         * on this side of the wire. That is what a stale dispatcher looks like (a tunnel whose helper
+         * started and whose far end cannot deliver), and what a wedged HTTP client looks like, and
+         * both are cured by the thing a person discovers on their own: restart the app. This is that,
+         * without the restart, and it is rate-limited by the rhythm this runs on.
+         */
+        if (outcome.tcp === "connected" && this.impatient()) {
+            this.options.route?.resetHttp?.("a socket to the server opens, and no request completes");
+        }
+    }
 
     /**
      * What this proxy currently believes, in one object a person can send to somebody.

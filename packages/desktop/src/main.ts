@@ -760,6 +760,10 @@ function registerHandlers(): void {
         },
         server: session?.serverUrl() ?? null,
         origin: origin?.diagnostics() ?? null,
+        // **Where this process's requests go.** The VPN replaces the HTTP client every `fetch` uses
+        // (`setGlobalDispatcher`), so a report that does not say whether it is up is a report missing
+        // the answer to "why does nothing get through while the socket is fine".
+        vpn: vpn?.status() ?? null,
         gateway: gateway?.diagnostics() ?? null,
         outbox: outbox?.count() ?? null,
         update: updater?.current() ?? null,

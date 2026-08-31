@@ -9324,19 +9324,19 @@ arrives too fast for the flicker to be caught otherwise.
 Three complaints with one shape: **the shell only ever learned it was offline from a header on a
 request it happened to make**, and a window nobody is touching makes none.
 
-- *"Without me clicking on anything, it does not even detect offline after 30s"* — now about ten
+- _"Without me clicking on anything, it does not even detect offline after 30s"_ — now about ten
   seconds, untouched. `state/probe.ts` asks `/api/health` every 8s while visible, 4s while offline,
   and immediately on `visibilitychange`. The socket cannot answer this: when new connections are
   dropped and established ones keep flowing, the sync socket is **genuinely alive** and answers every
-  heartbeat truthfully. It is not the product's connection, it is *a* connection.
-- *"Once offline, even when there is network it does not come online for a rather long time"* — the
+  heartbeat truthfully. It is not the product's connection, it is _a_ connection.
+- _"Once offline, even when there is network it does not come online for a rather long time"_ — the
   same question backwards, three seconds now. The offline mark is only cleared by an answer that does
   not carry it, so a window with nothing to ask stayed offline. Asking more often while offline is not
   tuning: online this is a smoke alarm, offline somebody is waiting.
-- *"A 20s hang is still a lot"* — `firstByteMs` (10s) is for **doubt**, and after a failure there is
+- _"A 20s hang is still a lot"_ — `firstByteMs` (10s) is for **doubt**, and after a failure there is
   much less of it: `firstByteAfterFailureMs` is 2s, and with the probe running the first click is
   usually already in that state. `/api/health` gets `probeMs` of its own, because a probe that waits
-  ten seconds *is* the delay it was meant to measure.
+  ten seconds _is_ the delay it was meant to measure.
 
 The probe carries its own `AbortSignal`, which is not decoration: in a browser nothing sits between it
 and the network to give up on it, so without one the first probe into a stalled network would never
@@ -9352,3 +9352,34 @@ the alternative is the library fetching them from a CDN that `connect-src 'self'
 construction. Any plugin copying a font or a wasm blob is covered without having to remember to say so.
 
 **Published 0.1.13 (win-x64)**, verified through 4242: 112,648,552 bytes, sha512 matching disk.
+
+## 2026-08-31 — a backoff is a guess, and an answer is not
+
+_"When I start offline and then there is a connection available, it goes online again. However, when
+it starts online and transitions to offline, even after waiting for 2min it does not reconnect
+automatically."_
+
+**The asymmetry is the diagnosis, and it is the reconnection ladder.** `reachability` asks two things:
+the desktop app's offline header, and the sync socket. The probe above clears the first within a probe
+interval — but the second is on exponential backoff, and `looksOffline` turns a socket that is merely
+_waiting_ into a red dot. A window that has just started has climbed one or two rungs and comes back in
+a second; a window that has been offline for a minute is at the top of a thirty-second ladder, waiting
+out a timer while holding proof, in its hand, that the server is answering.
+
+So the probe now empties the ladder: a `/api/health` that comes back **without** the offline header —
+from the server, not from the copy — calls `connection.reconnectNow`, which was already the door for
+the two other moments when waiting out a backoff is the wrong thing to do (`window online`, and the
+window being looked at again). This is the third and the strongest of them: those two are guesses about
+the network, this is an answer from the server. It does nothing while a socket is open or being opened,
+which is what keeps a probe every four seconds from becoming a reconnection every four seconds.
+
+Measured untouched after a minute offline: **9.8s and 16.0s before, 3.8s after.** `e2e-offline` grew
+"comes back promptly after a long spell offline, untouched", which sits there for the minute first —
+every test before it went offline for _seconds_, and a socket that has failed twice is a second away
+from trying again, so none of them was measuring the ladder at all. The ten seconds of
+successful-but-still-red were caught with `OFFLINE_LOG=debug`, which turns on the origin's own account
+of every request it is asked for: the probes stopped being logged as failures well before the dot
+changed colour, and that gap was the whole bug.
+
+Client-side, so no release — but like anything in `packages/client` it reaches an installed app only on
+a launch where that app can reach the server (ADR 0039).

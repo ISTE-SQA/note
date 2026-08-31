@@ -10,7 +10,8 @@ import {
     waitUntilFindable,
     testsRoot,
     testsRootId,
-    type Admin
+    type Admin,
+    resetWorkspaces
 } from "./fixtures.js";
 
 /**
@@ -968,7 +969,14 @@ test.describe("the shell", () => {
         const glyph = notice.getByTestId("notification-icon");
         await expect(glyph).toHaveClass(/lucide-circle-alert/);
         const tint = await glyph.evaluate((element) => getComputedStyle(element).color);
-        expect(tint, "the palette colour resolves to a real value, not to the token name").toMatch(/^(oklch|rgb)/);
+        // Any resolved colour function will do, which is the whole assertion: an unresolved token
+        // comes back as the literal `var(--note-label-…)` or as nothing. The *set* has to be this wide
+        // because the suite runs against the built shell, and the production CSS minifier rewrites
+        // `oklch()` to `lab()` — the same colour, in a syntax `vite dev` never emits. Pinning the
+        // function name made this a test of which pipeline served the stylesheet.
+        expect(tint, "the palette colour resolves to a real value, not to the token name").toMatch(
+            /^(oklch|oklab|lab|lch|color|rgb|hsl)/
+        );
         expect(tint).not.toBe(await notice.getByTestId("notification-open").evaluate((e) => getComputedStyle(e).color));
 
         // The mute key used to be the line under every title. It is the settings dialog's business now.
@@ -1378,8 +1386,10 @@ test.describe("the shell", () => {
          * That a tab for the child exists at all is the assertion: under capture there would never be
          * one, whatever else were open. It is in front, which is the other half of "the row opened".
          */
-        await resetLayout(admin);
-        await page.reload();
+        // Both halves of it: the server's workspaces and this browser's own, which is where the two
+        // tabs above actually are — a workspace is local until somebody saves it. See
+        // `resetWorkspaces`, which reloads onto the clean slate rather than merely making one.
+        await resetWorkspaces(page, admin);
         await expect(page.getByTestId("layout-tab")).toHaveCount(0, { timeout: 15_000 });
         await expandRow(page, testsRoot);
         await expandRow(page, nestTitle);

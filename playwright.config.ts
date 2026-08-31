@@ -140,10 +140,22 @@ export default defineConfig({
             }
         },
         {
-            command: "npm run dev:client",
+            /**
+             * The **built** shell, which is what `CLIENT_PORT` answers with everywhere else too —
+             * `npm run dev` previews a watch build rather than running `vite dev`, because the
+             * desktop app cannot cache a development server's shell and so cannot go offline against
+             * one (`packages/client/vite.config.ts`).
+             *
+             * Built here rather than assumed, for the same reason the plugins above are: a bare
+             * `npm run test:e2e` on a clean checkout has to have something to serve. `vite build`
+             * directly, without the `vue-tsc` that `npm run -w @note/client build` runs first —
+             * `npm run check` typechecks the whole repo a step earlier, and paying for it twice is a
+             * minute of a run that has none to spare.
+             */
+            command: "npm run -w @note/client build:once && npm run dev:client",
             url: clientUrl,
             reuseExistingServer: !process.env.CI,
-            timeout: 60_000
+            timeout: 180_000
         },
         {
             // The render service (D13). It holds a Chromium — launched on its first job, not here —

@@ -187,6 +187,38 @@ export async function resetLayout({ api, token }: Admin): Promise<void> {
 }
 
 /**
+ * Reloads the page onto a clean slate: no server workspaces, and none of this browser's own.
+ *
+ * {@link resetLayout} deletes what the *server* has, and a workspace is not on the server until
+ * somebody saves it. Opening tabs makes a `local-…` group that lives only in this browser's
+ * `localStorage`, and `load()` in `state/layout.ts` adopts those *before* it asks the server
+ * anything — so resetting the server layout and reloading came straight back to the tabs it had just
+ * opened.
+ *
+ * **Clearing the storage and then reloading does not work**, which is the part worth writing down:
+ * navigating away fires `pagehide`, the shell flushes its layout on the way out (`flushLayout`), and
+ * the keys are written again after the clear and before the new document reads them. So the clear has
+ * to happen *inside* the new document, before the app's own scripts run, which is what an init script
+ * is. It stays registered for this page, so anything reloading afterwards keeps landing on a clean
+ * layout — which is what a caller of this wants anyway.
+ *
+ * That the old way ever looked like it worked was luck: against `vite dev` the reload usually beat
+ * the local write, and against the built shell that 4242 now serves it does not. One of the things
+ * running the suite on the real application turned up.
+ */
+export async function resetWorkspaces(page: Page, admin: Admin): Promise<void> {
+    await resetLayout(admin);
+    await page.addInitScript(() => {
+        for (const key of Object.keys(localStorage)) {
+            if (key.startsWith("note.view-groups.") || key.startsWith("note.workspace-drafts.")) {
+                localStorage.removeItem(key);
+            }
+        }
+    });
+    await page.reload();
+}
+
+/**
  * Opens a directory in the sidebar, and leaves it open when it already is.
  *
  * Idempotent because the tree opens itself now: the sidebar follows the tab in front, so a fixture

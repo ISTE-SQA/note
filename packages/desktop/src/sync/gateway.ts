@@ -12,7 +12,7 @@ import {
 } from "@note/protocol";
 import type { LocalDocuments } from "./documents.js";
 import type { Logger } from "../logger.js";
-import type { Session } from "../session.js";
+import { isOfflineToken, type Session } from "../session.js";
 
 /**
  * The socket, with this process in the middle (ADR 0042).
@@ -87,9 +87,14 @@ export class SyncGateway {
      * sends it in the first frame — and the courier needs one to send what is queued. It is read
      * rather than stored anywhere: when no window has ever connected there is nothing to send with,
      * and waiting is the correct behaviour.
+     *
+     * A window running on a session this process continued while there was no server holds a token
+     * this process invented, which is not one to sign in upstream with. It reads as no token at all,
+     * so the socket waits — and the shell asks for a real session within minutes of one being
+     * answerable, which is what ends the wait.
      */
     get token(): string | undefined {
-        return [...this.windows].find((window) => window.token)?.token;
+        return [...this.windows].map((window) => window.token).find((token) => token && !isOfflineToken(token));
     }
 
     /** Takes over an HTTP upgrade the loopback origin accepted. */
@@ -220,7 +225,7 @@ export class SyncGateway {
         if (this.upstream || !this.options.session.serverUrl()) {
             return;
         }
-        const token = [...this.windows].find((window) => window.token)?.token;
+        const token = this.token;
         if (!token) {
             return;
         }

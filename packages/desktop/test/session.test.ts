@@ -28,6 +28,17 @@ function box(available = true) {
 
 const fresh = (): string => join(mkdtempSync(join(tmpdir(), "note-session-")), "session.json");
 
+/** A whole user, because a whole user is what the server answers a sign-in with. */
+const user = {
+    id: "01923f8e-7b4a-7c2d-9f11-2a6c5d0e4b31",
+    email: "someone@note.local",
+    displayName: "Someone",
+    role: "member" as const,
+    totpEnabled: false,
+    settings: {},
+    createdAt: new Date("2026-01-01T00:00:00.000Z").toISOString()
+};
+
 describe("the session store", () => {
     it("keeps the refresh cookie encrypted, and hands it back", () => {
         const file = fresh();
@@ -130,5 +141,50 @@ describe("the session store", () => {
         session.signOut();
         expect(session.serverUrl()).toBe("https://note.example.org");
         expect(session.refreshCookie()).toBeUndefined();
+    });
+
+    /**
+     * Who the session belongs to, which is what a launch with no server has to answer with. Sealed
+     * like the token beside it: it is somebody's name and address, and the file is read by whatever
+     * can read the file.
+     */
+    it("remembers the signed-in user, sealed, and hands it back after a restart", () => {
+        const file = fresh();
+        const session = new Session(file, box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.rememberUser(user);
+
+        expect(readFileSync(file, "utf8")).not.toContain("someone@note.local");
+        expect(new Session(file, box(), log).user()).toEqual(user);
+        expect(new Session(file, box(), log).provenAt()).toBeCloseTo(Date.now(), -4);
+    });
+
+    it("does not remember something that is not a user", () => {
+        const session = new Session(fresh(), box(), log);
+        session.rememberUser({ id: "nobody" });
+        expect(session.user()).toBeUndefined();
+    });
+
+    it("forgets who was signed in when the session ends", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.rememberUser(user);
+
+        session.signOut();
+        expect(session.user()).toBeUndefined();
+        expect(session.provenAt()).toBeUndefined();
+    });
+
+    it("does not write a user it cannot encrypt", () => {
+        const file = fresh();
+        const session = new Session(file, box(false), log);
+        session.setServerUrl("https://note.example.org");
+        session.rememberUser(user);
+
+        expect(session.user()).toBeUndefined();
+        // Nor a note of when it could have: a machine that cannot hold the token cannot continue a
+        // session with no server either, so there is nothing for the timestamp to qualify.
+        expect(session.provenAt()).toBeUndefined();
+        expect(readFileSync(file, "utf8")).not.toContain("someone@note.local");
     });
 });

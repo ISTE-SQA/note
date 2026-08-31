@@ -1,4 +1,4 @@
-import { refreshCookieName } from "@note/protocol";
+import { refreshCookieName, userSchema, type User } from "@note/protocol";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,6 +29,21 @@ import { emptyVpnSettings, type VpnMode, type VpnSettings } from "./vpn/settings
  * silent downgrade of the one thing this file exists to protect.
  */
 
+/**
+ * The prefix on an access token this process made up, when there was no server to ask for one.
+ *
+ * It is not a credential: no server has ever seen it, and nothing offline reads a bearer — the local
+ * origin is guarded by its launch secret and the copy answers by path. Everything in this process
+ * that would otherwise pick a bearer up and send it upstream — the updater's, and the socket's hello
+ * — checks for this and treats it as not being signed in, which is what it is.
+ */
+export const offlineTokenPrefix = "note-offline.";
+
+/** Whether an access token is one this process invented rather than one a server issued. */
+export function isOfflineToken(token: string | undefined): boolean {
+    return token !== undefined && token.startsWith(offlineTokenPrefix);
+}
+
 /** The subset of Electron's `safeStorage` this needs, so the store can be tested without Electron. */
 export interface SecretBox {
     isEncryptionAvailable(): boolean;
@@ -40,9 +55,14 @@ interface Persisted {
     serverUrl?: string;
     /** Base64 of the encrypted refresh cookie, exactly as the server set it (`name=value`). */
     refresh?: string;
-    /** Who was signed in, so a window can say so before the network answers. */
-    userId?: string;
-    displayName?: string;
+    /**
+     * Who was signed in, base64 of the encrypted user DTO the server last answered with.
+     *
+     * Sealed rather than written plainly because it is the account's name and address, and because
+     * the one place it is read from is the same place the refresh token is: a machine whose keyring
+     * will not open cannot have an offline session anyway.
+     */
+    user?: string;
     /** When the session was last proven against the server, for the offline grace period. */
     lastOnline?: string;
     /** How much of the instance this machine keeps (ADR 0041). */
@@ -107,6 +127,50 @@ export class Session {
         };
         this.save();
         this.log.info({ server: normalised }, "server address set");
+    }
+
+    /**
+     * Remembers who the session belongs to, from an answer that has just proved it.
+     *
+     * Every route that mints a session answers with the whole user, so this is fed from the proxy as
+     * those go past rather than by asking for anything of its own. It is what lets a launch with no
+     * server say who is signed in — the shell needs a user, and `/api/auth/*` is the one thing the
+     * local copy is forbidden to keep (ADR 0041), correctly: a copy of a response is not a session.
+     */
+    rememberUser(user: unknown): void {
+        const parsed = userSchema.safeParse(user);
+        if (!parsed.success) {
+            return;
+        }
+        if (!this.box.isEncryptionAvailable()) {
+            // Nothing is written: a machine that cannot hold the refresh token cannot continue a
+            // session offline either, so a note of when it last could is a note about nothing.
+            return;
+        }
+        this.state.user = this.box.encryptString(JSON.stringify(parsed.data)).toString("base64");
+        this.state.lastOnline = new Date().toISOString();
+        this.save();
+    }
+
+    /** Who this session belongs to, as far as the last answer from the server said. */
+    user(): User | undefined {
+        const stored = this.state.user;
+        if (!stored) {
+            return undefined;
+        }
+        try {
+            const parsed = userSchema.safeParse(JSON.parse(this.box.decryptString(Buffer.from(stored, "base64"))));
+            return parsed.success ? parsed.data : undefined;
+        } catch (error) {
+            this.log.warn({ err: error }, "the stored user could not be read");
+            return undefined;
+        }
+    }
+
+    /** When the session was last proven against the server, in milliseconds, or undefined. */
+    provenAt(): number | undefined {
+        const stored = this.state.lastOnline ? Date.parse(this.state.lastOnline) : Number.NaN;
+        return Number.isFinite(stored) ? stored : undefined;
     }
 
     /** The `Cookie` header value to send with `/api/auth/*`, or undefined when there is no session. */

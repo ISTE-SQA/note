@@ -1,3 +1,4 @@
+import { refreshCookieName } from "@note/protocol";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,10 +42,34 @@ let dir: string;
 /** Flipped to make the server unreachable without changing anything the client does. */
 let answering = true;
 
+/** Whoever the server says is signed in. A whole `User`, because that is what the shell is given. */
+const signedIn = {
+    id: "01923f8e-7b4a-7c2d-9f11-2a6c5d0e4b31",
+    email: "someone@note.local",
+    displayName: "Someone",
+    role: "member",
+    totpEnabled: false,
+    settings: {},
+    createdAt: new Date("2026-01-01T00:00:00.000Z").toISOString()
+};
+
 async function startUpstream(): Promise<void> {
     upstream = createServer((request, response) => {
         if (!answering) {
             request.socket.destroy();
+            return;
+        }
+        if (request.url === "/api/auth/refresh") {
+            response.writeHead(200, {
+                "content-type": "application/json",
+                // All three, in the order a real sign-in sets them: the session store keeps its own.
+                "set-cookie": [
+                    `${refreshCookieName}=r1; Path=/api/auth; HttpOnly`,
+                    "note_media=m1; Path=/api/blobs",
+                    "note_download=d1; Path=/api/desktop"
+                ]
+            });
+            response.end(JSON.stringify({ accessToken: "real-token", expiresIn: 900, user: signedIn }));
             return;
         }
         if (request.url === "/api/containers/roots") {
@@ -306,5 +331,68 @@ describe("warming a path for the walk", () => {
         expect(answer?.status).toBe(200);
         expect(answer?.body.length).toBe(0);
         expect(store.get("/api/blobs/huge/content")).toBeUndefined();
+    });
+});
+
+/**
+ * Staying signed in with no server (ADR 0039, ADR 0045).
+ *
+ * The shell trades a cookie it cannot see for a session on every cold load. With no server that
+ * exchange fails, and a browser is right to call that being signed out — but this is not a browser:
+ * the refresh token is in the keyring and the work is in the local copy, so the sign-in form that
+ * used to appear was standing in front of both, asking for the one thing that needs the server.
+ */
+describe("the session with no server", () => {
+    it("continues it, and says the answer is this machine's", async () => {
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
+
+        disconnect();
+        const offline = await ask("/api/auth/refresh", { method: "POST" });
+        expect(offline.status).toBe(200);
+        expect(offline.headers.get(offlineHeader)).toBe("1");
+        const answer = (await offline.json()) as { accessToken: string; user: { id: string } };
+        expect(answer.user.id).toBe(signedIn.id);
+        // Not a credential, and marked so that nothing in this process sends it anywhere.
+        expect(answer.accessToken.startsWith("note-offline.")).toBe(true);
+    });
+
+    /**
+     * An invented token must never become the one the updater, the socket and the backfill speak
+     * upstream with — they would be authenticating with a string this process made up.
+     */
+    it("never adopts the token it invented as a bearer", async () => {
+        await ask("/api/containers/roots", { headers: { authorization: "Bearer real-token" } });
+        await ask("/api/auth/refresh", { method: "POST" });
+        disconnect();
+        const offline = (await (await ask("/api/auth/refresh", { method: "POST" })).json()) as {
+            accessToken: string;
+        };
+
+        await ask("/api/containers/roots", { headers: { authorization: `Bearer ${offline.accessToken}` } });
+        expect(origin.lastBearer()).toBe("real-token");
+    });
+
+    it("has nothing to continue on a machine that has never signed in", async () => {
+        disconnect();
+        const answer = await ask("/api/auth/refresh", { method: "POST" });
+        expect(answer.status).toBe(401);
+        expect(await answer.json()).toMatchObject({ code: "offline" });
+    });
+
+    /**
+     * The end of the grace period. Fourteen days is inside the server's own refresh-token lifetime,
+     * so the app stops vouching for a session before the credential it holds has expired anyway.
+     */
+    it("stops continuing one it has not proven for a fortnight", async () => {
+        await ask("/api/auth/refresh", { method: "POST" });
+        disconnect();
+
+        const later = Date.now() + 15 * 24 * 60 * 60 * 1000;
+        const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+        try {
+            expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(401);
+        } finally {
+            clock.mockRestore();
+        }
     });
 });

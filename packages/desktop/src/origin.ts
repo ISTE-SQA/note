@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
 import type { Logger } from "./logger.js";
-import type { Session } from "./session.js";
+import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
 import type { LocalStore } from "./store/store.js";
 import type { Outbox } from "./store/outbox.js";
@@ -105,6 +105,32 @@ const storableBytes = 64 * 1024 * 1024;
 /** Answers that say so, rather than pretending the server said them. */
 export const offlineHeader = "x-note-offline";
 
+/**
+ * How long a session stays usable with no server to prove it against (ADR 0045).
+ *
+ * The number is the whole of the decision, so here is the reasoning. Online, this app signs itself
+ * in on every launch out of a refresh token the operating system is holding — nobody is asked for
+ * anything, and that has always been true. An offline grace period therefore grants no access that
+ * being online does not grant instantly; refusing one only means the *one* situation the local copy
+ * exists for — "the university server is down for days" — is the situation in which the app shows a
+ * sign-in screen it cannot possibly answer, in front of a complete copy of the person's work.
+ *
+ * Fourteen days is comfortably inside the server's own 30-day `REFRESH_TOKEN_TTL`, so the app stops
+ * trusting the session before the credential it holds has expired anyway, and long enough that an
+ * outage measured in days never reaches it.
+ */
+const offlineSessionFor = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * How long the shell is told an offline session lasts, in seconds.
+ *
+ * Short on purpose. The client refreshes at 80% of it, so this is also how often the app asks the
+ * server whether it is back — and the moment one answers, the placeholder is replaced by a real
+ * session. Any request the page makes to a server that has returned answers 401 and refreshes
+ * immediately, so in practice this is the ceiling on recovery, not the usual case.
+ */
+const offlineSessionSeconds = 300;
+
 /** What {@link LocalOrigin.warm} hands back: the answer, and what is left of the caller's budget. */
 export interface WarmedResponse {
     status: number;
@@ -129,6 +155,21 @@ export interface RunningOrigin {
  */
 function navigable(url: URL): boolean {
     return url.pathname.startsWith("/api/blobs/") || url.pathname.startsWith("/api/desktop/");
+}
+
+/**
+ * The routes that answer with a whole session, and so with the user it belongs to.
+ *
+ * Every one of them is a route the server sets the refresh cookie on, which is the same set this
+ * proxy already sends the cookie to — a session is minted, renewed or created by exactly these.
+ */
+function sessionAnswer(url: URL): boolean {
+    return (
+        url.pathname === "/api/auth/refresh" ||
+        url.pathname === "/api/auth/login" ||
+        url.pathname === "/api/auth/invites/redeem" ||
+        url.pathname === "/api/auth/passkeys/login"
+    );
 }
 
 /** The header the preload adds, and the cookie this origin sets so plain navigations carry it too. */
@@ -354,6 +395,12 @@ export class LocalOrigin {
                 return;
             }
 
+            // The session, which this process is holding and the server is not there to renew.
+            if (request.method === "POST" && url.pathname === "/api/auth/refresh") {
+                this.answerRefreshOffline(response);
+                return;
+            }
+
             // The network, not the server. Everything the local copy has is fair game; everything it
             // does not have is an honest failure the shell can show, rather than a hang.
             const held = store?.get(path);
@@ -396,7 +443,17 @@ export class LocalOrigin {
         }
 
         const keeping = store !== undefined && upstream.status === 200 && !hasBody;
-        if (!keeping) {
+        /*
+         * Who the session belongs to, taken from the answer that just proved it.
+         *
+         * Read in passing rather than kept: `storeFor` refuses `/api/auth/*` and must go on refusing
+         * it — a stored *response* replayed later would be this machine deciding who is signed in.
+         * What is taken is the user out of the body, into the session file beside the refresh token
+         * that the same response set, so that a launch with no server has somebody to be
+         * ({@link answerRefreshOffline}).
+         */
+        const learning = upstream.status === 200 && sessionAnswer(url);
+        if (!keeping && !learning) {
             await Readable.fromWeb(upstream.body as never).pipe(response);
             return;
         }
@@ -421,9 +478,19 @@ export class LocalOrigin {
             }
         }
         response.end();
-        if (storable) {
-            const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-            const body = Buffer.concat(chunks);
+        if (!storable) {
+            return;
+        }
+        const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+        const body = Buffer.concat(chunks);
+        if (learning) {
+            try {
+                this.options.session.rememberUser((JSON.parse(body.toString("utf8")) as { user?: unknown }).user);
+            } catch {
+                // A session answer that is not JSON is the server's business, not this proxy's.
+            }
+        }
+        if (keeping && store) {
             try {
                 store.put(path, { status: upstream.status, contentType, body });
             } catch (error) {
@@ -433,6 +500,44 @@ export class LocalOrigin {
             // store seals what it keeps, and this would otherwise unseal every response it just wrote.
             this.options.projection?.absorb(contentType, body);
         }
+    }
+
+    /**
+     * The session the shell asks for at launch, answered by this process because nothing else can.
+     *
+     * The shell trades a cookie it cannot see for a session on every cold load, and with no server
+     * that exchange fails — which the client reads, correctly for a browser, as being signed out. In
+     * a browser that is the end of it. Here it is wrong twice over: the refresh token is in the
+     * keyring, the person's work is in the local copy, and the sign-in form that appears in front of
+     * both is the one thing that cannot be completed without the server that is missing.
+     *
+     * So: a session made here, from what this process already knows, for as long as
+     * {@link offlineSessionFor}. The access token is a placeholder — nothing offline reads a bearer,
+     * because the copy answers by path and this origin is guarded by the launch secret instead — and
+     * it is prefixed so that nothing in this process mistakes it for a credential.
+     *
+     * Not offered, and each refusal is the honest answer to a different question: no refresh token
+     * means there is no session to continue; no remembered user means this installation has never
+     * completed one; and a session last proven longer ago than the grace period is one this app
+     * should stop vouching for on its own.
+     */
+    private answerRefreshOffline(response: ServerResponse): void {
+        const session = this.options.session;
+        const user = session.user();
+        const proven = session.provenAt();
+        if (!session.refreshCookie() || !user || proven === undefined || Date.now() - proven > offlineSessionFor) {
+            this.answerJson(response, 401, {
+                code: "offline",
+                message: "This machine cannot reach the server, and has no session it can continue."
+            });
+            return;
+        }
+        this.options.log.info({ proven: new Date(proven).toISOString() }, "continued the session with no server");
+        this.answerJson(response, 200, {
+            accessToken: `${offlineTokenPrefix}${randomBytes(18).toString("base64url")}`,
+            expiresIn: offlineSessionSeconds,
+            user
+        });
     }
 
     /**
@@ -814,9 +919,17 @@ export class LocalOrigin {
     }
 
     private rememberBearer(header: string | null): void {
-        if (header?.startsWith("Bearer ")) {
-            this.bearer = header.slice("Bearer ".length);
+        if (!header?.startsWith("Bearer ")) {
+            return;
         }
+        const token = header.slice("Bearer ".length);
+        // The one this process handed the window while there was no server. Sending it upstream
+        // would be authenticating with a string we invented; the updater reads an absent bearer as
+        // "not signed in yet", which is exactly the right reading here.
+        if (isOfflineToken(token)) {
+            return;
+        }
+        this.bearer = token;
     }
 
     /**

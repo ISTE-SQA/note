@@ -172,7 +172,14 @@ async function start(): Promise<void> {
                     const written = Number(store!.meta(registryVersionKey));
                     return Number.isInteger(written) && written >= 0 ? written : undefined;
                 },
-                write: (version) => store!.setMeta(registryVersionKey, String(version))
+                write: (version) => {
+                    store!.setMeta(registryVersionKey, String(version));
+                    // Called only when the number actually moved, which makes it the one moment
+                    // there is anything to do: a plugin was installed, upgraded, enabled or
+                    // disabled. The timer below is then only a safety net for a socket that never
+                    // connected, rather than the way this is normally noticed.
+                    void pluginAssets?.run();
+                }
             }
         });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);

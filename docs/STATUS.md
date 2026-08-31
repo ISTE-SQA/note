@@ -2,7 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-31 (last): 0.1.8, and a panel that says when the app is too old to answer.**
+**2026-08-31 (last): a copy asks which build, not which file.**
+
+Asked for: "a bit stricter versioning — basically that it does not need to check anything, but that
+this check is only required on new versions, and the regular check only checks if there is a new
+version." Two caches had the same hole from opposite directions; ADR 0106 is the shape of the answer.
+
+- **The shell names itself.** `native-contract.json` — the file the desktop app reads before anything
+  else — carries `build`, a digest over every file in `dist`, path and contents. Not the version in
+  `package.json` (identical between two development builds of two different trees) and not a digest
+  of `index.html` (which would miss `public/`, where `theme.js` is loaded by an unhashed name).
+  Deterministic: verified by rebuilding the same sources for the same stamp, touching `theme.js` for
+  a different one, and reverting for the first one again.
+- **A matching stamp means the whole cache is that build's.** Measured against the real preview server
+  with the app's own compiled code: **first launch 5 requests, second launch 1** — and before this,
+  one request per unhashed file on every request, for ever. A stamp that moved drops what a build can
+  change silently and keeps `/assets/`, whose names are their identity. A server that names no build
+  gets the old conversation, which is what a development server and any older deployment will get.
+- **The plugins are re-checked only when the registry moves.** The platform has always announced
+  `registryVersion` on the socket and the browser's service worker has always used it; the desktop
+  app ignored it and swept 1167 files every five minutes to find them all present. The gateway now
+  keeps that number across launches, and a pass whose watermark matches does nothing at all.
+- **It also stops telling every window the registry is at `0`** before the real number arrives from
+  upstream — which the service worker reads as a change, and answers by dropping its whole plugin
+  asset cache. Twice per launch, for nothing.
+- **`clear()` empties `meta` too.** Both watermarks describe the contents; a copy that was thrown away
+  must not leave a note behind saying the work is done. That was already wrong for the walk's own
+  watermark before this.
+
+0.1.9 built and published for `win-x64`.
+
+**2026-08-31: 0.1.8, and a panel that says when the app is too old to answer.**
 
 Reported as "I waited forever and nothing appeared" — the plugin line was simply not drawn. Two
 separate things, and only one of them was a bug in the app.

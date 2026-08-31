@@ -910,3 +910,90 @@ test("comes back promptly after a long spell offline, untouched", async ({ page 
         await harness.goOnline();
     }
 });
+
+/**
+ * How long a plugin waits to be told there is no server.
+ *
+ * **Every plugin call is a `POST /api/plugins/:id/rpc`**, and every one of them goes through
+ * `deferIfSend` — not only the sends it exists to queue, because the action's name is in the body and
+ * reading the body is how it finds out. That path had a deadline written into it rather than asking
+ * for the current one, so while the adaptive deadline made ordinary requests give up in two seconds,
+ * every plugin call went on paying the full patient ten. Reported as "every loading rocketchat
+ * channel takes 10s or so", which is a channel list, a member list and a message page each waiting
+ * out a deadline meant for a server nobody had reason to doubt yet.
+ *
+ * Driven with `fetch` rather than through a plugin's own view, and that is the right instrument here:
+ * the claim is about what the proxy does with a request, not about what a window shows, and the
+ * rocketchat plugin needs a RocketChat to talk to before it will ask for anything.
+ */
+test("tells a plugin there is no server as fast as it tells anything else", async ({ page }) => {
+    await signIn(page);
+    const dot = page.getByTestId("rail-connection-dot");
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+    try {
+        harness.goStalled();
+        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
+        // The probe owns the verdict, and it is the probe's failure — not this request's — that says
+        // the server is gone. One cadence is enough for it to have happened.
+        await page.waitForTimeout(8_000);
+
+        const call = await page.evaluate(async () => {
+            const at = performance.now();
+            const answer = await fetch("/api/plugins/dev.note.rocketchat/rpc", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ containerId: "00000000-0000-0000-0000-000000000000", action: "channels" })
+            });
+            return { ms: performance.now() - at, status: answer.status, offline: answer.headers.get("x-note-offline") };
+        });
+        // eslint-disable-next-line no-console
+        console.log(`a plugin call with no server answered in ${Math.round(call.ms)}ms`);
+        expect(call.status).toBe(503);
+        expect(call.offline).toBe("1");
+        expect(call.ms, "a plugin call must not wait out the patient deadline").toBeLessThan(5_000);
+    } finally {
+        harness.goUnstalled();
+        await harness.goOnline();
+    }
+});
+
+/**
+ * The socket that can actually die, and the one thing nobody was watching.
+ *
+ * **The window's socket ends in this process** (ADR 0042), on loopback, and stays open through
+ * anything the network does — so every reconnection story the shell can tell is about a socket that
+ * was never in danger. The one that carries sync, presence and the agent is the app's own, and it had
+ * no heartbeat, no deadline on connecting, and only a `close` event to schedule the next attempt.
+ *
+ * A network cut at the network layer closes nothing. So that socket sat in `OPEN` for ever, and
+ * `connectUpstream` will not build a second one while the first exists: the app stopped syncing
+ * permanently, said nothing, and showed a green dot as soon as the HTTP probe got through again.
+ * Reported as "even after waiting for 2min it does not reconnect automatically", and quitting and
+ * reopening was the only thing that ever fixed it — because that is the only thing that ever built a
+ * new socket.
+ *
+ * `goSilent` is that network: the sockets that exist are paused rather than closed, and new ones go
+ * nowhere. Read off the gateway rather than off the window, because the window is precisely the place
+ * this could not be seen.
+ */
+test("notices when its own socket to the server has died, and builds another", async ({ page }) => {
+    await signIn(page);
+    await expect.poll(() => harness.gateway.online, { timeout: 30_000 }).toBe(true);
+    try {
+        const quietAt = Date.now();
+        harness.goSilent();
+        // A heartbeat and the deadline it arms: about ten seconds, and *never* is the number this is
+        // being told apart from.
+        await expect.poll(() => harness.gateway.online, { timeout: 30_000 }).toBe(false);
+        // eslint-disable-next-line no-console
+        console.log(`the app noticed its own socket was dead after ${Date.now() - quietAt}ms`);
+
+        const backAt = Date.now();
+        await harness.goOnline();
+        await expect.poll(() => harness.gateway.online, { timeout: 40_000 }).toBe(true);
+        // eslint-disable-next-line no-console
+        console.log(`and had another after ${Date.now() - backAt}ms`);
+    } finally {
+        await harness.goOnline();
+    }
+});

@@ -14,6 +14,7 @@ import { Outbox } from "../packages/desktop/src/store/outbox.js";
 import { LocalStore } from "../packages/desktop/src/store/store.js";
 import { Courier } from "../packages/desktop/src/sync/courier.js";
 import { LocalDocuments } from "../packages/desktop/src/sync/documents.js";
+import { SyncGateway } from "../packages/desktop/src/sync/gateway.js";
 
 /**
  * The desktop app's offline half, driven by a real browser against the real shell.
@@ -103,12 +104,15 @@ export interface Harness {
     outbox: Outbox;
     containers: OfflineContainers;
     courier: Courier;
+    /** The peer that terminates the window's socket and holds the one to the server (ADR 0042). */
+    gateway: SyncGateway;
     /**
      * The bearer the courier drains the outbox with.
      *
-     * In the real application this is the sync gateway's hello token; there is no gateway here, so
-     * the spec hands over one it signed in with. A courier with no token waits, which is the same
-     * thing it does with no network.
+     * In the real application this is the sync gateway's hello token; the gateway here is the real
+     * one, but the courier is wired to a token the spec signed in with rather than to the socket, so
+     * that draining the outbox does not depend on the socket being up. A courier with no token waits,
+     * which is the same thing it does with no network.
      */
     setToken: (token: string) => void;
     /** Stops forwarding, so the origin can reach nothing. */
@@ -122,8 +126,8 @@ export interface Harness {
     goPolite: () => void;
     /**
      * **New connections go nowhere and the established socket keeps working** — a firewall dropping
-     * new SYNs. The sync socket stays healthy, so nothing about the connection looks wrong, while
-     * every request hangs.
+     * new SYNs. The gateway's socket to the server stays healthy, so nothing about the connection
+     * looks wrong, while every request hangs.
      */
     goStalled: () => void;
     /** Undoes {@link Harness.goStalled}. */
@@ -360,6 +364,20 @@ async function freePort(): Promise<number> {
     return port;
 }
 
+/** What `main.ts` reads, from the same place: the plugin registry as the local copy last saw it. */
+function deferrableActions(store: LocalStore, pluginId: string): string[] {
+    const cached = store.get("/api/plugins");
+    if (!cached) {
+        return [];
+    }
+    try {
+        const plugins = JSON.parse(cached.body.toString("utf8")) as { id: string; deferrable?: string[] }[];
+        return plugins.find((plugin) => plugin.id === pluginId)?.deferrable ?? [];
+    } catch {
+        return [];
+    }
+}
+
 export async function startHarness(): Promise<Harness> {
     const dir = mkdtempSync(join(tmpdir(), "note-offline-e2e-"));
     // Quiet by default; `OFFLINE_LOG=debug` turns the origin's own account of every request on,
@@ -386,7 +404,35 @@ export async function startHarness(): Promise<Harness> {
     // application whether or not there is a network — which is the point of ADR 0039.
     const shell = new ShellSource({ bundled: clientDist, cacheRoot: join(dir, "shell-cache"), session, log });
 
-    const local = new LocalOrigin({ session, shell, log, store, containers });
+    /*
+     * **The socket the window opens ends here, not at the server** (ADR 0042), and leaving this out
+     * made the suite a different product from the app.
+     *
+     * With no gateway the origin forwards `/api/ws` byte for byte, so the window's socket dies when
+     * the network does and the shell's own reconnection is what comes back. The real app terminates
+     * it in this process: the window's socket stays open through anything, and the socket that can
+     * actually die is the one *this* holds to the server. Every conclusion the suite drew about
+     * reconnecting was therefore about a socket the desktop app does not have — including a fix that
+     * measured beautifully here and did nothing at all on the reporter's machine.
+     */
+    const gateway = new SyncGateway({ session, documents, log });
+
+    const local = new LocalOrigin({
+        session,
+        shell,
+        log,
+        store,
+        containers,
+        gateway,
+        // The same wiring as `main.ts`, down to where the answer comes from: which actions may wait is
+        // the plugin's own declaration, read out of the registry the copy is holding. Without this the
+        // origin has no outbox, `deferIfSend` returns at its first line, and every plugin call in the
+        // suite quietly took a path the app never takes.
+        outbox: {
+            queue: outbox,
+            deferrable: (pluginId: string, action: string) => deferrableActions(store, pluginId).includes(action)
+        }
+    });
     const running = await local.start();
 
     return {
@@ -442,10 +488,12 @@ export async function startHarness(): Promise<Harness> {
             }
             proxy = await startProxy(port);
         },
+        gateway,
         stop: async () => {
             if (proxy) {
                 await shut(proxy);
             }
+            gateway.close();
             courier.stop();
             await local.stop();
             outbox.close();

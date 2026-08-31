@@ -9205,3 +9205,42 @@ is a second cache in front of that one, filled from it. And it would not even be
 loopback origin takes a fresh port every launch, so each launch registers a new worker on a new origin
 and abandons the last one's in the profile. The shell now registers none when `window.note.desktop`
 is true.
+
+## 2026-08-31 — offline takes away what needs the server, and 0.1.10 carries the other half
+
+**The report was two failures wearing one face.** With the network to this machine cut, the
+connection dot never went red and Check for updates "did nothing".
+
+- **The dot was never there.** It, the update notices and the fast dead-socket detection are all in
+  `packages/client`, which is fetched from the server and cached (ADR 0039) — so they need no
+  release, but the app only picks up a new shell on a launch where it *can reach* the server.
+  Offline it serves `fromCache("/index.html") ?? fromBundle(...)`, and the bundled fallback was baked
+  into the installer. An app that has not started online since the shell changed is running one
+  without the feature in it. This is the ADR 0101 rule from the other direction: the client half
+  reaches everybody eventually, but not while they are offline, which is exactly when they look.
+- **"Sign in first" was a network failure wearing a session's clothes.** `LocalOrigin` records a
+  bearer only from a real request the window made through the proxy and deliberately never records an
+  offline session token, so a copy that *started* offline has none — and from inside `Updater` "not
+  signed in" and "cannot reach anything" are one observation. It now keeps the outcome of every
+  upstream attempt (`seemsOffline`), on the ordinary proxy path *and* in `forwardJson`, because a
+  structural change or a deferrable send returns before the ordinary path is reached.
+
+**And the general form, which is what the report was really about.** Twenty-one plugin actions go
+through `core.rpc`; exactly three may be queued (mail `send`, `sendInvitation`; rocketchat `send`).
+The guard is at the call, not on the buttons — the list of who may wait is the manifest's, already
+published to the shell for the offline half to read — and `core.reachability` lets a plugin take a
+control away before it is pressed rather than after. The agent's Send is the first to use it; its
+composer stays live, because a draft written offline is the thing somebody wants waiting for them.
+
+Everything is silent on `connecting`. A reconnection is usually over before a click lands.
+
+**Published `0.1.10` (win-x64)** — it carries the two desktop-half fixes that 0.1.9 could not
+(`6bff98b` children-listing cache key, `d42eac0` delete with no server) plus the updater fix.
+Verified the way ADR 0101 asks: sha512 of the served feed against the bytes on disk, and a full
+112,643,407-byte download **through 4242**, the address the app is actually pointed at.
+
+Still open, unchanged: the queued-send indication (mail and rocketchat resolve with `{queued:true}`
+and no UI reads it), and the same behaviour when RocketChat or the mail server is down while Note is
+up, which has no server-side retry queue at all. The remaining online-only plugin buttons — the
+`refresh` actions in mail, rocketchat and mediawiki, and literature's lookups — now fail with a clear
+message rather than being disabled up front.

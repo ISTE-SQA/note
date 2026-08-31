@@ -97,6 +97,8 @@ let shuttingDown = false;
  * half-replaced installation happens. So when these two want different things, the installer wins.
  */
 let installing = false;
+/** The last thing the updater said, so the log carries changes rather than a metronome. */
+let lastUpdateSaid = "";
 
 async function start(): Promise<void> {
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
@@ -243,7 +245,15 @@ async function start(): Promise<void> {
             // In the log as well as in the window. An update installs itself on the way out
             // (ADR 0104), so "what was the updater doing" is a question about anything that happened
             // around a quit — and it was answerable only from a panel nobody had open at the time.
-            log.info({ update: state }, "the updater changed its mind");
+            //
+            // Only when it *changes*, which is what the callback's name promised and the first
+            // version of this did not honour: offline, it repeated the same sentence every thirty
+            // seconds and made a log of a ten-minute outage twice as long for no information at all.
+            const said = JSON.stringify(state);
+            if (said !== lastUpdateSaid) {
+                lastUpdateSaid = said;
+                log.info({ update: state }, "the updater changed its mind");
+            }
             window?.webContents.send("note:update-changed", state);
         }
     });
@@ -718,6 +728,19 @@ function registerHandlers(): void {
      * one previous, so leaving it on is a decision somebody can make without it being a decision
      * about their disk.
      */
+    /**
+     * A line from the window, in the app's own log.
+     *
+     * Trusted no further than it is: a string, capped, marked as having come from the window. It is
+     * the shell's `trail` — reachability and socket transitions, probe outcomes — and having it
+     * beside this process's own lines, on the same clock, is what makes a single file enough.
+     */
+    ipcMain.on("note:record", (_event, line: unknown) => {
+        if (typeof line === "string" && line.length > 0) {
+            log.info({ from: "window" }, line.slice(0, 500));
+        }
+    });
+
     ipcMain.handle("note:log", (_event, level: unknown) => {
         if (level === "debug" || level === "info" || level === "warn" || level === "error") {
             log.setLevel?.(level);

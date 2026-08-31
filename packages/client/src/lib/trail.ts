@@ -20,11 +20,32 @@ const limit = 120;
 const started = Date.now();
 const entries: { at: number; what: string }[] = [];
 
-/** Records something worth seeing in order. */
+interface Bridge {
+    desktop?: boolean;
+    record?: (line: string) => void;
+}
+
+/**
+ * Records something worth seeing in order — here, and in the application's own log.
+ *
+ * The second half is the point. What the window believed and what the app was doing are two halves of
+ * every fault in this area, and they lived in two places: one of them a browser console nobody has
+ * open on the machine where it happens. In the app's log they are interleaved on one clock, in the
+ * file somebody is already being asked for.
+ */
 export function trail(what: string): void {
     entries.push({ at: Date.now(), what });
     if (entries.length > limit) {
         entries.shift();
+    }
+    const note = (globalThis as { note?: Bridge }).note;
+    if (note?.desktop === true && typeof note.record === "function") {
+        try {
+            note.record(what);
+        } catch {
+            // An app too old to have this, or a bridge that has gone. Neither is worth a failure in
+            // the thing whose whole job is to make failures explicable.
+        }
     }
 }
 

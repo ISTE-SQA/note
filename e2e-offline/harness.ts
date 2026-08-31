@@ -1,4 +1,10 @@
-import { createServer, request as httpRequest, type Server } from "node:http";
+import {
+    createServer,
+    request as httpRequest,
+    type IncomingMessage,
+    type Server,
+    type ServerResponse
+} from "node:http";
 import type { Socket } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -157,6 +163,12 @@ export interface Harness {
      */
     refuseSockets: (value?: boolean) => void;
     /**
+     * **There, and slow to answer** — a tunnel that has just been re-established and is building
+     * itself underneath the first request. `0` puts it back. Survives {@link Harness.goOnline}, so a
+     * test can bring the network back slow without a fast moment in between.
+     */
+    beSlow: (ms: number) => void;
+    /**
      * **The network vanishing without saying so**, which is the case a heartbeat exists for and the
      * one {@link goOffline} does not cover: destroying a socket fires `close` and the shell reconnects
      * on the spot. A cable pulled, a tunnel dropped, a laptop carried out of range does none of that
@@ -228,6 +240,16 @@ async function startProxy(port: number): Promise<Server> {
      */
     let socketless = false;
     const proxy = createServer((incoming, outgoing) => {
+        if (slowFirstByteMs > 0) {
+            // The delay is on the way *in*, so it is time to first byte — which is what every
+            // deadline in the app is measured against.
+            setTimeout(() => answer(incoming, outgoing), slowFirstByteMs);
+            return;
+        }
+        answer(incoming, outgoing);
+    });
+
+    function answer(incoming: IncomingMessage, outgoing: ServerResponse): void {
         if (silent || stalling) {
             return;
         }
@@ -258,7 +280,7 @@ async function startProxy(port: number): Promise<Server> {
             outgoing.end();
         });
         incoming.pipe(forwarded);
-    });
+    }
 
     /**
      * The sync socket, which a `request` handler alone does not carry.
@@ -371,6 +393,20 @@ const sockets = new WeakMap<Server, Set<Socket>>();
 /** The upstream half of each upgraded connection, for the silent-network case. */
 const upstreamSockets = new WeakMap<Server, Set<Socket>>();
 /** How to turn each proxy into a black hole, and back. See {@link Harness.goSilent}. */
+/**
+ * **How long the first byte takes**, for a server that is there and slow rather than absent.
+ *
+ * The shape of coming back. A tunnel, a forwarded port or a VPN that has just been re-established
+ * takes seconds over its first request while it builds the thing underneath — and an app that has
+ * been failing for a while has, by then, decided to be impatient.
+ *
+ * Module-level, and that is the whole reason it is written down here rather than beside the other
+ * modes: `goOnline` builds a **new** proxy, so anything held in the closure of the old one is
+ * silently lost — which made the first version of this test pass in two seconds against a server it
+ * believed it had made nine seconds slow.
+ */
+let slowFirstByteMs = 0;
+
 const silence = new WeakMap<
     Server,
     {
@@ -512,6 +548,9 @@ export async function startHarness(): Promise<Harness> {
             if (proxy) {
                 silence.get(proxy)?.refuseSockets(value);
             }
+        },
+        beSlow: (ms: number) => {
+            slowFirstByteMs = ms;
         },
         goUnstalled: () => {
             if (proxy) {

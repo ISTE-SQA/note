@@ -103,6 +103,16 @@ contextBridge.exposeInMainWorld("note", {
      * file somebody sends when the ring does not reach far enough back.
      */
     log: (level) => ipcRenderer.invoke("note:log", level),
+
+    /**
+     * Puts a line from the window into the application's log.
+     *
+     * **So that one file has both halves.** What the window believed and what the app was doing are
+     * two halves of every fault in this area, and they lived in two places — one of them a browser
+     * console nobody has open on the machine where it happens. Interleaved by the same clock, in the
+     * file somebody is already being asked for, they answer questions that neither could alone.
+     */
+    record: (line) => ipcRenderer.send("note:record", line),
     onServerChanged: (listener) => {
         const wrapped = (_event, online) => listener(Boolean(online));
         ipcRenderer.on("note:server-changed", wrapped);

@@ -157,6 +157,23 @@ const probeMs = 2_500;
  * the two: a probe the window abandons is an answer nobody reads.
  */
 const probeWhenOfflineMs = 7_000;
+/**
+ * And after a while of that, longer still.
+ *
+ * **"Gone" and "slower than I am willing to wait" are the same observation from in here**, and the
+ * only way to tell them apart is to wait longer. That matters most exactly when it is least likely to
+ * be tried: a server reached through a tunnel, a forwarded port or a VPN that has just come back is
+ * *slow on its first request* — the tunnel has to be re-established underneath it — and by then this
+ * proxy has decided to be impatient, so it cuts off the one request that would have succeeded, which
+ * keeps it impatient. A rule that feeds itself, and the reason the only thing that reliably fixed
+ * this was restarting the app: a fresh process has never failed, so it waits the full ten seconds and
+ * gets through.
+ *
+ * So patience grows with the length of the outage. A minute in, the question is no longer "is it
+ * there" — it is "is it *coming back*", and that one is worth twenty seconds of nobody waiting.
+ */
+const longOfflineMs = 60_000;
+const probeWhenLongOfflineMs = 20_000;
 /** How often to repeat "still cannot reach the server", so a log shows an outage's length. */
 const sayItAgainMs = 30_000;
 const probePath = "/api/health";
@@ -470,7 +487,7 @@ export class LocalOrigin {
             // Noted before anything is answered, because everything below this line is a way of
             // coping with it and none of them is a place a caller would think to look. See
             // {@link LocalOrigin.seemsOffline}.
-            this.failed(url, deadline);
+            this.failed(url, deadline, error);
             await this.answerWithoutServer(request, url, response, path, store, error);
             return;
         } finally {
@@ -494,7 +511,7 @@ export class LocalOrigin {
          */
         if (!(await fromThePlatform(upstream))) {
             // An impostor's answer is evidence however long it took to arrive: nothing was cut short.
-            this.failed(url, firstByteMs);
+            this.failed(url, firstByteMs, new Error(`answered ${upstream.status} by something else`));
             this.options.log.info(
                 { path, status: upstream.status },
                 "something answered for the server; treating it as unreachable"
@@ -920,7 +937,7 @@ export class LocalOrigin {
             this.reached();
             return answer;
         } catch (error) {
-            this.failed(url, deadline);
+            this.failed(url, deadline, error);
             throw error;
         }
     }
@@ -986,7 +1003,11 @@ export class LocalOrigin {
      */
     private deadlineFor(url: URL): number {
         if (url.pathname === probePath) {
-            return this.impatient() ? probeWhenOfflineMs : probeMs;
+            if (!this.impatient()) {
+                return probeMs;
+            }
+            const failingFor = this.gaveUpFirstAt === 0 ? 0 : Date.now() - this.gaveUpFirstAt;
+            return failingFor > longOfflineMs ? probeWhenLongOfflineMs : probeWhenOfflineMs;
         }
         return this.impatient() ? firstByteAfterFailureMs : firstByteMs;
     }
@@ -1024,13 +1045,13 @@ export class LocalOrigin {
      * deadline and got nothing has genuinely found something out; a request that was cut off after two
      * seconds has found out almost nothing, and must not be allowed to say so.
      */
-    private failed(url: URL, deadline: number): void {
+    private failed(url: URL, deadline: number, why?: unknown): void {
         const now = Date.now();
         this.failedAt = now;
         if (url.pathname === probePath || deadline >= firstByteMs) {
             if (!this.impatient()) {
                 this.options.log.info(
-                    { path: url.pathname, deadline },
+                    { path: url.pathname, deadline, err: why },
                     "nothing came back within the deadline; giving the server less time from now on"
                 );
                 this.gaveUpFirstAt = now;
@@ -1041,7 +1062,16 @@ export class LocalOrigin {
                 // running, and the length of an outage is most of what anybody wants from it.
                 this.saidSoAt = now;
                 this.options.log.info(
-                    { path: url.pathname, forSeconds: Math.round((now - this.gaveUpFirstAt) / 1000) },
+                    {
+                        path: url.pathname,
+                        forSeconds: Math.round((now - this.gaveUpFirstAt) / 1000),
+                        deadline,
+                        // **The whole diagnosis is in here**: refused is a server that is not
+                        // listening, timed out is one that is and did not answer, and an abort is
+                        // this proxy cutting off a request that might have succeeded. Three
+                        // different faults that read identically without it.
+                        err: why
+                    },
                     "still cannot reach the server"
                 );
             }

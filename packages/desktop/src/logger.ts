@@ -129,7 +129,51 @@ export function createLogger(options: { level: Level; file?: string; console?: b
 function serialise(fields: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(fields)) {
-        out[key] = value instanceof Error ? { name: value.name, message: value.message, stack: value.stack } : value;
+        out[key] = value instanceof Error ? shapeOf(value) : value;
+    }
+    return out;
+}
+
+/**
+ * An error, **including what caused it**, which is where the whole answer usually is.
+ *
+ * `fetch` in Node reports every network failure as the same three words — `TypeError: fetch failed` —
+ * and puts the thing that actually happened in `cause`: `ECONNREFUSED` (nothing is listening there),
+ * `ETIMEDOUT` (something is, and it never answered), `ENOTFOUND`, `ECONNRESET`, or an `AbortError`
+ * from a deadline of ours. Those are four completely different faults with four different fixes, and
+ * dropping the field turned all of them into one useless sentence in the log — which cost a round of
+ * this exact investigation, reading "fetch failed" and being unable to say whether the server was
+ * absent or merely slower than we were willing to wait.
+ */
+function shapeOf(error: Error, depth = 0): Record<string, unknown> {
+    const cause = (error as { cause?: unknown }).cause;
+    // `AggregateError`, which is what a fetch to a host with several addresses fails as.
+    const inside = (error as { errors?: unknown }).errors;
+    return {
+        name: error.name,
+        message: error.message,
+        // The syscall fields `undici` and `node:net` add, which name the fault precisely.
+        ...pick(error, ["code", "errno", "syscall", "address", "port"]),
+        stack: error.stack,
+        // Two deep is enough for `fetch failed` → `AggregateError` → the socket error inside it.
+        ...(cause instanceof Error && depth < 2 ? { cause: shapeOf(cause, depth + 1) } : {}),
+        ...(Array.isArray(inside) && depth < 2
+            ? {
+                  errors: inside
+                      .slice(0, 4)
+                      .map((one) => (one instanceof Error ? shapeOf(one, depth + 1) : String(one)))
+              }
+            : {})
+    };
+}
+
+function pick(from: object, keys: string[]): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+        const value = (from as Record<string, unknown>)[key];
+        if (value !== undefined) {
+            out[key] = value;
+        }
     }
     return out;
 }

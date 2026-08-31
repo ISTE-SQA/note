@@ -1107,3 +1107,43 @@ test("says live updates are paused when the app has lost the server and the web 
         await harness.goOnline();
     }
 });
+
+/**
+ * **The server came back and the app never noticed.** Reported in exactly those words.
+ *
+ * "Gone" and "slower than I am willing to wait" are the same observation from inside the app, and the
+ * only way to tell them apart is to wait longer — which is precisely what an app that has already
+ * decided to be impatient will not do. A server behind a tunnel, a forwarded port or a VPN is *slow
+ * on its first request* while the thing underneath it is rebuilt, so the one request that would have
+ * proved the server was back is the one that gets cut off, and the failure keeps the impatience
+ * armed. A rule that feeds itself, and the reason restarting the app always worked: a fresh process
+ * has never failed, so it waits the full patient deadline and gets through.
+ *
+ * A minute in, the question stops being "is it there" and becomes "is it coming back". This test is
+ * that minute, and then a server that takes nine seconds to say its first word — longer than the
+ * seven this app would have allowed, well inside the twenty it allows once an outage has gone on.
+ */
+test("comes back to a server that is slow on its first word after a long outage", async ({ page }) => {
+    test.setTimeout(240_000);
+    await signIn(page);
+    const dot = page.getByTestId("rail-connection-dot");
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+    try {
+        await harness.goOffline();
+        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
+        // Long enough that this is no longer a blip, which is what changes how long the app waits.
+        await page.waitForTimeout(70_000);
+
+        // Back, and slow — in that order, with no fast moment in between: `beSlow` survives
+        // `goOnline` for exactly this reason.
+        harness.beSlow(9_000);
+        const backAt = Date.now();
+        await harness.goOnline();
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 90_000 });
+        // eslint-disable-next-line no-console
+        console.log(`came back to a slow server after ${Date.now() - backAt}ms`);
+    } finally {
+        harness.beSlow(0);
+        await harness.goOnline();
+    }
+});

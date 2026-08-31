@@ -65,8 +65,14 @@ const whenOfflineMs = 4_000;
  * answer this is waiting for is often the app's own, saying it could not get through, and a window
  * that hangs up before that arrives learns nothing at all. Nobody is waiting on this one, so patience
  * costs nothing here — it is the requests a person made that must not wait.
+ *
+ * Twenty-five seconds, which is generous on purpose. The app's own deadline for this request *grows*
+ * the longer it has been failing, because a server behind a tunnel that has just come back is slow on
+ * its first request and cutting that one off is how an app stays offline in front of a working
+ * network. This number has to be comfortably above the longest of those, or the window hangs up
+ * before the answer it is waiting for exists.
  */
-const patienceMs = 8_000;
+const patienceMs = 25_000;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let asking = false;

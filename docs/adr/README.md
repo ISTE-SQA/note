@@ -144,3 +144,4 @@ Nothing outstanding.
 | [0103](0103-the-everything-walk-copies-and-does-not-pull.md)               | The "Everything" walk copies this instance, and does not pull from anyone else's    | accepted   |
 | [0104](0104-an-update-installs-itself-on-the-way-out.md)                   | An update installs itself, on the way out                                           | accepted   |
 | [0105](0105-a-bundle-is-a-list-its-build-writes.md)                        | A bundle is a list its build writes, and the copy fetches all of it                 | accepted   |
+| [0106](0106-ask-which-build-not-which-file.md)                             | A copy asks which build, not which file                                             | accepted   |

@@ -39,6 +39,41 @@ import { isOfflineToken, type Session } from "../session.js";
 const baseRetryMs = 1_000;
 const maxRetryMs = 30_000;
 
+/**
+ * Noticing that the socket to the server has stopped working.
+ *
+ * **The window cannot notice this, and that is the whole problem.** The browser client grew a
+ * heartbeat for exactly this reason — a socket whose network has gone does not fire `close`, it sits
+ * in `OPEN` until TCP gives up — and in the desktop app that lesson landed on the wrong socket. The
+ * window's socket ends *here*, in this process, on loopback, and stays cheerfully open no matter what
+ * has happened to the network. The socket that can actually die is this one, and until now it had no
+ * heartbeat, no deadline on connecting, and only a `close` event to schedule the next attempt.
+ *
+ * So a network cut at the network layer left an upstream in `OPEN` for ever. Nothing closed, so
+ * nothing retried, and `connectUpstream` refuses to make a second one while the first exists: the app
+ * stopped syncing permanently and said nothing, while the window showed an open socket and — once the
+ * HTTP probe got through again — a green dot. Reported as "even after waiting for 2min it does not
+ * reconnect automatically", and as a pseudo-online mode. Quitting and reopening fixed it, because
+ * that is the only thing that ever built a new socket.
+ *
+ * Armed once and disarmed by **any** inbound frame, for the reason the client's version records: what
+ * is being measured is silence, not the fate of one particular ping.
+ */
+const heartbeatMs = 5_000;
+const pongTimeoutMs = 5_000;
+/**
+ * And how long one attempt may take before it is abandoned.
+ *
+ * A connection into a black hole never opens and never fails — it sits in `CONNECTING` for as long as
+ * the operating system allows, holding the one upstream slot, so the retry ladder stops after a single
+ * rung and does so invisibly.
+ */
+const openTimeoutMs = 10_000;
+/** The floor under {@link SyncGateway.serverAnswered}, so HTTP traffic cannot become a retry storm. */
+const nudgeFloorMs = 5_000;
+/** How many frames written with no server are kept for it. See {@link SyncGateway.holdForServer}. */
+const heldLimit = 50;
+
 export interface GatewayOptions {
     session: Session;
     documents: LocalDocuments;
@@ -74,6 +109,13 @@ export class SyncGateway {
     private readonly windows = new Set<Downstream>();
     private upstream: WebSocket | undefined;
     private upstreamReady = false;
+    private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+    private pongTimer: ReturnType<typeof setTimeout> | undefined;
+    private openTimer: ReturnType<typeof setTimeout> | undefined;
+    /** When the last attempt was started, which is what keeps {@link serverAnswered} from storming. */
+    private lastAttemptAt = 0;
+    /** Frames that must reach the server, written while there was none. See {@link holdForServer}. */
+    private readonly held: string[] = [];
     private retry: ReturnType<typeof setTimeout> | undefined;
     private attempt = 0;
     /** What this process is subscribed to upstream, so a reconnect can re-establish exactly that. */
@@ -140,6 +182,9 @@ export class SyncGateway {
 
     close(): void {
         clearTimeout(this.retry);
+        this.stopHeartbeat();
+        clearTimeout(this.openTimer);
+        this.openTimer = undefined;
         this.upstream?.close();
         this.upstream = undefined;
         for (const window of this.windows) {
@@ -242,6 +287,22 @@ export class SyncGateway {
             return;
         }
 
+        /*
+         * **An instruction is not a feed, and this is where that stopped being true.**
+         *
+         * Everything that is not `sync` is forwarded when there is a server and dropped when there is
+         * not — right for presence, wrong for the agent. A prompt is a thing somebody wrote, and the
+         * window's own socket cannot protect it here: that socket ends in this process and is open
+         * whatever the network is doing, so the shell hands the frame over believing it has been
+         * sent. It was then dropped, silently, and the queue that was holding it had already let go.
+         *
+         * The window's `Connection` queues frames until its socket is welcomed. This is the same peer
+         * doing the same thing for the same reason.
+         */
+        if (message.channel === "agent" && !this.upstreamReady) {
+            this.holdForServer(JSON.stringify(message));
+            return;
+        }
         this.toUpstream(JSON.stringify(message));
     }
 
@@ -270,6 +331,7 @@ export class SyncGateway {
             return;
         }
 
+        this.lastAttemptAt = Date.now();
         const url = new URL("/api/ws", this.options.session.serverUrl()!);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         // Asked for each time rather than kept: the tunnel comes and goes underneath this, and an
@@ -278,6 +340,15 @@ export class SyncGateway {
         const socket = new WebSocket(url, agent ? { agent } : undefined);
         socket.binaryType = "nodebuffer";
         this.upstream = socket;
+        // Covers both halves of an attempt that goes nowhere: a connection that never opens, and one
+        // that opens and is never welcomed. Disarmed by the welcome, which is the only thing that
+        // makes this socket useful.
+        clearTimeout(this.openTimer);
+        this.openTimer = setTimeout(() => {
+            this.options.log.warn("the server never welcomed this app; giving up on the socket");
+            this.abandonUpstream();
+        }, openTimeoutMs);
+        this.openTimer.unref?.();
 
         socket.on("open", () => {
             // The token goes in the first frame, never in the URL — the same rule the browser client
@@ -295,6 +366,10 @@ export class SyncGateway {
         });
 
         socket.on("message", (data: RawData, isBinary: boolean) => {
+            // Anything at all, not only a pong: what the heartbeat asks is whether this socket still
+            // carries traffic, and a frame is a better answer than the one it was going to ask for.
+            clearTimeout(this.pongTimer);
+            this.pongTimer = undefined;
             try {
                 if (isBinary) {
                     this.fromUpstreamBinary(toBuffer(data));
@@ -310,6 +385,9 @@ export class SyncGateway {
             const wasReady = this.upstreamReady;
             this.upstream = undefined;
             this.upstreamReady = false;
+            this.stopHeartbeat();
+            clearTimeout(this.openTimer);
+            this.openTimer = undefined;
             if (!wasReady) {
                 // Closed before it was ever welcomed: the handshake was refused, which is a different
                 // problem from a network that went away and must not look like one in the log. A
@@ -352,11 +430,23 @@ export class SyncGateway {
         if (parsed.channel === "system" && parsed.type === "welcome") {
             this.upstreamReady = true;
             this.attempt = 0;
+            clearTimeout(this.openTimer);
+            this.openTimer = undefined;
+            this.startHeartbeat();
             this.options.log.info("connected to the server");
             // Re-establish everything this process was watching, each with its own version vector.
             for (const key of [...this.upstreamSubscriptions]) {
                 const [containerId = "", kind = "content"] = key.split("|") as [string, DocKind];
                 this.sendSubscribe(containerId, kind);
+            }
+            // And whatever somebody asked for while there was nobody to ask. After the subscriptions,
+            // so that an agent turn opens against a document this peer is already watching.
+            const held = this.held.splice(0);
+            if (held.length > 0) {
+                this.options.log.info({ frames: held.length }, "sending what was written with no server");
+                for (const frame of held) {
+                    this.toUpstream(frame);
+                }
             }
         }
 
@@ -439,6 +529,103 @@ export class SyncGateway {
                 version: encodeVersion(this.options.documents.version(containerId, kind))
             })
         );
+    }
+
+    /**
+     * Ping, and treat silence as a dead socket.
+     *
+     * The protocol's own `ping`/`pong` rather than the WebSocket ones, and deliberately: a `ws` ping
+     * is answered by whatever terminates the connection, which on the way to a forwarded port or a
+     * tunnel is not the server. What this needs to know is whether *the platform* is still on the
+     * other end, and only a frame it wrote can say so.
+     */
+    private startHeartbeat(): void {
+        this.stopHeartbeat();
+        this.heartbeatTimer = setInterval(() => {
+            if (this.upstream?.readyState !== WebSocket.OPEN) {
+                return;
+            }
+            this.upstream.send(JSON.stringify({ channel: "system", type: "ping" }));
+            // Armed, never re-armed: a deadline the next ping resets is a deadline that can never
+            // fire. Only an inbound frame disarms it. The client's version carries the same note,
+            // and for the same reason — it cost a heartbeat that detected nothing.
+            this.pongTimer ??= setTimeout(() => {
+                this.options.log.warn("no answer from the server socket; treating it as gone");
+                this.abandonUpstream();
+            }, pongTimeoutMs);
+            this.pongTimer.unref?.();
+        }, heartbeatMs);
+        this.heartbeatTimer.unref?.();
+    }
+
+    private stopHeartbeat(): void {
+        clearInterval(this.heartbeatTimer);
+        clearTimeout(this.pongTimer);
+        this.heartbeatTimer = undefined;
+        this.pongTimer = undefined;
+    }
+
+    /**
+     * Give up on the upstream socket without waiting for it to agree.
+     *
+     * `close()` is a request: it sends a close frame and waits for the peer's, and the peer in this
+     * case is on the other side of a network that has gone. `terminate()` is the act. The listeners
+     * come off first so that the socket's own `close` does not schedule a second retry beside this
+     * one.
+     */
+    private abandonUpstream(): void {
+        const dead = this.upstream;
+        this.upstream = undefined;
+        this.upstreamReady = false;
+        this.stopHeartbeat();
+        clearTimeout(this.openTimer);
+        this.openTimer = undefined;
+        dead?.removeAllListeners();
+        // Put one back before terminating. `ws` reports a socket killed mid-handshake by *emitting an
+        // error*, and an EventEmitter with no error listener throws it into the process instead —
+        // which took the whole main process down on the one path this exists for.
+        dead?.on("error", () => undefined);
+        dead?.terminate();
+        this.scheduleRetry();
+    }
+
+    /**
+     * Something reached the server over HTTP, so there is no sense sitting on a backoff.
+     *
+     * The loopback origin calls this whenever a request comes back from the server itself — which is
+     * proof, where a backoff is a guess, and which after a long outage is up to thirty seconds better
+     * informed than the timer it replaces. Floored at {@link nudgeFloorMs} so that a server answering
+     * HTTP while refusing sockets cannot turn ordinary traffic into a retry storm.
+     */
+    serverAnswered(): void {
+        if (this.upstreamReady || !this.token || Date.now() - this.lastAttemptAt < nudgeFloorMs) {
+            return;
+        }
+        // An attempt that has been going for longer than the floor and has not been welcomed is one
+        // this answer has just outlived — a handshake into a network that was still gone when it
+        // started. It holds the only upstream slot, so it has to go before another can be made.
+        if (this.upstream) {
+            this.abandonUpstream();
+        }
+        this.attempt = 0;
+        clearTimeout(this.retry);
+        this.connectUpstream();
+    }
+
+    /**
+     * Keeps a frame that has to reach the server, bounded.
+     *
+     * Bounded because this is memory in a process that may be offline for a week, and because the
+     * thing being kept is a person's typing: fifty of them is far more than anybody produces without
+     * noticing that nothing is answering, and dropping the oldest keeps the most recent — which is
+     * the one they are still waiting on.
+     */
+    private holdForServer(frame: string): void {
+        this.held.push(frame);
+        while (this.held.length > heldLimit) {
+            this.held.shift();
+            this.options.log.warn("too much was written with no server; the oldest was dropped");
+        }
     }
 
     private scheduleRetry(): void {

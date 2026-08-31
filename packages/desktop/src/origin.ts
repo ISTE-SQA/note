@@ -59,7 +59,11 @@ export interface OriginOptions {
      * it, and it talks to the server — rather than the two being joined byte for byte. Absent, the
      * socket is forwarded as it was, which is what an installation with no local copy wants.
      */
-    gateway?: { handleUpgrade(request: IncomingMessage, socket: Socket, head: Buffer): void };
+    gateway?: {
+        handleUpgrade(request: IncomingMessage, socket: Socket, head: Buffer): void;
+        /** Told when a request came back from the server, so its own socket need not wait out a backoff. */
+        serverAnswered?(): void;
+    };
     /**
      * What is waiting to be sent (ADR 0043), and which actions may wait at all.
      *
@@ -116,13 +120,16 @@ export const offlineHeader = "x-note-offline";
 const firstByteMs = 10_000;
 
 /**
- * The same deadline once the last attempt has already failed.
+ * The same deadline once something with room to succeed has failed to reach the server.
  *
  * Paying ten seconds again for every request after the first is what made this feel broken rather
  * than fixed — "a 20s hang is still a lot", and it was two requests each waiting out the full patient
- * deadline. The generosity is for **doubt**, and after a failure there is much less of it: the copy is
- * right there, the answer it gives is the one the window is going to get anyway, and a server that
- * has just come back proves it on the next attempt rather than on this one.
+ * deadline. The generosity is for **doubt**, and once something that waited has come back with
+ * nothing there is much less of it: the copy is right there, the answer it gives is the one the window is going to get anyway,
+ * and a server that has just come back proves it on the next attempt rather than on this one.
+ *
+ * Armed by {@link LocalOrigin.impatient}, which is the correction to the first version of this: a
+ * deadline that any failure could arm is a deadline that arms itself.
  *
  * Not zero, and not a hard "we are offline, do not try". Every request still goes to the network
  * first, because a reachable server must always be the one that decides.
@@ -138,6 +145,18 @@ const firstByteAfterFailureMs = 2_000;
  * work at all.
  */
 const probeMs = 2_500;
+/**
+ * And the same probe once it is the *only* thing being waited for.
+ *
+ * When this proxy believes the server is gone, the probe stops being a smoke alarm and becomes the
+ * question "are you back yet" — and a network that has just come back is exactly the one that answers
+ * slowly. Calling that offline would leave the app impatient with everything else on the strength of
+ * a deadline it set itself, so the direction the probe is asking in changes how long it will wait.
+ *
+ * Under the shell's own patience for this request (`state/probe.ts`), which has to be the longer of
+ * the two: a probe the window abandons is an answer nobody reads.
+ */
+const probeWhenOfflineMs = 7_000;
 const probePath = "/api/health";
 
 /**
@@ -431,7 +450,8 @@ export class LocalOrigin {
          * while still refusing to wait forever for a server that will never speak.
          */
         const giveUp = new AbortController();
-        const waiting = setTimeout(() => giveUp.abort(), this.deadlineFor(url));
+        const deadline = this.deadlineFor(url);
+        const waiting = setTimeout(() => giveUp.abort(), deadline);
         try {
             upstream = await fetch(target, {
                 method: request.method,
@@ -443,12 +463,12 @@ export class LocalOrigin {
                 redirect: "manual",
                 signal: giveUp.signal
             });
-            this.reachedAt = Date.now();
+            this.reached();
         } catch (error) {
             // Noted before anything is answered, because everything below this line is a way of
             // coping with it and none of them is a place a caller would think to look. See
             // {@link LocalOrigin.seemsOffline}.
-            this.failedAt = Date.now();
+            this.failed(url, deadline);
             await this.answerWithoutServer(request, url, response, path, store, error);
             return;
         } finally {
@@ -471,7 +491,8 @@ export class LocalOrigin {
          * refused connection is. {@link fromThePlatform} is the test, and it is deliberately narrow.
          */
         if (!(await fromThePlatform(upstream))) {
-            this.failedAt = Date.now();
+            // An impostor's answer is evidence however long it took to arrive: nothing was cut short.
+            this.failed(url, firstByteMs);
             this.options.log.info(
                 { path, status: upstream.status },
                 "something answered for the server; treating it as unreachable"
@@ -864,9 +885,12 @@ export class LocalOrigin {
         // a deferrable send — return before the ordinary proxy is reached. A session spent creating
         // containers offline would otherwise leave `seemsOffline` reporting nothing was ever tried.
         //
-        // And the same deadline as the ordinary path, for the same reason: without it a new directory
-        // made on a network that has gone quiet waits for ever instead of being written down. These
-        // are the two callers where the outbox is standing right there, ready.
+        // And the same deadline as the ordinary path — `deadlineFor`, not a number of its own, which
+        // is the part that was wrong. Every plugin call goes through here, including the ones nobody
+        // is deferring: a RocketChat channel is a `POST …/rpc`, so a window that already knew it was
+        // offline still spent the full patient ten seconds on each one before saying so. Reported as
+        // "every loading rocketchat channel takes 10s or so", and it was this line.
+        const deadline = this.deadlineFor(url);
         try {
             const answer = await fetch(new URL(url.pathname + url.search, server), {
                 method,
@@ -875,12 +899,12 @@ export class LocalOrigin {
                 // declared as here is Node's, and the two disagree only on paper.
                 ...(body.length > 0 && { body: new Uint8Array(body) }),
                 redirect: "manual",
-                signal: AbortSignal.timeout(firstByteMs)
+                signal: AbortSignal.timeout(deadline)
             });
-            this.reachedAt = Date.now();
+            this.reached();
             return answer;
         } catch (error) {
-            this.failedAt = Date.now();
+            this.failed(url, deadline);
             throw error;
         }
     }
@@ -946,14 +970,65 @@ export class LocalOrigin {
      */
     private deadlineFor(url: URL): number {
         if (url.pathname === probePath) {
-            return probeMs;
+            return this.impatient() ? probeWhenOfflineMs : probeMs;
         }
-        return this.seemsOffline() ? firstByteAfterFailureMs : firstByteMs;
+        return this.impatient() ? firstByteAfterFailureMs : firstByteMs;
     }
 
     /** When the server last answered this proxy, and when it last could not be reached. */
     private reachedAt = 0;
     private failedAt = 0;
+    /** The last failure that counts as evidence. See {@link LocalOrigin.impatient}. */
+    private gaveUpAt = 0;
+
+    /**
+     * An answer, from anything, is proof that the server is there — and it clears everything.
+     *
+     * Deliberately not symmetrical with {@link LocalOrigin.failed}: a success settles the question for
+     * every request that follows, while only some failures are allowed to settle it the other way.
+     */
+    private reached(): void {
+        this.reachedAt = Date.now();
+        // The sync socket is the other half of being connected and it cannot learn this for itself:
+        // it may be sitting on a thirty-second backoff, or holding one that has silently died. This
+        // is the app's own proof, and it is free to pass on.
+        this.options.gateway?.serverAnswered?.();
+    }
+
+    /**
+     * A failure, and whether it is one this proxy is entitled to draw a conclusion from.
+     *
+     * The deadline the request was given is what decides. A request that waited the **patient**
+     * deadline and got nothing has genuinely found something out; a request that was cut off after two
+     * seconds has found out almost nothing, and must not be allowed to say so.
+     */
+    private failed(url: URL, deadline: number): void {
+        const now = Date.now();
+        this.failedAt = now;
+        if (url.pathname === probePath || deadline >= firstByteMs) {
+            this.gaveUpAt = now;
+        }
+    }
+
+    /**
+     * Whether to stop giving the server the benefit of the doubt.
+     *
+     * **Not "did the last request fail", which is a latch.** The first version of this was armed by
+     * any failure at all — and the impatient deadline is itself a cause of failure, so a server that
+     * was reachable but slower than two seconds failed, which armed the two seconds, which failed the
+     * next request, and a window could sit there indefinitely refusing to wait long enough for the
+     * answer it was asking for. Reachable, showing the copy, never recovering. Reported as a
+     * "pseudo-online mode", and the shape of it is a rule that feeds itself.
+     *
+     * So a failure only counts when the request that had it was given room to succeed: the probe,
+     * whose deadline nothing else can shorten, or a request that waited the full patient deadline.
+     * Impatience can therefore be *entered* on evidence and can never sustain itself on its own
+     * consequences, and any answer at all leaves it — being wrong in that direction costs nobody
+     * anything, because the next slow request will arm it again.
+     */
+    private impatient(): boolean {
+        return this.gaveUpAt > this.reachedAt;
+    }
 
     /**
      * Whether the last attempt to reach the server failed — the main process's own answer to a
@@ -996,11 +1071,13 @@ export class LocalOrigin {
         }
         // The backfill's own deadline. It runs on a timer and nobody is watching it, which is exactly
         // why a hung request here is worth refusing: a walk that stops on one socket stops for good.
-        const upstream = await fetch(new URL(path, remote), {
+        const target = new URL(path, remote);
+        const upstream = await fetch(target, {
             headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
             redirect: "manual",
-            signal: AbortSignal.timeout(firstByteMs)
+            signal: AbortSignal.timeout(this.deadlineFor(target))
         });
+        this.reached();
         // What the server says is left of this caller's budget, so a walk can spend it rather than
         // guess at it. `@fastify/rate-limit` sends these on every answer, including the 429.
         const budget = {

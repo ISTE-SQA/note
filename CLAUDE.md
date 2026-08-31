@@ -123,6 +123,7 @@ npm run lint:check           # eslint
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server and the built shell
 npm run test:desktop         # playwright, the Electron app against a running server
+npm run test:offline         # playwright, the local copy in a real browser (needs `npm run dev`)
 npm run desktop:package -- --linux   # build an installer for this machine
 npm run desktop:build        # the Windows installer, in Docker (Wine); artefacts in dist/desktop
 npm run desktop:publish      # upload dist/desktop to an instance (--endpoint, NOTE_TOKEN)
@@ -218,11 +219,39 @@ too, and that module reads the build output off the disk: importing it from a co
 `node:crypto` into the browser graph and broke the dev sign-in screen while a production build
 tree-shook the evidence away.
 
-`npm run test:desktop` is **not** in `check` — it attaches to a server that is already running
-(`NOTE_URL`, which `npm run dev` provides) rather than starting one, so it cannot follow `test:e2e`,
-which owns and tears down its own stack. Run it by hand after anything that touches
-`packages/desktop`, the preload, or `window.note` in the client. It rotted for eleven days once
-because nobody did.
+### Testing the offline half (`npm run test:offline`)
+
+**A copy that answers `fetch` is not a copy the product can read**, and that gap shipped a bug: the
+desktop unit suites asked for `/api/containers/:id/children` with no query and were green, while the
+shell asks with `?limit=200` and four plugin views ask with `?limit=500` — none of which the copy had
+a row for. A directory made offline came up saying it could not load its contents, and nothing in the
+repo was in a position to notice, because nothing ran the _client_ against the copy.
+
+`e2e-offline/` closes that. It builds the real `LocalOrigin` with a real `LocalStore` under a fake
+`SecretBox`, serves the shell out of `packages/client/dist`, and drives it with Chromium — everything
+except Electron. A throwaway proxy sits in front of the API and closing it is what "offline" means,
+so the dev stack is never touched.
+
+It exists as a third suite because neither of the others can reach this code. The browser suite owns
+a stack and deletes fixtures; `e2e-desktop` launches Electron, and on a box with no OS keyring the
+app is constructed with **no local copy at all** — no store, no outbox, no offline containers — so it
+quietly behaves like a browser tab with a proxy.
+
+Two things it needs, and both are easy to get wrong:
+
+- **The bridge.** Without `window.note` the shell believes it is a browser tab, and tests a different
+  product. `harness.ts` exports `bridgeScript` for `addInitScript`; keep its `contract` in step with
+  `packages/desktop/preload.cjs`.
+- **Going offline means dropping live connections.** `server.close()` waits for open sockets and the
+  shell always holds one — the sync socket, which by design does not end — so an awaited plain close
+  never resolves and the run hangs at whatever it does next.
+
+Neither `npm run test:desktop` nor `npm run test:offline` is in `check`. Both attach to a server that
+is already running (`npm run dev` provides one) rather than starting their own, so neither can follow
+`test:e2e`, which owns and tears down its stack. Run both by hand after anything that touches
+`packages/desktop`, the preload, or `window.note` in the client — and `test:offline` after anything
+that changes how the shell **asks** for data, because that is the half it exists to catch.
+`test:desktop` rotted for eleven days once because nobody ran it.
 
 ## 6. When you finish a chunk of work
 

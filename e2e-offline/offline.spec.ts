@@ -1,0 +1,284 @@
+import { expect, test, type Page } from "@playwright/test";
+import { adminEmail, adminPassword, bridgeScript, serverUrl, startHarness, type Harness } from "./harness.js";
+
+/**
+ * Making, naming and reading containers with no server, in the real shell (ADR 0046).
+ *
+ * Everything here goes through the client bundle `npm run dev` is serving, over the desktop app's own
+ * `LocalOrigin`. That is the whole point: the unit suites drive the origin with `fetch`, and a copy
+ * that answers `fetch` is not the same thing as a copy the product can read. See `harness.ts`.
+ */
+
+let harness: Harness;
+
+test.beforeAll(async () => {
+    harness = await startHarness();
+});
+
+test.afterAll(async () => {
+    await harness?.stop();
+});
+
+const row = (page: Page, title: string) =>
+    page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
+
+/**
+ * Signs in through the window, which is what fills the session the origin holds.
+ *
+ * Idempotent, because **the session is the origin's and not the browser's**. Each test gets a fresh
+ * context and therefore fresh cookies, but the refresh token lives in this process, so the second
+ * test to run arrives at a shell that has already let itself in and there is no form to fill. That is
+ * the desktop app's actual behaviour — a session survives the window — so the helper waits for
+ * whichever of the two appears rather than insisting on the sign-in screen.
+ */
+async function signIn(page: Page): Promise<void> {
+    // Before anything loads: the real bridge is a non-configurable property the preload defines, and
+    // the shell reads it on mount. See `bridgeScript`.
+    await page.addInitScript(bridgeScript);
+    await page.goto(harness.running.url);
+    const email = page.getByLabel("Email");
+    const tree = page.getByTestId("container-tree");
+    await expect(email.or(tree).first()).toBeVisible({ timeout: 30_000 });
+    if (await email.isVisible().catch(() => false)) {
+        await email.fill(adminEmail);
+        await page.getByLabel("Password").fill(adminPassword);
+        await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    }
+    await expect(tree).toBeVisible({ timeout: 30_000 });
+}
+
+/**
+ * The row the fixtures go under, made through the API so the test starts from a known place.
+ *
+ * It is given a child, for a reason the tree makes plain: **an empty level draws no chevron**, so
+ * there would be nothing to expand and therefore nothing to put that level into the copy. One
+ * document inside it is also the more honest starting point — a person goes offline with a folder
+ * they have already looked in.
+ */
+async function makeFixtureRoot(): Promise<{ id: string; title: string; child: string; token: string }> {
+    const login = await fetch(`${serverUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: adminEmail, password: adminPassword })
+    });
+    const { accessToken } = (await login.json()) as { accessToken: string };
+    const roots = await fetch(`${serverUrl}/api/containers/roots`, {
+        headers: { authorization: `Bearer ${accessToken}` }
+    });
+    const home = ((await roots.json()) as { id: string }[])[0]!.id;
+    const title = `Offline e2e ${Date.now()}`;
+    const made = await fetch(`${serverUrl}/api/containers`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ type: "directory", parentId: home, title })
+    });
+    const id = ((await made.json()) as { id: string }).id;
+    const child = `Already here ${Date.now()}`;
+    await fetch(`${serverUrl}/api/containers`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ type: "document", parentId: id, title: child })
+    });
+    return { id, title, child, token: accessToken };
+}
+
+/**
+ * Opens the fixture level while there is still a server, which is what puts it in the copy — the same
+ * thing a person does before getting on a train. Waits for the child, so the listing has certainly
+ * landed before anything goes offline.
+ */
+async function expandOnline(page: Page, fixture: { title: string; child: string }): Promise<void> {
+    await row(page, fixture.title).getByRole("button").first().click();
+    await expect(row(page, fixture.child)).toBeVisible({ timeout: 15_000 });
+}
+
+async function removeFixture(id: string, token: string): Promise<void> {
+    // No content-type: there is no body, and Fastify refuses an empty JSON one.
+    await fetch(`${serverUrl}/api/containers/${id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token}` }
+    }).catch(() => undefined);
+}
+
+test("makes a directory with no server: it appears in the tree, named, and opens nothing", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+
+        await expandOnline(page, fixture);
+        await harness.goOffline();
+
+        await row(page, fixture.title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "New…" }).click();
+        await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
+
+        /*
+         * The three things the report was about, in order.
+         *
+         * The row exists at all — it did not, because the create wrote the container and left the
+         * parent's stored listing saying what it said before, and offline nothing would ever have
+         * corrected that.
+         */
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused({ timeout: 15_000 });
+
+        // It opened no tab: a directory is a place, and what happens next is that somebody types.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+
+        const name = `Made offline ${Date.now()}`;
+        await editor.fill(name);
+        await editor.press("Enter");
+        await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
+
+        // And it can be opened, and says it is empty rather than that it could not be read. This is
+        // the one that reached the user as "failed to load contents": the pane asks for children with
+        // a `limit`, and the copy had a row only for the bare path.
+        await row(page, name).dblclick();
+        const pane = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(pane).toBeVisible({ timeout: 15_000 });
+        await expect(pane).not.toContainText(/could not|failed|cannot reach/i);
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
+/**
+ * The console, which is where this one was reported from.
+ *
+ * A service worker in the desktop app would be a second cache in front of the one the main process
+ * already keeps, filled from it — and not even one cache, because the loopback origin takes a fresh
+ * port every launch, so every start would register a new worker and abandon the last one's. What a
+ * person saw was neither of those: `sw.js` is asked for with `?build=…&mode=…`, the copy is keyed by
+ * path *and* query, and the console got a 404 on every launch for something that should not have
+ * been asked for at all.
+ */
+test("asks for no service worker, and logs nothing about one", async ({ page }) => {
+    const complaints: string[] = [];
+    page.on("console", (message) => {
+        if (message.type() === "error" || /service worker/i.test(message.text())) {
+            complaints.push(message.text());
+        }
+    });
+    const requested: string[] = [];
+    page.on("request", (request) => {
+        if (request.url().includes("/sw.js")) {
+            requested.push(request.url());
+        }
+    });
+
+    await signIn(page);
+    await page.waitForTimeout(1500);
+
+    expect(requested, "the desktop app must not fetch a service worker").toEqual([]);
+    expect(
+        complaints.filter((line) => /service worker|sw\.js/i.test(line)),
+        "and must not complain about one"
+    ).toEqual([]);
+    expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(false);
+});
+
+test("keeps the new row across a reload, still with no server", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        await expandOnline(page, fixture);
+        await harness.goOffline();
+
+        await row(page, fixture.title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "New…" }).click();
+        await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
+        const name = `Survives ${Date.now()}`;
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused({ timeout: 15_000 });
+        await editor.fill(name);
+        await editor.press("Enter");
+        await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
+
+        /*
+         * A reload is the real test of the copy: the tree is drawn from what the store answers, not
+         * from anything the last page was holding. A create that only looked right until the window
+         * was reopened would be the same bug wearing a longer fuse.
+         */
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await row(page, fixture.title).getByRole("button").first().click();
+        await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
+        // And what was already there is still there: the create amended the level, it did not replace it.
+        await expect(row(page, fixture.child)).toBeVisible();
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
+test("renames one with no server, and the tree shows the new name after a reload", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    try {
+        await signIn(page);
+        await expandOnline(page, fixture);
+        await harness.goOffline();
+
+        await row(page, fixture.title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "New…" }).click();
+        await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
+        const first = `Before ${Date.now()}`;
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused({ timeout: 15_000 });
+        await editor.fill(first);
+        await editor.press("Enter");
+        await expect(row(page, first)).toBeVisible({ timeout: 15_000 });
+
+        const second = `After ${Date.now()}`;
+        await row(page, first).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        const again = page.getByLabel("Container name");
+        await expect(again).toBeFocused();
+        await again.fill(second);
+        await again.press("Enter");
+
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await row(page, fixture.title).getByRole("button").first().click();
+        await expect(row(page, second)).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByRole("treeitem", { name: first, exact: true })).toHaveCount(0);
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
+test("makes the row on the server once there is one again", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    harness.setToken(fixture.token);
+    try {
+        await signIn(page);
+        await expandOnline(page, fixture);
+        await harness.goOffline();
+
+        await row(page, fixture.title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "New…" }).click();
+        await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
+        const name = `Queued ${Date.now()}`;
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused({ timeout: 15_000 });
+        await editor.fill(name);
+        await editor.press("Enter");
+        await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
+
+        expect(harness.outbox.pending().length).toBeGreaterThan(0);
+
+        await harness.goOnline();
+        await harness.courier.drain();
+
+        // The server now has it, under the id this machine chose while it was alone (ADR 0045).
+        const listed = await fetch(`${serverUrl}/api/containers/${fixture.id}/children?limit=500`, {
+            headers: { authorization: `Bearer ${fixture.token}` }
+        });
+        const page1 = (await listed.json()) as { items: { title: string }[] };
+        expect(page1.items.map((item) => item.title)).toContain(name);
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});

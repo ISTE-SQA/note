@@ -143,3 +143,4 @@ Nothing outstanding.
 | [0102](0102-a-registration-follows-the-build.md)                           | A registration follows the build, without anybody asking it to                      | accepted   |
 | [0103](0103-the-everything-walk-copies-and-does-not-pull.md)               | The "Everything" walk copies this instance, and does not pull from anyone else's    | accepted   |
 | [0104](0104-an-update-installs-itself-on-the-way-out.md)                   | An update installs itself, on the way out                                           | accepted   |
+| [0105](0105-a-bundle-is-a-list-its-build-writes.md)                        | A bundle is a list its build writes, and the copy fetches all of it                 | accepted   |

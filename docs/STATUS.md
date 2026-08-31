@@ -2,7 +2,45 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-31 (last): the desktop app stops caching a development server, and stays signed in.**
+**2026-08-31 (last): the plugins' own code is copied before anything needs it.**
+
+Asked: "this needs to store all the js for all the plugins, right? and it does need to do so in
+advance, e.g. if some plugin dynamically loads some stuff — is this already correctly implemented?"
+
+It was not. The walk fetched `/api/plugins` and nothing under `/api/plugins/:id/assets/`, so a
+plugin's code was in the copy only as far as the browser had happened to load it — and a bundle
+loads in pieces. The document plugin alone code-splits into 121 chunks, one per CodeMirror language
+mode; a code block in Rust, offline, on a machine that had never opened one, was a rejected
+`import()` and a container that would not draw. ADR 0105 records the shape of the fix.
+
+- **The bundler declares what it emitted.** `scripts/vite-note-plugin.mjs` already writes
+  `plugin.json` from `generateBundle`, where every chunk and asset is in front of it; it now writes
+  `frontend.files` too — everything under `assets/`, source maps excluded. Nothing to maintain by
+  hand, and all fourteen first-party plugins got it from one rebuild: 1167 files, about 37 MB.
+  `frontend.assets` stays a prefix — a proxy needs to know what _may_ be served and cannot enumerate
+  it; a copy needs the list and cannot use a prefix.
+- **`PluginAssets` fetches all of it**, through the ordinary proxy door so the paths are the ones the
+  browser will ask for (`/api/plugins/:id/assets/assets/…` — the doubling is real, and matches
+  `registry.ts`'s own `assetUrl`). On every setting but "nothing", not only "Everything": the walk
+  copies content, this copies the machinery that draws it, and a document copied without the document
+  plugin cannot be opened. Its own five-minute timer; a pass over a bundle that is here is one
+  indexed lookup per file, which is why `LocalStore.has` exists — `get` would decrypt 37 MB to learn
+  there was nothing to do, and restamp the eviction order of every row while it was at it.
+- **The size limit does not evict a plugin's code.** Everything else in the store is one thing a
+  person can be without; this is what draws all of them. Skipped in the eviction sort, taken when the
+  copy is switched off.
+- **The panel says whether it is done**, which is what was asked for: `Plugin code — all 1167 files`
+  and "Every plugin's code is on this machine, so what has been copied can be opened with no server."
+  A bar while it fetches, and a plugin that declares no files is named rather than rounded away.
+  Absent from an older app means "cannot say" and draws nothing (ADR 0039's rule again).
+
+Verified: the panel in a real browser in all four states — copying, complete, complete-with-caveats,
+and against an app that predates the field — with the bridge stubbed; the declared paths fetched
+against the running server (200, right content types); and a desktop unit suite that drives the real
+`LocalOrigin` and store, including the assertion that matters — a chunk **nobody triggered** answers
+200 with the server gone.
+
+**2026-08-31: the desktop app stops caching a development server, and stays signed in.**
 
 Reported: opening the app with the server down showed a sign-in screen "even though I signed in
 yesterday, which does not make any sense"; starting the server then gave a blank window and a console

@@ -44,7 +44,11 @@ onMounted(async () => {
     // While there is anything to watch. `waiting` is included deliberately: the panel is counting
     // down to the moment it starts again, and stopping the poll there would freeze the number.
     polling = setInterval(() => {
-        if (backfill.value?.state === "running" || backfill.value?.state === "waiting") {
+        if (
+            backfill.value?.state === "running" ||
+            backfill.value?.state === "waiting" ||
+            pluginCopy.value?.state === "copying"
+        ) {
             void loadOfflineState();
         }
     }, 2000);
@@ -123,6 +127,61 @@ const receivingNote = computed(() => {
         return undefined;
     }
     return progress.message;
+});
+
+/**
+ * The plugins' own code (ADR 0105), which is a different question from the walk's.
+ *
+ * The walk says how much of the *content* is here. This says whether that content can be **opened**
+ * with no server: a plugin's bundle arrives in pieces as the browser needs them, so a chunk nobody
+ * has triggered — a language mode, a dialog behind a menu — was never in the copy, and the container
+ * that needed it failed to load at exactly the moment nothing could fetch it.
+ *
+ * Guarded the same way the bar above is, and for the same reason: this shell runs against whatever
+ * main process the person has installed (ADR 0039), and one that predates this reports nothing. An
+ * app that cannot say draws no line at all, rather than a line claiming nothing is copied.
+ */
+const pluginCopy = computed(() => {
+    const progress = offlineState.value?.plugins;
+    if (!progress || mode.value === "nothing" || progress.state === "unknown") {
+        return undefined;
+    }
+    const total = Number.isFinite(progress.total) ? progress.total : undefined;
+    const held = Number.isFinite(progress.held) ? progress.held : 0;
+    if (total === undefined || total === 0) {
+        return undefined;
+    }
+    return {
+        state: progress.state,
+        held,
+        total,
+        percent: Math.min(100, Math.round((held / total) * 100)),
+        undeclared: Number.isFinite(progress.undeclared) ? progress.undeclared : 0,
+        message: progress.message
+    };
+});
+
+/**
+ * The line under it, and the one the user asked for by name: *is it done*.
+ *
+ * "Complete" is said plainly and without a number, because the number is what somebody reads when
+ * they are still waiting. A plugin that names no files is the one caveat that has to survive into
+ * the sentence — nothing can be promised about a bundle that did not say what it is made of.
+ */
+const pluginCopyNote = computed(() => {
+    const copy = pluginCopy.value;
+    if (!copy) {
+        return undefined;
+    }
+    if (copy.message) {
+        return copy.message;
+    }
+    if (copy.state === "complete") {
+        return copy.undeclared > 0
+            ? `Every plugin's code is on this machine, except ${copy.undeclared} that do not list their files — those are here as far as they have been used.`
+            : "Every plugin's code is on this machine, so what has been copied can be opened with no server.";
+    }
+    return "Fetching the parts of each plugin that are loaded on demand, before they are needed.";
 });
 
 /** Seconds until a waiting pass resumes, ticked so the number moves rather than sitting there. */
@@ -344,6 +403,26 @@ const options = [
                     {{ sending.failed }} could not be sent. They are listed below.
                 </p>
             </div>
+        </div>
+
+        <!--
+            The plugins' code. Its own block rather than a third bar inside the transfer group: those
+            two are about *this moment* — what is moving right now — and this is a standing statement
+            about whether the app can be opened with no server, which is true or false while nothing
+            is moving at all.
+        -->
+        <div v-if="pluginCopy" class="flex flex-col gap-1.5" data-testid="offline-plugins">
+            <div class="flex items-baseline justify-between gap-3 text-sm">
+                <span class="font-medium">Plugin code</span>
+                <span class="text-xs text-muted-foreground tabular-nums" data-testid="offline-plugins-count">
+                    <template v-if="pluginCopy.state === 'complete'">all {{ pluginCopy.total }} files</template>
+                    <template v-else>{{ pluginCopy.held }} of {{ pluginCopy.total }} files</template>
+                </span>
+            </div>
+            <Progress v-if="pluginCopy.state !== 'complete'" :model-value="pluginCopy.percent" />
+            <p class="text-xs text-muted-foreground" data-testid="offline-plugins-note">
+                {{ pluginCopyNote }}
+            </p>
         </div>
 
         <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>

@@ -41,12 +41,38 @@ export interface BackfillProgress {
     message?: string;
 }
 
+/**
+ * How much of the plugins' own code is on this machine (ADR 0105).
+ *
+ * A separate number from the walk's, because it answers a different question. The walk says how much
+ * of the *content* is here; this says whether what is here can be **opened** — a plugin's bundle is
+ * loaded in pieces as the browser needs them, so without a deliberate copy a container whose plugin
+ * has never drawn that particular chunk fails to load with no server.
+ */
+export interface PluginCopyProgress {
+    /** `unknown` means nobody has looked yet, which is not the same as nothing to do. */
+    state: "unknown" | "copying" | "complete" | "incomplete";
+    total: number;
+    held: number;
+    /** Plugins whose manifest names no files, so nothing can be promised about the rest of them. */
+    undeclared: number;
+    bytes: number;
+    checkedAt?: string;
+    message?: string;
+}
+
 export interface OfflineState {
     policy: OfflinePolicy;
     /** What the copy costs on this machine right now. */
     usage: { bytes: number; rows: number };
     /** Null where this installation keeps nothing, so there is no walk to report on. */
     backfill?: BackfillProgress | null;
+    /**
+     * Absent from an app that predates it, which is not the same as an app with no plugins copied —
+     * the shell updates itself from the server and the main process does not (ADR 0039), so this is
+     * read as "this app cannot say" and nothing is drawn.
+     */
+    plugins?: PluginCopyProgress | null;
     /**
      * False when the operating system offers no keyring to hold the store's key. There is then no
      * local copy at all, deliberately: an unencrypted one would be a silent downgrade of the thing
@@ -126,7 +152,8 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             policy: answer.policy ?? { mode: "nothing" },
             usage: answer.usage ?? { bytes: 0, rows: 0 },
             available: answer.available ?? false,
-            backfill: answer.backfill ?? null
+            backfill: answer.backfill ?? null,
+            plugins: answer.plugins ?? null
         };
         return undefined;
     } catch (error) {

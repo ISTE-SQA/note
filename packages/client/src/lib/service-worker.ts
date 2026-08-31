@@ -1,4 +1,5 @@
 import { connection } from "@/lib/connection";
+import { desktopBridge } from "@/lib/desktop-update";
 import { logger } from "@/lib/logger";
 
 /**
@@ -39,6 +40,26 @@ export function registerServiceWorker(): void {
 
     if (!("serviceWorker" in navigator)) {
         logger.info("service workers are unavailable; plugin assets fall back to the HTTP cache");
+        return;
+    }
+
+    /**
+     * **Never in the desktop app**, which has a better copy of everything this worker would keep.
+     *
+     * The main process already answers from `ShellSource` and `LocalStore` — the shell cache-first by
+     * build stamp, plugin assets cache-first because they are content-hashed, and a whole offline
+     * copy of the API underneath (ADR 0039, 0041). A worker here would be a second cache in front of
+     * that one, filled from it, agreeing with it.
+     *
+     * And it would not even be one cache. The loopback origin takes a **fresh port every launch**, so
+     * each launch is a new origin: a new registration, a new set of caches, and the previous
+     * launch's left in the profile with nothing able to reach them again. `sw.js` is not served from
+     * there either — the request carries `?build=…&mode=…` and the copy is keyed by path *and*
+     * query — so what a person actually saw was a 404 in the console on every start, for a feature
+     * that should not have been asked for.
+     */
+    if (desktopBridge()?.desktop === true) {
+        logger.debug("running in the desktop app; its own copy answers for the shell and for plugin assets");
         return;
     }
 

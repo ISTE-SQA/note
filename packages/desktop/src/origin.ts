@@ -8,6 +8,7 @@ import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
 import type { LocalStore } from "./store/store.js";
+import { cacheKey } from "./store/paths.js";
 import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
@@ -348,7 +349,9 @@ export class LocalOrigin {
         }
 
         const hasBody = request.method !== "GET" && request.method !== "HEAD";
-        const path = url.pathname + url.search;
+        // The key, not the URL: a children listing's `limit` is the caller's preference and must not
+        // split one stored level into three rows nobody reads. See `store/paths.ts`.
+        const path = cacheKey(url.pathname + url.search);
         const store = this.storeFor(request, url);
 
         // A content-hashed plugin asset cannot have changed, so the cached copy is the answer whether
@@ -884,7 +887,7 @@ export class LocalOrigin {
         const body = Buffer.concat(chunks);
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
         try {
-            store.put(path, { status: 200, contentType, body });
+            store.put(cacheKey(path), { status: 200, contentType, body });
         } catch (error) {
             this.options.log.warn({ err: error, path }, "could not keep a response");
         }
@@ -905,7 +908,7 @@ export class LocalOrigin {
             return;
         }
         try {
-            store.put(path, { status: 200, contentType, body });
+            store.put(cacheKey(path), { status: 200, contentType, body });
         } catch (error) {
             this.options.log.warn({ err: error, path }, "could not keep a response");
         }
@@ -914,7 +917,7 @@ export class LocalOrigin {
 
     /** What the copy holds for a path, so a walk can skip fetching what it already has. */
     held(path: string): { body: Buffer; fetchedAt: number } | undefined {
-        const row = this.options.store?.get(path);
+        const row = this.options.store?.get(cacheKey(path));
         return row && { body: row.body, fetchedAt: row.fetchedAt };
     }
 
@@ -926,7 +929,7 @@ export class LocalOrigin {
      * restamp every row it touched — telling the eviction that the whole bundle was just used.
      */
     holds(path: string): boolean {
-        return this.options.store?.has(path) ?? false;
+        return this.options.store?.has(cacheKey(path)) ?? false;
     }
 
     private rememberBearer(header: string | null): void {

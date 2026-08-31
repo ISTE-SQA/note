@@ -153,6 +153,8 @@ interface Container {
 describe("the level a container was made in", () => {
     /** What the walk kept while there was a server: the folder, listed, empty. */
     function listingIs(items: unknown[]): void {
+        // Under the key the copy uses, which is the path with `limit` taken out of it — the walk
+        // fetches with `?limit=200` and the readers ask with 200 and 500. See `store/paths.ts`.
         store.put(`/api/containers/${folderId}/children`, {
             status: 200,
             contentType: "application/json",
@@ -160,8 +162,17 @@ describe("the level a container was made in", () => {
         });
     }
 
-    const childrenOf = async (id: string): Promise<{ items: Container[] }> =>
-        (await (await call("GET", `/api/containers/${id}/children`)).json()) as { items: Container[] };
+    /**
+     * **Asked the way the product asks it.** Every real caller sends a `limit`, and they do not agree
+     * on the number: the sidebar and the directory plugin page with 200, while `editor-document`'s
+     * block source and three plugin views ask for 500. A test that asked with a bare
+     * `/children` — as this one did at first — passes against a copy no reader can actually use, and
+     * that is exactly what shipped: a directory made offline whose contents came back 503.
+     */
+    const childrenOf = async (id: string, limit = 500): Promise<{ items: Container[] }> =>
+        (await (await call("GET", `/api/containers/${id}/children?limit=${limit}`)).json()) as {
+            items: Container[];
+        };
 
     it("lists what was just made in it", async () => {
         listingIs([]);
@@ -233,9 +244,37 @@ describe("the level a container was made in", () => {
             await call("POST", "/api/containers", { type: "directory", parentId: folderId, title: "Offline dir" })
         ).json()) as Container;
 
-        const response = await call("GET", `/api/containers/${made.id}/children`);
-        expect(response.status).toBe(200);
-        expect(((await response.json()) as { items: Container[] }).items).toEqual([]);
+        // Every limit any caller in the product actually uses, and the bare form as well. The first
+        // version of this asked only the bare form, which is the one shape nothing in the product
+        // sends: the pane that opens on a new directory asks with a limit and was told 503.
+        for (const query of ["", "?limit=200", "?limit=500", "?limit=1"]) {
+            const response = await call("GET", `/api/containers/${made.id}/children${query}`);
+            expect(response.status, `children${query} should be answered from the copy`).toBe(200);
+            expect(((await response.json()) as { items: Container[] }).items).toEqual([]);
+        }
+    });
+
+    /**
+     * The same question asked with two different page sizes is one row, not two.
+     *
+     * This is the whole of the bug the first version of this shipped with. `limit` is the caller's
+     * preference and says nothing about the answer, so keying on it meant the sidebar (200) filling a
+     * row that `editor-document` (500) would never read — and offline a miss is not a re-fetch, it is
+     * "this machine does not have a copy of this" under a container the person is looking at.
+     */
+    it("answers whatever limit the caller asks with, from the one stored level", async () => {
+        listingIs([]);
+        const made = (await (
+            await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Either way" })
+        ).json()) as Container;
+
+        for (const limit of [1, 200, 500]) {
+            const page = await childrenOf(folderId, limit);
+            expect(
+                page.items.map((item) => item.id),
+                `limit=${limit}`
+            ).toEqual([made.id]);
+        }
     });
 });
 

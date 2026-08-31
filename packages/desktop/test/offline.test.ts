@@ -309,7 +309,17 @@ describe("warming a path for the walk", () => {
 
         expect(answer?.status).toBe(200);
         expect(origin.held("/api/containers/deep/children?limit=200")?.body.toString()).toContain("deep");
-        expect(store.get("/api/containers/deep/children?limit=200")).toBeDefined();
+
+        /*
+         * Kept under the path **without the limit**, and therefore readable by the callers that ask
+         * with a different one — the sidebar pages with 200, `editor-document` and three plugin views
+         * with 500. A row keyed by the walk's own number is a row two thirds of the product cannot
+         * read, which offline is not a re-fetch but "this machine does not have a copy of this".
+         * See `store/paths.ts`.
+         */
+        expect(store.get("/api/containers/deep/children")).toBeDefined();
+        expect(origin.held("/api/containers/deep/children?limit=500")?.body.toString()).toContain("deep");
+        expect(origin.holds("/api/containers/deep/children?limit=1")).toBe(true);
     });
 
     it("stands down when the window has not authenticated yet", async () => {

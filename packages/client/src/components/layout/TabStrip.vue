@@ -65,7 +65,21 @@ const tabs = computed(() => props.pane.tabs);
  *   scroller, the `+` — opts back out, which is not tidiness: `app-region: drag` swallows the events
  *   an HTML5 drag needs, and a tab that cannot be dragged out of its strip would be a worse trade
  *   than the title bar this is replacing.
+ *
+ * The empty run of the strip is the part with nothing to opt out, and it is also a **drop target**:
+ * dropping a container on a strip opens it there. Those two facts contradicted each other on the
+ * desktop and the drop lost silently — the region swallows `dragover` as readily as it swallows a
+ * press, so the handler below was never reached and the one place with room to aim at was the one
+ * place that refused. The region is therefore given up for as long as something is being carried:
+ * nobody moves a window mid-drag, and it costs the gesture nothing to have it back on `dragend`.
  */
+/**
+ * Whether something is being carried across the window right now — a container from the tree, a tab
+ * from another strip. While it is, this strip stops being the window's drag handle so that it can be
+ * dropped on. See the note above.
+ */
+const carryingSomething = computed(() => activeDrag.value !== undefined || draggingTabId.value !== undefined);
+
 const holdsControls = computed(() => {
     const layout = activeLayout.value;
     return isDesktop.value && layout !== undefined && topRightLeaf(layout)?.id === props.pane.id;
@@ -328,7 +342,7 @@ function onDrop(event: DragEvent): void {
 <template>
     <div
         class="flex h-10 shrink-0 items-center border-b"
-        :class="isDesktop && 'app-drag'"
+        :class="isDesktop && (carryingSomething ? 'app-no-drag' : 'app-drag')"
         :style="controlsPadding"
         data-testid="layout-tab-strip"
         :data-pane-id="pane.id"

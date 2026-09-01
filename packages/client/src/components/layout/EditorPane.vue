@@ -440,7 +440,7 @@ function viewIdOf(kind: string): string | undefined {
         <TabStrip v-if="pane.tabs.length > 0" :pane="pane" :focused="focused" />
 
         <!-- Except in the desktop app, where the strip is also how the window is moved. -->
-        <WindowDragStrip v-else />
+        <WindowDragStrip v-else :pane-id="pane.id" />
 
         <div
             ref="body"

@@ -100,10 +100,12 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
         "info",
         "offline",
         "onOutboxChanged",
+        "onServerChanged",
         "onUpdateChanged",
         "onVpnChanged",
         "outbox",
         "platform",
+        "server",
         "setTheme",
         "survival",
         "update",
@@ -193,4 +195,59 @@ test("keeps a copy, in the amount the settings say", async () => {
         usage: { rows: 0 }
     });
     expect(await write({ mode: "some-of-it" })).toMatchObject({ ok: false });
+});
+
+/**
+ * The window's drag region, and the drop it used to swallow.
+ *
+ * With no title bar the tab strip is what the window is moved by (ADR 0002), and a draggable region
+ * takes every event inside it — which is why each control in the strip opts back out. What nothing
+ * opted out was the strip's own empty run, and that run is a **drop target**: dropping a container on
+ * a strip opens it there. So on the desktop, and only on the desktop, the one part of the strip with
+ * room to aim at was the one part that refused, and it refused silently.
+ *
+ * The fix is to stop being a drag region for as long as something is being carried. This asserts that
+ * directly, because it is the whole of the mechanism: at rest the strip is `drag`, mid-drag it is
+ * `no-drag`, and afterwards it is `drag` again. A dispatched drop would prove nothing about a region —
+ * dispatching goes straight to the element and skips the hit test that is the thing under discussion.
+ */
+test("gives up the window drag region while something is being carried", async () => {
+    const window = await app.firstWindow();
+    await window.fill("#url", server);
+    await window.click("#go");
+    await expect(window.locator("#email")).toBeVisible({ timeout: 30_000 });
+
+    // A worker account rather than the seed admin: this suite attaches to somebody's running instance,
+    // and opening tabs in their workspace is not a thing a test should do.
+    await window.fill("#email", "e2e-w0@note.local");
+    await window.fill("#password", "e2e-worker-password");
+    await window.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    const strip = window.locator("[data-testid=layout-tab-strip], [data-testid=layout-drag-strip]").first();
+    await expect(strip).toBeVisible({ timeout: 30_000 });
+
+    const region = async (): Promise<string> =>
+        strip.evaluate((node) => getComputedStyle(node).getPropertyValue("-webkit-app-region").trim());
+
+    // At rest it is the window's handle.
+    expect(await region()).toBe("drag");
+
+    // Something picked up. `dragstart` is dispatched rather than mimed because what is being checked
+    // is the shell's reaction to a drag being in flight, not where a pointer landed.
+    const row = window.locator("[data-slot=container-row]").first();
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await row.evaluate((node) =>
+        node.dispatchEvent(
+            new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() })
+        )
+    );
+    await expect.poll(region).toBe("no-drag");
+
+    // Put down: the window is draggable again.
+    await row.evaluate((node) =>
+        node.dispatchEvent(
+            new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() })
+        )
+    );
+    await expect.poll(region).toBe("drag");
 });

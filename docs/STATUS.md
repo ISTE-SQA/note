@@ -9802,3 +9802,57 @@ against a 896px cap before.
 **The server half is the one that matters** and reaches every installed app as soon as the instance is
 updated: 0.1.22 already asks for the right URL and will start getting answers. A new installer only
 buys the immediate re-walk, the halved disk cost and the warning.
+
+## 2026-09-01 — the platform has a surface, and the offline side has to answer for all of it
+
+Asked for after two bugs in one day had the same shape: _"what I would like is an abstraction layer
+that sits in between and has two backends — one for the real server, and one for whatever is
+happening in the desktop thing."_ ADR 0107 answered a smaller question and was superseded within the
+hour by [ADR 0108](adr/0108-the-platform-has-a-declared-surface-and-two-backends.md), which is what is
+built here. Stages 1–3 of four; stage 4 stays deferred.
+
+**The layer already existed.** ADR 0039 made HTTP the seam and gave it two backends, the server and
+`LocalOrigin`. What it never had was a declared surface, so both sides implemented it by convention
+and the convention lived in prose.
+
+- **`@note/protocol/routes.ts` names all 113 routes** — method, pattern, and the credential the
+  platform accepts — and `url()` is the only place either side assembles a path or a query string.
+  Typed off the pattern, so a route's parameters are required when it has them and refused when it
+  does not.
+- **The query is sorted**, which is not cosmetic: the copy is keyed by `pathname + search`, so
+  `{limit, after}` and `{after, limit}` were two cache keys for one question. `lib/blobs.ts` and the
+  walk now call the same function rather than agreeing by comment — checked, byte for byte.
+- **`packages/desktop/src/store/offline.ts` maps every route** to where its answer comes from with no
+  server: `copy`, `app`, `outbox`, or `server`. `Record<RouteName, …>`, so a new route stops the
+  desktop package compiling until somebody decides. It caught four routes on its first compile.
+- **The 503 says which of three things it is.** "Not implemented offline", "not copied yet" and
+  "needs the server" were one identical response, which is how "Everything" shipped twice with
+  nothing in it. The body now carries `copyable`, so the shell can tell "wait for the copy" from
+  "you need to be online".
+- **`packages/server/test/routes.integration.test.ts`** keeps the description honest: same set, same
+  methods, same guards, read off a real `buildApp` through a new `onRoute` hook.
+
+### What the method found before it was finished
+
+Both of these are real and neither is fixed here — they are named because the point of the exercise
+is that they stop being invisible.
+
+- **`GET /api/plugins` is `requireAdmin`**, and both the walk and the plugin-asset pass (ADR 0105)
+  ask it with the window's user bearer. For a non-admin, no plugin code is ever copied and the panel
+  says _"Waiting until the app has a signed-in window to copy through"_ for ever — so every container
+  opens blank offline, which is a larger version of the bug fixed this morning. The user-readable
+  `pluginRuntime` carries `deferrable`, `entry` and `css` but not `manifest.frontend.files`, so the
+  fix is a field on that schema, not a new guard.
+- **The walk pages children by 200; three plugin views ask for 500** (mediawiki's page, rocketchat's
+  conversation, literature's index). A listing copied under one limit is not a listing held under the
+  other. The catalogue stops the two sides drifting further apart; it does not make them ask the same
+  question. The real answer is for the copy to re-page what it holds rather than replay a stored
+  response, which is a change to `answerWithoutServer` and not to a URL.
+
+### The tests that had to be wrong first
+
+The catalogue check earned its place on the first run by naming two routes a source-level extraction
+had missed — both registered through `scope.withTypeProvider<…>().put(…)` rather than `routes.put(…)`
+— and then by proving that matching guards **by name** says "unknown" for all 58 routes that take a
+user, because every guard is an anonymous function expression handed to `decorate`. It matches on
+function identity now, which is the thing that is actually true.

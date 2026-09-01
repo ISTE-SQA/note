@@ -7,6 +7,7 @@ import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
+import { url } from "@note/protocol";
 import { Backfill } from "./store/backfill.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
@@ -819,7 +820,7 @@ app.on("will-quit", (event) => {
  * no deferring — which is right: a machine that has never reached the server has nothing to send.
  */
 function deferrableActions(pluginId: string): string[] {
-    const cached = store?.get("/api/plugins");
+    const cached = store?.get(url("plugins"));
     if (!cached) {
         return [];
     }
@@ -843,7 +844,7 @@ const pluginAssetsKey = "plugin-assets";
  * it goes blank exactly when somebody is checking whether they can work.
  */
 function readRegistry(store: LocalStore): { id: string; enabled: boolean }[] | undefined {
-    const held = store.get("/api/plugins");
+    const held = store.get(url("plugins"));
     if (!held) {
         return undefined;
     }

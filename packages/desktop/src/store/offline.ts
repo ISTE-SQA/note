@@ -1,0 +1,289 @@
+import { routes, type RouteName } from "@note/protocol";
+
+/**
+ * What this app does with each of the platform's routes when there is no server (ADR 0108).
+ *
+ * ### Why a table
+ *
+ * The offline backend used to decide this in the flow of `answerWithoutServer`: two special cases,
+ * then "does the copy happen to hold this exact URL string", then `503`. Which meant three different
+ * facts arrived as one identical response —
+ *
+ * - this route has no offline implementation, and should have one;
+ * - this route has one, and this URL was never copied;
+ * - this route can never be answered here and never will be.
+ *
+ * — so **a feature nobody had implemented offline was indistinguishable from one that worked**. That
+ * is how ADR 0041's "Everything" setting shipped copying no documents at all, twice: once because the
+ * walk could not fetch them and once because it could not fetch the plugin code that draws them. Both
+ * looked, from every angle available, like a copy that had finished.
+ *
+ * ### Why it is exhaustive
+ *
+ * `Record<RouteName, ...>` over the catalogue. Adding a route to the platform stops this package
+ * compiling until somebody writes down what the app does with it — which is the only mechanism that
+ * has ever been proposed for keeping the answer from silently defaulting to "nothing, and no one
+ * noticed". {@link needsServer} is a perfectly good answer; it is not the absence of one.
+ */
+
+/**
+ * The five things this app can do with a request when the server is not there.
+ *
+ * Deliberately about **where the answer comes from** rather than about whether the route "works
+ * offline", because that second question has no useful answer: a `GET` that is in the copy works and
+ * the same `GET` for a container nobody opened does not, and they are the same route.
+ */
+export type OfflineAnswer =
+    /**
+     * From the stored response, keyed by the URL the shell asked with (ADR 0041). Held or not held is
+     * a fact about this machine; the route is one the copy is *meant* to hold.
+     */
+    | "copy"
+    /** The app answers it itself, out of something other than the response cache. */
+    | "app"
+    /** Written into the copy now and sent when there is a server again (ADR 0043). */
+    | "outbox"
+    /**
+     * Needs the server, on purpose. Everything that changes what other people see, everything
+     * administrative, and everything whose answer is a live computation somewhere else.
+     */
+    | "server";
+
+export const needsServer = "server" satisfies OfflineAnswer;
+
+/**
+ * Every route, and where its answer comes from with no server.
+ *
+ * Grouped as the platform groups them, and each group carries the reasoning for the ones that are not
+ * obvious. Where a whole group is `server` it is said once, at the group.
+ */
+export const offline: Record<RouteName, OfflineAnswer> = {
+    // --- the assistant ------------------------------------------------------------------------
+    // A turn is a conversation with a model that is not on this machine. What the shell needs in
+    // order to *say* that clearly — the model list, the approvals — is worth holding.
+    agentApprovals: "copy",
+    agentModels: "copy",
+
+    // --- accounts and sessions ----------------------------------------------------------------
+    // The session is the exception, and it is the line that keeps somebody signed in through a
+    // tunnel that answers 401 to everything: this process is holding the refresh token, so it can
+    // answer a refresh out of what it has (ADR 0046). Everything else here changes a credential,
+    // and a credential changed on a machine that cannot tell the server is a credential in two
+    // states — so they all wait.
+    authRefreshCreate: "app",
+    authMe: "copy",
+    authAccounts: needsServer,
+    authAccountUpdate: needsServer,
+    authInviteDelete: needsServer,
+    authInviteRedeemCreate: needsServer,
+    authInvites: needsServer,
+    authInvitesCreate: needsServer,
+    authLoginCreate: needsServer,
+    authLogoutCreate: needsServer,
+    authMePasswordCreate: needsServer,
+    authMeSettingsUpdate: needsServer,
+    authMeTotpConfirmCreate: needsServer,
+    authMeTotpCreate: needsServer,
+    authMeTotpDelete: needsServer,
+    authPasskeyDelete: needsServer,
+    authPasskeys: needsServer,
+    authPasskeysChallengeCreate: needsServer,
+    authPasskeysCreate: needsServer,
+    authPasskeysLoginChallengeCreate: needsServer,
+    authPasskeysLoginCreate: needsServer,
+    authPasskeysSupport: needsServer,
+    authPasskeyUpdate: needsServer,
+    authSessionDelete: needsServer,
+    authSessions: needsServer,
+    authSessionsRevokeOthersCreate: needsServer,
+
+    // --- blobs --------------------------------------------------------------------------------
+    // The bytes of a container are copied with it, under the URL the shell builds (`lib/blobs.ts`),
+    // `containerId` and all. Uploading needs somewhere to put them: an upload is a presigned ticket
+    // against object storage (ADR 0005), which is not something this app can issue or stand in for.
+    blob: "copy",
+    blobContent: "copy",
+    blobSource: "copy",
+    blobContentSet: needsServer,
+    blobCreate: needsServer,
+    blobUpdate: needsServer,
+
+    // --- the assistant's conversations --------------------------------------------------------
+    // A chat is readable — the transcript is a container like any other — and cannot be added to,
+    // because the answer to a prompt comes from a model. What the shell must do with that is say so
+    // rather than appear to start something: see `e2e-offline`'s "says a new conversation needs a
+    // server, rather than pretending to start one".
+    chat: "copy",
+    chats: "copy",
+    chatActiveCreate: needsServer,
+    chatCreate: needsServer,
+    chatForkCreate: needsServer,
+    chatUpdate: needsServer,
+
+    // --- containers ---------------------------------------------------------------------------
+    // The heart of it (ADR 0041, 0043, 0046). Reading comes from the copy; the four structural
+    // edits are written into the copy and queued; everything else is a computation the server owns.
+    container: "copy",
+    containerBatch: "copy",
+    containerBlobs: "copy",
+    containerCanEmbed: "copy",
+    /**
+     * **Copied per page, and a page is identified by its `limit`.** The walk pages by 200; three
+     * plugin views ask for 500 (mediawiki's page, rocketchat's conversation, literature's index), and
+     * a listing copied under one is not a listing held under the other. The catalogue makes both
+     * sides build the string the same way, which is what stops them drifting further — it does not
+     * make them ask the same question. Until the copy answers a listing by re-paging what it holds
+     * rather than by replaying a stored response, those three views are `copy` in principle and a
+     * miss in practice, and the 503 now says which. See ADR 0108 and CLAUDE.md.
+     */
+    containerChildren: "copy",
+    containerContent: "copy",
+    containerContents: "copy",
+    containerRoots: "copy",
+    containerText: "copy",
+    containerTypes: "copy",
+
+    containerCreate: "outbox",
+    containerUpdate: "outbox",
+    containerMoveCreate: "outbox",
+    containerDelete: "outbox",
+
+    // The document itself does not travel this way: it reaches the shell over the socket and, with
+    // no server, out of the local peer (ADR 0042). The walk fetches this route to *fill* that peer
+    // and nothing ever reads it back out of the cache, so there is nothing here to answer with.
+    containerCrdt: needsServer,
+    containerCrdtSet: needsServer,
+
+    containerAcl: needsServer,
+    containerAclSet: needsServer,
+    containerContentSet: needsServer,
+    containerCopyCreate: needsServer,
+    containerExportCreate: needsServer,
+    // A mirror pulls from somebody else's system, which is upstream of the server, not of this app.
+    containerMirrorCreate: needsServer,
+    containerRestoreCreate: needsServer,
+    containerSearchCreate: needsServer,
+    containerSecrets: needsServer,
+    containerSecretsSet: needsServer,
+    containerSecretsStatus: needsServer,
+    containerByType: needsServer,
+
+    // --- the desktop app's own updates --------------------------------------------------------
+    // There is no point pretending: an update is bytes from the server (ADR 0101, 0104).
+    desktopReleases: needsServer,
+    desktopReleaseArtifactSet: needsServer,
+    desktopReleasesCreate: needsServer,
+    desktopUpdateFile: needsServer,
+
+    // --- exports ------------------------------------------------------------------------------
+    // A job on a queue, rendered by a service (ADR 0006).
+    exportJob: needsServer,
+
+    // --- health -------------------------------------------------------------------------------
+    // **The probe, and its failure is the product.** This is the request whose refusal is how the
+    // app decides it is offline at all, so answering it from anything here would be answering the
+    // one question that must not be answered locally.
+    health: needsServer,
+    healthReady: needsServer,
+
+    // --- the instance's own settings ----------------------------------------------------------
+    // Read from the copy so the shell can draw itself; changed by an admin, on the server.
+    instanceSettings: "copy",
+    instanceSettingsUpdate: needsServer,
+
+    // --- the render service -------------------------------------------------------------------
+    // Not a route a window ever calls: the render service talks to the platform directly.
+    internalRenderJobs: needsServer,
+    internalRenderJobsFailureCreate: needsServer,
+    internalRenderJobsResultCreate: needsServer,
+
+    // --- notifications ------------------------------------------------------------------------
+    // A notification is about something that happened somewhere else, so the list is worth holding
+    // and everything that acknowledges one has to reach the server to mean anything.
+    notifications: "copy",
+    notificationMutes: "copy",
+    notificationCreate: needsServer,
+    notificationDelete: needsServer,
+    notificationMutesSet: needsServer,
+    notificationReadCreate: needsServer,
+    notificationsClear: needsServer,
+
+    // --- plugins ------------------------------------------------------------------------------
+    // The registry and the code, which are what make a copied container openable at all (ADR 0105):
+    // a document whose bytes are here and whose plugin is not opens exactly as blank as one with no
+    // bytes. The runtime registry is the one a window reads; `plugins` is the administrative list.
+    pluginRuntime: "copy",
+    pluginAssets: "copy",
+    // An RPC to a plugin's service. Actions the plugin declares as `deferrable` are queued; the rest
+    // are refused promptly, which is a feature — a plugin call that hangs for ten seconds with no
+    // server is the app looking broken rather than looking offline.
+    pluginRpcCreate: "outbox",
+    plugins: needsServer,
+    pluginCreate: needsServer,
+    pluginDelete: needsServer,
+    pluginMe: needsServer,
+    pluginRefreshCreate: needsServer,
+    pluginTokenCreate: needsServer,
+    pluginTriggersCreate: needsServer,
+    pluginUpdate: needsServer,
+    pluginUserSettingsUpdate: needsServer,
+
+    // --- search -------------------------------------------------------------------------------
+    // The one route the copy could never answer from a stored response, because a query nobody has
+    // typed before has no cached answer. It has an index of its own instead (ADR 0044).
+    search: "app",
+
+    // --- personal access tokens ---------------------------------------------------------------
+    tokens: needsServer,
+    tokenCreate: needsServer,
+    tokenDelete: needsServer,
+
+    // --- the shell's layout -------------------------------------------------------------------
+    // Which tabs are open is read from the copy, so the window comes back looking like itself; the
+    // writes are a server-owned document (ADR 0008) and wait.
+    viewGroups: "copy",
+    viewGroupsCreate: needsServer,
+    viewGroupUpdate: needsServer,
+    viewGroupDelete: needsServer,
+    viewGroupReorderCreate: needsServer,
+
+    // --- workflows ----------------------------------------------------------------------------
+    // A run happens on the server, over operations the server holds (ADR 0057).
+    workflowCatalogue: "copy",
+    workflowRun: needsServer,
+    workflowRuns: needsServer,
+    workflowRunsCreate: needsServer,
+
+    // --- the socket ---------------------------------------------------------------------------
+    // Terminated in this process and open whatever the network is doing (ADR 0042), which is the
+    // whole reason the shell needs telling separately when the *app's* socket to the server has
+    // died — the window's own never does.
+    socket: "app"
+};
+
+/** What to say in a 503, so the three reasons stop arriving as one. */
+export function whyUnavailable(name: RouteName | undefined): string {
+    if (!name) {
+        return "There is no server, and this is not something the app can answer.";
+    }
+    switch (offline[name]) {
+        case "copy":
+            return "There is no server, and this has not been copied to this machine yet.";
+        case "outbox":
+            return "There is no server. This was queued and will be sent when there is one.";
+        case "app":
+            return "There is no server, and the app could not answer this itself.";
+        case "server":
+            return "This needs the server.";
+    }
+}
+
+/** Whether the copy is meant to be able to answer this at all — for a caller deciding what to say. */
+export function servedFromCopy(name: RouteName | undefined): boolean {
+    return name !== undefined && offline[name] === "copy";
+}
+
+/** The routes the copy is meant to hold, which is what a walk exists to fill. */
+export const copiedRoutes: RouteName[] = (Object.keys(offline) as RouteName[])
+    .filter((name) => offline[name] === "copy" && routes[name].method === "GET")
+    .sort();

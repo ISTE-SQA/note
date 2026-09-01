@@ -4,9 +4,11 @@ import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
+import { match } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
+import { servedFromCopy, whyUnavailable } from "./store/offline.js";
 import type { LocalStore } from "./store/store.js";
 import { cacheKey } from "./store/paths.js";
 import type { Outbox } from "./store/outbox.js";
@@ -655,12 +657,32 @@ export class LocalOrigin {
             this.answerFromStore(response, held);
             return;
         }
-        this.options.log.debug({ err: error, path }, "no server and nothing stored");
+        /*
+         * **Which of the three this is** (ADR 0108).
+         *
+         * One 503 used to mean all of: this route has no offline implementation and should have one;
+         * this route has one and this URL was never copied; and this route can never be answered here.
+         * Nothing could tell them apart — not the shell, not a person reading a report — which is how
+         * "Everything" shipped twice with no documents in it and looked, from every angle available,
+         * like a copy that had finished. `store/offline.ts` is the table that decides, and it is
+         * exhaustive over the catalogue, so a route added to the platform is classified or this
+         * package does not compile.
+         */
+        const route = match(request.method ?? "GET", url.pathname);
+        const copyable = servedFromCopy(route);
+        this.options.log.debug(
+            { err: error, path, route, copyable },
+            copyable ? "no server, and the copy does not hold this" : "no server, and this needs one"
+        );
         response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
         response.end(
             JSON.stringify({
                 code: "offline",
-                message: "This machine cannot reach the server, and does not have a copy of this."
+                message: whyUnavailable(route),
+                // So the shell can tell a gap in the copy from something that was never going to work
+                // here: "it has not been copied yet" and "this needs the server" are different
+                // sentences to put in front of somebody, and only one of them is worth waiting on.
+                copyable
             })
         );
     }

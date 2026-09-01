@@ -275,3 +275,49 @@ function search(query: Query | undefined): string {
     const text = params.toString();
     return text ? `?${text}` : "";
 }
+
+/**
+ * Which route a request belongs to, or nothing if the platform has no such route.
+ *
+ * The inverse of {@link url}, and the reason the desktop app can look a request up in a table
+ * instead of asking a growing list of `pathname === "…"` questions (ADR 0108).
+ *
+ * **A literal beats a parameter.** `/api/containers/roots` and `/api/containers/:id` both match the
+ * path `/api/containers/roots`, and only one of them is right; Fastify's own router resolves that the
+ * same way. So candidates are ranked by how much of the pattern is literal, and the most specific
+ * wins — which is a property worth stating out loud, because the alternative silently files the
+ * roots listing under "some container whose id is the word roots".
+ */
+export function match(method: string, pathname: string): RouteName | undefined {
+    const asked = pathname.split("/");
+    let best: { name: RouteName; literals: number } | undefined;
+    for (const name of Object.keys(routes) as RouteName[]) {
+        const route = routes[name];
+        if (route.method !== method) {
+            continue;
+        }
+        const pattern = route.pattern.split("/");
+        const wildcard = pattern[pattern.length - 1] === "*";
+        if (wildcard ? asked.length < pattern.length : asked.length !== pattern.length) {
+            continue;
+        }
+        let literals = 0;
+        let fits = true;
+        for (let at = 0; at < pattern.length && fits; at += 1) {
+            const segment = pattern[at]!;
+            if (segment === "*") {
+                break; // Everything left belongs to the wildcard.
+            }
+            if (segment.startsWith(":")) {
+                fits = asked[at] !== undefined && asked[at] !== "";
+                continue;
+            }
+            fits = segment === asked[at];
+            literals += 1;
+        }
+        if (fits && (!best || literals > best.literals)) {
+            best = { name, literals };
+        }
+    }
+    return best?.name;
+}

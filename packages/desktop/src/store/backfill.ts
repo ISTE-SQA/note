@@ -1,3 +1,4 @@
+import { url } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse as WarmedAnswer } from "../origin.js";
 
@@ -190,6 +191,16 @@ const burstPerSecond = 50;
 /** How many requests are in flight at once. */
 const concurrency = 6;
 
+/**
+ * How many children are asked for at a time.
+ *
+ * The same number the shell's sidebar asks with, and that is the whole point: the copy is keyed by
+ * `pathname + search` (ADR 0041), so a walk that pages by 200 and a shell that asks for 500 fill and
+ * read two different rows. Both now go through `url("containerChildren", …)`, which is the one place
+ * the string is assembled — see ADR 0108.
+ */
+const pageSize = 200;
+
 /** How long a copy of a path is trusted before a pass fetches it again. */
 const freshFor = 24 * 60 * 60 * 1000;
 
@@ -317,9 +328,9 @@ export class Backfill {
     private async pass(): Promise<void> {
         // The registry first: it is one request, it is what the shell asks for on every launch, and
         // the outbox reads `deferrable` out of it when there is no server to ask.
-        await this.fetch("/api/plugins");
+        await this.fetch(url("plugins"));
 
-        const roots = (await this.json<WalkedContainer[]>("/api/containers/roots")) ?? [];
+        const roots = (await this.json<WalkedContainer[]>(url("containerRoots"))) ?? [];
         this.rows(roots);
         const seen = new Set(roots.map((container) => container.id));
         this.report({ ...this.progressState, discovered: seen.size });
@@ -362,12 +373,11 @@ export class Backfill {
      * document, so that one is not asked for.
      */
     private async visit(container: WalkedContainer): Promise<WalkedContainer[]> {
-        const encoded = encodeURIComponent(container.id);
         const [children] = await Promise.all([
             this.children(container.id),
             // The §5 projection, which is also what the offline index reads (ADR 0044). It is the one
             // request here a plugin service answers, and `toText` is defined not to fetch upstream.
-            this.fetch(`/api/containers/${encoded}/text`),
+            this.fetch(url("containerText", { id: container.id })),
             this.blobs(container.id),
             this.document(container.id, container.hasChildren !== false)
         ]);
@@ -383,7 +393,7 @@ export class Backfill {
      */
     private rows(containers: WalkedContainer[]): void {
         for (const container of containers) {
-            const path = `/api/containers/${encodeURIComponent(container.id)}`;
+            const path = url("container", { id: container.id });
             if (this.options.held(path)) {
                 continue;
             }
@@ -392,14 +402,12 @@ export class Backfill {
     }
 
     private async children(id: string): Promise<WalkedContainer[]> {
-        const encoded = encodeURIComponent(id);
         const all: WalkedContainer[] = [];
         let after: string | undefined;
         // Every page, which is the half of "Everything" the cache cannot get by being used: a page
         // nobody has ever scrolled to is a page nothing has ever fetched.
         for (let guard = 0; guard < 1000 && !this.cancelled; guard += 1) {
-            const query = after ? `?after=${encodeURIComponent(after)}&limit=200` : "?limit=200";
-            const page = await this.json<ContainerPage>(`/api/containers/${encoded}/children${query}`);
+            const page = await this.json<ContainerPage>(url("containerChildren", { id }, { limit: pageSize, after }));
             if (!page) {
                 return all;
             }
@@ -419,14 +427,13 @@ export class Backfill {
      * is keyed by path *and query*, so a copy fetched under any other URL is a row nothing will read.
      */
     private async blobs(id: string): Promise<void> {
-        const encoded = encodeURIComponent(id);
-        const rows = await this.json<BlobRow[]>(`/api/containers/${encoded}/blobs`);
+        const rows = await this.json<BlobRow[]>(url("containerBlobs", { id }));
         for (const blob of rows ?? []) {
             if (this.cancelled) {
                 return;
             }
             const before = this.progressState.bytes;
-            const answer = await this.fetch(`/api/blobs/${encodeURIComponent(blob.id)}/content?containerId=${encoded}`);
+            const answer = await this.fetch(url("blobContent", { id: blob.id }, { containerId: id }));
             if (answer) {
                 this.report({ ...this.progressState, bytes: before + answer.body.length });
             }
@@ -452,9 +459,7 @@ export class Backfill {
             }
             // Fetched but not kept: these bytes belong in the peer, and nothing reads this URL back
             // out of the cache. Keeping them too would double the disk cost of every document.
-            const answer = await this.request(`/api/containers/${encodeURIComponent(id)}/crdt?kind=${kind}`, {
-                keep: false
-            });
+            const answer = await this.request(url("containerCrdt", { id }, { kind }), { keep: false });
             if (!answer) {
                 continue;
             }

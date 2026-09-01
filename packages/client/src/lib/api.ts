@@ -62,7 +62,9 @@ import type {
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
 } from "@note/protocol";
-import { CONTENTS_LIMIT } from "@note/protocol";
+import { CONTENTS_LIMIT,
+    url
+} from "@note/protocol";
 import { ref, type Ref } from "vue";
 
 /**
@@ -500,11 +502,11 @@ export class ApiClient {
 
     /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
     async listRoots(): Promise<Container[]> {
-        return this.request<Container[]>("/api/containers/roots");
+        return this.request<Container[]>(url("containerRoots"));
     }
 
     async getContainer(id: string): Promise<Container> {
-        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`);
+        return this.request<Container>(url("container", { id }));
     }
 
     /**
@@ -513,15 +515,9 @@ export class ApiClient {
      * later milestone is what will set it.
      */
     async listChildren(id: string, options: { after?: string; limit?: number } = {}): Promise<ContainerPage> {
-        const query = new URLSearchParams();
-        if (options.after) {
-            query.set("after", options.after);
-        }
-        if (options.limit !== undefined) {
-            query.set("limit", String(options.limit));
-        }
-        const suffix = query.size > 0 ? `?${query.toString()}` : "";
-        return this.request<ContainerPage>(`/api/containers/${encodeURIComponent(id)}/children${suffix}`);
+        return this.request<ContainerPage>(
+            url("containerChildren", { id }, { after: options.after, limit: options.limit })
+        );
     }
 
     /**
@@ -532,9 +528,7 @@ export class ApiClient {
      * edit that can only arrive from the mirror.
      */
     async getContent(id: string): Promise<string> {
-        const answer = await this.request<ReadContentResponse>(
-            `/api/containers/${encodeURIComponent(id)}/content`
-        );
+        const answer = await this.request<ReadContentResponse>(url("containerContent", { id }));
         return answer.text;
     }
 
@@ -555,8 +549,8 @@ export class ApiClient {
     async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
         const found = new Map<string, Container>();
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
-            const query = new URLSearchParams({ ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") });
-            const answer = await this.request<ReadContainersResponse>(`/api/containers/batch?${query.toString()}`);
+            const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
+            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask));
             for (const item of answer.items) {
                 found.set(item.id, item);
             }
@@ -567,8 +561,8 @@ export class ApiClient {
     async getContents(ids: readonly string[]): Promise<Map<string, string>> {
         const texts = new Map<string, string>();
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
-            const query = new URLSearchParams({ ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") });
-            const answer = await this.request<ReadContentsResponse>(`/api/containers/contents?${query.toString()}`);
+            const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
+            const answer = await this.request<ReadContentsResponse>(url("containerContents", ask));
             for (const item of answer.items) {
                 texts.set(item.id, item.text);
             }
@@ -577,11 +571,11 @@ export class ApiClient {
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {
-        return this.request<Container>("/api/containers", { method: "POST", body: request });
+        return this.request<Container>(url("containerCreate"), { method: "POST", body: request });
     }
 
     async updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container> {
-        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
+        return this.request<Container>(url("container", { id }), { method: "PATCH", body: patch });
     }
 
     /**
@@ -590,10 +584,7 @@ export class ApiClient {
      * therefore always allowed.
      */
     async canEmbed(id: string, target: string): Promise<boolean> {
-        const query = new URLSearchParams({ target });
-        const answer = await this.request<EmbedCheck>(
-            `/api/containers/${encodeURIComponent(id)}/can-embed?${query.toString()}`
-        );
+        const answer = await this.request<EmbedCheck>(url("containerCanEmbed", { id }, { target }));
         return answer.allowed;
     }
 
@@ -604,7 +595,7 @@ export class ApiClient {
      * it, and the caller polls {@link getExport} until the job is `done` or `failed`.
      */
     async createExport(id: string, format: ExportFormat = "pdf"): Promise<ExportJob> {
-        return this.request<ExportJob>(`/api/containers/${encodeURIComponent(id)}/export`, {
+        return this.request<ExportJob>(url("containerExportCreate", { id }), {
             method: "POST",
             body: { format } satisfies CreateExportRequest
         });
@@ -620,7 +611,7 @@ export class ApiClient {
      */
     async containerSecretNames(id: string): Promise<string[]> {
         const status = await this.request<{ names: string[] }>(
-            `/api/containers/${encodeURIComponent(id)}/secrets/status`
+            url("containerSecretsStatus", { id })
         );
         return status.names;
     }
@@ -639,14 +630,14 @@ export class ApiClient {
     }
 
     async copyContainer(id: string, request: CopyContainerRequest): Promise<Container> {
-        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/copy`, {
+        return this.request<Container>(url("containerCopyCreate", { id }), {
             method: "POST",
             body: request
         });
     }
 
     async moveContainer(id: string, request: MoveContainerRequest): Promise<Container> {
-        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/move`, {
+        return this.request<Container>(url("containerMoveCreate", { id }), {
             method: "POST",
             body: request
         });
@@ -654,11 +645,11 @@ export class ApiClient {
 
     /** Soft delete: the container and its subtree go to the trash. */
     async deleteContainer(id: string): Promise<void> {
-        await this.request<void>(`/api/containers/${encodeURIComponent(id)}`, { method: "DELETE" });
+        await this.request<void>(url("container", { id }), { method: "DELETE" });
     }
 
     async restoreContainer(id: string): Promise<Container> {
-        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/restore`, { method: "POST" });
+        return this.request<Container>(url("containerRestoreCreate", { id }), { method: "POST" });
     }
 
     /** What the sidebar's "New…" menu may offer; without a parent type, every known type. */
@@ -721,7 +712,7 @@ export class ApiClient {
         query: ContainerSearchQuery,
         signal?: AbortSignal
     ): Promise<ContainerSearchResponse> {
-        return this.request<ContainerSearchResponse>(`/api/containers/${encodeURIComponent(containerId)}/search`, {
+        return this.request<ContainerSearchResponse>(url("containerSearchCreate", { id: containerId }), {
             method: "POST",
             body: query,
             signal
@@ -730,7 +721,7 @@ export class ApiClient {
 
     /** Makes one upstream thing a real container, and answers with what to open (ADR 0062). */
     async mirrorUpstream(containerId: string, request: ContainerMirrorRequest): Promise<ContainerMirrorResponse> {
-        return this.request<ContainerMirrorResponse>(`/api/containers/${encodeURIComponent(containerId)}/mirror`, {
+        return this.request<ContainerMirrorResponse>(url("containerMirrorCreate", { id: containerId }), {
             method: "POST",
             body: request
         });

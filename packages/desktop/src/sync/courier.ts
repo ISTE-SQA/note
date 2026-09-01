@@ -1,3 +1,4 @@
+import { url } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { Session } from "../session.js";
 import type { Outbox, OutboxItem } from "../store/outbox.js";
@@ -111,7 +112,7 @@ export class Courier {
             // looks like — the id was the caller's (ADR 0045), so "already exists" means "done".
             this.options.outbox.remove(item.id);
             // Whatever the send changed, the copy's answer for that container is now out of date.
-            this.options.store?.forget(`/api/containers/${item.containerId}`);
+            this.options.store?.forget(url("container", { id: item.containerId }));
             this.options.log.info({ method: item.method, path: item.path }, "did something that was queued");
             this.options.onChange?.();
             return "sent";

@@ -1,3 +1,4 @@
+import { url } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse } from "../origin.js";
 
@@ -154,7 +155,7 @@ export class PluginAssets {
     private async pass(): Promise<void> {
         // Through `warm`, so the registry this reads is the one the shell reads offline — the outbox
         // takes `deferrable` out of it, and this takes `files`.
-        const answer = await this.warm("/api/plugins");
+        const answer = await this.warm(url("plugins"));
         const online = answer?.status === 200;
         // Failing that, the copy's own. Offline there is nothing to fetch, but there is still a true
         // answer to "how much of this is here", and a panel that cannot say it is a panel that goes

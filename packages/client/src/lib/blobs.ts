@@ -1,3 +1,4 @@
+import { url } from "@note/protocol";
 import type {
     Blob as BlobRecord,
     BlobSafety,
@@ -79,20 +80,15 @@ export { sha256Hex };
  * which the platform accepts for blob reads and for nothing else (ADR 0007).
  */
 export function blobContentUrl(blobId: string, containerId: string, options: { download?: boolean } = {}): string {
-    const query = new URLSearchParams({ containerId });
-    if (options.download) {
-        query.set("download", "1");
-    }
-    return `/api/blobs/${encodeURIComponent(blobId)}/content?${query.toString()}`;
+    return url("blobContent", { id: blobId }, { containerId, ...(options.download && { download: "1" }) });
 }
 
 export async function listContainerBlobs(transport: BlobTransport, containerId: string): Promise<BlobRecord[]> {
-    return transport.request<BlobRecord[]>(`/api/containers/${encodeURIComponent(containerId)}/blobs`);
+    return transport.request<BlobRecord[]>(url("containerBlobs", { id: containerId }));
 }
 
 export async function getBlob(transport: BlobTransport, blobId: string, containerId: string): Promise<BlobRecord> {
-    const query = new URLSearchParams({ containerId });
-    return transport.request<BlobRecord>(`/api/blobs/${encodeURIComponent(blobId)}?${query.toString()}`);
+    return transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }));
 }
 
 /**
@@ -104,10 +100,7 @@ export async function blobSource(
     blobId: string,
     containerId: string
 ): Promise<string | null> {
-    const query = new URLSearchParams({ containerId });
-    const answer = await transport.request<BlobSource>(
-        `/api/blobs/${encodeURIComponent(blobId)}/source?${query.toString()}`
-    );
+    const answer = await transport.request<BlobSource>(url("blobSource", { id: blobId }, { containerId }));
     return answer.containerId;
 }
 
@@ -117,8 +110,7 @@ export async function setBlobSafety(
     containerId: string,
     safety: BlobSafety
 ): Promise<BlobRecord> {
-    const query = new URLSearchParams({ containerId });
-    return transport.request<BlobRecord>(`/api/blobs/${encodeURIComponent(blobId)}?${query.toString()}`, {
+    return transport.request<BlobRecord>(url("blob", { id: blobId }, { containerId }), {
         method: "PATCH",
         body: { safety }
     });

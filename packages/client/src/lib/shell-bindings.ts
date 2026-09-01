@@ -1,4 +1,5 @@
 import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId } from "@/lib/keybindings";
+import { focusedRow } from "@/components/sidebar/state";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
 import { activeContainerId, activeTabId, closeActiveTab, newWorkspacePage } from "@/state/layout";
@@ -174,6 +175,33 @@ const actions: ShellAction[] = [
         label: "Settings",
         keys: ["Mod+,"],
         run: () => openSettings()
+    },
+    {
+        /**
+         * **Delete, on the row the sidebar has the focus on** (§6.2) — the key every file tree in the
+         * world binds, and the one gesture the tree offered only through a right-click.
+         *
+         * It is guarded by the *focused row* rather than by "the sidebar has the focus somewhere", and
+         * that is the whole safety of a bare key on a capture-phase listener: while a document's
+         * editor, a chat composer or a rename box holds the caret there is no focused row, the guard
+         * says no, and the key travels on to whatever was going to handle it. `ContainerRow` decides
+         * what it will offer — nothing mirrored, nothing without `edit` — so this end never has to
+         * restate the rule and cannot drift from the context menu's version of it.
+         *
+         * `Mod+Backspace` as well, for the mac: a laptop keyboard there has no Del key at all, so
+         * without the second chord the action is one an entire platform cannot reach. It is the chord
+         * that platform already uses for exactly this, in Finder and in VS Code.
+         *
+         * Not in the palette, for the same reason as Find: choosing it there would have moved the
+         * focus out of the tree on the way to the entry, and an entry that can only ever do nothing is
+         * worse than one that lives in the keyboard settings alone.
+         */
+        id: "deleteContainer",
+        label: "Delete the container in the sidebar",
+        keys: ["Delete", "Mod+Backspace"],
+        when: () => focusedRow.value?.canDelete() ?? false,
+        inPalette: false,
+        run: () => focusedRow.value?.remove()
     }
 ];
 

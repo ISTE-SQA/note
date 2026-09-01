@@ -197,6 +197,60 @@ test.describe("the container tree", () => {
         await expect(rowCount(page, renamed)).toHaveCount(0);
     });
 
+    /**
+     * **`Delete` deletes the row the sidebar has the focus on** — the key every file tree in the
+     * world binds, and the one gesture the tree offered only through a right-click.
+     *
+     * Three cases, and the first two are the ones with a way to go quietly wrong. A **document** row is
+     * opened by the click that focuses it, and in a workspace with nothing in it that open *creates* the
+     * workspace — whose empty pane mounts a start page for the frame before the tab arrives, and that
+     * start page autofocuses its search box out from under the tree. And the **rename box** must keep
+     * the key for itself: the chord is registered globally, on the capture-phase listener that gets
+     * first refusal on every keystroke in the shell, so a row that counted as focused while its own
+     * name was being edited would answer the key meant to take out a character by deleting the
+     * container.
+     */
+    test("deletes the focused row with Delete, from the first click of a session", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const opened = `Opened ${stamp}`;
+        const kept = `Keep ${stamp}`;
+        const place = `Place ${stamp}`;
+        const root = await testsRootId(admin);
+        await createContainer(admin, root, "document", opened);
+        await createContainer(admin, root, "directory", kept);
+        await createContainer(admin, root, "directory", place);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, opened);
+
+        // The first click of the session, on a row a click also opens: nothing is in front of the
+        // user yet, so this is the click that makes the workspace.
+        await row(page, opened).click();
+        await expect(page.getByTestId("start-page")).toBeHidden();
+        await page.keyboard.press("Delete");
+        await expect(rowCount(page, opened)).toHaveCount(0);
+
+        // The caret is in the name, so the key belongs to the text: it clears the selected title (the
+        // box opens with it selected) and the row is still there when the edit is abandoned.
+        await row(page, kept).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        const editor = page.getByLabel("Container name");
+        await expect(editor).toBeFocused();
+        await editor.press("Delete");
+        await expect(editor).toHaveValue("");
+        await editor.press("Escape");
+        await expect(row(page, kept)).toBeVisible();
+
+        // A directory: the click does not open a tab at all, it only selects.
+        await row(page, place).click();
+        await page.keyboard.press("Delete");
+        await expect(rowCount(page, place)).toHaveCount(0);
+        await expect(row(page, kept)).toBeVisible();
+    });
+
     test("expands a structural container instead of opening it", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);

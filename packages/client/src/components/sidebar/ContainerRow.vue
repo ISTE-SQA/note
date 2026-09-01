@@ -73,10 +73,17 @@ import {
     StarOff,
     Trash2
 } from "@lucide/vue";
-import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import { configureExisting, creatableTypes, createInto } from "./create";
 import { containerIcon, resolveIcon, typeIcon } from "./icons";
-import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
+import {
+    clearRenameRequest,
+    pointerLeftRecently,
+    renameRequestId,
+    rowBlurred,
+    rowFocused,
+    type DropPosition
+} from "./state";
 import {
     activeDrag,
     beginDrag,
@@ -450,6 +457,53 @@ function renameFromMenu(): void {
 async function deleteSelf(): Promise<void> {
     await removeContainer(props.container.id);
 }
+
+/* --- the keyboard --------------------------------------------------------------------------------- */
+
+/**
+ * **`Delete` deletes the row the tree has the focus on**, and this is the row's half of it: the chord
+ * itself is registered by the shell (`lib/shell-bindings.ts`) like every other global key, because the
+ * one listener that sees a keystroke before a plugin's editor does is that one.
+ *
+ * What the row publishes is therefore an offer rather than a handler — {@link rowFocused} — and the
+ * same offer the context menu makes: nothing derived, because a mirrored row's name and place are
+ * somebody else's and deleting one locally is a lie the next mirror pass corrects (see
+ * {@link derived}), and nothing without `edit`. A **link** is deletable and deletes the link, which is
+ * the row and not the container it names — the whole reason the shell asks the focused *row* instead
+ * of reading `selectedContainerId`, which on a link row is the target.
+ *
+ * No confirmation, matching the menu item exactly: the server soft-deletes, and asking twice for the
+ * keyboard while the mouse deletes on one click would only teach that the two are different actions.
+ */
+const deletable = computed(() => canEdit.value && !derived.value);
+
+/**
+ * `focusin` rather than `focus`: the row is focusable itself, but so are the chevron and the rename
+ * box inside it, and a click on the chevron leaves the focus there — with `focus` the tree would then
+ * be pointing at no row at all, a step after the user last touched one.
+ *
+ * The rename box is the exception, and it has to be: while it holds the caret, `Delete` is a text
+ * edit. Registering the row for it would have the shell's capture-phase listener eat the key on the
+ * way past and delete the container somebody was in the middle of naming.
+ */
+function onFocusIn(): void {
+    if (renaming.value) {
+        return;
+    }
+    rowFocused({
+        id: props.container.id,
+        canDelete: () => deletable.value && !renaming.value,
+        remove: () => void deleteSelf()
+    });
+}
+
+function onFocusOut(): void {
+    rowBlurred(props.container.id);
+}
+
+// A row that goes away while it has the focus — deleted, moved, or its parent collapsed — gets no
+// blur, and the offer would outlive the row that made it.
+onBeforeUnmount(() => rowBlurred(props.container.id));
 
 // --- drag and drop ----------------------------------------------------------------------------
 
@@ -829,10 +883,21 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
     >
         <ContextMenu>
             <ContextMenuTrigger as-child>
+                <!--
+                    `tabindex="-1"` is what puts the *row* under the keyboard when it is clicked. A
+                    row was unfocusable, so a click landed on the nearest thing that was — the tree's
+                    scroll viewport — and `Delete` had a sidebar to act on but no row. Not `0`: the
+                    tree is not in the tab order yet, and one stop per row would be two hundred.
+
+                    The ring is inset because the row is drawn inside a scroll box that clips it: an
+                    outset ring on the first row is cut off along the top edge and reads as the row
+                    being cropped rather than as focus.
+                -->
                 <div
                     v-tooltip="title"
                     data-slot="container-row"
-                    class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent/75"
+                    tabindex="-1"
+                    class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
@@ -848,6 +913,8 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     draggable="true"
                     @click="open"
                     @dblclick="openPermanently"
+                    @focusin="onFocusIn"
+                    @focusout="onFocusOut"
                     @dragstart="onDragStart"
                     @dragend="onDragEnd"
                     @dragenter="onDragOver"

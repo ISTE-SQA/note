@@ -98,6 +98,15 @@ watch(term, (value) => {
 const searchBox = useTemplateRef<InstanceType<typeof Input>>("searchBox");
 
 function focusBox(): void {
+    // **Never out from under the sidebar.** Opening the first container of an empty workspace is what
+    // *creates* the workspace (`LayoutRoot`), and the empty pane it makes mounts one of these for the
+    // frame before the tab arrives — so a start page on its way out autofocuses, and what it takes
+    // the caret from is the tree row the click just put it on. That row is the one the keyboard is
+    // aimed at (`sidebar/state.ts`), so the cost was `Delete` doing nothing after the first click of
+    // a session and working after every one that came later.
+    if (document.activeElement?.closest("[data-slot=container-row]")) {
+        return;
+    }
     (searchBox.value?.$el as HTMLInputElement | undefined)?.focus();
 }
 

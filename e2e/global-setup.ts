@@ -11,14 +11,8 @@ import {
     seedPassword,
     serverUrl,
     signInApi,
-    testsRoot,
     type Admin
 } from "./fixtures.js";
-
-/** Where `ChatService` puts a chat the user did not choose a place for. */
-const chatsRoot = "Chats";
-/** What the assistant writes when it is told to remember something (ADR 0050). */
-const memoryDocument = "Memory";
 
 /**
  * Every first-party plugin the suite depends on, in no particular order: none of them depends on
@@ -37,7 +31,7 @@ const firstParty = ["chat", "directory", "document", "file", "hylimo", "probe", 
  * Deleting at the start rather than at the end is deliberate: when a test fails, the containers it
  * made are still in the tree afterwards to be opened and looked at, and the next run still begins
  * from a clean sidebar. `DELETE /api/containers/:id` is a soft delete of the whole subtree, which is
- * exactly the granularity wanted here — one call takes everything the suite has ever made with it.
+ * exactly the granularity wanted here — one call per top-level row takes everything under it.
  *
  * The install is here for a subtler reason. A manifest is stored when a plugin is installed and is
  * not re-read afterwards, so a database that has been through a few milestones holds manifests that
@@ -110,17 +104,31 @@ async function clearFixtures(admin: Admin): Promise<void> {
         headers: { authorization: `Bearer ${admin.token}` }
     });
     const items = ((await listed.json()) as { items: { id: string; title: string }[] }).items;
-    // `Tests` is where every spec puts what it makes; `Chats` is where the agent puts a conversation
-    // that was started with no directory in mind, and `Memory` is what it writes when it is told to
-    // remember something (ADR 0050). All three are made without a spec ever naming them, and all
-    // three are the same kind of leftover — one that grows a top level the tree specs measure against.
-    for (const title of [testsRoot, chatsRoot, memoryDocument]) {
-        const previous = items.find((item) => item.title === title);
-        if (previous) {
-            await admin.api.delete(`/api/containers/${previous.id}`, {
-                headers: { authorization: `Bearer ${admin.token}` }
-            });
-        }
+    /*
+     * **Everything, not the three titles this used to name.**
+     *
+     * `Tests` is where every spec puts what it makes, `Chats` is where the agent puts a conversation
+     * started with no directory in mind, and `Memory` is what it writes when told to remember
+     * something (ADR 0050) — so those three were deleted and the top level was declared clean. It was
+     * not. A spec that renames a row leaves it under the new name; a drag test that files something at
+     * the top level leaves it there; a failed drop leaves it wherever the mouse came up. None of those
+     * match a title in a list, so they had been accumulating since the suite was written — a top level
+     * of `E2E … renamed`, `Filed …` and `Probe …` rows that pushes `Tests` and everything the specs
+     * make inside it further down the tree on every run.
+     *
+     * That is not cosmetic, because the sidebar draws only the rows it can show: a fixture pushed past
+     * the fold is not in the DOM to be found, and a fixture pushed *just* past it answers
+     * `boundingBox()` with a rectangle nobody can click. Both read as a flaky tree spec, and which
+     * spec it is depends on how much clutter had built up — which is why it moved around.
+     *
+     * The account is the suite's own (`e2e-w<n>@note.local`), created by {@link ensureAccount} and
+     * used for nothing else, so its top level *is* the previous run's fixtures. Deleting it whole is
+     * the honest version of what the three titles were reaching for.
+     */
+    for (const item of items) {
+        await admin.api.delete(`/api/containers/${item.id}`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
     }
     /*
      * And the pointer that says where a chat goes, because deleting the folder does not clear it.

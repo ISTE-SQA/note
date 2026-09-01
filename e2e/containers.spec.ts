@@ -79,13 +79,50 @@ async function createTopLevelDirectory(page: Page, name: string): Promise<void> 
  * offering before the mouse came up is over by the time an assertion could look at it.
  *
  * Two moves, because the first is what starts the drag and only the ones after it are `dragover`.
+ *
+ * **The row is scrolled into view first, and the destination is moved with it.** A row that has been
+ * pushed below the fold — by nothing more sinister than the fixtures the earlier tests in this file
+ * left in `Tests` — still answers `boundingBox()` with the place it *would* be, because the box of a
+ * clipped element is a real rectangle and Playwright reports it. Pressing there hits the tree's
+ * bottom edge instead of the row, no `dragstart` is raised at all, and the drag that follows is a
+ * mouse being moved across a page with nothing attached to it: every assertion about what the tree is
+ * offering then fails, for a reason nothing in the failure mentions. It cost this file a test that
+ * failed about one run in three, on whichever runs the fixtures happened to reach far enough down.
+ *
+ * The destination is a point rather than an element, and the caller measured it before this scroll,
+ * so it is corrected by the distance scrolled. Both ends of the drag are rows in the same scroller,
+ * so that distance is the same for both — and when nothing needed scrolling it is zero, which is why
+ * this changes nothing for a drag that was already landing.
  */
 async function dragOver(page: Page, title: string, to: { x: number; y: number }): Promise<void> {
+    const viewport = page
+        .locator("[data-slot=scroll-area-viewport]")
+        .filter({ has: page.getByTestId("container-tree") })
+        .first();
+    const scrolledBy = async (): Promise<number> => viewport.evaluate((node) => node.scrollTop);
+    const before = await scrolledBy();
+    await row(page, title).scrollIntoViewIfNeeded();
+    const shift = (await scrolledBy()) - before;
+    const target = { x: to.x, y: to.y - shift };
+
     const box = (await row(page, title).boundingBox())!;
+    // Loud rather than mysterious: if either end is still outside the tree, say so here instead of
+    // leaving it to an assertion five lines away that has nothing to do with the reason.
+    const frame = (await viewport.boundingBox())!;
+    for (const [what, point] of [
+        ["the row being dragged", { x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+        ["the place it is dragged to", target]
+    ] as const) {
+        expect(
+            point.y >= frame.y && point.y <= frame.y + frame.height,
+            `${what} is outside the tree's viewport (${Math.round(point.y)} against ${Math.round(frame.y)}…${Math.round(frame.y + frame.height)}), so the drag cannot start`
+        ).toBeTruthy();
+    }
+
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(to.x, to.y, { steps: 6 });
-    await page.mouse.move(to.x, to.y, { steps: 2 });
+    await page.mouse.move(target.x, target.y, { steps: 6 });
+    await page.mouse.move(target.x, target.y, { steps: 2 });
 }
 
 /** Creates a directory inside another container, through that row's context menu. */

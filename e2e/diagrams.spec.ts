@@ -4,7 +4,9 @@ import {
     adminEmail,
     adminPassword,
     createContainer,
+    expandRow,
     resetLayout,
+    revealRow,
     testsRoot,
     testsRootId
 } from "./fixtures.js";
@@ -50,8 +52,20 @@ async function signIn(page: Page): Promise<void> {
  */
 async function open(page: Page, title: string): Promise<void> {
     await expect(page.getByTestId("container-tree")).toBeVisible();
-    await page.getByRole("treeitem", { name: testsRoot, exact: true }).first().click();
-    await page.getByText(title, { exact: true }).first().click();
+    // `expandRow` rather than a bare click, which is not idempotent: a treeitem is only the row now
+    // that the tree is flat, so clicking one that is already open *shuts* it. It used to be the row
+    // plus the box its children sat in, and a click at its centre landed in that box and did nothing.
+    await expandRow(page, testsRoot);
+    await revealRow(page, title);
+    // Scoped to the row rather than to the page's text: with the tree windowed, `revealRow` is what
+    // makes the row exist, and a bare `getByText` can just as happily match a tab or a heading that
+    // carries the same title.
+    await page
+        .getByRole("treeitem", { name: title, exact: true })
+        .first()
+        .locator("[data-slot=container-row]")
+        .first()
+        .click();
 }
 
 /**

@@ -219,6 +219,49 @@ export async function resetWorkspaces(page: Page, admin: Admin): Promise<void> {
 }
 
 /**
+ * Scrolls the tree until the row is one that exists.
+ *
+ * The sidebar is a **virtual list**: only the rows in the window are in the DOM at all, so a row below
+ * the fold is not a thing that can be clicked, expanded or asserted to be visible — it has not been
+ * made yet. Every helper that reaches for a row by name goes through this first.
+ *
+ * It bites in this suite far harder than it would a person, because `Tests` is emptied only at the
+ * *start* of a run: by the end of a spec file the fixture a test has just created is sixty rows down,
+ * where before the whole tree was in the DOM however long it was.
+ *
+ * Deliberately silent when the row never turns up. Whatever the caller does next — an assertion, a
+ * click — reports that better than this could, and with the title it was looking for.
+ */
+export async function revealRow(page: Page, title: string): Promise<void> {
+    const viewport = page
+        .locator("[data-slot=scroll-area-viewport]")
+        .filter({ has: page.getByTestId("container-tree") })
+        .first();
+    if ((await viewport.count()) === 0) {
+        return;
+    }
+    // Wraps back to the top on reaching the bottom rather than giving up there: a row can be missing
+    // because it is below the fold *or* because the level it is in has not arrived yet, and one sweep
+    // cannot tell those apart. Going round again costs nothing when the row is already in hand.
+    const item = page.getByRole("treeitem", { name: title, exact: true });
+    for (let step = 0; step < 60; step += 1) {
+        if ((await item.count()) > 0) {
+            return;
+        }
+        const wrapped = await viewport.evaluate((node) => {
+            const before = node.scrollTop;
+            node.scrollTop = before + node.clientHeight * 0.8;
+            if (node.scrollTop === before) {
+                node.scrollTop = 0;
+                return true;
+            }
+            return false;
+        });
+        await page.waitForTimeout(wrapped ? 150 : 60);
+    }
+}
+
+/**
  * Opens a directory in the sidebar, and leaves it open when it already is.
  *
  * Idempotent because the tree opens itself now: the sidebar follows the tab in front, so a fixture
@@ -227,6 +270,7 @@ export async function resetWorkspaces(page: Page, admin: Admin): Promise<void> {
  * has just been hidden. `aria-expanded` is what a `treeitem` publishes for exactly this question.
  */
 export async function expandRow(page: Page, title: string): Promise<void> {
+    await revealRow(page, title);
     const item = page.getByRole("treeitem", { name: title, exact: true }).first();
     await expect(item).toBeVisible();
     if ((await item.getAttribute("aria-expanded")) !== "true") {

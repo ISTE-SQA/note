@@ -5,6 +5,7 @@ import {
     adminPassword,
     createContainer,
     expandRow,
+    revealRow,
     resetLayout,
     setUpstreamSearch,
     waitUntilFindable,
@@ -93,6 +94,7 @@ async function writeContent(containerId: string, text: string): Promise<void> {
  */
 async function openFixtures(page: Page, expected: string): Promise<void> {
     await row(page, testsRoot).getByRole("button").first().click();
+    await revealRow(page, expected);
     await expect(row(page, expected)).toBeVisible();
 }
 
@@ -1410,6 +1412,9 @@ test.describe("the shell", () => {
 
         await signIn(page);
         await expandRow(page, testsRoot);
+        // `Tests` is long by the time this file gets here and the tree only renders what it shows,
+        // so the row has to be scrolled to before it is a thing that can be clicked.
+        await revealRow(page, nestTitle);
         await row(page, nestTitle).dblclick();
         await expect(tab(page, nestTitle)).toBeVisible({ timeout: 15_000 });
         await expect(page.getByTestId("probe-nest-revealed")).toHaveText("nothing revealed", { timeout: 15_000 });

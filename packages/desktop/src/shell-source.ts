@@ -116,17 +116,6 @@ export class ShellSource {
     constructor(private readonly options: ShellSourceOptions) {}
 
     /** Whether the app is running its bundled shell because the server's wanted a newer installer. */
-    /**
-     * Which build of the shell this app is serving, as the cache remembers it.
-     *
-     * In the diagnostics report because the window cannot reliably answer it: `native-contract.json`
-     * is fetched, and a window whose whole complaint is that requests do not complete is exactly the
-     * one that gets "unknown" back. The app has the answer sitting in a file.
-     */
-    get build(): string | undefined {
-        return this.stamp();
-    }
-
     get outdated(): { needs: number; have: number } | undefined {
         return this.refused ? { needs: this.refused.needs, have: nativeContract } : undefined;
     }

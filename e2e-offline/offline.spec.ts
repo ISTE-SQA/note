@@ -1004,70 +1004,6 @@ test("notices when its own socket to the server has died, and builds another", a
 });
 
 /**
- * The report somebody hands over, and the two shapes it has to have.
- *
- * Written after a reconnection fault was diagnosed from the outside three times and answered wrongly
- * three times. What settles those questions lives in the main process — invisible from the window,
- * written to a file on a machine nobody debugging it is sitting at — so the panel's job is to put both
- * halves on one clipboard.
- *
- * The **second** half of this test is the one that matters more. An app is allowed to be older than
- * the shell it is serving, permanently (ADR 0039), so `diagnostics` is optional on the bridge for
- * ever, and a panel that renders its absence as an empty report is worse than useless: it would send
- * somebody a report with nothing in it and no sign that anything was missing.
- */
-test("says what this window and this app believe, and admits when the app cannot say", async ({ page }) => {
-    await page.addInitScript(bridgeScript);
-    await page.addInitScript(() => {
-        const bridge = (window as unknown as { note: Record<string, unknown> }).note;
-        bridge.diagnostics = async () => ({
-            app: { version: "9.9.9", packaged: true },
-            server: "http://example.invalid",
-            origin: { impatient: false, deadlineNowMs: 10000 },
-            gateway: { online: true, attempt: 0, heldForServer: 0 },
-            outbox: { waiting: 0, failed: 0 },
-            log: { file: "C:\\note\\desktop.log", recent: ['{"level":"info","msg":"dialling the server"}'] }
-        });
-    });
-    await page.goto(harness.running.url);
-    const email = page.getByLabel("Email");
-    const tree = page.getByTestId("container-tree");
-    await expect(email.or(tree).first()).toBeVisible({ timeout: 30_000 });
-    if (await email.isVisible().catch(() => false)) {
-        await email.fill(adminEmail);
-        await page.getByLabel("Password").fill(adminPassword);
-        await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    }
-    await expect(tree).toBeVisible({ timeout: 30_000 });
-
-    await page.getByTestId("rail-settings").click();
-    await page.getByRole("dialog").getByRole("button", { name: "Diagnostics" }).click();
-
-    const report = page.getByTestId("diagnostics-report");
-    // The window's half, which is all a browser would have.
-    await expect(report).toContainText("## this window");
-    await expect(report).toContainText("reachability:");
-    await expect(report).toContainText("last probe:");
-    // And the app's, including its log.
-    await expect(report).toContainText("## this app");
-    await expect(report).toContainText('"gateway"');
-    await expect(report).toContainText("dialling the server");
-    await expect(report).toContainText("desktop.log");
-
-    /*
-     * Now an app that has never heard of any of this — every installed copy older than today. The
-     * panel has to say so in words, because the alternative is a report that looks complete and is
-     * missing the half that knows.
-     */
-    await page.evaluate(() => {
-        delete (window as unknown as { note: Record<string, unknown> }).note.diagnostics;
-    });
-    await page.getByTestId("diagnostics-refresh").click();
-    await expect(report).toContainText("older than this shell");
-    await expect(report).toContainText("## this window");
-});
-
-/**
  * The state the whole thing was called by its right name in a log: **pseudo-online**.
  *
  * Requests forwarded, upgrades refused — a tunnel that carries the web and not the socket. A real
@@ -1104,46 +1040,6 @@ test("says live updates are paused when the app has lost the server and the web 
         await expect(dot).toHaveAttribute("data-state", "online", { timeout: 40_000 });
     } finally {
         harness.refuseSockets(false);
-        await harness.goOnline();
-    }
-});
-
-/**
- * **The server came back and the app never noticed.** Reported in exactly those words.
- *
- * "Gone" and "slower than I am willing to wait" are the same observation from inside the app, and the
- * only way to tell them apart is to wait longer — which is precisely what an app that has already
- * decided to be impatient will not do. A server behind a tunnel, a forwarded port or a VPN is *slow
- * on its first request* while the thing underneath it is rebuilt, so the one request that would have
- * proved the server was back is the one that gets cut off, and the failure keeps the impatience
- * armed. A rule that feeds itself, and the reason restarting the app always worked: a fresh process
- * has never failed, so it waits the full patient deadline and gets through.
- *
- * A minute in, the question stops being "is it there" and becomes "is it coming back". This test is
- * that minute, and then a server that takes nine seconds to say its first word — longer than the
- * seven this app would have allowed, well inside the twenty it allows once an outage has gone on.
- */
-test("comes back to a server that is slow on its first word after a long outage", async ({ page }) => {
-    test.setTimeout(240_000);
-    await signIn(page);
-    const dot = page.getByTestId("rail-connection-dot");
-    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
-    try {
-        await harness.goOffline();
-        await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
-        // Long enough that this is no longer a blip, which is what changes how long the app waits.
-        await page.waitForTimeout(70_000);
-
-        // Back, and slow — in that order, with no fast moment in between: `beSlow` survives
-        // `goOnline` for exactly this reason.
-        harness.beSlow(9_000);
-        const backAt = Date.now();
-        await harness.goOnline();
-        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 90_000 });
-        // eslint-disable-next-line no-console
-        console.log(`came back to a slow server after ${Date.now() - backAt}ms`);
-    } finally {
-        harness.beSlow(0);
         await harness.goOnline();
     }
 });

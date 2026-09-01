@@ -1,5 +1,4 @@
 import { logger } from "@/lib/logger";
-import { trail } from "@/lib/trail";
 import { ref, type Ref } from "vue";
 
 /**
@@ -34,16 +33,10 @@ export function watchDesktopServer(): () => void {
     }
     void note
         .server()
-        .then((online) => {
-            desktopServerSocket.value = online ?? undefined;
-            trail(`the app ${online === null ? "forwards the socket" : online ? "has a server" : "has no server"}`);
-        })
+        .then((online) => (desktopServerSocket.value = online ?? undefined))
         .catch((error: unknown) => logger.warn("could not ask the app about its socket", error));
 
     return (
-        note.onServerChanged?.((online) => {
-            desktopServerSocket.value = online;
-            trail(`the app ${online ? "connected to" : "lost"} the server`);
-        }) ?? (() => {})
+        note.onServerChanged?.((online) => (desktopServerSocket.value = online)) ?? (() => {})
     );
 }

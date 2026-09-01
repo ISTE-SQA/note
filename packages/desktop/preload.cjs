@@ -80,14 +80,6 @@ contextBridge.exposeInMainWorld("note", {
     info: () => ipcRenderer.invoke("note:info"),
 
     /**
-     * Everything this app believes about the server, plus the last of its log.
-     *
-     * Optional for ever, like every other field here: a shell newer than the app it is running in
-     * must render its absence as *this app cannot say*, never as an empty report.
-     */
-    diagnostics: () => ipcRenderer.invoke("note:diagnostics"),
-
-    /**
      * Whether this app currently has a socket to the server (ADR 0042), and a subscription to that.
      *
      * The window's own socket ends in the main process and stays open through anything, so without
@@ -95,38 +87,12 @@ contextBridge.exposeInMainWorld("note", {
      * exactly the state a person calls "it says it is connected and nothing works".
      */
     server: () => ipcRenderer.invoke("note:server"),
-
-    /**
-     * Reads or sets what the app's *file* log keeps. Pass nothing to read.
-     *
-     * The in-memory ring the diagnostics report carries always holds everything; this is about the
-     * file somebody sends when the ring does not reach far enough back.
-     */
-    log: (level) => ipcRenderer.invoke("note:log", level),
-
-    /**
-     * Puts a line from the window into the application's log.
-     *
-     * **So that one file has both halves.** What the window believed and what the app was doing are
-     * two halves of every fault in this area, and they lived in two places — one of them a browser
-     * console nobody has open on the machine where it happens. Interleaved by the same clock, in the
-     * file somebody is already being asked for, they answer questions that neither could alone.
-     */
-    record: (line) => ipcRenderer.send("note:record", line),
     onServerChanged: (listener) => {
         const wrapped = (_event, online) => listener(Boolean(online));
         ipcRenderer.on("note:server-changed", wrapped);
         return () => ipcRenderer.off("note:server-changed", wrapped);
     },
 
-    /**
-     * Updating the native half from the instance's own releases (ADR 0101).
-     *
-     * Called with nothing it reports where the update stands; `{action:"check"}` asks the instance,
-     * `{action:"download"}` fetches what a check found, and `{action:"install"}` quits and installs
-     * it. Every one of them answers with the whole state, so the panel draws what it is told rather
-     * than tracking a sequence it may have been closed for.
-     */
     update: (command) => ipcRenderer.invoke("note:update", command),
 
     /** Runs `listener` whenever the update state changes. Returns an unsubscribe. */

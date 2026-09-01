@@ -97,8 +97,6 @@ let shuttingDown = false;
  * half-replaced installation happens. So when these two want different things, the installer wins.
  */
 let installing = false;
-/** The last thing the updater said, so the log carries changes rather than a metronome. */
-let lastUpdateSaid = "";
 
 async function start(): Promise<void> {
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
@@ -241,21 +239,7 @@ async function start(): Promise<void> {
         session,
         origin,
         log,
-        onChange: (state) => {
-            // In the log as well as in the window. An update installs itself on the way out
-            // (ADR 0104), so "what was the updater doing" is a question about anything that happened
-            // around a quit — and it was answerable only from a panel nobody had open at the time.
-            //
-            // Only when it *changes*, which is what the callback's name promised and the first
-            // version of this did not honour: offline, it repeated the same sentence every thirty
-            // seconds and made a log of a ten-minute outage twice as long for no information at all.
-            const said = JSON.stringify(state);
-            if (said !== lastUpdateSaid) {
-                lastUpdateSaid = said;
-                log.info({ update: state }, "the updater changed its mind");
-            }
-            window?.webContents.send("note:update-changed", state);
-        }
+        onChange: (state) => window?.webContents.send("note:update-changed", state)
     });
     updater.start();
     watchPower();
@@ -396,24 +380,8 @@ function open(): void {
         development
     });
     window.on("closed", () => {
-        log.info("the window closed");
         window = undefined;
     });
-    /*
-     * The three ways a window stops working without anybody closing it.
-     *
-     * A renderer that has gone is a window that will never ask for anything again, which from the
-     * main process's side looks exactly like a person who has stopped using the app — and the local
-     * origin goes on answering nobody. None of it was in the log.
-     */
-    window.webContents.on("render-process-gone", (_event, details) =>
-        log.error({ reason: details.reason, exitCode: details.exitCode }, "the window's renderer is gone")
-    );
-    window.webContents.on("unresponsive", () => log.warn("the window stopped responding"));
-    window.webContents.on("responsive", () => log.info("the window is responding again"));
-    window.webContents.on("did-fail-load", (_event, code, description, url) =>
-        log.warn({ code, description, url }, "the window could not load something")
-    );
 }
 
 /**
@@ -683,7 +651,6 @@ function registerHandlers(): void {
             // Noted before it happens: an installer is now waiting for this process to exit, and the
             // last thing it should meet is a quit this app is holding open for a checkpoint.
             installing = true;
-            log.info("installing an update; this app is on its way out");
             updater.install();
             return updater.current();
         }
@@ -728,49 +695,6 @@ function registerHandlers(): void {
      * one previous, so leaving it on is a decision somebody can make without it being a decision
      * about their disk.
      */
-    /**
-     * A line from the window, in the app's own log.
-     *
-     * Trusted no further than it is: a string, capped, marked as having come from the window. It is
-     * the shell's `trail` — reachability and socket transitions, probe outcomes — and having it
-     * beside this process's own lines, on the same clock, is what makes a single file enough.
-     */
-    ipcMain.on("note:record", (_event, line: unknown) => {
-        if (typeof line === "string" && line.length > 0) {
-            log.info({ from: "window" }, line.slice(0, 500));
-        }
-    });
-
-    ipcMain.handle("note:log", (_event, level: unknown) => {
-        if (level === "debug" || level === "info" || level === "warn" || level === "error") {
-            log.setLevel?.(level);
-        }
-        return { level: log.level?.() ?? "info", file: log.file?.() ?? null };
-    });
-
-    ipcMain.handle("note:diagnostics", () => ({
-        app: {
-            version: app.getVersion(),
-            contract: nativeContract,
-            electron: process.versions.electron,
-            chrome: process.versions.chrome,
-            platform: `${process.platform}-${process.arch}`,
-            packaged: app.isPackaged,
-            uptimeSeconds: Math.round(process.uptime())
-        },
-        server: session?.serverUrl() ?? null,
-        origin: origin?.diagnostics() ?? null,
-        // **Where this process's requests go.** The VPN replaces the HTTP client every `fetch` uses
-        // (`setGlobalDispatcher`), so a report that does not say whether it is up is a report missing
-        // the answer to "why does nothing get through while the socket is fine".
-        vpn: vpn?.status() ?? null,
-        gateway: gateway?.diagnostics() ?? null,
-        outbox: outbox?.count() ?? null,
-        update: updater?.current() ?? null,
-        shell: { outdated: shellSource?.outdated ?? null, build: shellSource?.build ?? null },
-        log: { file: log.file?.() ?? null, level: log.level?.() ?? null, recent: log.recent?.() ?? [] }
-    }));
-
     ipcMain.on("note:theme", (_event, dark: unknown) => {
         // Windows and Linux only: on macOS the traffic lights are the system's own and follow the
         // system appearance, and there is nothing to set.
@@ -803,35 +727,17 @@ app.on("second-instance", () => {
 });
 
 /**
- * Sleep, and the other things the operating system does to a running app.
+ * Waking up, which is the moment everything on the other side of the gap may be gone.
  *
- * **A machine that has slept wakes with every socket dead on the far side and nothing having closed
- * them**, which is the exact shape of every fault in this area, and until now the log could not tell
- * that apart from a network that had simply gone. `powerMonitor` is the only thing that can say it.
- * Resuming is also worth acting on rather than only recording: it is the same "something just
- * changed, do not sit on a backoff" moment as the browser saying the network is back.
+ * A machine that has slept comes back with sockets that nothing closed, and the backoff underneath
+ * them is a guess made before it went to sleep. Nothing is logged here: the point is the nudge.
  */
 function watchPower(): void {
-    const said = (event: string): void => log.info({ event }, "the operating system said something about power");
-    // One at a time rather than a loop: each of these has its own signature, and `shutdown` is
-    // handed an event it may cancel.
-    powerMonitor.on("suspend", () => said("suspend"));
-    powerMonitor.on("lock-screen", () => said("lock-screen"));
-    powerMonitor.on("shutdown", () => said("shutdown"));
-    powerMonitor.on("resume", () => {
-        said("resume");
-        // Everything on the other side of that gap may be gone without having said so, and the
-        // backoff underneath it is a guess made before the machine went to sleep.
-        gateway?.serverAnswered();
-    });
-    powerMonitor.on("unlock-screen", () => {
-        said("unlock-screen");
-        gateway?.serverAnswered();
-    });
+    powerMonitor.on("resume", () => gateway?.serverAnswered());
+    powerMonitor.on("unlock-screen", () => gateway?.serverAnswered());
 }
 
 app.on("window-all-closed", () => {
-    log.info("the last window closed");
     // macOS keeps the application running with no windows; everywhere else closing the window is
     // quitting, and a background process nobody asked for is a process nobody can find.
     if (process.platform !== "darwin") {
@@ -863,24 +769,13 @@ app.on("activate", () => {
  * checkpoint the same way. So the app is either fully alive or on its way out, and never the
  * half-dismantled thing in between.
  */
-app.on("before-quit", () => {
-    // Deliberately does nothing but say so. Whatever asked — a closed window, the installer on the
-    // way out (ADR 0104), the operating system — this line is the start of the story that the next
-    // one finishes, and until now the log was silent about all of it.
-    log.info({ shuttingDown }, "asked to quit");
-});
-
-app.on("quit", (_event, code) => log.info({ code }, "quit"));
-
 app.on("will-quit", (event) => {
     if (shuttingDown) {
         // The second pass, from the `app.quit()` below. Everything here has already run once and
         // several of these throw if they are asked twice.
-        log.info("quitting");
         return;
     }
     shuttingDown = true;
-    log.info("shutting down: closing the copy, the outbox and the socket");
     clearInterval(enforcing);
     clearInterval(backfilling);
     clearInterval(copyingPlugins);

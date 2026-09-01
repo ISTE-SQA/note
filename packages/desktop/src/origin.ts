@@ -1,16 +1,7 @@
-import {
-    Agent as HttpAgent,
-    createServer,
-    request as httpRequest,
-    type IncomingMessage,
-    type Server,
-    type ServerResponse
-} from "node:http";
-import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as connectTcp, type Socket } from "node:net";
 import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
-import { Agent } from "undici";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
 import type { Logger } from "./logger.js";
@@ -105,25 +96,7 @@ export interface OriginOptions {
      * hand, and so the one place the VPN cannot be applied by swapping a dispatcher. Absent means
      * straight out, which is what a machine that is already on the right network wants.
      */
-    route?: {
-        connect(host: string, port: number, secure: boolean): Promise<Socket>;
-        /**
-         * Puts every request in this process back on the direct path.
-         *
-         * Called when the proxy has been failing *and* a bare socket to the server opens: the network
-         * is fine and the fault is on this side of it, which is the one thing restarting the app has
-         * always fixed.
-         */
-        resetHttp?(why: string): void;
-        /**
-         * Whether requests are going out directly rather than through a tunnel.
-         *
-         * The probe dials on a connection of its own when this is true, and must not when it is not:
-         * a machine that needs the VPN cannot reach the server directly, and a probe that tried would
-         * fail for ever while everything else worked.
-         */
-        direct?(): boolean;
-    };
+    route?: { connect(host: string, port: number, secure: boolean): Promise<Socket> };
 }
 
 /**
@@ -186,29 +159,6 @@ const probeMs = 2_500;
  * the two: a probe the window abandons is an answer nobody reads.
  */
 const probeWhenOfflineMs = 7_000;
-/**
- * And after a while of that, longer still.
- *
- * **"Gone" and "slower than I am willing to wait" are the same observation from in here**, and the
- * only way to tell them apart is to wait longer. That matters most exactly when it is least likely to
- * be tried: a server reached through a tunnel, a forwarded port or a VPN that has just come back is
- * *slow on its first request* — the tunnel has to be re-established underneath it — and by then this
- * proxy has decided to be impatient, so it cuts off the one request that would have succeeded, which
- * keeps it impatient. A rule that feeds itself, and the reason the only thing that reliably fixed
- * this was restarting the app: a fresh process has never failed, so it waits the full ten seconds and
- * gets through.
- *
- * So patience grows with the length of the outage. A minute in, the question is no longer "is it
- * there" — it is "is it *coming back*", and that one is worth twenty seconds of nobody waiting.
- */
-const longOfflineMs = 60_000;
-const probeWhenLongOfflineMs = 20_000;
-/** How often to repeat "still cannot reach the server", so a log shows an outage's length. */
-const sayItAgainMs = 30_000;
-/** How long the bare-socket question may take. See {@link LocalOrigin.canOpenASocket}. */
-const socketProbeMs = 5_000;
-/** And the control request beside it, which shares nothing with the client everything else uses. */
-const controlMs = 8_000;
 const probePath = "/api/health";
 
 /**
@@ -504,28 +454,8 @@ export class LocalOrigin {
         const giveUp = new AbortController();
         const deadline = this.deadlineFor(url);
         const waiting = setTimeout(() => giveUp.abort(), deadline);
-        /*
-         * **The one request that decides gets a connection of its own.**
-         *
-         * Everything in this process shares one pooled HTTP client, and a client can be in a state no
-         * request of ours can get out of — a dispatcher pointing somewhere that cannot deliver, a pool
-         * whose sockets are gone. From in here that is indistinguishable from a network that has died,
-         * and the only cure anybody found was restarting the application, which is exactly "use a
-         * client that has never failed".
-         *
-         * So while this proxy believes the server is unreachable, the probe — and only the probe —
-         * dials fresh, unpooled, sharing nothing. It costs one connection every few seconds during an
-         * outage and it makes coming back **structurally** independent of whatever state the shared
-         * client is in. Not while a tunnel is up: through one, direct is the wrong way out.
-         */
-        const alone =
-            url.pathname === probePath && this.impatient() && this.options.route?.direct?.() !== false
-                ? new Agent({ connections: 1, keepAliveTimeout: 1, keepAliveMaxTimeout: 1 })
-                : undefined;
-        const wasImpatient = this.impatient();
         try {
             upstream = await fetch(target, {
-                ...(alone && ({ dispatcher: alone } as object)),
                 method: request.method,
                 headers,
                 body: hasBody ? (Readable.toWeb(request) as ReadableStream<Uint8Array>) : undefined,
@@ -536,15 +466,6 @@ export class LocalOrigin {
                 signal: giveUp.signal
             });
             this.reached();
-            if (alone && wasImpatient) {
-                /*
-                 * It answered on a connection of its own while nothing through the shared client did.
-                 * That is not a network fault at all: the path is clear and the client is the thing
-                 * that cannot use it. Everything else in this process is still pointed at it, so put
-                 * it back — this is the restart, without the restart.
-                 */
-                this.options.route?.resetHttp?.("the probe answered on a connection of its own");
-            }
         } catch (error) {
             // Noted before anything is answered, because everything below this line is a way of
             // coping with it and none of them is a place a caller would think to look. See
@@ -554,7 +475,6 @@ export class LocalOrigin {
             return;
         } finally {
             clearTimeout(waiting);
-            void alone?.close();
         }
 
         /*
@@ -1066,11 +986,7 @@ export class LocalOrigin {
      */
     private deadlineFor(url: URL): number {
         if (url.pathname === probePath) {
-            if (!this.impatient()) {
-                return probeMs;
-            }
-            const failingFor = this.gaveUpFirstAt === 0 ? 0 : Date.now() - this.gaveUpFirstAt;
-            return failingFor > longOfflineMs ? probeWhenLongOfflineMs : probeWhenOfflineMs;
+            return this.impatient() ? probeWhenOfflineMs : probeMs;
         }
         return this.impatient() ? firstByteAfterFailureMs : firstByteMs;
     }
@@ -1089,10 +1005,7 @@ export class LocalOrigin {
      */
     private reached(): void {
         if (this.impatient()) {
-            this.options.log.info(
-                { afterSeconds: Math.round((Date.now() - this.gaveUpFirstAt) / 1000) },
-                "the server answered again; giving it the patient deadline once more"
-            );
+            this.options.log.info("the server answered again; giving it the patient deadline once more");
         }
         this.reachedAt = Date.now();
         // The sync socket is the other half of being connected and it cannot learn this for itself:
@@ -1117,233 +1030,9 @@ export class LocalOrigin {
                     { path: url.pathname, deadline, err: why },
                     "nothing came back within the deadline; giving the server less time from now on"
                 );
-                this.gaveUpFirstAt = now;
-                this.saidSoAt = now;
-                // At the start of an outage as well as during it: the first failure is when what
-                // kind of failure it is matters most.
-                void this.canOpenASocket();
-            } else if (now - this.saidSoAt >= sayItAgainMs) {
-                // **The transition alone is not enough.** A log that says "offline" once and then
-                // goes quiet for an hour cannot be told from a log of an app that has stopped
-                // running, and the length of an outage is most of what anybody wants from it.
-                this.saidSoAt = now;
-                // At the same rhythm, the question underneath all of this, asked at the level where
-                // there is nothing of ours to blame. See {@link LocalOrigin.canOpenASocket}.
-                void this.canOpenASocket();
-                this.options.log.info(
-                    {
-                        path: url.pathname,
-                        forSeconds: Math.round((now - this.gaveUpFirstAt) / 1000),
-                        deadline,
-                        // Whether the app's *own* socket to the server is alive at this moment. When
-                        // it is, the server exists and is answering — it is new connections that are
-                        // not getting through, which is a network doing something specific rather
-                        // than a server that has gone.
-                        socketAlive: this.options.gateway?.online === true,
-                        // **The whole diagnosis is in here**: refused is a server that is not
-                        // listening, timed out is one that is and did not answer, and an abort is
-                        // this proxy cutting off a request that might have succeeded. Three
-                        // different faults that read identically without it.
-                        err: why
-                    },
-                    "still cannot reach the server"
-                );
             }
             this.gaveUpAt = now;
         }
-    }
-
-    /** When the current run of not reaching the server began, and when that was last said out loud. */
-    private gaveUpFirstAt = 0;
-    private saidSoAt = 0;
-    /** What the last look at the network below HTTP found, in words. See {@link canOpenASocket}. */
-    private lastCheck: Record<string, unknown> | undefined;
-
-    /**
-     * Can this machine open a TCP connection to the server at all?
-     *
-     * **The one question with nothing of ours in the answer.** Every failure above is a `fetch` that
-     * did not finish, and from inside `fetch` there is no telling "nothing is listening" from
-     * "something accepted and never spoke" from "our own HTTP client is wedged and never dialled".
-     * Those are three faults with three different owners, and a log full of `AbortError` cannot
-     * choose between them — which is precisely where an investigation stalled.
-     *
-     * A bare socket, opened and immediately closed, answers it: **connected** means the path is
-     * clear and the fault is above this line; **refused** means nothing is listening there;
-     * **timed out** means something along the way is swallowing connections. Nothing is sent and
-     * nothing is read, so it cannot disturb a server, and it runs only on the thirty-second rhythm of
-     * the line beside it.
-     */
-    private async canOpenASocket(): Promise<void> {
-        const remote = this.options.session.serverUrl();
-        if (!remote) {
-            return;
-        }
-        const url = new URL(remote);
-        const secure = url.protocol === "https:";
-        const port = Number(url.port || (secure ? 443 : 80));
-        const at = Date.now();
-        const outcome = await new Promise<Record<string, unknown>>((resolve) => {
-            const socket = connectTcp({ host: url.hostname, port });
-            const done = (fields: Record<string, unknown>): void => {
-                socket.destroy();
-                resolve(fields);
-            };
-            socket.setTimeout(socketProbeMs, () => done({ tcp: "timed out", afterMs: Date.now() - at }));
-            socket.once("connect", () =>
-                done({
-                    tcp: "connected",
-                    inMs: Date.now() - at,
-                    // **Which address answered**, which `localhost` does not tell you. On Windows it
-                    // resolves to `::1` before `127.0.0.1`, so a listener left behind on one family
-                    // accepts every connection while the thing that actually forwards traffic is on
-                    // the other — and the two are indistinguishable in every message above this line.
-                    at: `${socket.remoteAddress ?? "?"}:${socket.remotePort ?? "?"}`
-                })
-            );
-            socket.once("error", (error: NodeJS.ErrnoException) =>
-                done({ tcp: "refused", code: error.code, afterMs: Date.now() - at })
-            );
-        });
-        if (outcome.tcp !== "connected") {
-            const verdict =
-                outcome.tcp === "refused"
-                    ? `nothing is listening on ${url.hostname}:${port}`
-                    : `${url.hostname}:${port} does not answer a connection at all — the network between here and there is swallowing it`;
-            this.lastCheck = { at: new Date().toISOString(), verdict, tcp: String(outcome.tcp) };
-            this.options.log.info(
-                { host: url.hostname, port, ...outcome, verdict },
-                "asked whether a bare socket to the server can be opened at all"
-            );
-            return;
-        }
-
-        /*
-         * **The socket opened, so ask the next question: is it HTTP, or is it us?**
-         *
-         * A control request, deliberately not through `fetch`: `node:http` on a fresh agent, so
-         * nothing about it is shared with the client every other request in this process uses. That
-         * is the whole point of it. `fetch` failing while this succeeds is not a network fault at
-         * all — it is our HTTP client, wedged, and the only cure anybody had found for that was
-         * restarting the application.
-         *
-         * Three outcomes, three different owners, and one line in the log that says which:
-         *
-         * - **refused** — nothing is listening there. The app is right and the server is not up.
-         * - **connected**, control **timed out** — something accepts and never answers. A forwarded
-         *   port or a tunnel whose far end has gone: the app is right, and the fault is between.
-         * - **connected**, control **answered** — the path is clear and only *our* requests fail.
-         *   That one is ours, and it is acted on below.
-         */
-        const control = await this.controlRequest(url, port);
-        /*
-         * **And if that failed, ask each family separately.**
-         *
-         * `localhost` is two addresses on Windows and the runtime picks between them. A forwarder left
-         * listening on one while the working one is on the other produces exactly what is seen above —
-         * a connection accepted in a millisecond and an answer that never comes — and no message
-         * anywhere says which address it was talking to. When one family answers and the other does
-         * not, that is the whole fault, in one line, and it is not one anybody would guess at.
-         */
-        const perFamily =
-            control.answered === true
-                ? undefined
-                : {
-                      ipv4: await this.controlRequest(url, port, 4),
-                      ipv6: await this.controlRequest(url, port, 6)
-                  };
-        /*
-         * And say what it means, in words, because the numbers above are only useful to somebody who
-         * already knows what they are looking at. Every fault in this area has been reported as "it
-         * says offline", and the app has been able to tell these three apart for one release; saying
-         * which is what turns a report into an instruction.
-         */
-        const verdict =
-            control.answered === true
-                ? `requests answer on a connection of their own; this app's HTTP client was the problem`
-                : `something on ${url.hostname}:${port} accepts connections and does not answer — a forwarded port, a tunnel or a proxy whose far end has gone`;
-        this.lastCheck = { at: new Date().toISOString(), verdict, tcp: String(outcome.tcp), control };
-        this.options.log.info(
-            { host: url.hostname, port, ...outcome, control, ...(perFamily && { perFamily }), verdict },
-            "asked whether a bare socket to the server can be opened at all"
-        );
-
-        if (control.answered === true && this.impatient()) {
-            this.options.route?.resetHttp?.(
-                "a plain request to the server answered while nothing through the usual client does"
-            );
-        }
-    }
-
-    /**
-     * One request to `/api/health`, on a connection nothing else in this process has touched.
-     *
-     * `node:http` rather than `fetch`, with `keepAlive: false` and an agent of its own: the point is
-     * to share **nothing** with the pooled client that every other request goes through, so that a
-     * disagreement between the two is evidence about that client rather than about the network.
-     */
-    private async controlRequest(url: URL, port: number, family?: 4 | 6): Promise<Record<string, unknown>> {
-        const at = Date.now();
-        const secure = url.protocol === "https:";
-        return new Promise<Record<string, unknown>>((resolve) => {
-            const request = (secure ? httpsRequest : httpRequest)(
-                {
-                    host: url.hostname,
-                    port,
-                    ...(family && { family, autoSelectFamily: false }),
-                    path: probePath,
-                    method: "GET",
-                    agent: secure ? new HttpsAgent({ keepAlive: false }) : new HttpAgent({ keepAlive: false }),
-                    timeout: controlMs
-                },
-                (answer) => {
-                    answer.resume();
-                    resolve({ answered: true, status: answer.statusCode, inMs: Date.now() - at });
-                    request.destroy();
-                }
-            );
-            request.on("timeout", () => {
-                resolve({ answered: false, why: "timed out", afterMs: Date.now() - at });
-                request.destroy();
-            });
-            request.on("error", (error: NodeJS.ErrnoException) =>
-                resolve({ answered: false, why: error.code ?? error.message, afterMs: Date.now() - at })
-            );
-            request.end();
-        });
-    }
-
-    /**
-     * What this proxy currently believes, in one object a person can send to somebody.
-     *
-     * Every number here is an *age in seconds* rather than a timestamp, because the question being
-     * asked of it is always "when did that last happen, relative to the thing I just saw go wrong",
-     * and a reader should not have to subtract clocks in their head to find out.
-     */
-    diagnostics(): Record<string, unknown> {
-        const now = Date.now();
-        const since = (at: number): number | null => (at === 0 ? null : Math.round((now - at) / 100) / 10);
-        const ordinary = new URL("/api/containers/roots", "http://x");
-        return {
-            serverUrl: this.options.session.serverUrl() ?? null,
-            secondsSinceAnswer: since(this.reachedAt),
-            secondsSinceFailure: since(this.failedAt),
-            secondsSinceGaveUp: since(this.gaveUpAt),
-            impatient: this.impatient(),
-            deadlineNowMs: this.deadlineFor(ordinary),
-            probeDeadlineNowMs: this.deadlineFor(new URL(probePath, "http://x")),
-            hasBearer: this.bearer !== undefined,
-            // The plainest sentence this process can offer about why nothing is getting through.
-            lastCheck: this.lastCheck ?? null,
-            copy: this.options.session.policy().mode,
-            has: {
-                store: this.options.store !== undefined,
-                search: this.options.search !== undefined,
-                outbox: this.options.outbox !== undefined,
-                containers: this.options.containers !== undefined,
-                gateway: this.options.gateway !== undefined
-            }
-        };
     }
 
     /**

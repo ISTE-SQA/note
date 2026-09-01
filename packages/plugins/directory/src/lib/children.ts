@@ -1,8 +1,8 @@
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
-/** One request per page; the sidebar uses the same cap, and it is well below the server's limit. */
-const pageSize = 200;
+/** One request per page. The server's maximum: the cost of a listing is round trips, not rows. */
+export const pageSize = 500;
 
 /**
  * Every child of a directory, in tree order.
@@ -21,6 +21,22 @@ export async function loadChildren(ctx: ContainerContext): Promise<Container[]> 
         after = page.nextCursor ?? undefined;
     } while (after);
     return items;
+}
+
+/**
+ * One page of a directory's children, and where the next one starts.
+ *
+ * The **view** reads this rather than {@link loadChildren}, because a pane must not wait for the whole
+ * of a directory before it can draw any of it: eight thousand children were seventeen round trips
+ * before the first row appeared. `toText` still takes all of them in one go, which is right — a text
+ * projection that stopped at the first five hundred would be a listing that quietly lies.
+ */
+export async function loadChildPage(
+    ctx: ContainerContext,
+    after?: string
+): Promise<{ items: Container[]; next: string | undefined }> {
+    const page = await ctx.containers.children(ctx.containerId, { limit: pageSize, ...(after ? { after } : {}) });
+    return { items: page.items, next: page.nextCursor ?? undefined };
 }
 
 /**

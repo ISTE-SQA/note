@@ -5,11 +5,17 @@ import { fileURLToPath } from "node:url";
 /**
  * Development watchers that nothing owns any more.
  *
- * A `vite build --watch` for one plugin holds about **a gigabyte**. There are fourteen of them in a
- * running dev stack, which is what this machine is sized for; what it is not sized for is the same
- * fourteen four times over, and that is what had accumulated by 2026-08-29 — thirty-nine processes,
- * 22 GB, ten of them orphaned, with the swap full and `npm run test:e2e` being OOM-killed partway
- * through. The Playwright run was the thing that fell over and was never the thing that was wrong.
+ * A `vite build --watch` for one plugin holds about **a gigabyte**. A running dev stack had fifteen
+ * of them, which is what this machine is sized for; what it is not sized for is the same fifteen four
+ * times over, and that is what had accumulated by 2026-08-29 — thirty-nine processes, 22 GB, ten of
+ * them orphaned, with the swap full and `npm run test:e2e` being OOM-killed partway through. The
+ * Playwright run was the thing that fell over and was never the thing that was wrong.
+ *
+ * **Since 2026-09-01 the stack runs none of them** — `scripts/builds.mjs` spawns a `vite build` when
+ * something changes and lets it exit — so on a healthy machine this now finds nothing, and that is
+ * the point rather than a sign it has stopped working. It stays because the watchers it hunts are
+ * the ones nothing owns: an orphan from a stack started before the change, or from a `--warm=` that
+ * outlived its supervisor. Both still hold their gigabyte until something kills them.
  *
  * They leaked from `plugin-dev.mjs`, which restarts a plugin's build when its manifest changes and
  * did it by sending SIGTERM to the `npx` it had spawned — killing the wrapper and leaving the `vite`
@@ -41,7 +47,14 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * every predicate below asks about the executable and the arguments separately.
  */
 function isSupervisor(argv) {
-    return argv.some((arg) => arg.endsWith("scripts/dev.mjs") || arg.endsWith("scripts/plugin-dev.mjs"));
+    return argv.some(
+        (arg) =>
+            arg.endsWith("scripts/dev.mjs") ||
+            arg.endsWith("scripts/builds.mjs") ||
+            // Gone since 2026-09-01, and still matched: an orphan from a stack started before that
+            // is exactly what this file is for, and it owns watchers of its own.
+            arg.endsWith("scripts/plugin-dev.mjs")
+    );
 }
 
 /** A build watcher of ours: `node …/node_modules/.bin/vite build --watch`, and nothing else. */
@@ -131,13 +144,13 @@ export function strays() {
  * What this checkout's processes are holding, stray or not.
  *
  * **The question the doctor could not answer.** It was built to find watchers nobody owns, and it is
- * good at that — but on 2026-09-01 the box was at 20 GB with **nothing stray at all**: fourteen live
- * plugin watchers, every one of them a child of the supervisor, doing exactly what they were told.
- * `dev:doctor` said "No abandoned build watchers", which was true and useless.
+ * good at that — but on 2026-09-01 the box was at 20 GB with **nothing stray at all**: fifteen live
+ * build watchers, every one of them a child of the supervisor, doing exactly what they were told.
+ * `dev:doctor` said "No abandoned build watchers", which was true and useless. That measurement is
+ * what led to `scripts/builds.mjs` and to there being no resident watchers at all.
  *
- * A watcher is 0.4 GB for a small plugin and about 1.9 GB for `hylimo` or `excalidraw`, so a full
- * stack is around 13 GB before anything is asked of it. That is a number worth being able to see
- * without reaching for `htop`, and `npm run dev -- --plugins=<names>` is the thing to do about it.
+ * A healthy stack is now a little over 3 GB, with brief peaks while builds run. A number much above
+ * that, with nothing stray, means somebody is holding a `--warm=` watcher or a second stack is up.
  */
 export function footprint() {
     const mine = processes().filter((entry) => entry.cwd === root || entry.cwd.startsWith(`${root}/`));
@@ -203,10 +216,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
         `This checkout is holding ~${gigabytes} GB across ${held.processes} processes, ` +
             `${held.watchers} of them build watchers (~${(held.watcherMegabytes / 1024).toFixed(1)} GB).\n`
     );
-    if (held.watcherMegabytes > 8 * 1024) {
+    if (held.megabytes > 8 * 1024) {
         process.stdout.write(
-            "That is most of a working machine. `npm run dev -- --plugins=<names>` or `--no-plugins` " +
-                "starts fewer; an unwatched plugin is still served from its last build.\n"
+            "That is a lot for an idle stack — since 2026-09-01 a healthy one is a little over 3 GB. " +
+                "Check for a second stack, or a `--warm=` watcher nobody needs any more.\n"
         );
     }
 

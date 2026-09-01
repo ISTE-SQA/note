@@ -9906,3 +9906,75 @@ container that already existed can wait that long. That is a body, not a frontie
 container is there, and the cost of asking is one request per container per pass on each of them.
 Deletions are the other half nobody has asked for yet — a container dropped from a listing keeps its
 rows in the copy, because nothing walks the copy looking for what the server has stopped mentioning.
+
+## 2026-09-01 — the dev stack cost 22 GB to save a second, and now costs 4
+
+The report was one line: "this takes 23 GB RAM, this now definitely needs improvement." It did. What
+the stack was holding, minutes after a clean start, one resident `vite build --watch` per bundle:
+
+```
+hylimo   1708 MB     rocketchat 1273 MB   mail      1077 MB   file       948 MB
+client   1626 MB     calendar   1200 MB   document  1060 MB   directory  388 MB
+excalidraw 1606 MB   chat       1138 MB   mediawiki  985 MB   probe      349 MB
+table    1106 MB     literature 1088 MB   workflow   982 MB
+```
+
+**16.2 GB of watchers, 21.8 GB across the checkout, on a 33 GB machine.** The advice in `CLAUDE.md`
+had been to run fewer of them, which is a way of living with a cost rather than a way of not paying
+it, and capping the heap had already been tried and measured as useless (Rolldown is Rust; the graph
+is native allocation V8's ceiling does not govern).
+
+### The measurement that decided it
+
+Nobody had asked what the 16 GB was buying. It is a second:
+
+```
+                  cold `vite build`   warm watcher rebuild
+  probe           0.5 s               —
+  mediawiki       1.0 s               —
+  file            1.6 s               0.8 s
+  client          1.9 s               1.0 s
+  hylimo          3.2 s (the worst)   —
+```
+
+Every bundle in the repo builds cold in under three and a half seconds, most in under two — Vite's
+dependency pre-bundling and the workspace's `tsc -b` output are already on disk, so a cold build is
+reading them rather than recomputing them. A gigabyte, held all afternoon, for half a rebuild.
+
+### What replaced it
+
+`scripts/builds.mjs`: one supervisor holding inotify watches, spawning a `vite build` when something
+actually changes and letting it exit. **3.9 GB across the checkout, 64 processes instead of 125**, and
+the builder itself is 62 MB.
+
+- **A shared package still fans out.** The old watchers followed the module graph for free. The edges
+  are read out of the package.json files instead, transitively — and _which_ directory of a shared
+  package to watch is read out of its `exports`, because this repo does both: `@note/ui` and
+  `@note/editor-document` publish `./src/*.ts` and are watched at the source, while `@note/protocol`,
+  `@note/plugin-api`, `@note/editor-model` and `@note/container-model` publish `./dist` and are
+  watched there — the signal for those is `tsc -b --watch` finishing, not the keystroke. Getting that
+  backwards is silent: the build succeeds, against the previous version of the package.
+- **Three at a time.** A change to `@note/ui` queues all fifteen; the peak is 3–6 GB for about eight
+  seconds rather than 16 GB for the session.
+- **A restart is nearly free.** Every watcher used to build once before it started watching, so a
+  restart was fifteen full builds. Now `dist` is either newer than every input or it is not.
+- **`--warm=<label>`** brings one resident watcher back, for a session spent on the shell's CSS where
+  the rebuild is the cost that matters. Stated in the log with its price.
+
+### Two bugs that stop existing
+
+- **`scripts/plugin-dev.mjs` is deleted.** It existed because Vite reads `vite.config.ts` once at
+  startup, so a watcher that outlived a manifest edit went on emitting the old `plugin.json` on every
+  rebuild — the "a plugin does not declare its own type" failure, chased three times. Every build is
+  now a new process, so it reads the config it is being run against.
+- **A build cannot leak.** What leaked was a long-lived watcher whose wrapper caught the signal. An
+  orphaned `vite build` exits by itself in seconds, because finishing is what it does. `strays.mjs`
+  stays for orphans from stacks started before today, and its advice line now says what a healthy
+  footprint looks like.
+
+### The one that nearly shipped
+
+`dev.mjs` imports `targets` from `builds.mjs` to validate `--plugins=` and to answer `--dry-run` —
+and `builds.mjs` ran its watches and queued nine builds at module load. So `--dry-run`, whose entire
+promise is that it starts nothing, started the most expensive thing in the stack. The runtime is
+behind a `main()` and a direct-execution check now, as `strays.mjs` has always been.

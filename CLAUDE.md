@@ -137,31 +137,50 @@ npm run check                # everything above except test:desktop; the stand-i
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
 
-### The stack costs about 13 GB, and most of it is optional
+### The stack costs about 4 GB, and it used to cost 22
 
-A plugin's `vite build --watch` holds **0.4 GB for a small plugin and about 1.9 GB for `hylimo` or
-`excalidraw`**, and `npm run dev` starts fourteen of them: measured at **12.9 GB thirteen minutes
-after starting**, on a 33 GB machine that also has to run the tests. Two sessions in this checkout at
-once is twice that, and the second one is usually somebody else's.
+**Nothing in the stack watches a bundle any more.** `scripts/builds.mjs` holds inotify watches and
+spawns a one-shot `vite build` when something changes, which exits and gives its memory back:
 
-**Capping the heap does not work**, so do not reach for it: `--max-old-space-size=512` took
-excalidraw's watcher from 1.78 GB to 1.70 GB, because Rolldown is Rust and the module graph it holds
-is native allocation V8's ceiling does not govern.
+```
+                        before (2026-09-01)   after
+  whole checkout        21.8 GB, 125 procs    3.9 GB, 64 procs
+  build processes       15, resident, 16.2 GB the supervisor, 62 MB
+  rebuild after a save  0.8 s                 1.0–1.8 s (3.2 s for hylimo, the worst)
+```
 
-What works is running fewer of them. `npm run dev -- --plugins=document` watches one;
-`--no-plugins` watches none. **An unwatched plugin still works** — `scripts/serve-plugins.mjs` reads
-each plugin's `dist` per request and does not care whether anything is watching it, so it is served
-exactly as it was last built. What you give up is the rebuild: edit an unwatched plugin and the origin
-goes on serving the previous build until `npm run -w <pkg> build` and `npm run plugins:sync`.
+That trade is the whole decision. A resident `vite build --watch` was 0.4 GB for a small plugin and
+1.7 GB for `hylimo`, held for the life of the stack, to save **about a second** — every plugin in the
+repo builds cold in under three and a half seconds, most in under two, because Vite's pre-bundling
+and the workspace's `tsc -b` output are already on disk.
 
-`npm run dev:doctor` now reports what the checkout is holding whether or not anything is stray —
-which was the gap that let this run for a whole afternoon, because every watcher was live, owned, and
-behaving exactly as told.
+**Capping the heap does not work** and is not what fixed this, so do not reach for it:
+`--max-old-space-size=512` took excalidraw's watcher from 1.78 GB to 1.70 GB, because Rolldown is
+Rust and the module graph it holds is native allocation V8's ceiling does not govern.
+
+Three things follow that are worth knowing:
+
+- **A change to a shared package rebuilds everything that depends on it**, three at a time. The edges
+  come from the package.json files, and _which_ directory of a shared package is watched comes from
+  its `exports`: `@note/ui` and `@note/editor-document` publish `./src`, so they are watched at the
+  source; `@note/protocol`, `@note/plugin-api`, `@note/editor-model` and `@note/container-model`
+  publish `./dist`, so the signal for those is `tsc -b --watch` finishing.
+- **`npm run dev -- --plugins=document` still exists**, and is now about noise rather than memory.
+  An unselected plugin is still served — `scripts/serve-plugins.mjs` reads each plugin's `dist` per
+  request and does not care what is watching it — you just rebuild it by hand.
+- **`--warm=shell-build`** brings one resident watcher back, for a session spent on the shell's CSS
+  where the rebuild is the cost that matters. About a gigabyte, for a rebuild roughly twice as fast.
+
+`npm run dev:doctor` reports what the checkout is holding whether or not anything is stray — which
+was the gap that let the old cost run for a whole afternoon, because every watcher was live, owned,
+and behaving exactly as told. A healthy stack is now a little over 3 GB; much more than that, with
+nothing stray, means a second stack or a `--warm=` watcher nobody needs.
 
 ### 4242 is the real application, and there is no second one
 
-`npm run dev` **does not run `vite dev`.** It runs `vite build --watch` and serves the output with
-`vite preview`, so what answers on `CLIENT_PORT` (4242) is the shell as it is actually shipped:
+`npm run dev` **does not run `vite dev`.** It builds the shell with `vite build` on every change and
+serves the output with `vite preview`, so what answers on `CLIENT_PORT` (4242) is the shell as it is
+actually shipped:
 content-hashed assets, the real CSP, and `native-contract.json` beside `index.html`.
 
 That is not a preference, it is what makes half a feature testable. **The desktop app cannot use a

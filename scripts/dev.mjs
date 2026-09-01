@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { reap } from "./strays.mjs";
+import { buildable } from "./builds.mjs";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -16,34 +17,29 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * Which plugins get a build watcher this run.
+ * Which plugins are rebuilt when their sources change.
  *
- * **The stack's whole memory cost is here.** A `vite build --watch` is 0.4 GB for a small plugin and
- * about 1.9 GB for `hylimo` or `excalidraw`, and there are fourteen of them: measured at **12.9 GB
- * between them, thirteen minutes after starting**, on a 33 GB machine that also wants to run the
- * tests. Most sessions touch one plugin or none.
+ * **This used to be the stack's whole memory cost and is not any more.** Every bundle had a resident
+ * `vite build --watch` — 0.4 GB for a small plugin, 1.7 GB for `hylimo`, 16 GB across the fifteen of
+ * them on a 33 GB machine. Since 2026-09-01 `scripts/builds.mjs` runs a one-shot `vite build` when
+ * something actually changes and lets it exit, so an idle stack holds none of that; the flag survives
+ * because a change to `@note/ui` still queues every plugin, and somebody working on one plugin may
+ * not want the other fourteen rebuilt behind them.
  *
- * Capping the heap was the obvious answer and does not work: `--max-old-space-size=512` took
- * excalidraw's watcher from 1.78 GB to 1.70 GB, because Rolldown is Rust and the bundle graph it
- * holds is native allocation that V8's ceiling does not govern. Running fewer of them is the thing
- * that actually helps.
+ * **A plugin that is not selected still works.** `scripts/serve-plugins.mjs` reads each plugin's
+ * `dist` per request and does not care what is watching it, so it is served exactly as it was last
+ * built. What you lose is the rebuild: edit it and the origin goes on serving the previous build
+ * until `npm run -w <pkg> build` and `npm run plugins:sync`.
  *
- * **A plugin without a watcher still works.** `scripts/serve-plugins.mjs` reads each plugin's `dist`
- * per request and does not care whether anything is watching it, so an unwatched plugin is served
- * exactly as it was last built. What you lose is the rebuild: edit an unwatched plugin and the
- * origin goes on serving the previous build until `npm run -w <pkg> build` and
- * `npm run plugins:sync`. That is the same hazard as a watcher that has silently died, and the
- * reason `plugins:sync` exists — but here it is a thing you chose rather than a thing that
- * happened to you.
- *
- *   npm run dev                          every plugin, as before
- *   npm run dev -- --plugins=document    just that one, and its dist for the rest
+ *   npm run dev                          every plugin rebuilt on change
+ *   npm run dev -- --plugins=document    just that one
  *   npm run dev -- --plugins=mail,wiki   several
- *   npm run dev -- --no-plugins          none; ~12 GB back
+ *   npm run dev -- --no-plugins          none; the shell is still built, because it is not optional
+ *   npm run dev -- --warm=shell-build    a resident watcher for one target: ~1 GB, rebuilds twice as fast
  *   npm run dev -- --dry-run             say what would start, and start nothing
  *
  * Names are the labels in the log prefix, so `--plugins=document` is the thing that writes
- * `[document]`. An unknown name is refused rather than ignored, because a typo that silently watches
+ * `[document]`. An unknown name is refused rather than ignored, because a typo that silently builds
  * nothing is the same failure as `--no-plugins` and much harder to notice.
  */
 function chosenPlugins(argv) {
@@ -64,7 +60,23 @@ const processes = [
     // application, because the desktop app deletes any shell cache it took from a development server
     // and can therefore never go offline against one. The cost is a couple of seconds and a reload
     // per change instead of hot replacement, which is the trade the whole stack is making on purpose.
-    { name: "shell-build", color: "[32m", command: "npm", args: ["run", "dev:client:watch"] },
+    /**
+     * Every frontend bundle — the shell's and the plugins' — from one process (`scripts/builds.mjs`).
+     *
+     * It was fifteen resident `vite build --watch` processes holding 16 GB between them. It is now
+     * inotify watches and a `vite build` spawned when something changes, which exits. `raw` because
+     * this one already prefixes its own lines per bundle, so the log reads exactly as it did.
+     */
+    {
+        name: "builds",
+        color: "[36m",
+        command: "node",
+        args: [
+            "scripts/builds.mjs",
+            ...process.argv.slice(2).filter((arg) => /^--(plugins=|no-plugins|warm=)/.test(arg))
+        ],
+        raw: true
+    },
     // Started only once there is something to serve. `vite preview` exits immediately on an empty
     // `dist`, and on a fresh clone that is every first `npm run dev`.
     {
@@ -80,62 +92,7 @@ const processes = [
     // The render service (D13). Chromium is launched on the first job, not at startup, so an
     // instance nobody exports from costs a Node process and nothing else.
     { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
-    {
-        name: "calendar",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-calendar", "dev"],
-        builds: true
-    },
-    {
-        name: "directory",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-directory", "dev"],
-        builds: true
-    },
-    {
-        name: "document",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-document", "dev"],
-        builds: true
-    },
-    {
-        name: "drawing",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-excalidraw", "dev"],
-        builds: true
-    },
-    { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"], builds: true },
-    { name: "hylimo", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-hylimo", "dev"], builds: true },
-    {
-        name: "literature",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-literature", "dev"],
-        builds: true
-    },
-    { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"], builds: true },
-    { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"], builds: true },
-    { name: "mail", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mail", "dev"], builds: true },
-    {
-        name: "chat",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-rocketchat", "dev"],
-        builds: true
-    },
-    { name: "wiki", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mediawiki", "dev"], builds: true },
-    {
-        name: "workflow",
-        color: "[33m",
-        command: "npm",
-        args: ["run", "-w", "@note/plugin-workflow", "dev"],
-        builds: true
-    },
-    { name: "agent", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-chat", "dev"], builds: true },
+
     // The two plugin *services* (D9). Each needs a service token, which an admin issues once
     // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
     // token nobody has issued yet is the normal state of a fresh checkout, and mail being
@@ -256,13 +213,16 @@ async function waitForFile(relative, name, color) {
     return false;
 }
 
-function start({ name, color, command, args, optional }) {
-    // Its own process group, so `shutdown` can signal the whole tree. A plugin's watcher is four
-    // levels down — npm, then `plugin-dev.mjs`, then vite — and a SIGTERM to the npm at the top of
-    // that reaches none of them (see `scripts/plugin-dev.mjs`, and `npm run dev:doctor`).
+function start({ name, color, command, args, optional, raw }) {
+    // Its own process group, so `shutdown` can signal the whole tree. A build is two levels down —
+    // `builds.mjs`, then vite — and a SIGTERM to the top of that does not reach the bottom on its
+    // own (see `scripts/builds.mjs`, and `npm run dev:doctor`).
     const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false, detached: true });
-    child.stdout.on("data", (chunk) => prefix(name, color, chunk));
-    child.stderr.on("data", (chunk) => prefix(name, color, chunk));
+    // `raw` is for a child that already labels its own lines — `builds.mjs` speaks for fifteen
+    // bundles, and wrapping every one of them in a second `[builds]` would say less, not more.
+    const write = raw ? (chunk) => process.stdout.write(chunk) : (chunk) => prefix(name, color, chunk);
+    child.stdout.on("data", write);
+    child.stderr.on("data", write);
     child.on("exit", (code) => {
         if (optional && !shuttingDown) {
             // A service that is not configured yet must not stop everything else: the rest of the
@@ -280,13 +240,12 @@ function start({ name, color, command, args, optional }) {
     children.push(child);
 }
 
-const buildable = processes.filter((spec) => spec.builds).map((spec) => spec.name);
 if (chosen) {
     const unknown = [...chosen].filter((name) => !buildable.includes(name));
     if (unknown.length > 0) {
         process.stderr.write(
             `${"\u001b[36m"}[dev]${reset} no such plugin: ${unknown.join(", ")}\n` +
-                `${"\u001b[36m"}[dev]${reset} there is a build watcher for: ${buildable.join(", ")}\n`
+                `${"\u001b[36m"}[dev]${reset} the plugins are: ${buildable.join(", ")}\n`
         );
         process.exit(1);
     }
@@ -295,12 +254,13 @@ if (chosen) {
 /*
  * Said at startup, because the cost of this stack was invisible until somebody watched `htop` — and
  * `dev:doctor` correctly reported nothing, since none of the watchers were stray. They were all
- * doing exactly what they were told.
+ * doing exactly what they were told. The number is much smaller now and is still worth saying: it is
+ * the one line that tells you a plugin you are about to edit is not being rebuilt.
  */
 const watching = chosen ? [...chosen] : buildable;
 process.stdout.write(
-    `${"\u001b[36m"}[dev]${reset} ${watching.length} of ${buildable.length} plugin build watchers` +
-        `${watching.length === buildable.length ? " — about 13 GB once warm; `--plugins=<names>` or `--no-plugins` runs fewer" : ` (${watching.join(", ") || "none"})`}\n`
+    `${"\u001b[36m"}[dev]${reset} ${watching.length} of ${buildable.length} plugins rebuilt on change` +
+        `${watching.length === buildable.length ? "" : ` (${watching.join(", ") || "none"})`}\n`
 );
 
 /*
@@ -310,16 +270,15 @@ process.stdout.write(
  */
 if (process.argv.includes("--dry-run")) {
     for (const spec of processes) {
-        const skipped = spec.builds && chosen && !chosen.has(spec.name);
-        process.stdout.write(`  ${skipped ? "skip" : "start"}  ${spec.name}\n`);
+        process.stdout.write(`  start  ${spec.name}\n`);
+    }
+    for (const label of buildable) {
+        process.stdout.write(`  ${chosen && !chosen.has(label) ? "skip " : "build"}  ${label}\n`);
     }
     process.exit(0);
 }
 
 for (const spec of processes) {
-    if (spec.builds && chosen && !chosen.has(spec.name)) {
-        continue;
-    }
     if (spec.waitFor) {
         // Not awaited: everything else starts now, and this one joins when its input exists.
         void waitForFile(spec.waitFor, spec.name, spec.color).then((ready) => {

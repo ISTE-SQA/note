@@ -18,7 +18,6 @@
         "dev": "node scripts/dev.mjs",
         "dev:server": "npm run -w @note/server dev",
         "dev:client": "npm run -w @note/client preview",
-        "dev:client:watch": "npm run -w @note/client build:watch",
         "dev:plugins": "node scripts/serve-plugins.mjs",
         "dev:render": "npm run -w @note/render-service dev",
         "dev:doctor": "node scripts/strays.mjs",

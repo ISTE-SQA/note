@@ -5,6 +5,7 @@ import { toBibtex } from "../lib/model";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { registerShelf } from "../lib/shelves";
@@ -68,8 +69,8 @@ const sorts: { key: SortKey; label: string }[] = [
 async function load(): Promise<void> {
     failure.value = "";
     try {
-        const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 500 });
-        sources.value = page.items.filter((item) => item.type === "literature");
+        const children = await everyChild(props.ctx.containers, props.ctx.containerId);
+        sources.value = children.filter((item) => item.type === "literature");
         if (selected.value && !sources.value.some((item) => item.id === selected.value)) {
             selected.value = undefined;
         }

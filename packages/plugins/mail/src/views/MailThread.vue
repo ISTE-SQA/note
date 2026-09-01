@@ -8,6 +8,7 @@ import MailEntry from "../components/MailEntry.vue";
 import { readMessage, type MessageInfo } from "../lib/config";
 import { markRead } from "../lib/read";
 import { registerThread, takeRevealed } from "../lib/navigators";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
@@ -141,12 +142,12 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
     failure.value = "";
     try {
-        const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
-        const rows = page.items
+        const children = await everyChild(props.ctx.containers, props.ctx.containerId);
+        const rows = children
             .filter((container) => container.type === "mail-message")
             .map((container) => ({ container, info: readMessage(container), open: false }));
         rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
-        drafts.value = page.items.filter((container) => container.type === "mail-draft");
+        drafts.value = children.filter((container) => container.type === "mail-draft");
         if (opened.value.length > 0) {
             // Reading already under way: put back exactly what was open.
             for (const row of rows) {

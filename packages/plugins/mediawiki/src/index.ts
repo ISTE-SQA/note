@@ -4,6 +4,7 @@ import { readPage } from "./lib/config";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import { toPlainText } from "@note/editor-model";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
@@ -26,8 +27,8 @@ async function markdownOf(ctx: ContainerContext, containerId: string): Promise<s
 const site: ContainerTypeImpl = {
     type: "mediawiki-site",
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
-        return [ctx.container.value.title, ...page.items.map((child) => child.title)].join("\n");
+        const children = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
     },
     /**
      * What the *wiki* has, which the index cannot know about (ADR 0062).
@@ -58,8 +59,8 @@ const site: ContainerTypeImpl = {
 const media: ContainerTypeImpl = {
     type: "mediawiki-media",
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
-        return [ctx.container.value.title, ...page.items.map((child) => child.title)].join("\n");
+        const children = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
     }
 };
 
@@ -74,16 +75,16 @@ const media: ContainerTypeImpl = {
 const categories: ContainerTypeImpl = {
     type: "mediawiki-categories",
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
-        return [ctx.container.value.title, ...page.items.map((child) => child.title)].join("\n");
+        const children = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
     }
 };
 
 const category: ContainerTypeImpl = {
     type: "mediawiki-category",
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
-        return [ctx.container.value.title, ...page.items.map((child) => child.title)].join("\n");
+        const children = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
     }
 };
 

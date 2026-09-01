@@ -5,6 +5,7 @@ import { draftConfig } from "../lib/draft";
 import { railEntries, type RailEntry } from "../lib/folders";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { startMailDrag } from "../lib/drag";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -66,8 +67,8 @@ let listed: Promise<void> | undefined;
 async function load(): Promise<void> {
     failure.value = "";
     try {
-        const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
-        folders.value = page.items.filter((item) => item.type === "mail-folder");
+        const children = await everyChild(props.ctx.containers, props.ctx.containerId);
+        folders.value = children.filter((item) => item.type === "mail-folder");
         // Somewhere to be on arrival. The inbox if the server says which one it is, and otherwise the
         // first folder there is — an account open on nothing is a client asking you to guess.
         const first = entries.value.find((entry) => entry.role === "inbox") ?? entries.value[0];

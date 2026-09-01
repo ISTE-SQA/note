@@ -8,7 +8,13 @@ import { shelfFor } from "./lib/shelves.js";
 import { formatCitation, parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./lib/model.js";
 import "./style.css";
 import { bibtexArgs, manifest } from "../manifest.js";
-import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
+import {
+    everyChild,
+    proseText,
+    type ContainerContext,
+    type ContainerTypeImpl,
+    type NotePlugin
+} from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
@@ -25,8 +31,8 @@ import { copyText } from "@note/ui/lib/clipboard";
 
 /** Every source on a shelf, in the order the list draws them. Used by `toText` and by the copy action. */
 async function shelf(ctx: ContainerContext): Promise<Container[]> {
-    const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
-    return page.items.filter((child) => child.type === "literature");
+    const children = await everyChild(ctx.containers, ctx.containerId);
+    return children.filter((child) => child.type === "literature");
 }
 
 const literature: ContainerTypeImpl = {

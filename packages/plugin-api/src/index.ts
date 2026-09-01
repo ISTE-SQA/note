@@ -1,3 +1,4 @@
+export * from "./children.js";
 export * from "./contacts.js";
 export * from "./context.js";
 export * from "./embed-navigation.js";

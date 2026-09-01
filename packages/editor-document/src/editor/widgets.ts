@@ -462,6 +462,36 @@ function rememberSize(key: string, wrapper: HTMLElement, host: HTMLElement): voi
     drawnSizes.set(key, { block, card });
 }
 
+/**
+ * The same, but only ever upwards — a provisional answer for a card that may never be given the time
+ * to settle.
+ *
+ * `SETTLED` is a good rule for *which* measurement to trust and a bad one for whether to keep any at
+ * all. A card scrolled out of view before it has held still for 300ms left nothing behind, and
+ * nothing is not neutral: `estimatedHeight` then answers `-1`, which CodeMirror reads as one line of
+ * text. So a 414px card became 23px the moment it left the viewport, the page above the reader
+ * shrank, and scrolling back up threw them twenty-three lines down. Measured five runs in six, and it
+ * needed no more than scrolling away from a card within a third of a second of it appearing.
+ *
+ * Upwards only, because a mounting card *climbs* to its height — 46px, then 325, then 340 over four
+ * frames — so the largest reading so far is the closest guess available at any moment, and each one
+ * is strictly better than the one line that is the alternative. The settled measurement still
+ * overwrites this unconditionally, which is what keeps a card that genuinely shrank from reserving
+ * space it no longer needs.
+ */
+function rememberSizeIfLarger(key: string, wrapper: HTMLElement, host: HTMLElement): void {
+    const block = wrapper.getBoundingClientRect().height;
+    const card = host.getBoundingClientRect().height;
+    if (block <= 0 || card <= 0) {
+        return;
+    }
+    const known = drawnSizes.get(key);
+    if (known && known.block >= block) {
+        return;
+    }
+    drawnSizes.set(key, { block, card });
+}
+
 /** `1.9rem`, the height `.cm-note-embed-block` gives a grip when there is nothing better to say. */
 const CARD_GRIP = 30.4;
 
@@ -506,6 +536,20 @@ function watchCard(view: EditorView, wrapper: HTMLElement, host: HTMLElement, ke
     // Every size this card is drawn at passes through here, and the one it stops at is the one worth
     // keeping — see `SETTLED`. Never the size it is being *held* at, which is a memory of a memory.
     const remember = (): void => {
+        /**
+         * Before the `reserving` guard, deliberately.
+         *
+         * That guard is right about the *settled* measurement: while the card is being held open at
+         * a remembered height, what it measures is that memory, and writing it back is a memory of a
+         * memory. It is wrong as a reason to record nothing, and recording nothing is how a poor first
+         * guess became permanent — a card scrolled past on its second visit inside the 300ms hold
+         * could never improve on the 46px climbing value its first visit left behind, so it collapsed
+         * to 46px every time thereafter.
+         *
+         * Monotonic, which is what makes it safe here: the held height *equals* what is stored, so
+         * being held writes nothing. Only genuine growth past the reserve gets through.
+         */
+        rememberSizeIfLarger(key, wrapper, host);
         if (reserving) {
             return;
         }

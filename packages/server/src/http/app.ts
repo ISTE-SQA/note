@@ -76,6 +76,15 @@ const instanceId = `note-${process.pid}-${Date.now().toString(36)}`;
 export interface BuildOptions {
     /** Injected by tests so they can run against a transaction-scoped database. */
     db?: Database;
+    /**
+     * Told about each route as it is registered, for the catalogue check (ADR 0108).
+     *
+     * `onRoute` is a Fastify hook that only fires for routes registered *after* it is added, so there
+     * is exactly one moment it can be attached and it is before the first `register` below. A test
+     * cannot reach that moment from outside, and what a route is registered with — its guards, not
+     * the `preHandler:` written in a file — is the only thing that decides what it answers.
+     */
+    onRoute?: (route: { method: string | string[]; url: string; preHandler?: unknown }) => void;
 }
 
 export async function buildApp(config: Config, options: BuildOptions = {}): Promise<App> {
@@ -99,6 +108,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.setValidatorCompiler(validatorCompiler);
     server.setSerializerCompiler(serializerCompiler);
     registerErrorHandler(server);
+
+    if (options.onRoute) {
+        // Before the first `register`: the hook only sees routes added after it.
+        server.addHook("onRoute", options.onRoute);
+    }
 
     const owned = options.db ? undefined : createDatabase(config);
     const db = options.db ?? owned!.db;

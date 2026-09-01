@@ -514,9 +514,12 @@ export class ApiClient {
      * The sidebar shows the live tree, so `includeDeleted` is simply left off; the trash view in a
      * later milestone is what will set it.
      */
-    async listChildren(id: string, options: { after?: string; limit?: number } = {}): Promise<ContainerPage> {
+    async listChildren(
+        id: string,
+        options: { after?: string; limit?: number; query?: string } = {}
+    ): Promise<ContainerPage> {
         return this.request<ContainerPage>(
-            url("containerChildren", { id }, { after: options.after, limit: options.limit })
+            url("containerChildren", { id }, { after: options.after, limit: options.limit, query: options.query })
         );
     }
 

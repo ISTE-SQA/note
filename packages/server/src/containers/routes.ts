@@ -94,7 +94,8 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             containers.children(actorOf(request), request.params.id, {
                 after: request.query.after,
                 limit: request.query.limit,
-                includeDeleted: request.query.includeDeleted
+                includeDeleted: request.query.includeDeleted,
+                query: request.query.query
             })
     );
 

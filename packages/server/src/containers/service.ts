@@ -8,7 +8,7 @@ import type {
     PermissionLevel,
     UpdateContainerRequest
 } from "@note/protocol";
-import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
@@ -31,6 +31,29 @@ import { splitSecrets, type SecretStore } from "./secrets.js";
 
 /** The one type that points somewhere else instead of holding something. See {@link linkTarget}. */
 const linkType = "link";
+
+/**
+ * A listing filter on the title a reader actually **sees**.
+ *
+ * A `link` stores no title of its own and shows its target's (§2.3, and `ContainerRow` in the shell
+ * resolves it exactly this way round: the target's, always, never the empty string underneath). A
+ * folder of links is not a corner case here — a wiki category is nothing but links — so a filter on
+ * `container.title` alone would answer "no matches" for every row on the screen.
+ *
+ * The subquery is correlated on a column with its own partial index (`container_link_target_idx`),
+ * and runs only for rows that got this far: the parent is already fixed by the keyset conditions
+ * beside this one, so the scan is over one level rather than the table.
+ *
+ * `%` and `_` are escaped, because a search box is a text field and somebody typing `100%` means the
+ * three characters rather than "anything at all".
+ */
+function titleMatches(query: string): SQL {
+    const pattern = `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+    return sql`(case
+        when ${containers.linkTargetId} is null then ${containers.title}
+        else coalesce((select target.title from ${containers} as target where target.id = ${containers.linkTargetId}), '')
+    end) ilike ${pattern} escape '\\'`;
+}
 
 export interface ContainerChangeEvent {
     containerId: string;
@@ -167,7 +190,7 @@ export class ContainerService {
     async children(
         actor: Actor,
         parentId: string,
-        options: { after?: string | undefined; limit: number; includeDeleted: boolean }
+        options: { after?: string | undefined; limit: number; includeDeleted: boolean; query?: string | undefined }
     ): Promise<ContainerPage> {
         const parentPermission = await this.acl.requireActor(actor, parentId, "view");
 
@@ -187,6 +210,9 @@ export class ContainerService {
         if (cursor) {
             conditions.push(sql`(${containers.sortKey}, ${containers.id}) > (${cursor.sortKey}, ${cursor.id})`);
         }
+        if (options.query) {
+            conditions.push(titleMatches(options.query));
+        }
 
         const rows = await this.db
             .select()
@@ -205,13 +231,54 @@ export class ContainerService {
 
         // A child the user cannot read is omitted entirely rather than shown as a placeholder: the
         // sidebar must not leak the existence of siblings, only embeds do that deliberately (§3.3).
-        const visible = page.filter((row) => permissions.has(row.id));
+        const readable = page.filter((row) => permissions.has(row.id));
+        const visible = options.query ? await this.matchedWithinReach(actor, readable, options.query) : readable;
         const childCounts = await this.childCounts(visible.map((row) => row.id));
 
         return {
             items: visible.map((row) => toDto(row, permissions.get(row.id)!, childCounts.get(row.id) ?? false)),
             nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
         };
+    }
+
+    /**
+     * Drops a link that matched only because of a title its reader may not see.
+     *
+     * {@link titleMatches} deliberately reaches through a link to the container it points at, because
+     * that is the title on the screen and a folder of links — a wiki category is nothing else — would
+     * otherwise match nothing at all. Reaching through it in SQL means reaching past the guard, and a
+     * filter that can be typed at repeatedly is an oracle: ask for "acquisition", "acquisitions",
+     * "acquisition of" and a row that appears and disappears has told you a word from a title nobody
+     * granted you.
+     *
+     * So the reach is undone here, where the ACL has already answered for the page. A link whose own
+     * title matches is kept on its own merit; one that matched through its target is kept only if the
+     * reader can reach the target. The listing is shorter than the page it came from either way,
+     * which is already true of every row the ACL removed above, and the cursor is unaffected because
+     * it is taken from the SQL page rather than from what survives this.
+     *
+     * A **service** is not filtered: its authority is its type list rather than a tree walk (ADR 0010),
+     * and `resolveServiceChildren` has already applied it to these rows.
+     */
+    private async matchedWithinReach(actor: Actor, rows: ContainerRow[], query: string): Promise<ContainerRow[]> {
+        if (typeof actor !== "string") {
+            return rows;
+        }
+        const needle = query.toLowerCase();
+        const throughTarget = rows.filter(
+            (row) => row.linkTargetId !== null && !row.title.toLowerCase().includes(needle)
+        );
+        if (throughTarget.length === 0) {
+            return rows;
+        }
+        const reachable = await this.acl.filterReadable(
+            actor,
+            throughTarget.map((row) => row.linkTargetId!)
+        );
+        return rows.filter(
+            (row) =>
+                row.linkTargetId === null || row.title.toLowerCase().includes(needle) || reachable.has(row.linkTargetId)
+        );
     }
 
     /**

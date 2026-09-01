@@ -192,6 +192,114 @@ describe("the tree", () => {
         expect(renamed.title).toBe("Renamed");
     });
 
+    it("narrows a listing by title, including links, which show a title they do not hold", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Filtered",
+            icon: null,
+            config: null
+        });
+        for (const title of ["Barometer", "Barnacle", "Kestrel", "100% cotton"]) {
+            await service.create(owner.id, { type: "directory", parentId: folder.id, title, icon: null, config: null });
+        }
+
+        const bar = await service.children(owner.id, folder.id, { limit: 100, includeDeleted: false, query: "bar" });
+        expect(bar.items.map((item) => item.title)).toEqual(["Barometer", "Barnacle"]);
+
+        // Case-insensitive, and a fragment rather than a prefix — a folder is searched by the word
+        // somebody remembers, which is rarely the one it starts with.
+        const middle = await service.children(owner.id, folder.id, {
+            limit: 100,
+            includeDeleted: false,
+            query: "STREL"
+        });
+        expect(middle.items.map((item) => item.title)).toEqual(["Kestrel"]);
+
+        // `%` is three characters somebody typed, not "match anything".
+        const percent = await service.children(owner.id, folder.id, {
+            limit: 100,
+            includeDeleted: false,
+            query: "100%"
+        });
+        expect(percent.items.map((item) => item.title)).toEqual(["100% cotton"]);
+
+        // The case that a filter on `container.title` gets wrong while looking right everywhere else:
+        // a link's own title is empty and the one on screen belongs to its target, so a folder of
+        // links — which is what a wiki category is — would answer "nothing matches" for every row
+        // being displayed.
+        const shelf = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Links",
+            icon: null,
+            config: null
+        });
+        const target = await service.create(owner.id, {
+            type: "directory",
+            parentId: folder.id,
+            title: "Peregrine",
+            icon: null,
+            config: null
+        });
+        const link = await service.create(owner.id, {
+            type: "link",
+            parentId: shelf.id,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: target.id
+        });
+
+        const byTarget = await service.children(owner.id, shelf.id, {
+            limit: 100,
+            includeDeleted: false,
+            query: "pereg"
+        });
+        expect(byTarget.items.map((item) => item.id)).toEqual([link.id]);
+    });
+
+    it("pages a narrowed listing on the same cursor as an unnarrowed one", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Paged and filtered",
+            icon: null,
+            config: null
+        });
+        for (let index = 0; index < 6; index += 1) {
+            await service.create(owner.id, {
+                type: "directory",
+                // Every other one matches, so a page of the filtered listing spans more of the level
+                // than its own length — which is the thing a cursor taken from the *unfiltered* walk
+                // would get wrong.
+                title: index % 2 === 0 ? `Match ${index}` : `Other ${index}`,
+                parentId: folder.id,
+                icon: null,
+                config: null
+            });
+        }
+
+        const first = await service.children(owner.id, folder.id, {
+            limit: 2,
+            includeDeleted: false,
+            query: "match"
+        });
+        expect(first.items.map((item) => item.title)).toEqual(["Match 0", "Match 2"]);
+        expect(first.nextCursor).not.toBeNull();
+
+        const second = await service.children(owner.id, folder.id, {
+            limit: 2,
+            includeDeleted: false,
+            query: "match",
+            after: first.nextCursor ?? undefined
+        });
+        expect(second.items.map((item) => item.title)).toEqual(["Match 4"]);
+        expect(second.nextCursor).toBeNull();
+    });
+
     it("reports whether a container has children, for the sidebar's expander", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const parent = await service.create(owner.id, {
@@ -368,6 +476,69 @@ describe("permissions", () => {
             payload: { title: "I should not be able to do this" }
         });
         expect(forbidden.statusCode).toBe(403);
+    });
+
+    it("does not let a search reach a title through a link the reader cannot follow", async () => {
+        // A folder the friend may read, holding a link to something they may not. The link is what a
+        // wiki category is made of, so this is the ordinary shape rather than a contrived one.
+        const root = await service.ensureUserRoot(owner.id);
+        const shelf = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Shelf",
+            icon: null,
+            config: null
+        });
+        const vault = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Vault",
+            icon: null,
+            config: null
+        });
+        const secret = await service.create(owner.id, {
+            type: "directory",
+            parentId: vault.id,
+            title: "Redundancy programme",
+            icon: null,
+            config: null
+        });
+        const pointer = await service.create(owner.id, {
+            type: "link",
+            parentId: shelf.id,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: secret.id
+        });
+        await acl.replaceGrants(shelf.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+
+        // The owner searches it and finds it, because the row on their screen says "Redundancy
+        // programme" and a filter that could not match that would be useless in a folder of links.
+        const mine = await service.children(owner.id, shelf.id, {
+            limit: 100,
+            includeDeleted: false,
+            query: "redundancy"
+        });
+        expect(mine.items.map((item) => item.id)).toEqual([pointer.id]);
+
+        // The friend sees the link — it is in a folder shared with them — but its title resolves from
+        // a container they cannot read, so on their screen it has no title to match. Were the filter
+        // to answer from the target anyway, typing guesses at this box would read out a title nobody
+        // granted them, one confirmed substring at a time.
+        const theirs = await service.children(friend.id, shelf.id, {
+            limit: 100,
+            includeDeleted: false,
+            query: "redundancy"
+        });
+        expect(theirs.items).toEqual([]);
+
+        // And the row itself is still there when nothing is being searched for: this hides a match,
+        // not the container.
+        const unfiltered = await service.children(friend.id, shelf.id, { limit: 100, includeDeleted: false });
+        expect(unfiltered.items.map((item) => item.id)).toContain(pointer.id);
+
+        await acl.replaceGrants(shelf.id, owner.id, []);
     });
 
     it("omits unreadable children from a listing rather than showing placeholders", async () => {

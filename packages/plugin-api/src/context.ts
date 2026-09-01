@@ -53,7 +53,14 @@ export interface FoundContainer {
 
 export interface ContainerApi {
     get(id: string): Promise<Container>;
-    children(id: string, options?: { after?: string; limit?: number }): Promise<ContainerPage>;
+    /**
+     * One level of children, keyset-paged.
+     *
+     * `query` narrows the level to the titles that contain it, **on the server**, so it means the same
+     * thing whether the caller has taken one page or all of them. A listing that filtered the page in
+     * hand would search only as far as somebody had scrolled, and say nothing about the rest.
+     */
+    children(id: string, options?: { after?: string; limit?: number; query?: string }): Promise<ContainerPage>;
     /**
      * The markdown a container holds, read once — as opposed to {@link PluginContext.document}, which
      * opens it live over the socket.

@@ -257,7 +257,23 @@ export const childrenQuerySchema = z.object({
     /** Sidebar paging: children after this id, in tree order. */
     after: idSchema.optional(),
     limit: z.coerce.number().int().min(1).max(500).default(200),
-    includeDeleted: queryBoolean.default(false)
+    includeDeleted: queryBoolean.default(false),
+    /**
+     * Narrows the listing to children whose **displayed** title contains this, case-insensitively.
+     *
+     * Server-side because a listing is paged, and a filter applied to the page in hand would search
+     * whatever happened to have been scrolled past — silently, and differently depending on how far
+     * somebody had got. The one place that knows the whole level is the one that pages it.
+     *
+     * "Displayed" rather than "stored" is the part with teeth: a `link` holds no title of its own and
+     * takes the one it shows from its target (§2.3), so a wiki category — which is a folder of links
+     * and nothing else — would match nothing at all on a naive column filter.
+     *
+     * Ordering is unchanged. This is a filter on a listing, not a relevance ranking; the index is
+     * where "best match" lives, and a folder in tree order that suddenly reordered itself as you
+     * typed would be a different component wearing this one's clothes.
+     */
+    query: z.string().trim().min(1).max(200).optional()
 });
 
 export const containerPageSchema = z.object({

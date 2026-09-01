@@ -1,4 +1,4 @@
-import { expect, request as playwrightRequest, test, type CDPSession, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, test, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { adminEmail, adminPassword, serverUrl } from "./fixtures.js";
 
 /**
@@ -89,6 +89,27 @@ async function openAccount(page: Page): Promise<void> {
     await expect(page.getByTestId("shell-user")).toBeVisible();
 }
 
+/**
+ * Empties the account's passkey list.
+ *
+ * Run *before* the test rather than after it, which is the only placement that helps: an "after" that
+ * a failure skips is what let nineteen of these pile up in the first place. Removing by position each
+ * time rather than by name, because the leftovers are all differently named now and some are not.
+ */
+async function removeLeftovers(list: Locator): Promise<void> {
+    const removes = list.getByRole("button", { name: "Remove" });
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+        const before = await removes.count();
+        if (before === 0) {
+            return;
+        }
+        await removes.first().click();
+        // Waited for, not slept on: the row goes when the server answers, and clicking the next one
+        // before it does is a click on a button that is about to be replaced.
+        await expect(removes).toHaveCount(before - 1, { timeout: 10_000 });
+    }
+}
+
 test.describe("passkeys", () => {
     test.beforeEach(() => {
         test.skip(skipReason !== undefined, skipReason ?? "");
@@ -97,16 +118,30 @@ test.describe("passkeys", () => {
     test("registers one, signs in with it, and removes it again", async ({ page }) => {
         const { cdp, authenticatorId } = await addAuthenticator(page);
 
+        /**
+         * **Stamped, like every other fixture in this suite.**
+         *
+         * It was the constant `"The virtual one"`, on an account every run shares, and it was removed
+         * only on the way past the last assertion. So one failure left a credential behind, the next
+         * run's `getByText` matched two, strict mode refused to guess, and *that* failure left another
+         * — a ratchet that could not unwind itself. Found at nineteen.
+         */
+        const name = `Virtual key ${Date.now()}`;
+
         await signInWithPassword(page);
         await openAccount(page);
 
+        const list = page.getByTestId("passkey-list");
+        // Whatever earlier runs left behind, before this one adds to it. The list is the account's,
+        // not this test's, and a suite that only tidies up after itself when it succeeds does not.
+        await removeLeftovers(list);
+
         // Registration. The prompt is answered by the virtual authenticator with no interaction.
         await page.getByTestId("passkey-add").click();
-        await page.getByLabel("What should this one be called?").fill("The virtual one");
+        await page.getByLabel("What should this one be called?").fill(name);
         await page.getByTestId("passkey-create").click();
 
-        const list = page.getByTestId("passkey-list");
-        await expect(list.getByText("The virtual one")).toBeVisible();
+        await expect(list.getByText(name)).toBeVisible();
         await expect(list.getByText("never used")).toBeVisible();
 
         // The credential really is on the authenticator, not merely in our database.
@@ -125,11 +160,11 @@ test.describe("passkeys", () => {
         await expect(page.getByTestId("shell-user")).toContainText(/E2E worker/);
         // Signing in is what "used" means, and it is the assertion that the login went through this
         // credential rather than through a session that happened to still be lying around.
-        await expect(list.getByText("The virtual one")).toBeVisible();
+        await expect(list.getByText(name)).toBeVisible();
         await expect(list.getByText("never used")).toBeHidden();
 
-        await list.getByRole("button", { name: "Remove" }).click();
-        await expect(list.getByText("The virtual one")).toBeHidden();
+        await list.locator("li").filter({ hasText: name }).getByRole("button", { name: "Remove" }).click();
+        await expect(list.getByText(name)).toBeHidden();
 
         await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
     });

@@ -10178,3 +10178,30 @@ revoked; no live `releases:write` token remains.
 `originPort`, so **0.1.24's first launch still comes up empty** — it binds a port and writes it down.
 The rail, the layouts and the drafts survive from the _second_ launch onward. Window size and
 position are read from the session file rather than from browser storage, so those work immediately.
+
+## 2026-09-01 — the wiki mirrors categories
+
+`mediawiki-categories` (the `Categories` drawer) and `mediawiki-category` (one folder per category),
+holding `link` containers rather than pages. Before this, `[[Category:X]]` was extracted from the
+wikitext and drawn as an inert chip at the foot of a page, and nothing mirrored the category itself.
+
+Three things to know if you touch it:
+
+- **The folders hold links, deliberately.** A page belongs to as many categories as it names and a
+  container has one parent. The page stays mirrored once under its site and appears in each of its
+  categories; a subcategory is a link to the sibling folder, which is how the wiki's category _graph_
+  survives a tree. This is also the reason the plugin's service can create a `link` at all —
+  `mediawiki-category` names `link` in `contains`, and `AclService.serviceMayReachInside` needs the
+  parent to name the child type outright.
+- **The cheap update check is `size`.** `list=allcategories` reports each category's membership count
+  in the listing, so the per-category `categorymembers` call is made only for a folder that is new or
+  whose count moved. Do not "simplify" that away — without it a wiki with 300 categories costs 300
+  requests every five minutes.
+- **`size` and `linked` differ on purpose.** The mirror holds a window and a category spans the whole
+  wiki, and files are deliberately not linked, so a folder normally holds fewer members than the wiki
+  counts. That difference is the honest "the rest of this category is on the wiki".
+
+The dev wiki now has three real `Category:` pages (`Internal`, `Software`, `Platform`, the last a
+subcategory of `Software`) — `node scripts/seed-wiki.mjs`, which is idempotent again: `importImages
+--overwrite` fails on byte-identical bytes, so every run after the first used to throw before writing
+a single page.

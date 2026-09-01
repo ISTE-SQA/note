@@ -1,10 +1,10 @@
-import { graphToText, readGraph } from "@note/container-model";
+import { graphToText, readChatTranscript, readGraph } from "@note/container-model";
 import { toPlainText } from "@note/editor-model";
 import { and, eq } from "drizzle-orm";
 import type { BlobService } from "../blobs/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { blobReferences, chatMessages } from "../db/schema.js";
+import { blobReferences } from "../db/schema.js";
 import type { WorkflowNodeTemplate } from "@note/protocol";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -27,7 +27,7 @@ import type { ContainerService } from "./service.js";
  * ```
  * document@1        the CRDT, read here          (ADR 0001 makes this layout the platform's)
  * file              the blob's extracted text    (the extraction pipeline is the platform's)
- * chat              every node of the transcript (ADR 0009 makes these tables the platform's)
+ * chat@1            every node of the transcript (ADR 0009 makes this layout the platform's)
  * structural type   the listing of what is in it (a folder's content *is* its children)
  * anything else     RPC `container.toText` to whoever owns the type
  * no service        the title, saying it is a title
@@ -52,6 +52,7 @@ import type { ContainerService } from "./service.js";
 /** The CRDT layouts the platform reads itself (ADR 0001, ADR 0037). */
 const markdownSchema = "document@1";
 const workflowSchema = "workflow@1";
+const chatSchema = "chat@1";
 const fileType = "file";
 const chatType = "chat";
 const workflowType = "workflow";
@@ -75,10 +76,10 @@ const ticketLifetimeMs = 30_000;
  * How long a projection stays cached when its key does not name the state it was derived from.
  *
  * **A cache entry may only live without an expiry if its key changes whenever its answer does**, and
- * exactly one branch clears that bar: `document@1`, keyed on the CRDT log position the text was read
- * at. Everything else is keyed on the container's own `updatedAt`, which a change frequently does not
- * touch — a chat's messages are rows of their own, a listing is about the *children*, a file's text
- * arrives when extraction finishes, and a composed answer is about containers the key never mentions.
+ * exactly two branches clear that bar: `document@1` and `chat@1`, keyed on the CRDT log position the
+ * text was read at. Everything else is keyed on the container's own `updatedAt`, which a change
+ * frequently does not touch — a listing is about the *children*, a file's text arrives when extraction
+ * finishes, and a composed answer is about containers the key never mentions.
  * Tracking each of those exactly is a dependency graph, which is a great deal of machinery for a
  * paragraph of text. So they get a minute.
  *
@@ -285,9 +286,14 @@ export class TextProjectionService {
 
         const descriptor = (await this.deps.types.ready()).get(row.type);
 
-        // **The key has to name the state the answer came from.** `document@1` is read from the CRDT
-        // log, so the position it was read at is that state and the entry needs no expiry. Nothing
-        // else here has a version worth a query, so nothing else is trusted past {@link derivedTtlMs}.
+        // **The key has to name the state the answer came from.** `document@1` and `chat@1` are read
+        // from the CRDT log, so the position each was read at is that state and the entry needs no
+        // expiry. Nothing else here has a version worth a query, so nothing else is trusted past
+        // {@link derivedTtlMs}.
+        //
+        // A chat joined that list when its transcript stopped being rows: the position also makes
+        // `documentThrough` in the branch below wait for this instance to have caught up, which is
+        // what stops a second server's answer being projected from a transcript missing its last turn.
         //
         // It used to be `updatedAt` alone for every branch, called exact because the settle hook drops
         // what changes. The hook is this process's own: an instance that had projected a document
@@ -295,8 +301,8 @@ export class TextProjectionService {
         // wrote that answer to `search_document` stamped with the container's timestamp, so it looked
         // current and no sweep ever came back to it. A document edited on one instance and swept on
         // another was quietly unfindable.
-        const version =
-            descriptor?.crdtSchema === markdownSchema ? await this.deps.crdt.logPosition(row.id) : undefined;
+        const exactlyKeyed = descriptor?.crdtSchema === markdownSchema || descriptor?.crdtSchema === chatSchema;
+        const version = exactlyKeyed ? await this.deps.crdt.logPosition(row.id) : undefined;
         const key = `${containerId}:${row.updatedAt.toISOString()}:${version ?? ""}`;
         const cached = walk.fresh ? undefined : this.cache.get(key);
         if (cached && (cached.expiresAt === undefined || cached.expiresAt > Date.now())) {
@@ -386,12 +392,12 @@ export class TextProjectionService {
         if (type === chatType) {
             // Every node, not only the active path: a version somebody switched away from is still
             // something they said, and "where did I ask about X" must find it.
-            const rows = await this.deps.db
-                .select({ content: chatMessages.content })
-                .from(chatMessages)
-                .where(eq(chatMessages.chatId, containerId))
-                .orderBy(chatMessages.createdAt);
-            return { text: rows.map((row) => row.content).join("\n\n"), source: "chat", truncated: false };
+            //
+            // Read straight out of `chat@1` now rather than out of two tables. Node ids are uuidv7, so
+            // the layout's key order is the order they were said in and no sort is needed here.
+            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
+            const { nodes } = readChatTranscript(doc, containerId);
+            return { text: nodes.map((node) => node.content).join("\n\n"), source: "chat", truncated: false };
         }
 
         if (descriptor?.structural) {

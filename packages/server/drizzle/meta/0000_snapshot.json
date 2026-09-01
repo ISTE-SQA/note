@@ -271,15 +271,15 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "agent_approval_chat_id_chat_container_id_fk": {
-          "name": "agent_approval_chat_id_chat_container_id_fk",
+        "agent_approval_chat_id_container_id_fk": {
+          "name": "agent_approval_chat_id_container_id_fk",
           "tableFrom": "agent_approval",
-          "tableTo": "chat",
+          "tableTo": "container",
           "columnsFrom": [
             "chat_id"
           ],
           "columnsTo": [
-            "container_id"
+            "id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -323,15 +323,15 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "agent_grant_chat_id_chat_container_id_fk": {
-          "name": "agent_grant_chat_id_chat_container_id_fk",
+        "agent_grant_chat_id_container_id_fk": {
+          "name": "agent_grant_chat_id_container_id_fk",
           "tableFrom": "agent_grant",
-          "tableTo": "chat",
+          "tableTo": "container",
           "columnsFrom": [
             "chat_id"
           ],
           "columnsTo": [
-            "container_id"
+            "id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -390,15 +390,15 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "agent_owned_container_chat_id_chat_container_id_fk": {
-          "name": "agent_owned_container_chat_id_chat_container_id_fk",
+        "agent_owned_container_chat_id_container_id_fk": {
+          "name": "agent_owned_container_chat_id_container_id_fk",
           "tableFrom": "agent_owned_container",
-          "tableTo": "chat",
+          "tableTo": "container",
           "columnsFrom": [
             "chat_id"
           ],
           "columnsTo": [
-            "container_id"
+            "id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -820,148 +820,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.chat_message": {
-      "name": "chat_message",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "chat_id": {
-          "name": "chat_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "parent_id": {
-          "name": "parent_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "active_child_id": {
-          "name": "active_child_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "role": {
-          "name": "role",
-          "type": "chat_role",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "steps": {
-          "name": "steps",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "status": {
-          "name": "status",
-          "type": "chat_node_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'done'"
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "error": {
-          "name": "error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "context": {
-          "name": "context",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "container_id": {
-          "name": "container_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "chat_message_parent_idx": {
-          "name": "chat_message_parent_idx",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "parent_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "chat_message_chat_id_chat_container_id_fk": {
-          "name": "chat_message_chat_id_chat_container_id_fk",
-          "tableFrom": "chat_message",
-          "tableTo": "chat",
-          "columnsFrom": [
-            "chat_id"
-          ],
-          "columnsTo": [
-            "container_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "chat_message_pk": {
-          "name": "chat_message_pk",
-          "columns": [
-            "chat_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.chat_turn": {
       "name": "chat_turn",
       "schema": "",
@@ -1140,15 +998,15 @@
         }
       },
       "foreignKeys": {
-        "chat_turn_chat_id_chat_container_id_fk": {
-          "name": "chat_turn_chat_id_chat_container_id_fk",
+        "chat_turn_chat_id_container_id_fk": {
+          "name": "chat_turn_chat_id_container_id_fk",
           "tableFrom": "chat_turn",
-          "tableTo": "chat",
+          "tableTo": "container",
           "columnsFrom": [
             "chat_id"
           ],
           "columnsTo": [
-            "container_id"
+            "id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -1164,109 +1022,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.chat": {
-      "name": "chat",
-      "schema": "",
-      "columns": {
-        "container_id": {
-          "name": "container_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "active_child_id": {
-          "name": "active_child_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mode": {
-          "name": "mode",
-          "type": "agent_mode",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fork_of_container_id": {
-          "name": "fork_of_container_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fork_at_node_id": {
-          "name": "fork_at_node_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "summary": {
-          "name": "summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "summary_through_node_id": {
-          "name": "summary_through_node_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "chat_container_id_container_id_fk": {
-          "name": "chat_container_id_container_id_fk",
-          "tableFrom": "chat",
-          "tableTo": "container",
-          "columnsFrom": [
-            "container_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "chat_fork_of_container_id_container_id_fk": {
-          "name": "chat_fork_of_container_id_container_id_fk",
-          "tableFrom": "chat",
-          "tableTo": "container",
-          "columnsFrom": [
-            "fork_of_container_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -4290,14 +4045,6 @@
     }
   },
   "enums": {
-    "public.agent_mode": {
-      "name": "agent_mode",
-      "schema": "public",
-      "values": [
-        "auto",
-        "ask"
-      ]
-    },
     "public.approval_state": {
       "name": "approval_state",
       "schema": "public",
@@ -4332,25 +4079,6 @@
       "values": [
         "pending",
         "ready"
-      ]
-    },
-    "public.chat_node_status": {
-      "name": "chat_node_status",
-      "schema": "public",
-      "values": [
-        "running",
-        "awaiting",
-        "done",
-        "error",
-        "aborted"
-      ]
-    },
-    "public.chat_role": {
-      "name": "chat_role",
-      "schema": "public",
-      "values": [
-        "user",
-        "agent"
       ]
     },
     "public.chat_turn_state": {

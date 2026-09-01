@@ -1,9 +1,9 @@
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildRegistry, PullBudget } from "../src/agent/operations/index.js";
 import { ApprovalService } from "../src/agent/approvals.js";
-import { ChatService } from "../src/agent/chats.js";
+import type { ChatService } from "../src/agent/chats.js";
 import { MemoryStore } from "../src/agent/memory.js";
 import type { LlmProvider, LlmRequest, ProviderEvent } from "../src/agent/provider.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
@@ -16,7 +16,7 @@ import { ContainerTypeRegistry } from "../src/containers/registry.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { aclGrants, chats as chatRows, chatTurns, identities, users } from "../src/db/schema.js";
+import { aclGrants, chatTurns, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 import { InlineJobs } from "../src/jobs/queue.js";
 
@@ -154,7 +154,9 @@ beforeAll(async () => {
     app = await buildApp(config, { db });
     containers = app.server.containerService;
     auth = new AuthService(db, config, app.server.log);
-    chats = new ChatService(db, new AclService(db), containers, auth, app.server.log);
+    // The app's own: a transcript is the container's `chat@1` document now, so a service built here
+    // without the CRDT publisher would write turns nothing on the wire ever hears about.
+    chats = app.server.chats;
     memory = new MemoryStore({
         containers,
         content: app.server.contentWriter,
@@ -182,12 +184,6 @@ afterAll(async () => {
         const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
         await db.execute(sql`delete from chat_turn where user_id in ${ids}`);
         await db.execute(sql`delete from agent_approval where user_id in ${ids}`);
-        await db.execute(
-            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
-        );
-        await db.execute(
-            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
-        );
         await db
             .delete(aclGrants)
             .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);
@@ -312,9 +308,10 @@ describe("a conversation that outgrows the model is compacted, not truncated", (
         // the new prompt — against seventeen nodes on the path.
         expect(asked.messages.length).toBeLessThan(before);
 
-        const [row] = await db.select().from(chatRows).where(eq(chatRows.containerId, chat.containerId));
-        expect(row!.summary).toBe("They were talking about the roof.");
-        expect(row!.summaryThroughNodeId).not.toBeNull();
+        // Read through the service rather than out of a row: the summary is `chat@1`'s `meta` now.
+        const state = await chats.ensure(owner.id, chat.containerId);
+        expect(state.summary).toBe("They were talking about the roof.");
+        expect(state.summaryThrough).not.toBeNull();
 
         // The transcript itself is untouched — compaction is about what is *sent*.
         const path = await chats.activePath(chat.containerId);
@@ -344,10 +341,6 @@ describe("a conversation that outgrows the model is compacted, not truncated", (
 
         expect(provider.summarisations).toHaveLength(0);
         expect(systemOf(provider)).not.toContain("Earlier in this conversation");
-        const [row] = await db
-            .select()
-            .from(chatRows)
-            .where(and(eq(chatRows.containerId, chat.containerId)));
-        expect(row!.summary).toBeNull();
+        expect((await chats.ensure(owner.id, chat.containerId)).summary).toBeNull();
     });
 });

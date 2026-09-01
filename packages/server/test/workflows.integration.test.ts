@@ -192,12 +192,6 @@ afterAll(async () => {
         );
         await db.execute(sql`delete from workflow_run where user_id in ${ids}`);
         await db.execute(sql`delete from workflow_trigger where user_id in ${ids}`);
-        await db.execute(
-            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
-        );
-        await db.execute(
-            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
-        );
         await db
             .delete(aclGrants)
             .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);

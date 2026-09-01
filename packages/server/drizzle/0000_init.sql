@@ -9,13 +9,10 @@
 -- others is worse than one that never is.
 create extension if not exists pg_trgm;
 --> statement-breakpoint
-CREATE TYPE "public"."agent_mode" AS ENUM('auto', 'ask');--> statement-breakpoint
 CREATE TYPE "public"."approval_state" AS ENUM('pending', 'approved', 'declined', 'expired');--> statement-breakpoint
 CREATE TYPE "public"."blob_extraction_status" AS ENUM('pending', 'ready', 'unsupported', 'failed');--> statement-breakpoint
 CREATE TYPE "public"."blob_safety" AS ENUM('safe', 'unsafe');--> statement-breakpoint
 CREATE TYPE "public"."blob_status" AS ENUM('pending', 'ready');--> statement-breakpoint
-CREATE TYPE "public"."chat_node_status" AS ENUM('running', 'awaiting', 'done', 'error', 'aborted');--> statement-breakpoint
-CREATE TYPE "public"."chat_role" AS ENUM('user', 'agent');--> statement-breakpoint
 CREATE TYPE "public"."chat_turn_state" AS ENUM('running', 'awaiting', 'done', 'error', 'aborted');--> statement-breakpoint
 CREATE TYPE "public"."crdt_doc_kind" AS ENUM('content', 'tree');--> statement-breakpoint
 CREATE TYPE "public"."export_job_status" AS ENUM('queued', 'running', 'done', 'failed');--> statement-breakpoint
@@ -103,23 +100,6 @@ CREATE TABLE "blob" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "chat_message" (
-	"id" uuid NOT NULL,
-	"chat_id" uuid NOT NULL,
-	"parent_id" uuid,
-	"active_child_id" uuid,
-	"role" "chat_role" NOT NULL,
-	"content" text DEFAULT '' NOT NULL,
-	"steps" jsonb DEFAULT '[]'::jsonb NOT NULL,
-	"status" "chat_node_status" DEFAULT 'done' NOT NULL,
-	"model" text,
-	"error" text,
-	"context" jsonb DEFAULT '[]'::jsonb NOT NULL,
-	"container_id" uuid,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "chat_message_pk" PRIMARY KEY("chat_id","id")
-);
---> statement-breakpoint
 CREATE TABLE "chat_turn" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"chat_id" uuid NOT NULL,
@@ -139,19 +119,6 @@ CREATE TABLE "chat_turn" (
 	"cancelled" boolean DEFAULT false NOT NULL,
 	"finalizing" boolean DEFAULT false NOT NULL,
 	"started_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
-);
---> statement-breakpoint
-CREATE TABLE "chat" (
-	"container_id" uuid PRIMARY KEY NOT NULL,
-	"active_child_id" uuid,
-	"model" text,
-	"mode" "agent_mode",
-	"fork_of_container_id" uuid,
-	"fork_at_node_id" uuid,
-	"summary" text,
-	"summary_through_node_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -464,20 +431,17 @@ CREATE TABLE "workflow_trigger" (
 ALTER TABLE "acl_grant" ADD CONSTRAINT "acl_grant_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "acl_grant" ADD CONSTRAINT "acl_grant_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_chat_id_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_chat_id_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_granted_by_user_id_fk" FOREIGN KEY ("granted_by") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_chat_id_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "agent_owned_container" ADD CONSTRAINT "agent_owned_container_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "api_token" ADD CONSTRAINT "api_token_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "blob" ADD CONSTRAINT "blob_uploaded_by_user_id_fk" FOREIGN KEY ("uploaded_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "chat_message" ADD CONSTRAINT "chat_message_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "chat_turn" ADD CONSTRAINT "chat_turn_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_turn" ADD CONSTRAINT "chat_turn_chat_id_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chat_turn" ADD CONSTRAINT "chat_turn_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "chat" ADD CONSTRAINT "chat_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "chat" ADD CONSTRAINT "chat_fork_of_container_id_container_id_fk" FOREIGN KEY ("fork_of_container_id") REFERENCES "public"."container"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "container_reference" ADD CONSTRAINT "container_reference_source_container_id_container_id_fk" FOREIGN KEY ("source_container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "container_reference" ADD CONSTRAINT "container_reference_target_container_id_container_id_fk" FOREIGN KEY ("target_container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "container_secret" ADD CONSTRAINT "container_secret_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -519,7 +483,6 @@ CREATE INDEX "blob_reference_container_idx" ON "blob_reference" USING btree ("co
 CREATE UNIQUE INDEX "blob_sha256_unique" ON "blob" USING btree ("sha256");--> statement-breakpoint
 CREATE INDEX "blob_refcount_idx" ON "blob" USING btree ("refcount");--> statement-breakpoint
 CREATE INDEX "blob_status_idx" ON "blob" USING btree ("status");--> statement-breakpoint
-CREATE INDEX "chat_message_parent_idx" ON "chat_message" USING btree ("chat_id","parent_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "chat_turn_chat_idx" ON "chat_turn" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "chat_turn_user_idx" ON "chat_turn" USING btree ("user_id","started_at");--> statement-breakpoint
 CREATE INDEX "container_reference_source_idx" ON "container_reference" USING btree ("source_container_id");--> statement-breakpoint

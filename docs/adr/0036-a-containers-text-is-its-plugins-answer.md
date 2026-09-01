@@ -88,6 +88,14 @@ service with good manners:
 call (ADR 0010). A table's service needs the `table@1` snapshot to render cells into text, and today a
 service can write content and cannot read it — which is why `read` and `toText` were both impossible.
 
+> **Amended 2026-09-01:** the _read_ is no longer service-only. "Service-only" was written here as a
+> statement about who needed it, and it hardened into a guard that refused the one other caller who
+> did: the desktop app's "Everything" walk, which asks with the window's user bearer and has no socket
+> to subscribe on behalf of a container nobody has opened. It is `requireUserOrService` with
+> `requireActor(…, "view")`, which is the same access `ws/sync.ts` already grants over the socket. The
+> **write** (`PUT`) is unchanged and stays a service's alone, still checked against `containerTypes`
+> itself. See [ADR 0103](0103-the-everything-walk-copies-and-does-not-pull.md).
+
 **The result is cached**, keyed by the container and its `updatedAt`, and dropped on the CRDT settle
 hook that already drives indexing. A projection is read far more often than a container changes; a
 mail thread of forty messages must not be forty RPC round trips per question.

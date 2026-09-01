@@ -1043,3 +1043,79 @@ test("says live updates are paused when the app has lost the server and the web 
         await harness.goOnline();
     }
 });
+
+/**
+ * **The bug this suite existed for and could not see** (ADR 0041).
+ *
+ * "Everything" is a walk that asks for the URLs a client would, and one of them is each container's
+ * CRDT snapshot. That route wanted a plugin service token; the walk carries the window's user bearer;
+ * so every snapshot request on the instance was answered `401`, the walk swallowed it and reported
+ * itself finished, and the copy came out holding rows, listings, projections and blobs and not one
+ * document. A person who chose "Everything", waited for it, went offline and opened a page they had
+ * not opened before got **an empty document** — the exact failure the setting exists to prevent.
+ *
+ * Nothing was in a position to notice. The desktop unit tests drive a fake server and the fake said
+ * 200; the server tests exercised the route with a service token, which is the credential that always
+ * worked. It takes the walk, the platform and the shell in one place, which is here.
+ *
+ * The container is deliberately **never opened while there is a server**: opening one is what the
+ * ordinary cache path covers, and it is precisely the containers nobody has opened that this setting
+ * is bought for.
+ */
+test("opens a document it has never opened, with no server, and the words are there", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    const words = `copied before the train ${Date.now()}`;
+    try {
+        // Content on the child, written the way anything else writes it. This is what has to survive
+        // the copy; a snapshot that arrives empty renders exactly like no snapshot at all.
+        const child = await fetch(`${serverUrl}/api/containers/${fixture.id}/children?limit=200`, {
+            headers: { authorization: `Bearer ${fixture.token}` }
+        });
+        const documentId = ((await child.json()) as { items: { id: string; title: string }[] }).items.find(
+            (item) => item.title === fixture.child
+        )!.id;
+        const written = await fetch(`${serverUrl}/api/containers/${documentId}/content`, {
+            method: "PUT",
+            headers: { "content-type": "application/json", authorization: `Bearer ${fixture.token}` },
+            body: JSON.stringify({ text: words, mode: "replace" })
+        });
+        expect(written.status).toBe(200);
+
+        // Signing in is what gives the origin a bearer to walk with — the walk has no credential of
+        // its own, which is the whole reason it was asking with a user's.
+        await signIn(page);
+
+        // The server's own row for the fixture, not one made up here: it is written into the copy as
+        // the answer to `/api/containers/roots`, so the shell draws the tree from it — and a row with
+        // no `title` is a row with no name in the sidebar.
+        const rootRow = await fetch(`${serverUrl}/api/containers/${fixture.id}`, {
+            headers: { authorization: `Bearer ${fixture.token}` }
+        });
+        const copied = await harness.copyEverything([{ ...((await rootRow.json()) as object), hasChildren: true }]);
+        // The number that was silently zero. Both documents: the directory's tree and the child's
+        // content. Asserting it here as well as in the unit suite is deliberate — this is the one
+        // that talks to the real route.
+        expect(copied.containers).toBe(2);
+        expect(copied.documents).toBeGreaterThanOrEqual(1);
+
+        await harness.goOffline();
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+
+        /*
+         * Clicked, not navigated to: the shell restores its layout over any URL it is given.
+         *
+         * No chevron to expand first. `copyEverything` made the fixture the copy's only **root**, and
+         * the sidebar draws a root as the section it hangs its tree under rather than as a row in it —
+         * so the document is already on screen, and the fixture's own title is not a `treeitem` at all.
+         */
+        await expect(row(page, fixture.child)).toBeVisible({ timeout: 30_000 });
+        await row(page, fixture.child).click();
+
+        // The words themselves, in the editor, with nothing to fetch them from.
+        await expect(page.getByText(words, { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});

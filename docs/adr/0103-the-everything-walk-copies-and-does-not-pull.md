@@ -97,6 +97,46 @@ ran to the end. A pass that finished in the last six hours is not started again.
 as a response. Nothing reads that URL — documents reach the shell over the socket and, offline, out of
 the peer (ADR 0042) — so a stored copy of it would be a row nothing would ever ask for.
 
+### Amended 2026-09-01 — the walk could not fetch a single one of them
+
+Both halves of the paragraph above were the intent and neither was the behaviour.
+
+`GET /api/containers/:id/crdt` was `requirePluginService` (ADR 0036), on the reasoning that a browser
+has the document over the sync socket and no business with somebody else's bytes. The first half of
+that is true; the second half was too wide by exactly one caller. **The walk carries the window's user
+bearer** — it has no credential of its own, which is why it is considered on a timer until a window
+has signed in — so every snapshot request on the instance was answered `401 Invalid service token`.
+`Backfill.document` swallowed a non-200 with a bare `continue`, and `Backfill.request` had already
+flattened every status to `undefined` before it got there, so the pass reported itself `done` with a
+full bar. The copy held every row, listing, projection and blob on the instance and **not one
+document**. Reported by somebody who chose "Everything", waited for it, went offline and opened a page
+they had not opened before: an empty document, which is the precise failure this setting is bought to
+prevent.
+
+Nothing was in a position to notice. The desktop suite drives a fake server and the fake answered
+`200`; the server suite exercised the route with a service token, the credential that always worked.
+
+So the route is now `requireUserOrService`, with `requireActor(…, "view")` deciding what each may
+read. This gives a user nothing they did not have: `ws/sync.ts` hands the same bytes to anyone
+`acl.resolve` answers for, so it is the same door with the same guard on it. Writing is untouched and
+stays a service's alone. Subscribing per container over the socket was the alternative and is the
+wrong shape — the walk wants each document **once**, and a subscription is a standing relationship
+this process and the server would then both hold for every container on the instance.
+
+And the second half: `warm` kept every answer, snapshots included, so the bytes went into the peer
+_and_ into the response cache — base64, a third larger than the copy that is actually read, under a
+URL nothing asks for. `warm(path, { keep: false })` is what the paragraph above always claimed.
+
+The watermark is versioned as a result (`backfill.walk`). A watermark is a claim about a walk and is
+only worth what that walk was fetching: every installation carrying version 1's holds a copy with no
+content in it, so it is treated as no watermark at all and the next launch walks again. Otherwise
+somebody who had already chosen "Everything" and already waited would install the fix and wait up to
+six hours more.
+
+A refused snapshot is now said out loud once per pass — "the server will not give this copy its
+documents; containers will open empty offline" — because a walk that cannot fetch documents is
+otherwise indistinguishable from one that worked.
+
 ## Consequences
 
 - **"Everything" now costs what it says it costs.** It was free because it did nothing; it now

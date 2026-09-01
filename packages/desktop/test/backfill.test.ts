@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Backfill, completedAtKey } from "../src/store/backfill.js";
+import { Backfill, completedAtKey, walkKey, walkVersion } from "../src/store/backfill.js";
 
 /**
  * The walk behind "Everything" (ADR 0041).
@@ -8,6 +8,14 @@ import { Backfill, completedAtKey } from "../src/store/backfill.js";
  * for and which it does not, and that is a claim about the walk, not about the platform. The one that
  * matters most is the negative — a mirrored wiki or chat room must be copied exactly as far as it has
  * been mirrored, and a walk that reached for a refresh would grow the instance instead of copying it.
+ *
+ * **What a fake server cannot tell you, and did not.** This file asserted that the walk copies the
+ * documents, and it did — into a fake that answered `200` to `GET /api/containers/:id/crdt`. The real
+ * route wanted a plugin service token and the walk carries the window's user bearer, so on a real
+ * instance every one of those requests was refused, the walk reported itself finished, and every
+ * container somebody had not already opened opened blank offline. The claim that the *platform* hands
+ * these bytes to a user therefore cannot live here: it is pinned in
+ * `packages/server/test/crdt.integration.test.ts`, against the real ACL.
  */
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never;
@@ -72,7 +80,7 @@ function harness(): Harness {
         make(overrides = {}) {
             const rows = overrides.rows ?? server();
             return new Backfill({
-                warm: async (path) => {
+                warm: async (path, options) => {
                     asked.push(path);
                     const status = overrides.status?.(path);
                     if (status && status !== 200) {
@@ -83,7 +91,11 @@ function harness(): Harness {
                     }
                     const value = rows.get(path);
                     const body = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
-                    kept.set(path, { body, fetchedAt: Date.now() });
+                    // As `LocalOrigin.warm` does: an answer the caller asked not to keep is fetched
+                    // and handed back, and no row is written for it.
+                    if (options?.keep !== false) {
+                        kept.set(path, { body, fetchedAt: Date.now() });
+                    }
                     return { status: 200, body };
                 },
                 held: (path) => kept.get(path),
@@ -149,6 +161,71 @@ describe("the local copy's walk", () => {
         // An empty snapshot is a container with no document of that kind, not a document to apply.
         expect(applied).not.toContain("root:content");
         expect(it_.meta.get(completedAtKey)).toBeTruthy();
+    });
+
+    /**
+     * The documents go in the peer and **only** in the peer.
+     *
+     * Kept in the response cache as well they would be a second copy of every document on the
+     * instance — base64, a third larger than the bytes the peer holds, under a URL nothing reads: the
+     * shell asks for documents over the socket, never over HTTP.
+     */
+    it("puts the documents in the peer without keeping a second copy of them", async () => {
+        const it_ = harness();
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).toContain("/api/containers/doc/crdt?kind=content");
+        expect(it_.applied.map((entry) => `${entry.id}:${entry.kind}`)).toContain("doc:content");
+        // Two documents applied: `doc`'s content and `root`'s tree. `root`'s content was empty.
+        expect(backfill.progress().documents).toBe(2);
+        for (const path of [...it_.kept.keys()]) {
+            expect(path).not.toContain("/crdt");
+        }
+    });
+
+    /**
+     * The bug this whole file missed, as a test that fails without the fix.
+     *
+     * A walk that cannot fetch documents still copies rows, listings, projections and blobs, so it
+     * looks exactly like a walk that worked: `done`, no failure, a full progress bar. The only
+     * difference visible from outside is that every container opens empty offline. So the refusal is
+     * said out loud — once, because there is one of these per container and a line each would be the
+     * copy's own noise — and `documents` stays at zero for anybody counting.
+     */
+    it("says so when the server will not give it the documents", async () => {
+        const it_ = harness();
+        const backfill = it_.make({ status: (path) => (path.includes("/crdt") ? 401 : 200) });
+        backfill.start();
+        await settle(backfill);
+
+        // The rest of the copy is still worth having, so the pass finishes.
+        expect(backfill.progress().state).toBe("done");
+        expect(backfill.progress().containers).toBe(3);
+        expect(it_.applied).toEqual([]);
+        expect(backfill.progress().documents).toBe(0);
+        const said = (log.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+        expect(said).toHaveLength(1);
+        expect(String(said[0]?.[1])).toContain("open empty offline");
+    });
+
+    /**
+     * A watermark is a claim about a walk, and it is only as good as what that walk was fetching.
+     *
+     * Version 1 could not fetch a document at all. Left to the ordinary rule — "a pass that finished
+     * in the last six hours is left alone" — somebody who had already chosen "Everything" and already
+     * waited for it would install the fix and then wait up to six hours more before their copy had a
+     * single document in it. An older walk's watermark is treated as no watermark.
+     */
+    it("walks again when the last pass predates the documents", async () => {
+        const it_ = harness();
+        it_.meta.set(completedAtKey, new Date().toISOString());
+
+        expect(it_.make().completedAt()).toBeUndefined();
+
+        it_.meta.set(walkKey, String(walkVersion));
+        expect(it_.make().completedAt()).toBeTruthy();
     });
 
     /**

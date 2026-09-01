@@ -208,18 +208,35 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * A container's CRDT snapshot, for the service whose plugin owns its type (ADR 0036).
+     * A container's CRDT snapshot — for the service whose plugin owns its type (ADR 0036), and for a
+     * client copying the instance to read offline (ADR 0041).
      *
      * A service could write a container's content since ADR 0010 and could not read it back, which is
      * why `toText` was impossible for every type with a layout of its own — a table's service cannot
-     * turn cells into a sentence without the cells. `requirePluginService` and nothing else: there is
-     * deliberately no shape of this request a browser can make, because a browser has the document
-     * itself over the sync socket and has no business with somebody else's bytes.
+     * turn cells into a sentence without the cells.
+     *
+     * It was `requirePluginService` and nothing else, on the reasoning that a browser has the document
+     * over the sync socket and no business with somebody else's bytes. The first half of that is true
+     * and the second half proved too wide: **the desktop app's "Everything" walk has no socket-shaped
+     * way to ask.** ADR 0041 decided the local copy is a walk that asks for the URLs a client would,
+     * and the one thing it could not fetch was the documents — so a container copied for reading
+     * offline arrived as a row, a listing, a text projection and no content at all. Somebody who chose
+     * "Everything", waited for it to finish and opened a page they had not opened before got an empty
+     * document, which is the failure ADR 0041 exists to prevent.
+     *
+     * Subscribing per container to get them over the socket was the alternative and is the wrong
+     * shape: the walk wants each document **once**, and a subscription is a standing relationship this
+     * process and the server would then both have to hold for every container on the instance.
+     *
+     * So `requireUserOrService`, and `requireActor` decides what each may read. This gives a user
+     * nothing they did not already have: `ws/sync.ts` hands the same bytes to anyone `acl.resolve`
+     * answers for, so `view` here is the same door with the same guard on it. Writing is unchanged and
+     * stays a service's alone — see the `PUT` below.
      */
     routes.get(
         "/api/containers/:id/crdt",
         {
-            preHandler: app.requirePluginService,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
@@ -228,8 +245,8 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request) => {
-            const service = request.service!;
-            await acl.requireService(service, request.params.id);
+            // `view`, which for a service `requireActor` reads as the type rule and nothing weaker.
+            await acl.requireActor(actorOf(request), request.params.id, "view");
             const row = await containers.row(request.params.id);
             const descriptor = await app.containerTypes.describeType(row.type);
             const snapshot = await app.crdtService.exportFrom(request.params.id, request.query.kind, undefined);

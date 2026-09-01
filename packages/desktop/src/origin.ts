@@ -1086,8 +1086,14 @@ export class LocalOrigin {
      *
      * `undefined` when there is nothing to ask with or nowhere to ask — no bearer yet, no server, or
      * a policy that keeps nothing. The caller reads that as "not now" rather than as a failure.
+     *
+     * `keep: false` fetches without storing, for the one answer the walk wants the *bytes* of rather
+     * than the response: a CRDT snapshot goes into the local peer, and nothing ever reads
+     * `/api/containers/:id/crdt` out of the cache — the shell asks for documents over the socket. Kept
+     * as well it would be a second copy of every document on the instance, base64 and a third larger
+     * than the one that is actually read.
      */
-    async warm(path: string): Promise<WarmedResponse | undefined> {
+    async warm(path: string, options?: { keep?: boolean }): Promise<WarmedResponse | undefined> {
         const store = this.options.store;
         const remote = this.options.session.serverUrl();
         const bearer = this.bearer;
@@ -1147,12 +1153,14 @@ export class LocalOrigin {
 
         const body = Buffer.concat(chunks);
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-        try {
-            store.put(cacheKey(path), { status: 200, contentType, body });
-        } catch (error) {
-            this.options.log.warn({ err: error, path }, "could not keep a response");
+        if (options?.keep !== false) {
+            try {
+                store.put(cacheKey(path), { status: 200, contentType, body });
+            } catch (error) {
+                this.options.log.warn({ err: error, path }, "could not keep a response");
+            }
+            this.options.projection?.absorb(contentType, body);
         }
-        this.options.projection?.absorb(contentType, body);
         return { status: 200, body, ...(rate && { rate }) };
     }
 

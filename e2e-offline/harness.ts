@@ -14,7 +14,9 @@ import { createLogger, type Level } from "../packages/desktop/src/logger.js";
 import { LocalOrigin, type RunningOrigin } from "../packages/desktop/src/origin.js";
 import { Session } from "../packages/desktop/src/session.js";
 import { ShellSource } from "../packages/desktop/src/shell-source.js";
+import { Backfill } from "../packages/desktop/src/store/backfill.js";
 import { OfflineContainers } from "../packages/desktop/src/store/containers.js";
+import { PluginAssets } from "../packages/desktop/src/store/plugin-assets.js";
 import { loadKey } from "../packages/desktop/src/store/crypto.js";
 import { Outbox } from "../packages/desktop/src/store/outbox.js";
 import { LocalStore } from "../packages/desktop/src/store/store.js";
@@ -130,6 +132,24 @@ export interface Harness {
     courier: Courier;
     /** The peer that terminates the window's socket and holds the one to the server (ADR 0042). */
     gateway: SyncGateway;
+    /**
+     * Runs the "Everything" walk (ADR 0041) to completion against the real server, and answers what it
+     * copied.
+     *
+     * The real walk, the real routes, the real store — because the thing worth proving is not that
+     * `Backfill` calls `documents.apply`, which a unit test with a fake server said all along while
+     * the platform was refusing every one of those requests. It is that a container copied this way
+     * and then opened with no server has its content in it.
+     *
+     * **Bounded by handing it its own starting point.** The dev instance is ~800 containers behind a
+     * 600-request window, so an unscoped pass would spend minutes waiting out rate limits and starve
+     * whatever else is using the stack. `from` is written into the copy as the answer to
+     * `/api/containers/roots` first, and the walk's own rule — skip what the copy already holds and is
+     * fresh, but *read it* rather than treating it as nothing — starts it there. That is the
+     * resumption path the class documents, used as-is: everything below the root is fetched from the
+     * server for real, by the real walk.
+     */
+    copyEverything: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
     /**
      * The bearer the courier drains the outbox with.
      *
@@ -494,6 +514,49 @@ export async function startHarness(): Promise<Harness> {
     });
     const running = await local.start();
 
+    // The walk behind "Everything" (ADR 0041), wired exactly as `main.ts` wires it.
+    const backfill = new Backfill({
+        warm: (path, options) => local.warm(path, options),
+        held: (path) => local.held(path),
+        keep: (path, contentType, body) => local.keep(path, contentType, body),
+        store,
+        documents,
+        log,
+        burstPerSecond: 200
+    });
+
+    /*
+     * The plugins' own code (ADR 0105), which `main.ts` runs on every setting that keeps anything and
+     * this harness did not run at all.
+     *
+     * Leaving it out makes the copy a different product in the way that matters most here: a document
+     * whose bytes are in the peer still opens **blank** if the code that draws documents is not on the
+     * machine, and the failure looks identical from the outside. The first run of the test below spent
+     * a pass proving the words were missing when what was missing was `dev.note.document`.
+     */
+    const plugins = new PluginAssets({
+        warm: (path) => local.warm(path),
+        holds: (path) => local.holds(path),
+        registry: () => {
+            const held = store.get("/api/plugins");
+            if (!held) {
+                return undefined;
+            }
+            try {
+                const parsed = JSON.parse(held.body.toString("utf8")) as unknown;
+                return Array.isArray(parsed) ? (parsed as { id: string; enabled: boolean }[]) : undefined;
+            } catch {
+                return undefined;
+            }
+        },
+        version: () => gateway.registryVersion,
+        watermark: {
+            read: () => store.meta("plugin-assets"),
+            write: (value) => store.setMeta("plugin-assets", value)
+        },
+        log
+    });
+
     return {
         running,
         store,
@@ -553,7 +616,24 @@ export async function startHarness(): Promise<Harness> {
             proxy = await startProxy(port);
         },
         gateway,
+        copyEverything: async (from) => {
+            local.keep("/api/containers/roots", "application/json", Buffer.from(JSON.stringify(from)));
+            backfill.start();
+            await plugins.run();
+            for (let i = 0; i < 600; i += 1) {
+                if (backfill.progress().state !== "running") {
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            const progress = backfill.progress();
+            if (progress.state !== "done") {
+                throw new Error(`the copy did not finish: ${JSON.stringify(progress)}`);
+            }
+            return { containers: progress.containers, documents: progress.documents };
+        },
         stop: async () => {
+            backfill.stop();
             if (proxy) {
                 await shut(proxy);
             }

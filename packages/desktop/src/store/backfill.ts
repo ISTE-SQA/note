@@ -105,6 +105,17 @@ export interface BackfillProgress {
     requests: number;
     /** Paths it skipped because the copy already had them, fresh. */
     skipped: number;
+    /**
+     * Documents folded into the local peer — the half of the copy that decides whether a container
+     * opened offline has anything in it.
+     *
+     * Reported separately because it is the one number whose being zero is invisible everywhere else:
+     * a walk that copied every row, listing, projection and blob on the instance and not one document
+     * looks finished, reports no failure, and leaves every page somebody has not already opened blank.
+     * That is exactly what a `requirePluginService` guard on `GET /api/containers/:id/crdt` did until
+     * 2026-09-01 — the walk carries the window's user bearer, so every one of these was refused.
+     */
+    documents: number;
     /** Bytes of blob content fetched in this pass. The rest is small by comparison. */
     bytes: number;
     startedAt?: string;
@@ -116,8 +127,13 @@ export interface BackfillProgress {
 }
 
 export interface BackfillOptions {
-    /** Fetches one path and keeps it, exactly as a proxied `GET` would. See `LocalOrigin.warm`. */
-    warm(path: string): Promise<WarmedAnswer | undefined>;
+    /**
+     * Fetches one path and keeps it, exactly as a proxied `GET` would. See `LocalOrigin.warm`.
+     *
+     * `keep: false` for the answers the walk wants the bytes of rather than the response — the CRDT
+     * snapshots, which go into the peer and are never read back out of the cache.
+     */
+    warm(path: string, options?: { keep?: boolean }): Promise<WarmedAnswer | undefined>;
     /** Keeps a body the walk already has, under the URL a client would have fetched it from. */
     keep(path: string, contentType: string, body: Buffer): void;
     /** What the copy holds for a path, so the walk can skip fetching what it already has. */
@@ -148,6 +164,21 @@ export interface BackfillOptions {
 /** The watermark's key in the store's `meta` table. */
 export const completedAtKey = "backfill.completedAt";
 
+/** Which walk wrote that watermark. See {@link walkVersion}. */
+export const walkKey = "backfill.walk";
+
+/**
+ * What this walk copies, as a number that goes up when that changes.
+ *
+ * A watermark says "a pass finished", and the value of that claim depends entirely on what a pass was
+ * fetching at the time. Version 1 could not fetch a single document — the route refused the window's
+ * bearer — so every installation carrying a version 1 watermark holds a copy with no content in it and
+ * would, on the old rule, wait up to six hours before finding out. Treating that watermark as absent
+ * makes the next launch redo the walk, which is what actually delivers the fix to somebody who already
+ * chose "Everything" and already waited once.
+ */
+export const walkVersion = 2;
+
 /**
  * The fastest it will go while the budget is fat, whatever the budget says.
  *
@@ -177,8 +208,11 @@ export class Backfill {
         discovered: 0,
         requests: 0,
         skipped: 0,
-        bytes: 0
+        bytes: 0,
+        documents: 0
     };
+    /** Whether this pass has already said out loud that the server will not give it documents. */
+    private saidRefused = false;
     /** Why the current pass gave up, so the end of it can say something better than "paused". */
     private standDown: string | undefined;
     private running = false;
@@ -198,8 +232,15 @@ export class Backfill {
         return this.progressState;
     }
 
-    /** When a pass last ran to the end, or undefined if one never has. */
+    /**
+     * When a pass last ran to the end, or undefined if one never has — **or if the pass that wrote it
+     * was copying less than this one does**, which is the same thing from the outside. See
+     * {@link walkVersion}.
+     */
     completedAt(): string | undefined {
+        if (Number(this.options.store.meta(walkKey) ?? 0) < walkVersion) {
+            return undefined;
+        }
         return this.options.store.meta(completedAtKey);
     }
 
@@ -217,6 +258,7 @@ export class Backfill {
         this.running = true;
         this.cancelled = false;
         this.standDown = undefined;
+        this.saidRefused = false;
         this.report({
             state: "running",
             containers: 0,
@@ -224,6 +266,7 @@ export class Backfill {
             requests: 0,
             skipped: 0,
             bytes: 0,
+            documents: 0,
             startedAt: new Date().toISOString()
         });
         void this.pass()
@@ -238,9 +281,14 @@ export class Backfill {
                     return;
                 }
                 this.options.store.setMeta(completedAtKey, new Date().toISOString());
+                this.options.store.setMeta(walkKey, String(walkVersion));
                 this.report({ ...this.progressState, state: "done", finishedAt: new Date().toISOString() });
                 this.options.log.info(
-                    { containers: this.progressState.containers, requests: this.progressState.requests },
+                    {
+                        containers: this.progressState.containers,
+                        requests: this.progressState.requests,
+                        documents: this.progressState.documents
+                    },
                     "the local copy finished a pass"
                 );
             })
@@ -402,14 +450,40 @@ export class Backfill {
             if (this.cancelled) {
                 return;
             }
-            const answer = await this.request(`/api/containers/${encodeURIComponent(id)}/crdt?kind=${kind}`);
-            if (!answer || answer.status !== 200) {
+            // Fetched but not kept: these bytes belong in the peer, and nothing reads this URL back
+            // out of the cache. Keeping them too would double the disk cost of every document.
+            const answer = await this.request(`/api/containers/${encodeURIComponent(id)}/crdt?kind=${kind}`, {
+                keep: false
+            });
+            if (!answer) {
+                continue;
+            }
+            if (answer.status !== 200) {
+                /*
+                 * **Said out loud, once, rather than swallowed.**
+                 *
+                 * This was a bare `continue`, and it hid the whole bug: the route wanted a plugin
+                 * service token, the walk carries the window's user bearer, and so every document
+                 * request on the instance was answered `401 Invalid service token` while the pass
+                 * reported itself finished. A copy that cannot fetch documents is a copy that opens
+                 * blank, and that is worth a line in the log even though the walk carries on — the
+                 * rows, listings and projections it is collecting are still worth having.
+                 */
+                if (!this.saidRefused) {
+                    this.saidRefused = true;
+                    this.options.log.warn(
+                        { id, kind, status: answer.status },
+                        "the server will not give this copy its documents; containers will open empty offline"
+                    );
+                }
                 continue;
             }
             try {
                 const { snapshot } = JSON.parse(answer.body.toString("utf8")) as { snapshot?: string };
-                if (snapshot) {
-                    documents.apply(id, kind, Buffer.from(snapshot, "base64"));
+                // An empty snapshot is the ordinary answer for a container with no document of that
+                // kind, and applying nothing is not copying something.
+                if (snapshot && documents.apply(id, kind, Buffer.from(snapshot, "base64"))) {
+                    this.report({ ...this.progressState, documents: this.progressState.documents + 1 });
                 }
             } catch (error) {
                 this.options.log.debug({ err: error, id, kind }, "a snapshot could not be applied");
@@ -447,13 +521,28 @@ export class Backfill {
             this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
             return { status: 200, body: held.body };
         }
-        return this.request(path);
+        const answer = await this.request(path);
+        // A 403 or a 404 is an ordinary answer to a walk: an ACL that does not reach here, or a
+        // container deleted between being listed and being asked for. Either way there is no page to
+        // parse, and the callers of this read "nothing" rather than having to check a status.
+        return answer?.status === 200 ? answer : undefined;
     }
 
-    /** A fetch that always goes to the server, paced and backing off when told to. */
-    private async request(path: string): Promise<{ status: number; body: Buffer } | undefined> {
+    /**
+     * A fetch that always goes to the server, paced and backing off when told to.
+     *
+     * **Hands back what the server said, refusal and all.** It used to answer `undefined` for anything
+     * that was not a 200, which reads well at the two call sites that only want a body and hid the
+     * only evidence of the bug at the third: every snapshot request was answered `401` and arrived
+     * here as an indistinguishable "nothing". Whether a status is worth acting on is the caller's
+     * question, and {@link fetch} above is where the "not 200 means nothing" rule now lives.
+     */
+    private async request(
+        path: string,
+        options?: { keep?: boolean }
+    ): Promise<{ status: number; body: Buffer } | undefined> {
         await this.pace();
-        const answer = await this.options.warm(path);
+        const answer = await this.options.warm(path, options);
         this.spent(answer);
         this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
         if (!answer) {
@@ -471,14 +560,12 @@ export class Backfill {
                 return undefined;
             }
             await this.pace();
-            const again = await this.options.warm(path);
+            const again = await this.options.warm(path, options);
             this.spent(again);
             this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
-            return again?.status === 200 ? again : undefined;
+            return again;
         }
-        // A 403 or a 404 is an ordinary answer to a walk: an ACL that does not reach here, or a
-        // container deleted between being listed and being asked for.
-        return answer.status === 200 ? answer : undefined;
+        return answer;
     }
 
     /** Remembers what the server said is left, which is what the pacing below spends. */

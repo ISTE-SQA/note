@@ -9748,3 +9748,57 @@ the sixth. When an app insists it cannot reach something, ask what a plain socke
 explaining why the app might be wrong.
 
 **Published 0.1.22 (win-x64)**, verified through 4242: 112,657,765 bytes, sha512 matching disk.
+
+## 2026-09-01 — "Everything" copied everything except the documents
+
+_"The desktop app is in the mode sync everything; however, when I open documents that I have never
+opened, I just see an empty document if in offline mode."_
+
+**The walk could not fetch a single document, and said it was finished.** `GET
+/api/containers/:id/crdt` was `requirePluginService` (ADR 0036) on the reasoning that a browser has
+the document over the sync socket and no business with somebody else's bytes. True, and too wide by
+exactly one caller: the "Everything" walk carries the **window's user bearer** — it has no credential
+of its own — so every snapshot request on the instance came back `401 Invalid service token`.
+Confirmed in one line against the running server before anything was changed.
+
+`Backfill.document` swallowed that with a bare `continue`, and `Backfill.request` had already
+flattened every status to `undefined` before it arrived, so the pass reported `done` with a full bar.
+The copy held every row, listing, text projection and blob on the instance and not one document. A
+container nobody had opened before therefore opened **blank** — the precise failure the setting is
+bought to prevent, in the one mode that promises it will not happen.
+
+- **The route is `requireUserOrService`**, with `requireActor(…, "view")` deciding what each may read.
+  No new exposure: `ws/sync.ts` hands the same bytes to anyone `acl.resolve` answers for, so it is the
+  same door with the same guard. The `PUT` is untouched and stays a service's alone. ADR 0036 and
+  ADR 0103 both carry the amendment.
+- **The snapshot is fetched and not kept.** ADR 0103 said it went into the peer "rather than kept as a
+  response"; `warm` kept everything, so each document was also cached as base64 under a URL nothing
+  reads — a second copy, a third larger than the one that gets used. `warm(path, { keep: false })`.
+- **The watermark is versioned.** A watermark is a claim about a walk and is worth what that walk was
+  fetching. Every copy carrying version 1's has no content in it, so it counts as no watermark and the
+  next launch walks again — otherwise somebody who already chose "Everything" and already waited would
+  install the fix and wait up to six hours more.
+- **A refusal is said out loud**, once per pass: _the server will not give this copy its documents;
+  containers will open empty offline_. A walk that cannot fetch documents is otherwise indistinguishable
+  from one that worked.
+
+**Why nothing caught it, which is the part worth keeping.** The desktop suite drives a fake server and
+the fake answered `200` — it asserted the walk copies documents, and it did, into a mock, while the
+platform refused every one. The server suite exercised the route with a service token: the credential
+that always worked. Neither was wrong about what it tested; between them was the one combination
+nobody ran. `e2e-offline` now closes it — the real walk, the real route, the real peer, the real shell,
+opening a document that has never been opened with the proxy shut. It fails on the old route.
+
+Wiring that test found a second instance of the same gap: the harness had never run the **plugin asset
+pass** (ADR 0105) that `main.ts` runs on every setting that keeps anything. A document whose bytes are
+in the peer still opens blank if the code that draws documents is not on the machine, and it looks
+identical from outside — a pass was spent proving the words were missing when what was missing was
+`dev.note.document`.
+
+**Also:** the document measure is 84rem, up from 56rem, on both surfaces at once (asked for as "50%
+higher"). Verified in the browser rather than in a test — content 1239px wide in a 1600px window,
+against a 896px cap before.
+
+**The server half is the one that matters** and reaches every installed app as soon as the instance is
+updated: 0.1.22 already asks for the right URL and will start getting answers. A new installer only
+buys the immediate re-walk, the halved disk cost and the warning.

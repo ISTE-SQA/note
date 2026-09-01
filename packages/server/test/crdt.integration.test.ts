@@ -596,3 +596,93 @@ describe("live synchronisation", () => {
         }
     });
 });
+
+/**
+ * The route the desktop app's "Everything" walk copies documents with (ADR 0041).
+ *
+ * It was a plugin service's alone, on the reasoning that a browser has the document over the sync
+ * socket and no business with somebody else's bytes. The desktop app is neither: it has no socket to
+ * subscribe on behalf of a container nobody has opened, and its walk carries the window's own user
+ * bearer. So every snapshot request it made was answered `401 Invalid service token`, the walk
+ * swallowed it, and a copy that reported itself complete had rows, listings, projections and blobs in
+ * it and not one document. Opening a page offline that you had not already opened showed an empty
+ * document.
+ *
+ * The desktop tests could not catch this — they drive a fake server, and the fake answered 200. This
+ * is the claim about the platform, against the real ACL.
+ */
+describe("reading a container's snapshot as the person who owns it", () => {
+    const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+
+    beforeAll(async () => {
+        await db.insert(users).values({
+            id: stranger.id,
+            email: stranger.email,
+            displayName: "Somebody else",
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        await db
+            .insert(identities)
+            .values({ id: uuidv7(), userId: stranger.id, provider: "local", subject: stranger.id });
+        await containers.ensureUserRoot(stranger.id);
+        const login = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: stranger.email, password }
+        });
+        stranger.token = login.json().accessToken as string;
+    });
+
+    /** Asked for exactly as `Backfill.document` asks for it, query and all. */
+    function ask(containerId: string, kind: "content" | "tree", token: string) {
+        return app.server.inject({
+            method: "GET",
+            url: `/api/containers/${containerId}/crdt?kind=${kind}`,
+            headers: { authorization: `Bearer ${token}` }
+        });
+    }
+
+    it("hands over the content a walk needs to open it offline", async () => {
+        const containerId = await newContainer("Never opened");
+        const service = new CrdtService(db, app.server.log);
+        const author = clientDoc(77);
+        await service.applyUpdate(containerId, "content", author.update("what was written here"), "peer-77");
+
+        const read = await ask(containerId, "content", user.token);
+        expect(read.statusCode).toBe(200);
+
+        // Not merely a 200: the bytes have to be the document, because a snapshot that decoded to an
+        // empty doc would produce exactly the symptom this route was fixed for.
+        const copy = new LoroDoc();
+        copy.import(Uint8Array.from(Buffer.from(read.json().snapshot as string, "base64")));
+        expect(copy.getText("body").toString()).toBe("what was written here");
+    });
+
+    it("hands over the tree document too, which is what a directory holds", async () => {
+        const read = await ask(rootId, "tree", user.token);
+        expect(read.statusCode).toBe(200);
+        expect(typeof read.json().snapshot).toBe("string");
+    });
+
+    /**
+     * The exposure is unchanged, which is the whole argument for opening the route: `ws/sync.ts`
+     * hands the same bytes to anyone `acl.resolve` answers for, so this is the same door with the
+     * same guard. Somebody with no grant gets 404 — not 403 — because "you may not read this" and
+     * "this does not exist" must stay indistinguishable to anyone probing for ids.
+     */
+    it("tells somebody with no grant that there is nothing there", async () => {
+        const containerId = await newContainer("Private");
+        const refused = await ask(containerId, "content", stranger.token);
+        expect(refused.statusCode).toBe(404);
+    });
+
+    it("still refuses a request with no credential at all", async () => {
+        const containerId = await newContainer("Unauthenticated");
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${containerId}/crdt?kind=content`
+        });
+        expect(refused.statusCode).toBe(401);
+    });
+});

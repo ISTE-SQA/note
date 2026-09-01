@@ -76,6 +76,15 @@ interface Row {
 const rows = shallowRef<Row[]>([]);
 const loading = ref(true);
 const failure = ref("");
+/** True while pages are still arriving, so a partial list never looks like a complete one. */
+const filling = ref(false);
+/**
+ * Which listing is the current one. Folders are clicked faster than a large one pages, and the loser
+ * of that race must not append its rows to the winner's.
+ */
+let listing = 0;
+/** The server's maximum. The cost of listing a folder is round trips, not rows. */
+const pageSize = 500;
 const refreshing = ref(false);
 const checkedAt = ref<number>();
 
@@ -293,7 +302,21 @@ function rowFor(thread: Container, summary: ThreadSummary): Row {
 }
 
 /**
- * The whole folder, listed again.
+ * The whole folder, listed again — and **the whole of it**.
+ *
+ * This used to ask for two hundred conversations and stop, with nothing anywhere saying so. A folder
+ * with more than that was a folder whose older mail did not exist: not scrolled past, not paged in
+ * later, simply absent — and the filter above the list, which searches the rows in hand, would answer
+ * "No thread matches" for a conversation that was sitting in the mailbox.
+ *
+ * Two hundred was also the wrong two hundred. The rows are ordered *here*, newest activity first,
+ * while the platform pages a level by sort key — so the cut was not "the newest two hundred" but two
+ * hundred arbitrary ones with a plausible order imposed on them afterwards.
+ *
+ * So it takes every page. The first is drawn as soon as it lands and the rest arrive behind it, which
+ * is why the sort runs per page rather than at the end: the list is usable immediately and correct
+ * shortly after, and `filling` is what says the difference out loud rather than leaving a short list
+ * looking complete.
  *
  * `quiet` for a reload nobody asked for — one the mirror or a read receipt set off. Without it the
  * list puts up "Loading…" in place of itself and comes back at the top, which is the right thing when
@@ -304,22 +327,49 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         loading.value = true;
     }
     failure.value = "";
+    const mine = ++listing;
     try {
-        const page = await props.ctx.containers.children(folderId.value, { limit: 200 });
-        const described = await Promise.all(page.items.map((child) => describe(child)));
-        // Newest conversation first, which is what every mail client does and what the tree cannot
-        // do: the sidebar orders by sort key, and a thread's position there is where it was created.
-        rows.value = described.filter((row): row is Row => row !== undefined).sort((left, right) => right.at - left.at);
-        void follow();
-        if (!options.quiet) {
-            // A reveal is a scroll of its own, and the two must not both run: putting the list back
-            // where it was and then jumping somewhere else is one jump too many, in that order.
-            void (revealed.value ? showRevealed() : restoreScroll());
-        }
+        let after: string | undefined;
+        let drawn = false;
+        const collected: Row[] = [];
+        do {
+            const page = await props.ctx.containers.children(folderId.value, {
+                limit: pageSize,
+                ...(after ? { after } : {})
+            });
+            const described = await Promise.all(page.items.map((child) => describe(child)));
+            if (mine !== listing) {
+                // A newer listing has started — a folder was clicked while this one was paging. Its
+                // rows are the ones on screen and this answer is for a question nobody is asking.
+                return;
+            }
+            collected.push(...described.filter((row): row is Row => row !== undefined));
+            // Newest conversation first, which is what every mail client does and what the tree cannot
+            // do: the sidebar orders by sort key, and a thread's position there is where it was created.
+            rows.value = [...collected].sort((left, right) => right.at - left.at);
+            after = page.nextCursor ?? undefined;
+            filling.value = after !== undefined;
+            if (!drawn) {
+                drawn = true;
+                loading.value = false;
+                void follow();
+                if (!options.quiet) {
+                    // A reveal is a scroll of its own, and the two must not both run: putting the list
+                    // back where it was and then jumping somewhere else is one jump too many, in that
+                    // order.
+                    void (revealed.value ? showRevealed() : restoreScroll());
+                }
+            }
+        } while (after);
     } catch (error) {
-        failure.value = error instanceof Error ? error.message : String(error);
+        if (mine === listing) {
+            failure.value = error instanceof Error ? error.message : String(error);
+            filling.value = false;
+        }
     } finally {
-        loading.value = false;
+        if (mine === listing) {
+            loading.value = false;
+        }
     }
 }
 
@@ -823,7 +873,15 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             @scroll.capture="onScroll"
         >
             <div class="flex flex-col gap-3 px-5 pt-4 pb-8 text-[0.875rem] text-foreground" :class="reading && 'pr-3'">
-                <header class="flex items-center gap-2">
+                <!--
+                    Pinned rather than scrolled away with the rows. It is a filter over the list under
+                    it, so it has to be reachable from wherever in that list somebody has got to; a
+                    search box you have to scroll back to the top to reach is a search box for the top
+                    of the list. `-mx-5 px-5` takes it back out to the full width of the scroller so
+                    the rows do not show through beside it, and the background is opaque for the same
+                    reason.
+                -->
+                <header class="sticky -top-4 z-10 -mx-5 -mt-4 flex items-center gap-2 bg-background px-5 pt-4 pb-2">
                     <Input
                         v-model="filter"
                         class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
@@ -865,7 +923,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     Nothing mirrored here yet. The server checks every minute; the button checks now.
                 </p>
                 <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
-                    No thread matches “{{ filter }}”.
+                    No thread matches “{{ filter }}”{{ filling ? ", so far — the folder is still loading" : "" }}.
                 </p>
 
                 <ul v-else class="mail-rows">
@@ -903,6 +961,16 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                         </button>
                     </li>
                 </ul>
+
+                <!--
+                    A folder that is still arriving says so, at the end, where somebody who has
+                    scrolled to the bottom is looking. Without it a list that stopped early and a list
+                    that finished are the same picture — which is exactly how two hundred conversations
+                    passed for a whole mailbox.
+                -->
+                <p v-if="filling" class="px-[0.1rem] py-2 text-muted-foreground" data-testid="mail-list-filling">
+                    Still loading this folder…
+                </p>
             </div>
         </ScrollArea>
 

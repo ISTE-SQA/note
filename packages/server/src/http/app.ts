@@ -244,16 +244,42 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         parseOptions: { sameSite: "strict" }
     });
 
+    /**
+     * Two budgets, in two buckets: what a request **costs** decides which one it spends.
+     *
+     * **Global**, and it was not always. `global: false` meant the limiter applied only to routes
+     * that opted in, which was six of them. Everything else — search, exports, plugin RPC, blob
+     * downloads, batch content reads — had no ceiling at all, which is a fine arrangement for a
+     * laptop and the wrong one for an endpoint a whole university can reach.
+     *
+     * **But one number over both kinds was wrong in the other direction.** A `GET` here is a
+     * primary-key or index read answered out of this platform's own database and object store. The
+     * expensive operations are all `POST`, because each of them creates a job or a query rather than
+     * fetching a row: `/search`, `/export`, `/mirror`, a plugin RPC, a turn with a model. Six hundred
+     * a minute is a sensible ceiling for those and an absurd one for reading rows — and it showed up
+     * as soon as something actually read a lot of them. The desktop app's "Everything" walk
+     * (ADR 0041) copies an instance at four requests per container; ten thousand containers took over
+     * an hour, nearly all of it asleep waiting out windows. The limit was doing nothing about load
+     * and everything about making a supported feature unusable.
+     *
+     * So `GET` and `HEAD` spend {@link Config.API_READ_RATE_LIMIT} — thirty thousand a minute by
+     * default, against a measured capacity of 800–1380 reads a second on the development box — and
+     * everything else spends {@link Config.API_RATE_LIMIT}.
+     *
+     * **They must be separate buckets, not one bucket with two ceilings.** `max` is consulted per
+     * request against a count kept per key, so sharing a key would mean a walk that had legitimately
+     * made five thousand reads then failed the next `POST` — its count is over that route's lower
+     * max. Reading a lot would lock you out of writing, which is a worse bug than the one being
+     * fixed. The class is therefore part of the key.
+     *
+     * Routes that name their own `rateLimit` — login, refresh, plugin assets, and the rest — are
+     * untouched by this and are already isolated: `@fastify/rate-limit` gives each of them a child
+     * store of its own, so they neither spend nor are starved by these two.
+     */
+    const reads = (request: { method: string }): boolean => request.method === "GET" || request.method === "HEAD";
     await server.register(rateLimit, {
-        // **Global**, and it was not always. `global: false` meant the limiter applied only to routes
-        // that opted in, which was six of them: login, refresh, invite redemption, plugin assets,
-        // view-group updates and notification emit. Everything else — search, exports, plugin RPC,
-        // blob downloads, batch content reads — had no ceiling at all, which is a fine arrangement
-        // for a laptop and the wrong one for an endpoint a whole university can reach. A budget
-        // every route shares is the honest default; the ones that need a different number say so
-        // per route, and still do.
         global: true,
-        max: config.API_RATE_LIMIT,
+        max: (request) => (reads(request) ? config.API_READ_RATE_LIMIT : config.API_RATE_LIMIT),
         timeWindow: "1 minute",
         // Rate limits are per account where we know it, per address otherwise. Without this an
         // office behind one NAT shares a single bucket.
@@ -265,10 +291,13 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         // gives a stable per-session key this early, without verifying anything; folding the address
         // in as well means a caller cannot escape their own bucket by inventing tokens, because the
         // address half does not move.
+        //
+        // The class goes on the end, which is what makes the two budgets two buckets.
         keyGenerator: (request) => {
             const header = request.headers.authorization;
             const credential = header?.startsWith("Bearer ") ? createHash("sha256").update(header).digest("hex") : "";
-            return credential ? `${request.ip}:${credential}` : request.ip;
+            const caller = credential ? `${request.ip}:${credential}` : request.ip;
+            return `${caller}:${reads(request) ? "read" : "write"}`;
         },
         // The probes are how the orchestrator decides whether to restart this process. Rate-limiting
         // them would turn a busy minute into a restart loop.

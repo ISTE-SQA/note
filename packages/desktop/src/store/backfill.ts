@@ -36,10 +36,12 @@ import type { WarmedResponse as WarmedAnswer } from "../origin.js";
  *
  * **As fast as the server says it may go**, which is not a constant this file gets to guess. Every
  * answer carries `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset`, so the walk
- * spends what is actually there: it bursts at up to {@link burstPerSecond} until the budget is down
- * to a small reserve, then waits out the window and goes again. An instance that raises
- * `API_RATE_LIMIT` gets a proportionally faster copy with nothing changed here, which is the right
- * knob for somebody with tens of thousands of containers to reach for.
+ * spends what is actually there: it goes at the rate the server's own limit implies, until the budget
+ * is down to a small reserve, then waits out the window and goes again. An instance that raises
+ * `API_READ_RATE_LIMIT` gets a proportionally faster copy with nothing changed here, which is the
+ * right knob for somebody with tens of thousands of containers to reach for — and until 2026-09-01
+ * that sentence was false, because a constant of fifty a second capped the walk below every budget
+ * an operator could set. See {@link Backfill.gap}.
  *
  * The reserve — a tenth of the limit, and never less than twenty — is the whole of the politeness.
  * The limiter is keyed by address **and bearer** and this walk carries the window's own, so it is
@@ -194,15 +196,34 @@ export const walkKey = "backfill.walk";
 export const walkVersion = 2;
 
 /**
- * The fastest it will go while the budget is fat, whatever the budget says.
+ * How fast to go against a server that has **not said** what it will take.
  *
  * Not politeness — the reserve is what does that — but a floor under the gap between requests, so a
- * server that sends no rate-limit headers at all is walked briskly rather than flooded.
+ * server sending no rate-limit headers at all is walked briskly rather than flooded. When a server
+ * does state a limit, {@link Backfill.perSecond} spends that instead: this number used to apply
+ * either way, which quietly made it the walk's real ceiling and the class's "as fast as the server
+ * says it may go" a claim rather than a description.
  */
 const burstPerSecond = 50;
 
-/** How many requests are in flight at once. */
-const concurrency = 6;
+/**
+ * The absolute ceiling, whatever a header says.
+ *
+ * A limit is read off a response, and a response can be wrong — a proxy that rewrites headers, a
+ * window that is not the minute this assumes. Five hundred a second is roughly half of what the
+ * platform measurably answers on one box, so a misread header costs a burst rather than an outage.
+ */
+const maxPerSecond = 500;
+
+/**
+ * How many requests are in flight at once.
+ *
+ * Raised from six with the budget: over a tunnel or a VPN — which is how a desktop app usually
+ * reaches its instance — the round trip, not the rate limit, is what decides throughput, and the only
+ * answer to a round trip is to have more than one in the air. Twelve containers in flight is still
+ * modest against a server that answers 800 reads a second at six.
+ */
+const concurrency = 12;
 
 /**
  * How many children are asked for at a time.
@@ -241,14 +262,15 @@ export class Backfill {
     private standDown: string | undefined;
     private running = false;
     private cancelled = false;
-    private readonly gapMs: number;
+    /** The gap to leave between requests when the server has said nothing about its budget. */
+    private readonly unstatedGapMs: number;
     private readonly sleep: (ms: number) => Promise<void>;
     private lastRequestAt = 0;
     /** What the server last said was left of this caller's minute, and when the minute turns over. */
     private budget: { limit: number; remaining: number; resetAt: number } | undefined;
 
     constructor(private readonly options: BackfillOptions) {
-        this.gapMs = 1000 / (options.burstPerSecond ?? burstPerSecond);
+        this.unstatedGapMs = 1000 / (options.burstPerSecond ?? burstPerSecond);
         this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms).unref?.()));
     }
 
@@ -687,11 +709,38 @@ export class Backfill {
      * The gate every request passes through: spend the budget, then wait for the next one.
      *
      * Two rules and nothing else. While the server says there is more than the reserve left, go —
-     * separated only by {@link burstPerSecond}, which exists so that a server sending no headers at
-     * all is still walked rather than flooded. When the reserve is reached, sleep until the window
-     * turns over and start again. That is what makes the copy as fast as the instance allows and no
-     * faster, with the size of the instance and the operator's `API_RATE_LIMIT` as the only inputs.
+     * separated by {@link Backfill.gap}, which is the server's own stated rate, or
+     * {@link burstPerSecond} if it has stated nothing. When the reserve is reached, sleep until the
+     * window turns over and start again. That is what makes the copy as fast as the instance allows
+     * and no faster, with the size of the instance and the operator's `API_READ_RATE_LIMIT` as the
+     * only inputs.
      */
+    /**
+     * The gap to leave between requests, which is **the server's own stated rate** when it states one.
+     *
+     * `x-ratelimit-limit` is a budget per window and this platform's window is a minute, so a limit of
+     * 30,000 is five hundred a second and the walk goes at five hundred a second. That is what "as
+     * fast as the server says it may go" has always claimed and did not do: a constant capped it at
+     * fifty however generous the instance was, so raising `API_READ_RATE_LIMIT` did nothing here and
+     * the copy stayed slow for a reason no operator could see or change.
+     *
+     * Two guards on trusting a header. {@link maxPerSecond} is the ceiling whatever it says — a proxy
+     * that rewrites headers, or a deployment whose window is not a minute, then costs a burst rather
+     * than an outage. And with no header at all it falls back to {@link burstPerSecond}, which is the
+     * conservative number for a server that has told us nothing.
+     */
+    private gap(): number {
+        if (!this.budget) {
+            return this.unstatedGapMs;
+        }
+        // The server's rate, not the faster of the two: a limit is an instruction, and an instance
+        // that keeps a small one is asking to be walked slowly. It is the same throughput either way
+        // — at fifty a second against six hundred a minute the walk spent its budget in twelve
+        // seconds and slept for the other forty-eight — and this is the version without the sawtooth.
+        const perSecond = Math.min(maxPerSecond, Math.max(1, this.budget.limit / 60));
+        return 1000 / perSecond;
+    }
+
     private async pace(): Promise<void> {
         while (!this.cancelled && this.budget && this.budget.remaining <= reserveFor(this.budget.limit)) {
             const wait = Math.max(1000, this.budget.resetAt - Date.now());
@@ -714,7 +763,7 @@ export class Backfill {
             delete moving.message;
             this.report(moving);
         }
-        const wait = this.gapMs - (Date.now() - this.lastRequestAt);
+        const wait = this.gap() - (Date.now() - this.lastRequestAt);
         if (wait > 0) {
             await this.sleep(wait);
         }

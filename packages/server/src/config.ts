@@ -128,15 +128,48 @@ const configSchema = z
          */
         SECRETS_KEY: z.string().default(""),
         /**
-         * The budget every route shares, per minute, counted per account where there is one and per
-         * address otherwise. The limiter is registered globally, so this is the ceiling on anything
-         * that does not name a number of its own — search, exports, plugin RPC, blob reads.
+         * The budget for everything that **changes** something, per minute, counted per account where
+         * there is one and per address otherwise: writes, and the POSTs whose answer is a computation
+         * somewhere else — search, exports, plugin RPC, a turn with a model.
          *
-         * Six hundred is a busy person with several tabs open and a document full of images, several
-         * times over. It is configuration rather than a constant for the same reason the two below
-         * are: the end-to-end suite drives eight browser contexts from one address.
+         * Six hundred is a busy person with several tabs open, several times over. It is
+         * configuration rather than a constant for the same reason the others here are: the
+         * end-to-end suite drives eight browser contexts from one address.
+         *
+         * **Reads have their own, much larger budget** — see {@link API_READ_RATE_LIMIT}, and the
+         * registration in `http/app.ts` for why they are separate buckets rather than one number.
          */
         API_RATE_LIMIT: z.coerce.number().int().min(30).max(1_000_000).default(600),
+        /**
+         * The budget for `GET`, per minute, in a bucket of its own.
+         *
+         * **Why this is not the same number.** A limit is a statement about what a request costs, and
+         * the two kinds do not cost the same: a `GET` here is a primary-key or index read out of this
+         * platform's own database and object store, while the expensive things — a full-text query,
+         * an export, a mirror, an RPC into a plugin service, a model turn — are all `POST` by design,
+         * because each of them creates a job or a query rather than fetching a row. One number over
+         * both meant the cheap half was throttled by a ceiling chosen for the expensive half.
+         *
+         * **What made that visible.** The desktop app's "Everything" walk (ADR 0041) copies an
+         * instance by asking for the same URLs a client would, four requests per container. Against
+         * six hundred a minute — minus the tenth it leaves for the person using the app — a ten
+         * thousand container instance takes over an hour, and the walk spends most of it asleep
+         * waiting out windows it did not need. The limit was doing nothing about load and everything
+         * about making a supported feature unusable.
+         *
+         * **Thirty thousand, and the number is measured rather than guessed.** On the development box
+         * — the whole stack running, Postgres beside it — `GET /api/containers/:id` answers at 176/s
+         * against one connection, 800/s against six and 1380/s against twenty-four. Six hundred a
+         * minute is *ten a second*: two orders of magnitude below what the process can do, which is
+         * not a safety margin, it is a number nobody had measured. Five hundred a second per session
+         * leaves the server most of its capacity while letting one caller copy an instance in
+         * minutes instead of hours.
+         *
+         * It is still a ceiling, and that is deliberate: a runaway loop is caught, and one session
+         * cannot take the whole process. What it is not any more is a pacing mechanism for a feature
+         * that is supposed to work.
+         */
+        API_READ_RATE_LIMIT: z.coerce.number().int().min(60).max(10_000_000).default(30_000),
         /**
          * How many reverse proxies sit in front of this process. `0` — the default — means none, and
          * `request.ip` is then the address of the socket.
@@ -163,14 +196,21 @@ const configSchema = z
          * unauthenticated by design (see `plugins/assets.ts`), so there is no account to count
          * against, and one office behind one NAT is one bucket.
          *
-         * Six hundred is a first page load for a person with a few plugins installed, several times
-         * over. It is a number rather than a constant for the same reason the one above is: the
-         * end-to-end suite runs its spec files in parallel, and eight cold browser contexts pulling
-         * every chunk of every plugin through one address is precisely the shape this refuses —
-         * which showed up as plugin views that never mounted, in whichever spec happened to be
-         * loading when the minute filled.
+         * **Six thousand, and it was six hundred.** A first page load for a person with a few plugins
+         * installed is a few hundred chunks, so the old number was a couple of page loads — which
+         * held for a browser and not for the two callers that fetch *whole* bundles: the end-to-end
+         * suite, eight cold contexts through one address, and the desktop app's plugin-asset pass
+         * (ADR 0105), which copies every file of every plugin so that what has been copied can also
+         * be opened. Both hit it, and both look like something else when they do — plugin views that
+         * never mount, in whichever spec happened to be loading when the minute filled.
+         *
+         * This is the same misjudgement as the one {@link API_READ_RATE_LIMIT} documents, in a
+         * smaller place: an asset is an immutable, content-hashed file served out of object storage,
+         * which is about the cheapest thing this process does, and it was carrying a ceiling sized
+         * for something expensive. The e2e suite and the dev `.env` both raise it, and a default that
+         * every real deployment overrides is a default that is wrong.
          */
-        PLUGIN_ASSET_RATE_LIMIT: z.coerce.number().int().min(60).max(100_000).default(600),
+        PLUGIN_ASSET_RATE_LIMIT: z.coerce.number().int().min(60).max(100_000).default(6_000),
         /**
          * Token refreshes per minute. Address-keyed for the same unavoidable reason as the two above:
          * the refresh cookie *is* the credential, so there is no principal on the request to count

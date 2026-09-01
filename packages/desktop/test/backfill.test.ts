@@ -471,6 +471,101 @@ describe("the local copy's walk", () => {
         expect(backfill.progress().state).toBe("done");
     });
 
+    /**
+     * The walk goes at the rate the server states, which is the whole point of reading the headers.
+     *
+     * Until 2026-09-01 a constant of fifty a second capped it below any budget an operator could set,
+     * so `API_READ_RATE_LIMIT` was a knob that did nothing to the copy — the documented "as fast as
+     * the server says it may go" was a claim rather than a description. A generous instance must
+     * produce short gaps and a conservative one long ones, from the same code.
+     */
+    it("paces itself at the rate the server's own limit implies", async () => {
+        const gaps: number[] = [];
+        const walkAgainst = async (limit: number): Promise<void> => {
+            const rows = server();
+            const backfill = new Backfill({
+                warm: async (path) => {
+                    const value = rows.get(path);
+                    return {
+                        status: 200,
+                        body: Buffer.from(
+                            value === undefined ? "{}" : typeof value === "string" ? value : JSON.stringify(value)
+                        ),
+                        // Never near the reserve, so the only thing shaping the pace is the gap.
+                        rate: { limit, remaining: limit, resetSeconds: 60 }
+                    };
+                },
+                held: () => undefined,
+                keep: () => {},
+                store: { meta: () => undefined, setMeta: () => {} },
+                log,
+                sleep: async (ms) => void gaps.push(ms),
+                // What it would use if the server said nothing. The server says something here, so a
+                // budget above this has to beat it.
+                burstPerSecond: 50
+            });
+            backfill.start();
+            await settle(backfill);
+        };
+
+        await walkAgainst(30_000);
+        // 30,000 a minute is 500 a second, which is a 2 ms gap — not the 20 ms the constant implies.
+        const generous = Math.max(...gaps);
+        expect(generous).toBeLessThanOrEqual(2);
+
+        gaps.length = 0;
+        await walkAgainst(600);
+        // An operator who keeps the old number gets the old speed: 600 a minute is ten a second.
+        expect(Math.max(...gaps)).toBeGreaterThan(50);
+    });
+
+    /**
+     * A header is a claim, and the walk does not follow one off a cliff.
+     *
+     * A proxy that rewrites these, or a deployment whose window is not the minute this assumes, must
+     * cost a burst rather than an outage on somebody's instance.
+     *
+     * Written as a comparison rather than as an absolute, because the absolute is not stable: `pace`
+     * sleeps for what is *left* of the gap, so a request that took a millisecond on its own leaves a
+     * one-millisecond sleep and the exact numbers wobble. What does not wobble is that a limit far
+     * above the ceiling paces exactly like a limit at it — which is the clamp — where without the
+     * clamp the enormous one would ask for no gap at all.
+     */
+    it("will not exceed its own ceiling however large the server's limit is", async () => {
+        const longest = async (limit: number): Promise<number> => {
+            const gaps: number[] = [];
+            const rows = server();
+            const backfill = new Backfill({
+                warm: async (path) => {
+                    const value = rows.get(path);
+                    return {
+                        status: 200,
+                        body: Buffer.from(
+                            value === undefined ? "{}" : typeof value === "string" ? value : JSON.stringify(value)
+                        ),
+                        rate: { limit, remaining: limit, resetSeconds: 60 }
+                    };
+                },
+                held: () => undefined,
+                keep: () => {},
+                store: { meta: () => undefined, setMeta: () => {} },
+                log,
+                sleep: async (ms) => void gaps.push(ms),
+                burstPerSecond: 50
+            });
+            backfill.start();
+            await settle(backfill);
+            expect(backfill.progress().state).toBe("done");
+            return Math.max(0, ...gaps);
+        };
+
+        // 30,000 a minute is 500 a second, which is the ceiling: a 2 ms gap.
+        expect(await longest(30_000)).toBe(2);
+        // A hundred million a minute would be 1.6 million a second. It is paced identically, because
+        // the ceiling — not the header — is what decides once the header is past it.
+        expect(await longest(100_000_000)).toBe(2);
+    });
+
     it("stops where it is asked to, and does not claim it finished", async () => {
         const it_ = harness();
         const backfill = it_.make();

@@ -10003,3 +10003,67 @@ Checked rather than assumed, which is step 4 of the release flow:
 **For whoever tests this:** launch the app once **online** after updating, then go offline. The walk
 runs at launch and needs a reachable server to run against; testing offline first measures the
 previous copy. See [[note-offline-app-runs-the-old-shell]] for the general shape of that trap.
+
+## 2026-09-01 — a read is not a write, and the limit had never been measured
+
+"Get rid of the server rate limit for downloading stuff (or at least that absurdly low one) — it will
+need to download tens of thousands of things in the future, that would take forever." It would.
+
+`API_RATE_LIMIT` was **600 a minute for every route on the platform** — ten a second, shared by every
+kind of request there is. The desktop app's "Everything" walk asks four times per container, so the
+walk spent almost all of its life asleep, waiting out windows.
+
+### What the number should have been, measured rather than guessed
+
+`GET /api/containers/:id` against the development box, with the whole stack and Postgres beside it:
+
+```
+  1 connection    176 req/s
+  6 connections   800 req/s
+ 24 connections  1382 req/s
+```
+
+Ten a second was **two orders of magnitude below capacity**. That is not a safety margin; it is a
+number nobody had ever put a stopwatch to.
+
+### A limit is a statement about what a request costs
+
+The two kinds do not cost the same, and the split is already in the shape of the API: a `GET` here is
+a primary-key or index read out of this platform's own database and object store, while every
+expensive operation is a `POST` — `/search`, `/export`, `/mirror`, a plugin RPC, a turn with a model —
+because each of them creates a job or a query rather than fetching a row. One number over both meant
+the cheap half was throttled by a ceiling chosen for the expensive half.
+
+So: `GET` and `HEAD` spend `API_READ_RATE_LIMIT`, default **30,000/min (500/s)**; everything else
+keeps `API_RATE_LIMIT` at 600. `PLUGIN_ASSET_RATE_LIMIT` went 600 → 6,000 for the same reason — an
+immutable content-hashed file out of object storage is the cheapest thing this process does, and both
+the e2e suite and the dev `.env` were already overriding a default that was simply wrong.
+
+**They have to be two buckets, not one bucket with two ceilings.** `max` is consulted per request
+against a count kept per key, so a shared key would mean a caller who had legitimately made 5,000
+reads then failed their next `POST` — reading a lot would lock you out of writing, which is a worse
+bug than the one being fixed. The class is part of the key.
+`packages/server/test/rate-limit.integration.test.ts` is six tests over exactly that, and the one
+about starvation fails if anyone ever simplifies the class back out of the key.
+
+### The client half, without which none of it is visible
+
+`Backfill` documented itself as going "as fast as the server says it may go" and did not: a constant
+of fifty a second capped it below every budget an operator could set, so raising the server limit
+changed nothing and the copy stayed slow for a reason nobody could see. It now paces at the rate the
+server's own `x-ratelimit-limit` implies, with `burstPerSecond` (50) as the fallback when a server
+states nothing and a hard `maxPerSecond` (500) so a rewritten header costs a burst rather than an
+outage. Concurrency went 6 → 12, because over a tunnel — which is how a desktop app usually reaches
+its instance — the round trip and not the rate limit is what decides throughput.
+
+### End to end, on the dev instance
+
+The same walk, the same 777 containers, the same 3,457 requests, nothing cached:
+
+```
+  before   363.9 s   10 req/s
+  after      6.0 s  576 req/s
+```
+
+Sixty times. Extrapolated to the instance the report was about — twenty thousand containers, ~89,000
+requests — that is two and a half **hours** against two and a half **minutes**.

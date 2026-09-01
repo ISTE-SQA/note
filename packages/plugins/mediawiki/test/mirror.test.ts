@@ -1,5 +1,13 @@
 import { WikiMirror } from "../service/mirror.js";
-import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSearchHit, WikiSource } from "../service/source.js";
+import type {
+    WikiCategoryMember,
+    WikiCategoryStub,
+    WikiFileInfo,
+    WikiPageContent,
+    WikiPageStub,
+    WikiSearchHit,
+    WikiSource
+} from "../service/source.js";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
@@ -34,7 +42,7 @@ function fakePlatform() {
             color: null,
             ownerId: "owner",
             config: (input.config as Record<string, unknown> | null) ?? null,
-            linkTo: null,
+            linkTo: (input.linkTo as string | null) ?? null,
             hasChildren: false,
             permission: "edit",
             createdAt: new Date(0).toISOString(),
@@ -79,6 +87,9 @@ function fakePlatform() {
             containers.set(id, updated);
             return updated;
         },
+        async deleteContainer(id: string) {
+            containers.delete(id);
+        },
         async writeContent(id: string, text: string) {
             content.set(id, text);
             return text.length;
@@ -105,12 +116,21 @@ interface FakePage {
     editedAt?: string;
 }
 
+/** A category on the fake wiki: what it is called, and the titles filed under it. */
+interface FakeCategory {
+    name: string;
+    /** Page titles, and `Category:X` for a subcategory — exactly what `categorymembers` returns. */
+    members: string[];
+}
+
 /** A wiki that records what was asked of it, so the tests can assert on what was *not* fetched. */
-function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = []) {
+function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [], categories: FakeCategory[] = []) {
     const fetched: string[][] = [];
     const downloaded: string[] = [];
     /** Every upstream search this fake was asked, so a test can check that one was — or was not. */
     const searched: string[] = [];
+    /** Which categories were asked for their membership, so a test can prove one was *not*. */
+    const memberCalls: string[] = [];
     let listCalls = 0;
     const source: WikiSource = {
         async listFiles(names: string[]): Promise<WikiFileInfo[]> {
@@ -150,6 +170,25 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                     editedAt: editedAt ?? "2026-08-13T10:00:00Z"
                 }));
         },
+        async listCategories(limit: number): Promise<WikiCategoryStub[]> {
+            return categories
+                .slice(0, limit)
+                .map((category) => ({ name: category.name, size: category.members.length }));
+        },
+        async categoryMembers(name: string, limit: number): Promise<WikiCategoryMember[]> {
+            memberCalls.push(name);
+            const category = categories.find((entry) => entry.name === name);
+            return (category?.members ?? []).slice(0, limit).map((title) => {
+                const subcategory = title.startsWith("Category:");
+                // Page ids match the fake's own pages, so a member resolves to the container the
+                // listing pass made for it — which is the whole thing the links are built from.
+                return {
+                    pageId: subcategory ? 0 : (pages.find((page) => page.title === title)?.pageId ?? -1),
+                    title,
+                    kind: subcategory ? ("subcat" as const) : ("page" as const)
+                };
+            });
+        },
         async search(query: string, limit: number): Promise<WikiSearchHit[]> {
             searched.push(query);
             return pages
@@ -169,6 +208,7 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
         fetched,
         searched,
         downloaded,
+        memberCalls,
         get listCalls() {
             return listCalls;
         }
@@ -702,5 +742,198 @@ describe("fetching a whole wiki", () => {
 
         expect(wiki.downloaded).toEqual(["Diagram.png"]);
         expect([...platform.containers.values()].filter((c) => c.type === "file")).toHaveLength(1);
+    });
+});
+
+/**
+ * Categories, which are an index over the mirror rather than more of it (the folders hold `link`
+ * containers, not pages). The properties worth holding: a page stays in exactly one place however
+ * many categories file it, the folders cost one extra request when nothing changed, and a category
+ * that reorganises upstream reorganises here rather than accumulating.
+ */
+describe("the category folders", () => {
+    const articles: FakePage[] = [
+        { title: "Note (software)", pageId: 1, revisionId: 1, wikitext: "[[Category:Software]]" },
+        { title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[Category:Internal]]" },
+        { title: "Glossary", pageId: 3, revisionId: 3, wikitext: "[[Category:Internal]]" }
+    ];
+
+    /** The folders under a site's `Categories` drawer, by name. */
+    function foldersOf(platform: ReturnType<typeof fakePlatform>): Map<string, Container> {
+        const found = new Map<string, Container>();
+        for (const container of platform.containers.values()) {
+            if (container.type === "mediawiki-category") {
+                found.set(container.title, container);
+            }
+        }
+        return found;
+    }
+
+    /** What one folder links to, as the titles of the containers the links point at. */
+    function linkedTitles(platform: ReturnType<typeof fakePlatform>, folderId: string): string[] {
+        return [...platform.containers.values()]
+            .filter((c) => c.type === "link" && c.parentId === folderId)
+            .map((link) => platform.containers.get(link.linkTo!)?.title ?? "?")
+            .sort();
+    }
+
+    it("makes a folder per category, holding a link to each page filed under it", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(
+            articles,
+            [],
+            [
+                { name: "Internal", members: ["Export pipeline", "Glossary"] },
+                { name: "Software", members: ["Note (software)"] }
+            ]
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        const folders = foldersOf(platform);
+        expect([...folders.keys()].sort()).toEqual(["Internal", "Software"]);
+        expect(linkedTitles(platform, folders.get("Internal")!.id)).toEqual(["Export pipeline", "Glossary"]);
+        expect(linkedTitles(platform, folders.get("Software")!.id)).toEqual(["Note (software)"]);
+    });
+
+    it("leaves the pages where they are: a category holds links, not the pages themselves", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        // The same page in two categories, which is the case a tree cannot hold and links can.
+        const wiki = fakeWiki(
+            articles,
+            [],
+            [
+                { name: "Internal", members: ["Note (software)"] },
+                { name: "Software", members: ["Note (software)"] }
+            ]
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        // Mirrored once, still under the site — not moved into either folder, and not duplicated.
+        const rows = pagesOf(platform).filter((page) => page.title === "Note (software)");
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.parentId).toBe(site.id);
+
+        const folders = foldersOf(platform);
+        for (const name of ["Internal", "Software"]) {
+            expect(linkedTitles(platform, folders.get(name)!.id)).toEqual(["Note (software)"]);
+        }
+    });
+
+    it("links a subcategory to the folder mirroring it, so the wiki's graph survives the tree", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(
+            articles,
+            [],
+            [
+                { name: "Internal", members: ["Export pipeline", "Category:Software"] },
+                { name: "Software", members: ["Note (software)"] }
+            ]
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        const folders = foldersOf(platform);
+        expect(linkedTitles(platform, folders.get("Internal")!.id)).toEqual(["Export pipeline", "Software"]);
+    });
+
+    it("does not ask what is in a category whose size has not moved", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const categories = [{ name: "Internal", members: ["Export pipeline", "Glossary"] }];
+        const wiki = fakeWiki(articles, [], categories);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        expect(wiki.memberCalls).toEqual(["Internal"]);
+
+        // A second pass over a wiki nobody edited: the listing still reports the size, and that is
+        // enough to know the membership cannot have changed.
+        await mirror.syncSite(site.id);
+        expect(wiki.memberCalls).toEqual(["Internal"]);
+
+        // A page filed under it upstream moves the count, and only then is it read again.
+        categories[0]!.members.push("Note (software)");
+        await mirror.syncSite(site.id);
+        expect(wiki.memberCalls).toEqual(["Internal", "Internal"]);
+    });
+
+    it("drops the link for a page unfiled upstream rather than accumulating", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const categories = [{ name: "Internal", members: ["Export pipeline", "Glossary"] }];
+        const wiki = fakeWiki(articles, [], categories);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        categories[0]!.members = ["Note (software)"];
+        await mirror.syncSite(site.id);
+
+        const folder = foldersOf(platform).get("Internal")!;
+        expect(linkedTitles(platform, folder.id)).toEqual(["Note (software)"]);
+        expect(folder.config).toMatchObject({ categoryName: "Internal", size: 1, linked: 1 });
+    });
+
+    it("says how much of a category is here, when the rest is outside the window", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        // Two of the three members are pages this mirror has never heard of.
+        const wiki = fakeWiki(
+            articles,
+            [],
+            [{ name: "Internal", members: ["Glossary", "Retired designs", "Old runbook"] }]
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        const folder = foldersOf(platform).get("Internal")!;
+        expect(linkedTitles(platform, folder.id)).toEqual(["Glossary"]);
+        expect(folder.config).toMatchObject({ size: 3, linked: 1 });
+    });
+
+    it("records the folder ids on the site, so a page's chips have somewhere to go", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(articles, [], [{ name: "Internal", members: ["Glossary"] }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        const ids = (platform.containers.get(site.id)!.config as { categoryIds: Record<string, string> }).categoryIds;
+        expect(ids.Internal).toBe(foldersOf(platform).get("Internal")!.id);
+    });
+
+    it("grows no drawer at all on a wiki that files nothing", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => fakeWiki(articles).source });
+
+        await mirror.syncSite(site.id);
+
+        expect([...platform.containers.values()].some((c) => c.type === "mediawiki-categories")).toBe(false);
+    });
+
+    it("leaves categories off entirely when the site says 0", async () => {
+        const platform = fakePlatform();
+        const site = platform.make({
+            type: "mediawiki-site",
+            title: "Wiki",
+            config: { url: "http://wiki.test", pages: 200, categories: 0 }
+        });
+        const wiki = fakeWiki(articles, [], [{ name: "Internal", members: ["Glossary"] }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        expect(foldersOf(platform).size).toBe(0);
+        expect(wiki.memberCalls).toEqual([]);
     });
 });

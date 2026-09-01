@@ -87,7 +87,7 @@ mode, and not through any action here.`
             name: "MediaWiki site",
             icon: "book-open",
             creatableIn: ["directory"],
-            contains: ["mediawiki-page", "mediawiki-media"],
+            contains: ["mediawiki-page", "mediawiki-media", "mediawiki-categories"],
             structural: true,
             referencable: true,
             copyable: false,
@@ -156,6 +156,14 @@ mode, and not through any action here.`
                             "The most recently edited this many appear in the tree. Pages that have " +
                             "not been touched in longer stay on the wiki.",
                         default: 200
+                    },
+                    categories: {
+                        type: "integer",
+                        title: "Categories to mirror",
+                        description:
+                            "The largest this many become folders of links to the pages filed under " +
+                            "them. 0 leaves categories off entirely.",
+                        default: 100
                     }
                 }
             },
@@ -240,6 +248,55 @@ mode, and not through any action here.`
             creatableIn: ["mediawiki-site"],
             offered: false,
             contains: ["file"],
+            structural: true,
+            referencable: true,
+            copyable: false
+        },
+        {
+            // The drawer the category folders live in, for the same reason `mediawiki-media` is one:
+            // a site's children are its pages, and a wiki with two hundred categories would otherwise
+            // bury them under folders. One row that expands, next to "Wiki files".
+            type: "mediawiki-categories",
+            derived: true,
+            name: "Categories",
+            icon: "tags",
+            creatableIn: ["mediawiki-site"],
+            offered: false,
+            contains: ["mediawiki-category"],
+            structural: true,
+            referencable: true,
+            copyable: false
+        },
+        {
+            /**
+             * One category, as a folder of links to the pages filed under it.
+             *
+             * **Links, not the pages themselves.** A page belongs to as many categories as it names
+             * and a container has one parent, so a category that *held* its members would have to
+             * take them away from the site — and from the other categories they are also in. A `link`
+             * is the platform's own answer to exactly this (§2.3): a place in the tree and nothing
+             * else, resolving its title, icon and content from what it points at. So a page is in the
+             * tree once, under its site, and appears in every category that files it.
+             *
+             * That is also why there is no view and no content here. A category *page* on a wiki has
+             * prose on it sometimes, but what it is for is the list underneath, and the list is the
+             * children: `structural`, like the site and the file drawer, and the shell draws it by
+             * expanding it.
+             *
+             * Subcategories are links too, pointing at the sibling folder. A wiki's category graph is
+             * a graph — it has diamonds, and occasionally cycles — which a tree cannot hold and a set
+             * of links does not have to.
+             */
+            type: "mediawiki-category",
+            derived: true,
+            name: "Wiki category",
+            icon: "tag",
+            creatableIn: ["mediawiki-categories"],
+            // `link` and nothing else. Naming it outright is also what lets this plugin's service
+            // create one: a service may reach past its own types only into a child both manifests
+            // name, and `link` is `creatableIn: ["*"]` (see `AclService.serviceMayReachInside`).
+            contains: ["link"],
+            offered: false,
             structural: true,
             referencable: true,
             copyable: false

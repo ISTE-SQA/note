@@ -2,6 +2,7 @@ import { MediaWikiSource } from "./mediawiki.js";
 import { toMarkdown } from "./markdown.js";
 import {
     readSettings,
+    type WikiCategoryStub,
     type WikiFileInfo,
     type WikiPageStub,
     type WikiSiteSettings,
@@ -68,6 +69,30 @@ export interface WikiPageConfig {
     editedAt: string;
     /** `[[Category:X]]`, which is metadata about the page rather than part of what it says. */
     categories: string[];
+}
+
+/**
+ * What a category folder remembers about itself.
+ *
+ * `size` is the whole update check, and it is why mirroring a wiki's categories does not multiply the
+ * cost of a pass: the listing reports every category's membership count in the same request that
+ * names them, so a category whose count has not moved is not asked what is in it. A wiki where nobody
+ * filed anything new is one extra request per pass, not one per category.
+ */
+export interface WikiCategoryConfig {
+    /** The name without its namespace, which is also the key the listing is reconciled against. */
+    categoryName: string;
+    /** What the wiki said this category holds, as of the last listing pass. */
+    size: number;
+    /**
+     * How many of those are actually here, as links.
+     *
+     * Almost never equal to {@link size}, and honestly so: the mirror keeps a window of the wiki, a
+     * category spans the whole of it, and the files it also counts are deliberately not linked. The
+     * difference is "the rest of this category is on the wiki", which is the truth about every folder
+     * in this drawer.
+     */
+    linked: number;
 }
 
 /** What one page of a bulk fetch is: the container to fill, and the title to ask the wiki for. */
@@ -139,7 +164,14 @@ function hash(value: string): string {
 }
 
 function fingerprint(config: Record<string, unknown>): string {
-    return JSON.stringify([config.url, config.auth, config.username, config.namespace, config.pages]);
+    return JSON.stringify([
+        config.url,
+        config.auth,
+        config.username,
+        config.namespace,
+        config.pages,
+        config.categories
+    ]);
 }
 
 export interface MirrorDeps {
@@ -281,6 +313,8 @@ export class WikiMirror {
                 }
             }
 
+            /** Every page container under this site once the loop below has run, by upstream page id. */
+            const mirrored = new Map<number, Container>(existing);
             /** Redirects whose text has to be read to learn where they now point. */
             const signposts: WikiPageStub[] = [];
             /** Mirrored pages the wiki has moved on from. */
@@ -304,6 +338,9 @@ export class WikiMirror {
                 if (!existing.has(stub.pageId)) {
                     listed += 1;
                 }
+                // Kept as the pass goes, because `existing` is what the tree held *before* it: the
+                // category pass has to be able to link a page this very pass created.
+                mirrored.set(stub.pageId, container);
                 // Only what is already here: a page nobody has opened has no text to be out of date.
                 if ((numberAt(container, "revisionId") ?? 0) > 0 && !isCurrent(container)) {
                     stale.push({ container, title: stub.title });
@@ -321,6 +358,17 @@ export class WikiMirror {
                 this.deps.logger.info(`${site.title}: ${listed} new pages listed`);
             }
 
+            // After the pages, because a category is a folder of links to them and a link cannot be
+            // made before the row it points at. Failing here must not lose the listing that already
+            // succeeded: categories are an index over the mirror, and an index is the part of it
+            // that can be rebuilt next pass.
+            let categoryIds = recordAt(configOf(site), "categoryIds") as Record<string, string>;
+            try {
+                categoryIds = await this.readCategories(siteId, settings, source, mirrored);
+            } catch (error) {
+                this.deps.logger.warn(`${site.title}: could not mirror categories`, error);
+            }
+
             // Pages that vanished upstream are deliberately left alone. Deleting them would take an
             // ACL, a URL and anything embedding them with it, silently — and a mirror being one-way
             // (non-negotiable 3) is about content, not about destroying containers behind the user.
@@ -328,6 +376,11 @@ export class WikiMirror {
                 ...configOf(site),
                 redirects,
                 redirectRevisions,
+                // Category name to the folder mirroring it, so a page can turn the `[[Category:X]]`
+                // it carries into somewhere to click without looking anything up. The same shape and
+                // the same reason as `redirects` above: a small map on the site, resolved by the
+                // page view, which already has the site container in hand.
+                categoryIds,
                 lastCheckedAt: new Date().toISOString(),
                 pageCount: stubs.length
             };
@@ -340,10 +393,13 @@ export class WikiMirror {
         }
     }
 
-    /** The page containers under a site, by upstream page id, and the `Media` folder if there is one. */
-    private async readTree(siteId: string): Promise<{ existing: Map<number, Container>; media?: Container }> {
+    /** The page containers under a site, by upstream page id, and the two drawers if they exist. */
+    private async readTree(
+        siteId: string
+    ): Promise<{ existing: Map<number, Container>; media?: Container; categories?: Container }> {
         const existing = new Map<number, Container>();
         let media: Container | undefined;
+        let categories: Container | undefined;
         for await (const child of this.deps.client.iterateChildren(siteId)) {
             const pageId = numberAt(child, "pageId");
             if (pageId !== undefined) {
@@ -352,8 +408,11 @@ export class WikiMirror {
             if (child.type === "mediawiki-media") {
                 media = child;
             }
+            if (child.type === "mediawiki-categories") {
+                categories = child;
+            }
         }
-        return { existing, media };
+        return { existing, media, categories };
     }
 
     /**
@@ -392,6 +451,193 @@ export class WikiMirror {
             return this.deps.client.updateContainer(existing.id, { title: stub.title, config: merged });
         }
         return existing;
+    }
+
+    /**
+     * The wiki's categories, as folders of links to the pages filed under them.
+     *
+     * **A category is an index, not a place.** A page belongs to every category it names and a
+     * container has one parent, so a folder that *held* its members would have to take them off the
+     * site and away from the other categories they are also in. What goes in the folder is `link`
+     * containers (§2.3) — a place in the tree and nothing else, resolving title, icon and content
+     * from the target — so a page is mirrored once, under its site, and appears in each of its
+     * categories. Subcategories are links to the sibling folder, which is also how the wiki's
+     * category *graph*, diamonds and cycles and all, survives being put in a tree.
+     *
+     * **Nothing here is fetched twice.** The listing reports each category's membership count, so the
+     * expensive call — one `categorymembers` per category — is made only for a folder that is new or
+     * whose count has moved. A pass over a wiki nobody has edited is one extra request in total.
+     *
+     * Returns the name-to-container map the site stores, so a page can make its category chips
+     * clickable without a lookup of its own.
+     */
+    private async readCategories(
+        siteId: string,
+        settings: WikiSiteSettings,
+        source: WikiSource,
+        pages: Map<number, Container>
+    ): Promise<Record<string, string>> {
+        const { categories: drawer } = await this.readTree(siteId);
+        const stubs = settings.categories > 0 ? await source.listCategories(settings.categories) : [];
+        if (stubs.length === 0 && !drawer) {
+            // A wiki that files nothing under anything never grows the drawer, the same way one with
+            // no pictures never grows `Wiki files`.
+            return {};
+        }
+
+        const home = drawer ?? (await this.ensureCategoryDrawer(siteId));
+        const existing = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(home.id)) {
+            if (child.type === "mediawiki-category") {
+                const name = configOf(child).categoryName;
+                if (typeof name === "string") {
+                    existing.set(name, child);
+                }
+            }
+        }
+
+        // Every folder first, then the links — because a subcategory link points at another folder in
+        // this same drawer, and half of them would otherwise not exist yet.
+        const folders = new Map<string, Container>();
+        for (const stub of stubs) {
+            folders.set(stub.name, await this.ensureCategory(home.id, stub, existing.get(stub.name)));
+        }
+        for (const stub of stubs) {
+            const folder = folders.get(stub.name)!;
+            // The count the wiki reports against the count it reported last time. Equal means nobody
+            // filed or unfiled anything, which is the common case and costs no request.
+            if (numberAt(folder, "size") === stub.size && (numberAt(folder, "linked") ?? -1) >= 0) {
+                continue;
+            }
+            await this.linkMembers(folder, stub, source, settings, pages, folders);
+        }
+
+        // A category that lost every member, or fell out of the window, keeps its folder. Deleting it
+        // would take an ACL and a URL with it for a reason as soft as "the wiki reorganised", and the
+        // rule for pages one screen up is the same one.
+        const ids: Record<string, string> = {};
+        for (const [name, folder] of [...existing, ...folders]) {
+            ids[name] = folder.id;
+        }
+        return ids;
+    }
+
+    /** The `Categories` drawer, made on the first pass that finds the wiki files anything. */
+    private async ensureCategoryDrawer(siteId: string): Promise<Container> {
+        return this.deps.client.createContainer({
+            type: "mediawiki-categories",
+            parentId: siteId,
+            title: "Categories",
+            icon: "tags"
+        });
+    }
+
+    /** One category folder: created, or brought in line with what the listing now says about it. */
+    private async ensureCategory(
+        drawerId: string,
+        stub: WikiCategoryStub,
+        existing: Container | undefined
+    ): Promise<Container> {
+        if (!existing) {
+            return this.deps.client.createContainer({
+                type: "mediawiki-category",
+                parentId: drawerId,
+                title: stub.name,
+                icon: "tag",
+                // `linked: -1` rather than 0: "never read" and "read, and nothing in it is here" are
+                // different answers, and only the first should make the next pass fetch the members.
+                config: {
+                    categoryName: stub.name,
+                    size: stub.size,
+                    linked: -1
+                } satisfies WikiCategoryConfig as unknown as Record<string, unknown>
+            });
+        }
+        // The title follows the wiki, like a page's does. `size` is not written here — it belongs to
+        // whoever last read the membership, and a listing pass has read none.
+        return existing.title === stub.name
+            ? existing
+            : this.deps.client.updateContainer(existing.id, { title: stub.name });
+    }
+
+    /**
+     * What is in one category, as links, reconciled against what is there now.
+     *
+     * Created and deleted rather than rewritten, because a link has no content to update: it *is* the
+     * pointer. A member the mirror does not hold — a page outside the window, or a file, which is
+     * deliberately not asked for — gets no link and is counted in the difference between `size` and
+     * `linked`, which is the folder's honest way of saying the rest is still on the wiki.
+     */
+    private async linkMembers(
+        folder: Container,
+        stub: WikiCategoryStub,
+        source: WikiSource,
+        settings: WikiSiteSettings,
+        pages: Map<number, Container>,
+        folders: Map<string, Container>
+    ): Promise<void> {
+        const members = await source.categoryMembers(stub.name, Math.max(settings.pages, 500));
+
+        /** Container id to the title to label the link with. Deduplicated: a page is filed once. */
+        const wanted = new Map<string, string>();
+        for (const member of members) {
+            if (member.kind === "subcat") {
+                const child = folders.get(member.title.replace(/^Category:\s*/i, ""));
+                if (child) {
+                    wanted.set(child.id, child.title);
+                }
+                continue;
+            }
+            const page = pages.get(member.pageId);
+            if (page) {
+                wanted.set(page.id, page.title);
+            }
+        }
+
+        const held = new Map<string, Container>();
+        const strays: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(folder.id)) {
+            if (child.type !== "link" || !child.linkTo) {
+                continue;
+            }
+            // A second link to the same page is a duplicate whichever one is kept; keeping the first
+            // and dropping the rest is what makes running this twice idempotent.
+            if (held.has(child.linkTo)) {
+                strays.push(child);
+            } else {
+                held.set(child.linkTo, child);
+            }
+        }
+
+        for (const [targetId, title] of wanted) {
+            if (!held.has(targetId)) {
+                await this.deps.client.createContainer({
+                    type: "link",
+                    parentId: folder.id,
+                    // The shell resolves a link's title from what it points at; this is for everything
+                    // that does not — the folder's own text projection, and the agent reading it.
+                    title,
+                    linkTo: targetId
+                });
+            }
+        }
+        for (const [targetId, link] of held) {
+            if (!wanted.has(targetId)) {
+                strays.push(link);
+            }
+        }
+        for (const stray of strays) {
+            await this.deps.client.deleteContainer(stray.id);
+        }
+
+        await this.deps.client.updateContainer(folder.id, {
+            config: {
+                ...configOf(folder),
+                categoryName: stub.name,
+                size: stub.size,
+                linked: wanted.size
+            }
+        });
     }
 
     /**

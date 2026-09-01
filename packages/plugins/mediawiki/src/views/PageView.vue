@@ -2,7 +2,15 @@
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "../components/WikiBody.vue";
-import { editedLabel, isMirrored, normaliseTitle, readPage, readRedirects, wikiUrl } from "../lib/config";
+import {
+    editedLabel,
+    isMirrored,
+    normaliseTitle,
+    readCategoryIds,
+    readPage,
+    readRedirects,
+    wikiUrl
+} from "../lib/config";
 import { documentText } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -57,6 +65,18 @@ const index = computed(() => {
     }
     return map;
 });
+
+/**
+ * The chips at the foot of the page, each with the folder mirroring it when there is one.
+ *
+ * A category is a folder of links to the pages filed under it, so a chip is a way *into* the rest of
+ * the category rather than a label saying which one this is — which is what a category is for on the
+ * wiki too. A category the mirror has not made a folder for stays a plain label: outside the window,
+ * or categories turned off on this site, and either way there is nowhere to send anybody.
+ */
+const chips = computed(() =>
+    info.value.categories.map((name) => ({ name, containerId: readCategoryIds(site.value)[name] }))
+);
 
 function open(containerId: string): void {
     props.ctx.ui.open(containerId);
@@ -223,15 +243,26 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             <div class="pb-12">
                 <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
                 <p
-                    v-if="info.categories.length > 0"
+                    v-if="chips.length > 0"
                     class="mx-auto mt-8 flex w-full max-w-[46rem] flex-wrap gap-[0.35rem] border-t border-border px-6 pt-3"
                 >
-                    <span
-                        v-for="category in info.categories"
-                        :key="category"
-                        class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
-                        >{{ category }}</span
-                    >
+                    <template v-for="chip in chips" :key="chip.name">
+                        <!-- A button rather than a styled span when there is somewhere to go, so it is
+                             reachable by keyboard and announced as the control it is. -->
+                        <button
+                            v-if="chip.containerId"
+                            type="button"
+                            class="cursor-pointer rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground hover:border-foreground/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            @click="open(chip.containerId)"
+                        >
+                            {{ chip.name }}
+                        </button>
+                        <span
+                            v-else
+                            class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
+                            >{{ chip.name }}</span
+                        >
+                    </template>
                 </p>
             </div>
         </ScrollArea>

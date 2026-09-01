@@ -611,6 +611,23 @@ operations at all — its whole risk is _how much_ it reads.
 | `edit_container`  | 🔴    | The mirror is one-way (ADR 0014). A local edit would be silently overwritten by the next pass, which is worse than refusing.                                                                                    |
 | `search_upstream` | 🔵    | Searches the **whole wiki**, not this page: a site is `structural` and a page is what anybody has open. The scope is the reason the panel labels these results "on the server".                                 |
 
+### `mediawiki-categories` / `mediawiki-category`
+
+The `Categories` drawer, and one category as a folder of **links** to the pages filed under it. A page
+belongs to as many categories as it names and a container has one parent, so a category is an index
+over the mirror rather than more of it: the page stays under its site and appears in each of its
+categories. Subcategories are links to the sibling folder, which is how a wiki's category _graph_
+survives being put in a tree.
+
+- **Text:** the titles of what is filed under it — which for a category is not a fallback but the
+  point, since "what is in Internal" _is_ the list.
+- **Assistant may create:** no. The wiki decides what is filed where.
+
+| Operation        | Class | What it does                                                                                                                                                                                                                                 |
+| ---------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_container` | 🟢    | The members that are mirrored here. Almost always fewer than the wiki has — the mirror keeps a window and a category spans the whole site — and the folder records both counts, so "the rest of this category is on the wiki" is answerable. |
+| `edit_container` | 🔴    | Membership is the wiki's. Filing a page here would be an upstream edit the mirror cannot make and the next pass would undo.                                                                                                                  |
+
 ---
 
 ## 8. Calendar and Literature

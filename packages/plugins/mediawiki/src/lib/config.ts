@@ -49,6 +49,22 @@ export function readRedirects(site: Container | undefined): Record<string, strin
 }
 
 /**
+ * `Internal` → the container of the folder mirroring that category.
+ *
+ * On the site rather than on each page, and written by the same pass that makes the folders, so a
+ * page's `[[Category:X]]` chips become somewhere to click without a lookup of their own — the page
+ * view already holds the site container. A category the mirror has not made a folder for is simply
+ * absent, and its chip stays a label: the same shape, and the same reason, as `readRedirects`.
+ */
+export function readCategoryIds(site: Container | undefined): Record<string, string> {
+    if (!site) {
+        return {};
+    }
+    const value = configOf(site).categoryIds;
+    return value && typeof value === "object" ? (value as Record<string, string>) : {};
+}
+
+/**
  * The wiki's own URL for a page — and the way back from one.
  *
  * Both halves are here, together, because they are one decision. The mirror writes internal links

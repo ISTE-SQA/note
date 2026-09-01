@@ -81,6 +81,36 @@ export interface WikiSearchHit {
     editedAt: string;
 }
 
+/**
+ * A category on the wiki, as `list=allcategories` reports it.
+ *
+ * A category exists on a wiki as soon as one page files itself under it, whether or not anybody ever
+ * wrote the `Category:` page describing it — which is why this is a *name and a count* rather than a
+ * page stub. Mirroring only the ones with a page written would leave out most of how a wiki is
+ * actually organised: the description is optional, the filing is the point.
+ */
+export interface WikiCategoryStub {
+    /** The name without its namespace: `Internal`, not `Category:Internal`. */
+    name: string;
+    /**
+     * How many things the wiki files under it, subcategories and files included.
+     *
+     * The update check, and the reason a poll over a wiki with hundreds of categories is affordable:
+     * a category whose count has not moved has not gained or lost a member, so its listing is not
+     * read again. It is the `revisionId` comparison of {@link WikiPageStub}, in the one currency a
+     * category has.
+     */
+    size: number;
+}
+
+/** One thing filed under a category: a page, or a category of its own. */
+export interface WikiCategoryMember {
+    pageId: number;
+    /** The full title, `Category:` prefix and all when this is a subcategory. */
+    title: string;
+    kind: "page" | "subcat";
+}
+
 export interface WikiSource {
     /**
      * The `limit` **most recently edited** pages of a namespace, with their revision ids and no text.
@@ -102,6 +132,24 @@ export interface WikiSource {
     listFiles(names: string[]): Promise<WikiFileInfo[]>;
     /** The bytes of one file. Called only for a file that is new or whose hash moved. */
     downloadFile(file: WikiFileInfo): Promise<Uint8Array>;
+    /**
+     * The categories this wiki files its pages under, biggest first.
+     *
+     * Biggest rather than alphabetical, and for the reason spelled out on {@link listPages}: the
+     * alphabet made a window mean "everything up to Barometer". A category's size is the only cheap
+     * ordering a wiki offers for them, and it is a good one — the categories that organise the most
+     * pages are the ones worth having in the tree, and the long tail of two-page categories is not.
+     */
+    listCategories(limit: number): Promise<WikiCategoryStub[]>;
+    /**
+     * What is filed under one category: its pages and its subcategories, and no files.
+     *
+     * Files are left out because a wiki's uploads are already mirrored once, under the site's `Media`
+     * folder, and a category is a way of *finding pages*. `list=categorymembers` is the wiki's own
+     * answer to this and the only one there is — a category's membership is not written in its page,
+     * it is the set of pages that named it.
+     */
+    categoryMembers(name: string, limit: number): Promise<WikiCategoryMember[]>;
     /**
      * What the **wiki** finds, which is not the same question as what has been mirrored (ADR 0062).
      *
@@ -142,6 +190,15 @@ export interface WikiSiteSettings {
     token: string;
     namespace: number;
     pages: number;
+    /**
+     * How many of the wiki's categories become folders in the tree. 0 leaves categories off entirely.
+     *
+     * Separate from `pages` because it is a different question with a different cost: the page window
+     * is one listing however large it is, and each category in this window is a listing of its own
+     * the first time it is seen and whenever its size moves. A hundred is a wiki's real organising
+     * structure; a thousand is its long tail of two-page categories, which is a lot of folders.
+     */
+    categories: number;
 }
 
 const METHODS: readonly WikiAuthMethod[] = ["none", "botPassword", "password", "oauth2"];
@@ -171,7 +228,10 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         password,
         token: secrets.token ?? "",
         namespace: number("namespace", 0),
-        pages: Math.min(Math.max(number("pages", 200), 1), 5000)
+        pages: Math.min(Math.max(number("pages", 200), 1), 5000),
+        // Zero is a real answer here, unlike `pages`: a wiki that organises by hand rather than by
+        // category should not grow an empty folder saying so.
+        categories: Math.min(Math.max(number("categories", 100), 0), 1000)
     };
 }
 

@@ -1,6 +1,8 @@
 import { assertAllowedHost, assertSameOrigin, escapeSnippet } from "@note/plugin-sdk-server";
 import {
     MAX_SCAN,
+    type WikiCategoryMember,
+    type WikiCategoryStub,
     type WikiFileInfo,
     type WikiPageContent,
     type WikiPageStub,
@@ -58,6 +60,8 @@ interface ApiResponse {
     query?: {
         pages?: Record<string, ApiPage> | ApiPage[];
         search?: { pageid?: number; title?: string; snippet?: string; timestamp?: string }[];
+        allcategories?: { "*"?: string; size?: number }[];
+        categorymembers?: { pageid?: number; title?: string; type?: string }[];
         redirects?: { from: string; to: string }[];
         tokens?: { logintoken?: string };
         userinfo?: { id?: number; name?: string };
@@ -597,6 +601,89 @@ export class MediaWikiSource implements WikiSource {
                 Date.parse(right.editedAt || "0") - Date.parse(left.editedAt || "0") || right.pageId - left.pageId
         );
         return stubs.slice(0, limit);
+    }
+
+    /**
+     * Every category the wiki files anything under, biggest first.
+     *
+     * `list=allcategories` rather than `allpages` in namespace 14, and the difference is the whole
+     * feature: a category exists on a wiki the moment a page names it, and most wikis never get round
+     * to writing the `Category:` page itself. Enumerating the *pages* would therefore mirror the
+     * documented minority and silently drop the filing everybody actually uses.
+     *
+     * The walk is alphabetical and the sort is ours, exactly as in {@link listPages} and for the same
+     * reason: MediaWiki offers no ordering here either, so a window taken off the front of the
+     * alphabet would mean "every category up to Barometer". `acprop=size` is what makes a better one
+     * affordable — one number per category, in the listing, which is also the update check.
+     */
+    async listCategories(limit: number): Promise<WikiCategoryStub[]> {
+        if (limit <= 0) {
+            return [];
+        }
+        await this.ensureLogin();
+        const found: WikiCategoryStub[] = [];
+        let cont: Record<string, string> = {};
+
+        while (found.length < MAX_SCAN) {
+            const response = await this.call({
+                action: "query",
+                list: "allcategories",
+                aclimit: String(Math.min(MAX_SCAN - found.length, 500)),
+                acprop: "size",
+                ...cont
+            });
+            for (const row of response.query?.allcategories ?? []) {
+                const name = row["*"];
+                if (name) {
+                    found.push({ name, size: row.size ?? 0 });
+                }
+            }
+            if (!response.continue) {
+                break;
+            }
+            cont = response.continue;
+        }
+
+        // Ties broken by name so the window is stable between passes — a window that reshuffles is a
+        // tree that reshuffles, which is the same rule the page listing sorts by.
+        found.sort((left, right) => right.size - left.size || left.name.localeCompare(right.name));
+        return found.slice(0, limit);
+    }
+
+    /**
+     * What one category holds: its pages and its subcategories.
+     *
+     * `cmtype` leaves files out. A wiki's uploads are mirrored once under the site's `Media` folder
+     * and a category is a way of finding *pages*, so a category folder full of links to pictures
+     * would describe the wiki wrongly and duplicate a listing that already exists.
+     */
+    async categoryMembers(name: string, limit: number): Promise<WikiCategoryMember[]> {
+        await this.ensureLogin();
+        const members: WikiCategoryMember[] = [];
+        let cont: Record<string, string> = {};
+
+        while (members.length < limit) {
+            const response = await this.call({
+                action: "query",
+                list: "categorymembers",
+                cmtitle: `Category:${name}`,
+                cmlimit: String(Math.min(limit - members.length, 500)),
+                cmtype: "page|subcat",
+                cmprop: "ids|title|type",
+                ...cont
+            });
+            for (const row of response.query?.categorymembers ?? []) {
+                if (typeof row.pageid !== "number" || typeof row.title !== "string") {
+                    continue;
+                }
+                members.push({ pageId: row.pageid, title: row.title, kind: row.type === "subcat" ? "subcat" : "page" });
+            }
+            if (!response.continue) {
+                break;
+            }
+            cont = response.continue;
+        }
+        return members.slice(0, limit);
     }
 
     /**

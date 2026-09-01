@@ -29,6 +29,8 @@
  * - `<nowiki>`, `<pre>` and a code block, none of which may be parsed as markup;
  * - a redirect, which must resolve rather than mirror as a one-line page;
  * - templates and categories, which core emits and which must degrade quietly;
+ * - `Category:` pages, including one filed inside another, so the mirror has a category graph — a
+ *   diamond and a subcategory — rather than a flat list to turn into folders of links;
  * - a `[[File:…]]`, which must arrive as a file container embedded in the page rather than as a link.
  */
 import { spawn } from "node:child_process";
@@ -70,15 +72,25 @@ async function upload(name, path) {
         'grep -q wgEnableUploads /var/www/data/LocalSettings.php || echo "\\$wgEnableUploads = true;" >> /var/www/data/LocalSettings.php'
     ]);
     await run(["bash", "-c", `mkdir -p /tmp/seed && cat > /tmp/seed/${name}`], await readFile(path));
-    await run([
-        "php",
-        "maintenance/run.php",
-        "importImages",
-        "--user=Admin",
-        "--comment=seeded by scripts/seed-wiki.mjs",
-        "--overwrite",
-        "/tmp/seed"
-    ]);
+
+    const importImages = (...extra) =>
+        run([
+            "php",
+            "maintenance/run.php",
+            "importImages",
+            "--user=Admin",
+            "--comment=seeded by scripts/seed-wiki.mjs",
+            ...extra,
+            "/tmp/seed"
+        ]);
+
+    // `--overwrite` so that changing the fixture replaces what is on the wiki. MediaWiki refuses an
+    // overwrite that would change nothing, though — a second run with the identical bytes fails at
+    // the recordUpload stage and exits 1 — which made this script's one claim, that it is idempotent,
+    // false for every run after the first: it threw here and never reached the pages. So a failure is
+    // followed by the same import without the flag, which skips a file already there and succeeds.
+    // *That* one failing is a real failure and is left to throw.
+    await importImages("--overwrite").catch(() => importImages());
 }
 
 /** One page written through `maintenance/edit.php`, with its text on stdin. */
@@ -146,7 +158,8 @@ A '''''strongly emphasised''''' warning: the update check runs on a timer, so a 
 ago may be a moment stale here.
 
 [[Category:Software]]
-[[Category:Internal]]`,
+[[Category:Internal]]
+[[Category:Platform]]`,
 
     "Export pipeline": `The '''export pipeline''' turns containers into PDFs.
 
@@ -189,7 +202,8 @@ ago may be a moment stale here.
 The old pipeline is described in [[Deployment runbook]] and in [[Retired designs]], which does not
 exist yet.
 
-[[Category:Internal]]`,
+[[Category:Internal]]
+[[Category:Platform]]`,
 
     "Deployment runbook": `Steps for a release. Do not improvise; see [[Note (software)]] first.
 
@@ -255,7 +269,29 @@ An escaped table pipe in prose: a | b, and an apostrophe's apostrophe.
 
 [[Category:Internal]]`,
 
-    Wiki: `#REDIRECT [[Note (software)]]`
+    Wiki: `#REDIRECT [[Note (software)]]`,
+
+    /**
+     * The `Category:` pages themselves.
+     *
+     * A category exists on a wiki as soon as a page names it, so `Internal` and `Software` were
+     * already categories before any of these were written — what a `Category:` page adds is the
+     * description, and the ability to file the category itself somewhere. `Platform` is filed inside
+     * `Software`, which gives the mirror a subcategory to link; `Note (software)` is in all three,
+     * which gives it a page that cannot live in one folder.
+     */
+    "Category:Internal": `Pages that describe how this team works, rather than what the software does.
+
+Not secret — this wiki is readable by everyone — just uninteresting outside the group.`,
+
+    "Category:Software": `Everything about the products themselves.
+
+See also [[:Category:Platform]] for the parts that are infrastructure rather than product.`,
+
+    "Category:Platform": `The parts of the system nobody uses directly: storage, the render service,
+the export pipeline.
+
+[[Category:Software]]`
 };
 
 async function main() {

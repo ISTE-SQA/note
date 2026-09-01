@@ -333,6 +333,10 @@ describe("a derived type", () => {
             "mail.mail-folder",
             "mail.mail-message",
             "mail.mail-thread",
+            // The drawer the mirror puts the wiki's categories in, and one category: both named by
+            // the wiki, and their contents are links it decides the membership of.
+            "mediawiki.mediawiki-categories",
+            "mediawiki.mediawiki-category",
             // The drawer the mirror puts the wiki's uploads in, and the articles themselves.
             "mediawiki.mediawiki-media",
             "mediawiki.mediawiki-page",

@@ -78,6 +78,36 @@ bar for all these", and "nothing should just silently stop after a certain amoun
   false verification: the literature shelf's pinned search box "held at y=56 while scrolled", which
   proved nothing, because that shelf has eight rows and never scrolls.
 
+- **The flaky e2e tests, investigated rather than re-run.** Three had causes worth writing down, and
+  one of them was a product bug rather than a test one.
+  - **`holds the reader's place while scrolling up past a card` was not flaky — five failures in six.**
+    A card is only written into `drawnSizes` once it has held still for `SETTLED` (300ms), so a card
+    scrolled out of view before then left _nothing_, and nothing means `estimatedHeight: -1`, which
+    CodeMirror reads as one line. A 414px card became 23px on leaving the viewport, and scrolling back
+    up threw the reader twenty-three lines down. A provisional height is now written on every
+    measurement, upwards only. **Five in six, to three in ten.** The residual is a card scrolled away
+    before _any_ non-zero measurement lands — it fails at full size, never smaller, so it is binary:
+    the height is recorded or it is not.
+  - **The passkey fixture was a ratchet.** A constant name on an account every run shares, removed only
+    on the success path: one failure left a credential, the next run matched two, strict mode refused
+    to guess, and that failure left another. Found at nineteen. Stamped, and the list is emptied at the
+    _start_, which is the only placement a failure cannot skip.
+  - **`documents.spec.ts` used `revealRow` nowhere**, so its later tests reached for rows the virtual
+    tree had not drawn. That is the whole of why the collaborative-cursor and slash-menu tests failed
+    at 128 of 139 in a full run and passed alone.
+  - **`drops into an open, empty level` is still unexplained** and still fails about one run in three.
+    It is not fixture accumulation: revealing the rows before measuring changed nothing, and adding
+    reveals _inside_ `expand` made it worse — revealing scrolls, and scrolling between an expand and a
+    measurement moves every row the measurement is about, which broke the drag test beside it three
+    runs out of three. Both attempts were reverted.
+- **Three wrong turns on the anchoring bug, all measured and all reverted**, recorded because each one
+  looked right: the browser's own scroll anchoring double-correcting (`overflow-anchor` appears nowhere
+  in the repo — but disabling it made the test _worse_, 3/5 against 5/5); anchoring on a `cm-gap`
+  giving a stale landmark (4/8 against 2/8); and an earlier "the CSS fixed it" reading that was
+  confounded by a 300ms wait added in the same edit, on a scroller inside a shadow root that a
+  document-level `<style>` could never have reached. Instrumentation is part of the hazard here: a
+  `getBoundingClientRect` per frame in the probe slowed the loop enough to hide the race entirely.
+
 **2026-09-01: a tree that does not pay for what it is not showing.**
 
 Asked for a folder of ten thousand entries "to test that the UI scales well to this with virtual

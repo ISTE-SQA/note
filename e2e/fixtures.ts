@@ -237,16 +237,45 @@ export async function revealRow(page: Page, title: string): Promise<void> {
         .locator("[data-slot=scroll-area-viewport]")
         .filter({ has: page.getByTestId("container-tree") })
         .first();
+    // **Waits for the tree, rather than shrugging when it is not there yet.** Returning early looks
+    // harmless — the caller asserts on the row and would report a better failure than this could —
+    // but after `page.reload()` the tree has not mounted, so there is no viewport, so this returns at
+    // once and the caller's five-second assertion starts against a page that is still booting. That
+    // is one test in the suite and it failed every time the whole file ran.
+    await viewport.waitFor({ state: "attached", timeout: 15_000 }).catch(() => undefined);
     if ((await viewport.count()) === 0) {
         return;
     }
-    // Wraps back to the top on reaching the bottom rather than giving up there: a row can be missing
-    // because it is below the fold *or* because the level it is in has not arrived yet, and one sweep
-    // cannot tell those apart. Going round again costs nothing when the row is already in hand.
     const item = page.getByRole("treeitem", { name: title, exact: true });
+    if ((await item.count()) > 0) {
+        return;
+    }
+    // **From the top, always.** The sweep only goes downwards, so starting whereever the previous
+    // test left the viewport means a row *above* that point is found only after reaching the bottom
+    // and wrapping — and by the end of a spec file, with sixty-odd fixtures in `Tests`, that is more
+    // steps than the loop has. It failed on `Tests` itself, which is a top-level row: the one place
+    // the sweep was guaranteed to have scrolled past.
+    const toTop = async (): Promise<void> => {
+        await viewport.evaluate((node) => {
+            node.scrollTop = 0;
+        });
+        await page.waitForTimeout(120);
+    };
+    await toTop();
+    // Wrapping back to the top on reaching the bottom stays, for the other reason a row goes missing:
+    // the level it is in may not have arrived yet, and one sweep cannot tell that from "below the
+    // fold". Going round again costs nothing when the row is already in hand.
     for (let step = 0; step < 60; step += 1) {
         if ((await item.count()) > 0) {
             return;
+        }
+        // Back to the top every so often, not only on reaching the bottom. The sweep is not the only
+        // thing moving this viewport — auto-reveal scrolls it to whatever was just opened, and after a
+        // reload that happens a beat *after* the jump above, putting the window back in the middle of
+        // a long level. One jump loses that race; a jump every dozen steps does not.
+        if (step > 0 && step % 12 === 0) {
+            await toTop();
+            continue;
         }
         const wrapped = await viewport.evaluate((node) => {
             const before = node.scrollTop;

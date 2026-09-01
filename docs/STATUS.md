@@ -2,7 +2,58 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-31 (last): a copy asks which build, not which file.**
+**2026-09-01 (last): a tree that does not pay for what it is not showing.**
+
+Asked for a folder of ten thousand entries "to test that the UI scales well to this with virtual
+lists etc." — and the seeding itself was the first finding, so this ended up being two pieces of work.
+`Scale Test` in the development instance holds **8232** empty documents; the user stopped the run
+early, and it is a fixture, not data. Delete that one directory to undo all of it.
+
+- **Creating a container was O(the whole workspace), and none of it was the CRDT.** Seeding slowed
+  from 6.9/s to 3.4/s as the folder filled. Loro was never the cost: `place()` and
+  `export({mode:"update"})` are flat at ~0.1ms with eight thousand siblings. It was the wrapper —
+  `ContainerTree.placementOf` walked every node in the document, calling `fractionalIndex()` on each,
+  to answer a question about **one** node, and `TreeService` built the whole containerId-to-node index
+  **twice** per create. Measured against the live 13 308-node document: **~120ms of tree work per
+  create, now ~0.01ms**. End to end on the running instance, **146ms → 17ms**, and a create into the
+  8232-sibling folder now costs the same as one into an empty folder — the cost no longer tracks
+  sibling count or document size.
+  - `placementOf` goes through the id map it already has (`packages/container-model`).
+  - The eager `ensureDocument` is gone from `place`/`relocate`/the ACL heal: it built a full index to
+    ask "is the root node there", and `placing()` already catches a missing parent, rebuilds and
+    retries — its own comment says that is what it is for.
+  - `CrdtService.view` keeps one `ContainerTree` beside the cached `LoroDoc`. **The invalidation is
+    the design**: held across the server's own mutations, dropped by every import path, because a
+    stale index would place a container under a node that is gone and say nothing. There is a test for
+    that contract, and it was checked by putting the bug back and watching it fail.
+  - **No migration, no schema change, no format change** — `packages/server/drizzle` is untouched, and
+    an already-installed desktop build works against the updated server unchanged. The desktop store
+    calls `placementOf` too, so it gets the faster lookup for free; it still builds an index per
+    gesture (~25ms at this size), which is the same curve and worth the same treatment eventually.
+- **Still open, and deliberately not touched:** the fractional-index sort key grows about one
+  character per 63 appends and is **128 characters at 8000 siblings**, unbounded. It is on every
+  Postgres row, in the `(sortKey, id)` index paging walks, and in every children payload. Changing it
+  means changing `enableFractionalIndex(2)`, which affects convergence and every key already written —
+  a decision, not a patch.
+- **The sidebar is a virtual list.** It used to render one component per visible row, recursively:
+  8249 instances of a thousand-line component with a context menu, drag handlers and a tooltip each.
+  Opening the folder took **6.3s to the first row and 8.6s to settle**. Now `components/sidebar/flatten.ts`
+  walks what is open and yields one entry per line, and `ContainerTree` renders only the window that
+  fits. **826ms to the first row, 2.9s to settle, 36 rows in the DOM**, and scrolling went from a
+  median 23ms frame (p95 32, worst 58) to a flat **17ms** — 60fps throughout.
+  - Indentation was structural — a nested box per level with a rule down its left edge — and is now
+    drawn: `INDENT` per level as a margin, and a hairline where each border used to be. Verified by
+    measuring: rows land at exactly the same x (62, 83, …), the same 32px tall, 34px apart.
+  - Depth is no longer in the DOM, so the rows publish it: `aria-level` with `aria-posinset` and
+    `aria-setsize`, which is the ARIA arrangement for a tree that is not physically nested.
+  - The client pages children by 500 rather than 200 — 42 round trips became 17, which was almost the
+    whole of the remaining settle time. It also moves the **silent** truncation in `loadChildren` from
+    10 000 children to 25 000; the folder seeded for this landed exactly on the old figure.
+  - Two e2e tests asserted the nested DOM and were rewritten to assert what the flat tree publishes.
+    One of them caught a real bug first: `overOwnChildSpace` still asked about `container-children`,
+    the box that no longer exists, so **an emptied level had silently stopped taking drops**.
+
+**2026-08-31: a copy asks which build, not which file.**
 
 Asked for: "a bit stricter versioning — basically that it does not need to check anything, but that
 this check is only required on new versions, and the regular check only checks if there is a new

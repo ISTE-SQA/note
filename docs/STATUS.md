@@ -54,6 +54,30 @@ bar for all these", and "nothing should just silently stop after a certain amoun
   four rows drawn as their target pages, the search narrows it to one, the directory pane draws its
   first row in ~135ms, and mail's search box holds at y=56 with the list scrolled to the bottom.
 
+- **Double-click in the tree no longer depends on being fast.** Reported as "very fragile — it only
+  works if the thing did not decide to expand", and it was two faults, both of them the first click
+  changing the page under a gesture that is not finished.
+  - `click` fires twice in a double-click and `dblclick` once, so a folder ran **expand, collapse,
+    open**: the tab appeared and the folder was shut again, having visibly opened on the way. Measured
+    at every gap from 0 to 350ms — it collapsed every time. The second click is now recognised from
+    `event.detail` and the single-click action skipped for it, which also drops the dependency on
+    `dblclick` being raised at all: that needs the second click to land on the same element, after the
+    first has fetched a level and re-rendered a virtual list.
+  - **Auto-reveal moved the row out from under the pointer.** Opening a row sets off a reveal of that
+    row, and `scrollIntoView({block:"nearest"})` moves one that is _clipped_ by the viewport edge —
+    exactly the row somebody reaches for near the bottom of the tree. Reproduced at 22px: at 0ms the
+    gesture landed; at 120ms and 250ms the pointer was over a **different row**, the tab stayed a
+    preview, and a second preview opened on a neighbour nobody pointed at. The tree records its own
+    clicks and the reveal leaves that row alone for 800ms.
+  - The regression test spaces its clicks 220ms apart deliberately: Playwright's `dblclick` sends both
+    within a few milliseconds, which is faster than the work the first one starts, so it never meets
+    the state a person meets. `clickCount` on each press is what makes Chromium raise the gesture.
+- **`scripts/builds.mjs` stopped rebuilding at 20:51** and did not recover — the supervisor process is
+  alive and touching a source file produces no build. Everything since was built by hand
+  (`npm run -w @note/client build`, and per plugin). Worth a `npm run dev` restart. It also cost one
+  false verification: the literature shelf's pinned search box "held at y=56 while scrolled", which
+  proved nothing, because that shelf has eight rows and never scrolls.
+
 **2026-09-01: a tree that does not pay for what it is not showing.**
 
 Asked for a folder of ten thousand entries "to test that the UI scales well to this with virtual

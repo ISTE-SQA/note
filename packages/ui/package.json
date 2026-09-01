@@ -18,6 +18,10 @@
             "types": "./src/components/ui/*/index.ts",
             "import": "./src/components/ui/*/index.ts"
         },
+        "./container-list": {
+            "types": "./src/components/container-list/index.ts",
+            "import": "./src/components/container-list/index.ts"
+        },
         "./schema-form": {
             "types": "./src/components/schema-form/index.ts",
             "import": "./src/components/schema-form/index.ts"

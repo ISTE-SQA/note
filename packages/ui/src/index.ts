@@ -6,8 +6,9 @@
  * Generated from the directories the shadcn-vue CLI has installed.
  */
 export { cn } from "@note/ui/lib/utils";
-// Ours rather than the CLI's, and the two places that draw a form or a timestamp — the shell and a
-// plugin inside a shadow root — are why they are here at all (ADR 0026).
+// Ours rather than the CLI's, and the two places that draw a form, a listing or a timestamp — the
+// shell and a plugin inside a shadow root — are why they are here at all (ADR 0026).
+export * from "@note/ui/container-list";
 export * from "@note/ui/schema-form";
 export * from "@note/ui/time";
 export * from "@note/ui/alert-dialog";

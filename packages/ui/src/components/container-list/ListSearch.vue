@@ -1,0 +1,121 @@
+<script setup lang="ts">
+import { Input } from "@note/ui/input";
+import { Search, X } from "@lucide/vue";
+import { ref } from "vue";
+
+/**
+ * The search field that sits above a listing and does not scroll away.
+ *
+ * Its own component because four things draw a listing — a directory, a structural container the
+ * platform lists itself, a mailbox, a shelf — and they hold their rows in four different shapes. What
+ * they share is the box at the top and what it means, so that is what is shared. The alternative was
+ * four search fields drifting apart on placeholder wording, clear-button behaviour and whether the
+ * count is shown.
+ *
+ * **It reports rather than filters.** Narrowing a listing is a question for whatever is paging it —
+ * which for every caller here means the server, because the rows in hand are one page of a level and
+ * a filter applied to them would quietly search only as far as somebody had scrolled.
+ */
+const model = defineModel<string>({ required: true });
+
+const props = withDefaults(
+    defineProps<{
+        placeholder?: string;
+        /** Shown beside the field once a search has an answer: how many rows matched. */
+        matches?: number | undefined;
+        /** A page is in flight. The count is held back rather than shown wrong. */
+        busy?: boolean;
+    }>(),
+    { placeholder: "Search this list", matches: undefined, busy: false }
+);
+
+const field = ref<HTMLInputElement | undefined>(undefined);
+
+function clear(): void {
+    model.value = "";
+    // The caret goes back where somebody was typing: clearing is nearly always "that was the wrong
+    // word", not "I am finished searching".
+    field.value?.focus();
+}
+
+/**
+ * `Escape` clears before it does anything else.
+ *
+ * In a pane that is the whole story. In an embed the same key would otherwise reach the document
+ * around it and close something the reader was not looking at, so it is stopped here whenever there
+ * is something to clear — and left alone when the field is already empty, which is when Escape
+ * plausibly means the thing outside.
+ */
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && model.value !== "") {
+        event.preventDefault();
+        event.stopPropagation();
+        clear();
+    }
+}
+</script>
+
+<template>
+    <div class="flex items-center gap-2" data-slot="list-search">
+        <div class="relative flex-1">
+            <Search
+                class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+            />
+            <!--
+                `ref` on the bare element rather than on `Input`: a ref on a shadcn component names the
+                component, whose instance has no `focus`, and the clear button would silently stop
+                putting the caret back.
+            -->
+            <Input
+                ref="field"
+                v-model="model"
+                type="search"
+                class="h-8 pl-8 pr-8"
+                :placeholder="props.placeholder"
+                :aria-label="props.placeholder"
+                data-slot="list-search-input"
+                @keydown="onKeydown"
+            />
+            <button
+                v-if="model !== ''"
+                type="button"
+                class="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                aria-label="Clear the search"
+                data-slot="list-search-clear"
+                @click="clear"
+            >
+                <X class="size-3.5" />
+            </button>
+        </div>
+
+        <!--
+            Held back while a page is in flight, because a count that is right for the rows in hand and
+            wrong for the search is worse than no count: it reads as the answer.
+        -->
+        <p
+            v-if="model !== '' && props.matches !== undefined && !props.busy"
+            class="shrink-0 text-xs tabular-nums text-muted-foreground"
+            aria-live="polite"
+            data-slot="list-search-count"
+        >
+            {{ props.matches }} {{ props.matches === 1 ? "match" : "matches" }}
+        </p>
+    </div>
+</template>
+
+<style scoped>
+/*
+ * The browser draws its own clear button inside `type="search"`, so the field had two: WebKit's and
+ * the one above, side by side, both doing the same thing. Ours stays because it is the only one that
+ * puts the caret back in the field afterwards, and because the native control is invisible until
+ * there is text and unstyleable when it appears.
+ *
+ * `type` stays `search` for what it is worth to assistive technology, and this is the one rule that
+ * costs.
+ */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+    appearance: none;
+}
+</style>

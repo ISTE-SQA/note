@@ -185,6 +185,19 @@ async function react(emoji: string, on: boolean): Promise<void> {
  * it is smaller than any of the named sizes and it wears the plugin's radius.
  */
 const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-foreground";
+
+/**
+ * **The size of an icon in that bar, as a class, because the attributes do not decide it.**
+ *
+ * `Button`'s `icon-xs` carries `[&_svg:not([class*='size-'])]:size-3`, and a presentation attribute
+ * loses to any CSS rule — so `width="15"` on these five icons has been drawing them at 12px ever
+ * since they became `Button`s. The `:not([class*='size-'])` is the primitive's own escape hatch:
+ * naming a size here is what takes the rule off them.
+ *
+ * Four of them merely got smaller. The fifth was the three dots, whose whole ink is its stroke, and
+ * at 12px each dot was a one-pixel smudge — "the more icon disappeared", and it had.
+ */
+const GLYPH = "size-[15px]";
 </script>
 
 <template>
@@ -231,6 +244,7 @@ const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-fore
                             viewBox="0 0 24 24"
                             width="15"
                             height="15"
+                            :class="GLYPH"
                             aria-hidden="true"
                             fill="none"
                             stroke="currentColor"
@@ -261,7 +275,7 @@ const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-fore
                     changed at the time; this bar kept its own copy of the old shape, which is the one
                     that is actually on screen while somebody is quoting.
                 -->
-                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor">
+                <svg viewBox="0 0 24 24" width="15" height="15" :class="GLYPH" aria-hidden="true" fill="currentColor">
                     <path
                         d="M6.5 6C4.6 6 3 7.6 3 9.5S4.6 13 6.5 13H7c0 2.2-1.3 3.6-3 4.2l.7 1.7C7.4 18 10 15.4 10 11V9.5C10 7.6 8.4 6 6.5 6Z"
                     />
@@ -283,6 +297,7 @@ const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-fore
                     viewBox="0 0 24 24"
                     width="15"
                     height="15"
+                    :class="GLYPH"
                     aria-hidden="true"
                     fill="none"
                     stroke="currentColor"
@@ -307,6 +322,7 @@ const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-fore
                     viewBox="0 0 24 24"
                     width="15"
                     height="15"
+                    :class="GLYPH"
                     aria-hidden="true"
                     fill="none"
                     stroke="currentColor"
@@ -328,17 +344,18 @@ const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-fore
                 aria-label="More"
                 @click="emit('menu', menuAt($event))"
             >
-                <svg
-                    viewBox="0 0 24 24"
-                    width="15"
-                    height="15"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                >
-                    <path d="M12 12h.01M19 12h.01M5 12h.01" />
+                <!--
+                    Three circles rather than `M12 12h.01` three times over. That path is a line
+                    a hundredth of a unit long and the dot is its round cap, so every pixel of it
+                    comes from `stroke-width`, and a dot two units across is a smudge by the time
+                    the icon is drawn at any size a toolbar uses. As shapes they scale with the icon
+                    like every other line in this bar, at twice the weight of the strokes beside
+                    them — the proportion lucide's own `ellipsis` keeps.
+                -->
+                <svg viewBox="0 0 24 24" width="15" height="15" :class="GLYPH" aria-hidden="true" fill="currentColor">
+                    <circle cx="5" cy="12" r="1.8" />
+                    <circle cx="12" cy="12" r="1.8" />
+                    <circle cx="19" cy="12" r="1.8" />
                 </svg>
             </Button>
         </div>

@@ -1,7 +1,10 @@
 # 0108 — The platform has a declared surface, and two backends implement it
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-09-01
+- **Implemented:** 2026-09-01 — stages 1–3 in `b2944e1` and `45e1d00`. Stage 4 remains deferred; the
+  catalogue-matches-registrations test it was the alternative to is in
+  `packages/server/test/routes.integration.test.ts`.
 - **Supersedes:** [ADR 0107](0107-a-double-may-model-the-network-not-the-platform.md) — a double may
   model the network, not the platform
 - **Touches:** [ADR 0039](0039-the-desktop-app-is-a-local-origin.md) — the desktop app is a local

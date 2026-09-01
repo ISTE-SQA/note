@@ -146,4 +146,4 @@ Nothing outstanding.
 | [0105](0105-a-bundle-is-a-list-its-build-writes.md)                        | A bundle is a list its build writes, and the copy fetches all of it                 | accepted   |
 | [0106](0106-ask-which-build-not-which-file.md)                             | A copy asks which build, not which file                                             | accepted   |
 | [0107](0107-a-double-may-model-the-network-not-the-platform.md)            | A double may model the network, not the platform                                    | superseded |
-| [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)       | The platform has a declared surface, and two backends implement it                  | proposed   |
+| [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)       | The platform has a declared surface, and two backends implement it                  | accepted   |

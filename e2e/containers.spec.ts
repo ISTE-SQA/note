@@ -6,6 +6,7 @@ import {
     createContainer,
     resetLayout,
     expandRow,
+    revealRow,
     testsRoot,
     testsRootId,
     waitUntilFindable
@@ -319,6 +320,49 @@ test.describe("the container tree", () => {
         await expect(chevron).toHaveCount(1);
         await row(page, empty).click();
         await expect(row(page, later)).toBeVisible();
+    });
+
+    /**
+     * A place whose **plugin** draws nothing is still a place, and the platform lists it.
+     *
+     * `probe-shelf` is `structural: true` with no `render` — the shape a wiki category, a calendar's
+     * month and a chat server's people all have, none of which the suite can stand up because they
+     * need somebody else's server. Double-clicking one used to do nothing at all: the sidebar refused
+     * the gesture, and the pane behind the refusal said the contents were in the sidebar.
+     *
+     * Three things are asserted, and the third is the one that made this worth a fixture type: the
+     * pane opens, it holds what is in the shelf, and the search box narrows it to a single row —
+     * *server-side*, which is why the row it finds may be one the first page never contained.
+     */
+    test("opens a place whose plugin has no view, and searches it", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const shelf = `Shelf ${stamp}`;
+        const wanted = `Kestrel ${stamp}`;
+        const other = `Barometer ${stamp}`;
+        const shelfId = await createContainer(admin, await testsRootId(admin), "probe-shelf", shelf);
+        await createContainer(admin, shelfId, "document", other);
+        await createContainer(admin, shelfId, "document", wanted);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expandRow(page, testsRoot);
+        await revealRow(page, shelf);
+
+        await row(page, shelf).dblclick();
+        const listing = page.getByTestId("container-listing");
+        await expect(listing).toBeVisible({ timeout: 15_000 });
+        await expect(listing).toContainText(wanted);
+        await expect(listing).toContainText(other);
+
+        await listing.locator("[data-slot=list-search-input]").fill("kestrel");
+        await expect(listing.locator("[data-container-id]")).toHaveCount(1);
+        await expect(listing).toContainText(wanted);
+        await expect(listing).not.toContainText(other);
+        // The count is the whole answer rather than "what has been fetched so far", so it is safe to
+        // assert. It is held back entirely while pages are still arriving.
+        await expect(listing.locator("[data-slot=list-search-count]")).toHaveText("1 match");
     });
 
     /**

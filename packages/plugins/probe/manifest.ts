@@ -111,6 +111,29 @@ export const manifest = {
             structural: false,
             openCapture: true,
             capabilities: []
+        },
+        {
+            /**
+             * A **place whose plugin draws nothing** — the shape the platform lists for itself.
+             *
+             * The types that are really like this all need somebody else's server to exist: a wiki's
+             * categories, a chat server's people, a calendar's months. This one needs nothing, so the
+             * end-to-end suite can make one, put things in it and open it.
+             *
+             * The point is the absence: `structural: true` and no `render`, which used to mean the
+             * shell refused the gesture and answered "its contents are in the sidebar". The platform
+             * now draws the listing, and this is what proves it still does.
+             */
+            type: "probe-shelf",
+            name: "Probe shelf",
+            icon: "library",
+            creatableIn: ["directory"],
+            contains: ["probe", "document"],
+            referencable: false,
+            copyable: false,
+            requiresConfiguration: false,
+            structural: true,
+            capabilities: []
         }
     ]
 } satisfies Omit<PluginManifestInput, "frontend">;

@@ -1,3 +1,4 @@
+import { everyChild } from "@note/plugin-api";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
@@ -163,10 +164,26 @@ const nest: ContainerTypeImpl = {
     }
 };
 
+/**
+ * A place with no view, on purpose.
+ *
+ * No `render`, which is the whole fixture: the shell asks the plugin what to draw, gets nothing, and
+ * has to answer for the container itself. `toText` is still here because §5 asks every type for one
+ * and a place that cannot say what is in it is not exempt.
+ */
+const shelf: ContainerTypeImpl = {
+    type: "probe-shelf",
+
+    async toText(ctx): Promise<string> {
+        const children = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
+    }
+};
+
 const plugin: NotePlugin = {
     // From the manifest, not repeated: the loader refuses a plugin whose module and manifest disagree.
     id: manifest.id,
-    containerTypes: [probe, nest]
+    containerTypes: [probe, nest, shelf]
 };
 
 export default plugin;

@@ -82,7 +82,15 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
     let wroteAt = 0;
     let disposed = false;
 
-    function commit(): void {
+    /**
+     * `finished` writes the element the pointer is still on; anything else leaves it out.
+     *
+     * The middle of a gesture skips it because a stroke that is still growing costs the whole array
+     * every time it is written — see {@link writeElements}. Pointer-up, teardown and a peer's arrival
+     * all pass `true`, because at each of those the alternative is losing the stroke rather than
+     * writing it twice.
+     */
+    function commit(finished = false): void {
         timer = undefined;
         const snapshot = pending;
         pending = undefined;
@@ -90,7 +98,8 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
             return;
         }
         wroteAt = Date.now();
-        const written = writeElements(doc, snapshot.elements, stamps);
+        const unfinished = finished ? undefined : (snapshot.appState.newElement?.id ?? undefined);
+        const written = writeElements(doc, snapshot.elements, stamps, unfinished);
         writeBackground(doc, snapshot.appState.viewBackgroundColor);
         // One commit per burst rather than one per element: the platform ships a commit, and a
         // dragged shape would otherwise be a frame's worth of ops in as many messages.
@@ -128,7 +137,7 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
     // of a drag, not for its end.
     const stopPointerUp = api.onPointerUp(() => {
         if (editable()) {
-            commit();
+            commit(true);
         }
     });
 
@@ -142,7 +151,9 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
         if (disposed) {
             return;
         }
-        commit();
+        // `true`: a peer's edit is about to be reconciled against what the document holds, and an
+        // in-flight stroke that is not in it would be reconciled away.
+        commit(true);
         const remote = readElements(doc);
         const local = api.getSceneElementsIncludingDeleted();
         const reconciled = reconcileElements(
@@ -172,10 +183,10 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
     });
 
     return {
-        flush: commit,
+        flush: () => commit(true),
         destroy() {
             // The last strokes before a pane closes are still the user's work.
-            commit();
+            commit(true);
             disposed = true;
             clearTimeout(timer);
             stopChange();

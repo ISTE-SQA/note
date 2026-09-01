@@ -203,11 +203,48 @@ export function readStamps(doc: LoroDoc): Map<string, string> {
  * Excalidraw's `onChange` fires on every pointer move with the whole scene, so this is the hot path of
  * the plugin. The diff is a string compare per element against a map in memory — no reads of the CRDT,
  * no deep equality, and no write at all for the elements the pointer is not on.
+ *
+ * ## `unfinished`, and why a growing element is not written until it stops growing
+ *
+ * A `LoroMap` key is a last-write-wins register whose op carries the **whole value**, and the log is
+ * append-only. That is fine for every element whose size is fixed — a rectangle being dragged is the
+ * same twelve fields at a new x and y, twenty times a second, and the log grows linearly.
+ *
+ * It is not fine for an element that is *being drawn*. A freedraw stroke accumulates points as the
+ * pointer moves, so writing it every 200ms writes 1, then 2, then 3 … copies of the same growing
+ * array: `Σ k·pointSize`, quadratic in the length of the stroke. Measured, a stroke held for 20
+ * seconds costs **1198 KB** of updates and 139 KB of permanent snapshot, against 33 KB and 46 KB if
+ * the points were written once. At 2 seconds it is 14 KB against 3 KB — small, and the same shape.
+ *
+ * Splitting `points` into a container of its own is the fix everywhere else and is wrong here: the
+ * whole point of storing an element as one plain value is that `reconcileElements` picks one *whole*
+ * element by `version`/`versionNonce`, and a separately-merging points list would produce a stroke
+ * that is half one peer's and half another's — the exact shape the header refuses.
+ *
+ * So the element under the pointer is skipped instead, and written once when the gesture ends. The
+ * caller passes `appState.newElement.id`, which Excalidraw sets on pointer down and clears on pointer
+ * up, and calls {@link writeElements} again with no exclusion from its `onPointerUp` handler. A peer
+ * sees the finished stroke rather than its growth, which is what `binding.ts` already says it is
+ * waiting for: "a finished stroke is the moment the other peer is waiting for".
+ *
+ * A multi-point line placed by clicking (`appState.multiElement`) is deliberately **not** excluded: it
+ * grows by one point per click rather than per frame, so there is nothing to amplify, and hiding it
+ * until the double-click that ends it would be a real loss for whoever is watching.
  */
-export function writeElements(doc: LoroDoc, elements: readonly StoredElement[], known: Map<string, string>): number {
+export function writeElements(
+    doc: LoroDoc,
+    elements: readonly StoredElement[],
+    known: Map<string, string>,
+    unfinished?: string | undefined
+): number {
     const map = doc.getMap(ELEMENTS);
     let written = 0;
     for (const element of elements) {
+        if (element.id === unfinished) {
+            // Deliberately without touching `known`: the write that lands when the stroke ends has to
+            // still see it as changed.
+            continue;
+        }
         const current = stamp(element);
         if (known.get(element.id) === current) {
             continue;

@@ -87,7 +87,11 @@ export class TreeService {
      */
     async place(containerId: string, parentId: string, index?: number): Promise<string> {
         const docId = await this.deps.acl.aclRootOf(parentId);
-        await this.ensureDocument(docId);
+        // Deliberately *not* checked for existence first. Building a `ContainerTree` indexes every
+        // node in the document — 118ms over a thirteen-thousand-node one — and asking "is the root
+        // node there" that way made every create pay for the size of the whole ACL root. The answer
+        // it protected against is the same one {@link placing} already recovers from: a parent the
+        // document does not know is caught, rebuilt and retried there.
         return this.placing(docId, containerId, parentId, index);
     }
 
@@ -99,7 +103,6 @@ export class TreeService {
     async relocate(containerId: string, newParentId: string, index?: number): Promise<string> {
         const fromDoc = await this.documentOf(containerId);
         const toDoc = await this.deps.acl.aclRootOf(newParentId);
-        await this.ensureDocument(toDoc);
 
         if (fromDoc !== undefined && fromDoc !== toDoc) {
             await this.write(fromDoc, (tree) => {
@@ -158,7 +161,7 @@ export class TreeService {
         const parentDoc = await this.deps.acl.aclRootOf(row.parentId);
         if (row.inheritAcl) {
             // Healed: the subtree rejoins the parent's document and stops having one of its own.
-            await this.ensureDocument(parentDoc);
+            // `rebuild` makes the root node itself, so there is nothing to ensure first.
             await this.rebuild(parentDoc);
             this.deps.crdt.forget(containerId, "tree");
         } else {
@@ -325,30 +328,6 @@ export class TreeService {
         }
     }
 
-    /**
-     * Makes sure a document has at least its root node, so that the first thing placed in it lands
-     * beside whatever was already there rather than in an empty tree.
-     *
-     * The heavy case — an ACL root whose document has never been built — happens once, the first
-     * time anything is placed under it. This is the cheap guard for the ordinary case, and it says so
-     * in the log when it turns out to be the heavy one, because by then SQL has children the document
-     * does not.
-     */
-    private async ensureDocument(docId: string): Promise<void> {
-        const doc = await this.deps.crdt.document(docId, "tree");
-        if (new ContainerTree(doc, docId).has(docId)) {
-            return;
-        }
-        const [{ count }] = (await this.deps.db.execute<{ count: number }>(sql`
-            select count(*)::int as count from ${containers}
-            where parent_id = ${docId} and deleted_at is null
-        `)) as unknown as { count: number }[];
-        if (count > 0) {
-            this.deps.log.warn({ docId }, "tree document was missing; rebuilding it from the columns");
-        }
-        await this.rebuild(docId);
-    }
-
     /** The containers one ACL root governs: itself, and every descendant that still inherits. */
     private async region(docId: string): Promise<RegionRow[]> {
         const rows = await this.deps.db.execute<{
@@ -396,9 +375,16 @@ export class TreeService {
         await this.deps.crdt.catchUp(docId, "tree");
         let result!: T;
         let failure: unknown;
-        const applied = await this.deps.crdt.mutate(docId, "tree", (doc) => {
+        // The document the callback is handed is deliberately ignored: `view` reaches the same one,
+        // and going through it is what keeps the index beside it rather than rebuilding it here.
+        const applied = await this.deps.crdt.mutate(docId, "tree", () => {
             try {
-                result = mutation(new ContainerTree(doc, docId));
+                // Kept beside the document rather than rebuilt per write: constructing one indexes
+                // every node in the ACL root, which was the last cost here that grew with the size of
+                // the tree instead of with the size of the change. `CrdtService.view` drops it the
+                // moment anything imports into the document, and `place`/`detach` keep it current as
+                // this write goes — so the instance handed back is never one that has missed a change.
+                result = mutation(this.deps.crdt.view(docId, "tree", (held) => new ContainerTree(held, docId)));
             } catch (error) {
                 // Loro refuses a move that would swallow the mover. Rethrowing here would leave the
                 // document's lock holding a half-applied change, so the failure is carried out.

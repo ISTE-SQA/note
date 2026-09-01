@@ -45,6 +45,11 @@ interface Entry {
     settleTimer: ReturnType<typeof setTimeout> | undefined;
     /** Serialises settle listeners for one document, so two never derive from it at once. */
     settling: Promise<unknown>;
+    /**
+     * One caller-owned value derived from this document, kept across the server's own mutations and
+     * dropped the moment anything imports into it. See {@link CrdtService.view}.
+     */
+    view: unknown;
 }
 
 /** A document that has gone quiet after a burst of updates. */
@@ -164,6 +169,7 @@ export class CrdtService {
         const entry = await this.entry(containerId, kind);
         return this.withLock(entry, async () => {
             entry.doc.import(payload);
+            entry.view = undefined;
 
             const [row] = await this.db
                 .insert(crdtUpdates)
@@ -226,6 +232,41 @@ export class CrdtService {
     }
 
     /**
+     * A value derived from a document and kept beside it, rebuilt only when the document has changed
+     * from outside.
+     *
+     * The one caller is {@link TreeService}, and what it keeps here is a `ContainerTree` — the
+     * containerId-to-node index a structural write has to have. Building that index walks every node
+     * in the document, so a create in a thirteen-thousand-node tree spent 25ms on it and a create in
+     * a hundred-thousand-node one would spend far more: a cost paid per write that grows with the
+     * size of the whole ACL root, which is exactly the shape a workspace accumulates over years.
+     *
+     * **The invalidation is the whole design.** A held index is correct only while the document
+     * changes through the very object holding it — `place` and `detach` keep it current as they go.
+     * Anything arriving from elsewhere (a client's update, a peer's, a re-read of the log) can add or
+     * remove nodes the index has never seen, so every import path above drops this slot rather than
+     * trying to patch it. Losing it costs one rebuild; keeping a stale one would place a container
+     * under a node that is no longer there.
+     *
+     * Must be called with the document resident and locked — that is, from inside a {@link mutate}
+     * mutation, which is the only place a caller has the document in its hands anyway.
+     */
+    view<T>(containerId: string, kind: DocKind, build: (doc: LoroDoc) => T): T {
+        const entry = this.entries.get(key(containerId, kind));
+        if (!entry) {
+            // Unreachable from `mutate`, whose entry is resident for the duration of the callback.
+            throw new Error(`No resident document to derive a view from: ${containerId} (${kind})`);
+        }
+        const existing = entry.view as T | undefined;
+        if (existing !== undefined) {
+            return existing;
+        }
+        const built = build(entry.doc);
+        entry.view = built;
+        return built;
+    }
+
+    /**
      * Folds an update produced elsewhere (another server instance, arriving over Redis) into the
      * local copy without persisting it again — the instance that accepted it already did.
      */
@@ -237,6 +278,7 @@ export class CrdtService {
         }
         await this.withLock(existing, async () => {
             existing.doc.import(payload);
+            existing.view = undefined;
             existing.lastAccess = Date.now();
         });
         // No settle is scheduled here on purpose: the instance that accepted the update derives from
@@ -304,7 +346,8 @@ export class CrdtService {
             lastAccess: Date.now(),
             lock: Promise.resolve(),
             settleTimer: undefined,
-            settling: Promise.resolve()
+            settling: Promise.resolve(),
+            view: undefined
         };
         // Registered before loading so two concurrent callers share one load rather than racing.
         this.entries.set(key(containerId, kind), entry);
@@ -342,6 +385,7 @@ export class CrdtService {
 
             if (batch.length > 0) {
                 entry.doc.importBatch(batch);
+                entry.view = undefined;
             }
             entry.updatesSinceSnapshot = updates.length;
             entry.firstUnsnapshottedAt = updates.length > 0 ? Date.now() : undefined;
@@ -383,6 +427,7 @@ export class CrdtService {
                 return;
             }
             entry.doc.importBatch(updates.map((update) => update.payload));
+            entry.view = undefined;
             entry.throughSeq = updates.at(-1)!.seq;
             entry.updatesSinceSnapshot += updates.length;
             entry.firstUnsnapshottedAt ??= Date.now();

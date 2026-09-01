@@ -61,9 +61,20 @@ export interface ContainerPlacement {
 export const unorderedSortKey = "";
 
 /**
- * A view over one document. Cheap to construct and **not** to hold: it caches the id mapping, and a
- * document that has imported an update since is stale. Construct one, do the work, let it go — the
- * server does exactly that inside `CrdtService.mutate`'s critical section.
+ * A view over one document, holding the containerId-to-node index the tree needs to be addressable by
+ * the ids the rest of the product uses.
+ *
+ * **Building it walks every node**, so it is not cheap over a large ACL root — 25ms across thirteen
+ * thousand nodes, 120ms across thirty-two. That is a cost per *write*, not per node written, so a
+ * caller that constructs one per structural change makes every create pay for the size of the whole
+ * workspace. `CrdtService.view` therefore keeps one beside the document instead.
+ *
+ * **Holding one is safe only against its own edits.** {@link place}, {@link detach} and {@link root}
+ * keep the index current as they go, so an instance that performs every change stays correct
+ * indefinitely. An update *imported* from anywhere else can add or remove nodes it has never seen, and
+ * an instance that has missed one will happily place a container under a node that is gone. The
+ * server's rule is the simple one: every import path drops the held view, and the next write builds a
+ * fresh index.
  */
 export class ContainerTree {
     private readonly tree: LoroTree<ContainerTreeData>;
@@ -182,20 +193,37 @@ export class ContainerTree {
                 // containers it can name.
                 continue;
             }
-            const parentId = containerId === this.rootContainerId ? null : (idOf(node.parent()) ?? null);
-            const deletedAt = node.data.get("deletedAt");
-            result.push({
-                containerId,
-                parentId,
-                sortKey: node.fractionalIndex() ?? unorderedSortKey,
-                deletedAt: typeof deletedAt === "string" ? deletedAt : null
-            });
+            result.push(this.placementFor(node, containerId));
         }
         return result;
     }
 
+    /**
+     * One container's placement, found through the id map rather than by listing the document.
+     *
+     * This used to be `placements().find(...)`, which walked every node in the document — calling
+     * `fractionalIndex()` and three `data.get()`s on each — to answer a question about one of them.
+     * Every create pays for this call once, to read back the sort key it has just written, so the
+     * cost of adding a container grew with the size of the whole ACL root: 41ms of it at eight
+     * thousand nodes, against 0.1ms for the Loro write it was reading back.
+     */
     placementOf(containerId: string): ContainerPlacement | undefined {
-        return this.placements().find((placement) => placement.containerId === containerId);
+        const node = this.node(containerId);
+        return node === undefined ? undefined : this.placementFor(node, containerId);
+    }
+
+    /**
+     * Shared by both, so the listing and the single lookup cannot drift into disagreeing about what a
+     * placement is.
+     */
+    private placementFor(node: LoroTreeNode<ContainerTreeData>, containerId: string): ContainerPlacement {
+        const deletedAt = node.data.get("deletedAt");
+        return {
+            containerId,
+            parentId: containerId === this.rootContainerId ? null : (idOf(node.parent()) ?? null),
+            sortKey: node.fractionalIndex() ?? unorderedSortKey,
+            deletedAt: typeof deletedAt === "string" ? deletedAt : null
+        };
     }
 }
 

@@ -130,6 +130,63 @@ describe("CRDT persistence", () => {
         expect(reloaded.getText("body").toString()).toBe("hello world");
     });
 
+    /**
+     * The held view (`CrdtService.view`) is what stops every structural write from re-indexing the
+     * whole ACL root, and its only safety property is that an import throws it away. A view kept
+     * across somebody else's update is an index that has never seen their nodes — the write after it
+     * would place a container under a node that is not there any more, and nothing would say so.
+     *
+     * So this asserts the contract in both directions: held across the server's own mutation, gone
+     * after anything arrives from outside.
+     */
+    it("keeps a derived view across its own writes and drops it when an update arrives", async () => {
+        const containerId = await newContainer("Viewed");
+        const service = new CrdtService(db, app.server.log);
+        const built: number[] = [];
+        let generation = 0;
+        const derive = (): number => {
+            const mine = generation++;
+            built.push(mine);
+            return mine;
+        };
+
+        // Two server-side mutations in a row: the second must be handed the first one's view.
+        await service.mutate(containerId, "content", (doc) => {
+            expect(service.view(containerId, "content", derive)).toBe(0);
+            doc.getText("body").insert(0, "a");
+        });
+        await service.mutate(containerId, "content", (doc) => {
+            expect(service.view(containerId, "content", derive)).toBe(0);
+            doc.getText("body").insert(0, "b");
+        });
+        expect(built).toEqual([0]);
+
+        // A client's update lands. The next write must build a new one.
+        const client = clientDoc(7);
+        await service.applyUpdate(containerId, "content", client.update("c"), "peer-7");
+        await service.mutate(containerId, "content", (doc) => {
+            expect(service.view(containerId, "content", derive)).toBe(1);
+            doc.getText("body").insert(0, "d");
+        });
+
+        // A catch-up that finds nothing changed the document, so the view is still good.
+        await service.catchUp(containerId, "content");
+        await service.mutate(containerId, "content", () => {
+            expect(service.view(containerId, "content", derive)).toBe(1);
+        });
+
+        // A catch-up that finds another *instance's* write, which is what the path exists for.
+        const other = new CrdtService(db, app.server.log);
+        await other.mutate(containerId, "content", (doc) => {
+            doc.getText("body").insert(0, "e");
+        });
+        await service.catchUp(containerId, "content");
+        await service.mutate(containerId, "content", () => {
+            expect(service.view(containerId, "content", derive)).toBe(2);
+        });
+        expect(built).toEqual([0, 1, 2]);
+    });
+
     it("keeps the content across a snapshot and the compaction that follows it", async () => {
         const containerId = await newContainer("Snapshotted");
         const service = new CrdtService(db, app.server.log);

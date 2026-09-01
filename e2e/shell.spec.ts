@@ -718,7 +718,11 @@ test.describe("the shell", () => {
         const bell = page.getByTestId("rail-notifications");
         const tip = page.getByTestId("plugin-tooltip");
         await bell.hover();
-        await expect(tip).toHaveText("Notifications");
+        // The count is part of the label when anything is unread — `Notifications (1)`, capped at
+        // `9+` (`NotificationBell.vue`). This test is about *whether* a label is shown, and it does
+        // not own the account's unread state: any earlier spec that made a notification leaves one,
+        // so pinning the bare word made this fail for a reason that has nothing to do with focus.
+        await expect(tip).toHaveText(/^Notifications( \((\d|9\+)\))?$/);
         await bell.click();
         await expect(page.getByTestId("notification-centre")).toBeVisible();
         await page.keyboard.press("Escape");

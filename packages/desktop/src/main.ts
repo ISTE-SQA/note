@@ -253,8 +253,12 @@ async function start(): Promise<void> {
      * request yet. A pass that finds no credential stops without a watermark, so the next tick picks
      * it up — and a pass that finished recently is left alone rather than re-walked, which is what
      * makes a frequent tick free.
+     *
+     * **One pass per launch is not "recently".** See `consider`.
      */
     if (store) {
+        /** Whether a pass has run to the end since this process started. See `consider` below. */
+        let walkedThisLaunch = false;
         backfill = new Backfill({
             warm: (path) => origin!.warm(path),
             held: (path) => origin!.held(path),
@@ -265,6 +269,9 @@ async function start(): Promise<void> {
             // Only the ends of a pass: `report` fires on every request, and a line per request in
             // the log would be the copy's own noise drowning out everything it was copying past.
             onProgress: (progress) => {
+                if (progress.state === "done") {
+                    walkedThisLaunch = true;
+                }
                 if (progress.state !== "running") {
                     log.info({ ...progress }, "the local copy's pass ended");
                 }
@@ -275,7 +282,23 @@ async function start(): Promise<void> {
                 return;
             }
             const last = backfill?.completedAt();
-            if (last && Date.now() - Date.parse(last) < 6 * 60 * 60 * 1000) {
+            /*
+             * The six-hour gate, and the one launch it does not apply to.
+             *
+             * It is right for a window that has been open all day, and wrong for the moment this app
+             * starts — the one moment it is *known* to have missed whatever happened while it was
+             * closed. Somebody who makes a page in the browser, opens the app, sees it in the sidebar
+             * (the shell is online, so that came from the server), and then finds the settings line's
+             * item count unmoved and the page blank offline is watching this gate, not a copy that is
+             * working. The walk skips every body it already holds, so a pass over a copy that is
+             * already current is the listings and the documents and nothing else.
+             *
+             * Gated on a pass having *finished* rather than on a tick having happened, because the
+             * first tick of a launch is very often the one where the window has not signed in yet and
+             * there is nothing to ask with. That stands down without a watermark, and this is what
+             * lets the next tick pick it up.
+             */
+            if (walkedThisLaunch && last && Date.now() - Date.parse(last) < 6 * 60 * 60 * 1000) {
                 return;
             }
             backfill?.start();

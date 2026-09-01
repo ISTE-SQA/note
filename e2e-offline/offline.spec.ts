@@ -1062,6 +1062,69 @@ test("says live updates are paused when the app has lost the server and the web 
  * ordinary cache path covers, and it is precisely the containers nobody has opened that this setting
  * is bought for.
  */
+/**
+ * The bug reported on 2026-09-01, end to end.
+ *
+ * The app had copied everything. It was closed; a page was made in the browser; it came back. The
+ * page was in the sidebar — the shell was online, so that came from the server — but the settings
+ * line's item count did not move, and offline the page opened blank while opening perfectly online.
+ *
+ * The walk was reading the frontier of the tree out of its own copy: a children listing counted as
+ * held-and-fresh for a day, so a pass inside that window never saw the new row, never visited it,
+ * never fetched its snapshot, and still reported `done` over a full bar.
+ *
+ * Two passes, with the page made between them, is the whole test. The first is the copy the person
+ * already had; the second is the one that has to notice.
+ */
+test("copies a container made after the last pass, and opens it with no server", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    const words = `made after the copy ${Date.now()}`;
+    const later = `Made later ${Date.now()}`;
+    try {
+        await signIn(page);
+        const rootRow = await fetch(`${serverUrl}/api/containers/${fixture.id}`, {
+            headers: { authorization: `Bearer ${fixture.token}` }
+        });
+        const roots = [{ ...((await rootRow.json()) as object), hasChildren: true }];
+
+        // The copy the person already had, before any of this happened.
+        const before = await harness.copyEverything(roots);
+        expect(before.containers).toBe(2);
+
+        // …and then a page made somewhere else entirely, while this app was not looking.
+        const made = await fetch(`${serverUrl}/api/containers`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${fixture.token}` },
+            body: JSON.stringify({ type: "document", parentId: fixture.id, title: later })
+        });
+        expect(made.status).toBe(201);
+        const madeId = ((await made.json()) as { id: string }).id;
+        const written = await fetch(`${serverUrl}/api/containers/${madeId}/content`, {
+            method: "PUT",
+            headers: { "content-type": "application/json", authorization: `Bearer ${fixture.token}` },
+            body: JSON.stringify({ text: words, mode: "replace" })
+        });
+        expect(written.status).toBe(200);
+
+        // The next pass. It has to fetch the listing again to see any of that — this is the number
+        // that was two, over a bar that said it had finished.
+        const after = await harness.copyEverything(roots);
+        expect(after.containers).toBe(3);
+        expect(after.documents).toBeGreaterThanOrEqual(1);
+
+        await harness.goOffline();
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+
+        await expect(row(page, later)).toBeVisible({ timeout: 30_000 });
+        await row(page, later).click();
+        await expect(page.getByText(words, { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});
+
 test("opens a document it has never opened, with no server, and the words are there", async ({ page }) => {
     const fixture = await makeFixtureRoot();
     const words = `copied before the train ${Date.now()}`;

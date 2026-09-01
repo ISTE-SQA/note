@@ -57,13 +57,26 @@ import type { WarmedResponse as WarmedAnswer } from "../origin.js";
  * Six of them are in flight at once, a level of the tree at a time. Pacing is a gate they all pass
  * through, so concurrency decides how completely the budget is used rather than how large it is.
  *
+ * On a **second** pass over a copy that is already current, three of the four are answered out of the
+ * copy and only the listing and the snapshots actually go out — which is what makes running a pass at
+ * every launch affordable. See "What a pass is never allowed to skip" below.
+ *
  * ### Interruptible, and resumed by restarting
  *
  * {@link stop} ends a pass wherever it is, and switching the setting away from "Everything" calls it.
- * There is no serialised frontier to resume from: a pass **skips what the copy already holds and is
- * still fresh**, so starting again costs a walk of the tree rather than the download, and the
+ * There is no serialised frontier to resume from: a pass **skips the bodies the copy already holds and
+ * is still fresh**, so starting again costs a walk of the tree rather than the download, and the
  * watermark in the store's `meta` table records when a pass last completed. That is the whole of the
  * resumption story and it is enough, because the expensive half is the bytes and the bytes are kept.
+ *
+ * ### What a pass is never allowed to skip
+ *
+ * **The listings.** See {@link Backfill.listing}. Skipping a body costs a day-old copy of something
+ * the walk already knows about; skipping a listing costs the walk its *eyes*, because the frontier of
+ * the tree is the listing. A pass that reads yesterday's page of children cannot see a container
+ * created anywhere else since, so it never visits it, never copies its row, text, blobs or document,
+ * and still reports `done`. That is a copy that is quietly a day behind the sidebar drawn on top of
+ * it, and it is what was reported on 2026-09-01.
  */
 
 /** What a container's row looks like to this walk. It reads three fields and ignores the rest. */
@@ -330,7 +343,7 @@ export class Backfill {
         // the outbox reads `deferrable` out of it when there is no server to ask.
         await this.fetch(url("plugins"));
 
-        const roots = (await this.json<WalkedContainer[]>(url("containerRoots"))) ?? [];
+        const roots = (await this.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
         this.rows(roots);
         const seen = new Set(roots.map((container) => container.id));
         this.report({ ...this.progressState, discovered: seen.size });
@@ -394,10 +407,23 @@ export class Backfill {
     private rows(containers: WalkedContainer[]): void {
         for (const container of containers) {
             const path = url("container", { id: container.id });
-            if (this.options.held(path)) {
+            const body = Buffer.from(JSON.stringify(container));
+            /*
+             * Written whenever it has **changed**, not only when it is absent.
+             *
+             * This was `if (held) continue`, which is the right instinct — a write costs a seal and
+             * a row rewrite — applied to the wrong question. The listing above is fetched afresh
+             * every pass, so the bytes in hand are the server's current answer for this container;
+             * skipping on "we have something" meant a container renamed, retyped or moved on
+             * another machine kept its old row here for as long as the copy lived, and offline the
+             * sidebar drew the old title. Comparing costs nothing extra: `held` is already being
+             * called, and it is the unseal that is expensive.
+             */
+            const held = this.options.held(path);
+            if (held?.body.equals(body)) {
                 continue;
             }
-            this.options.keep(path, "application/json", Buffer.from(JSON.stringify(container)));
+            this.options.keep(path, "application/json", body);
         }
     }
 
@@ -407,7 +433,9 @@ export class Backfill {
         // Every page, which is the half of "Everything" the cache cannot get by being used: a page
         // nobody has ever scrolled to is a page nothing has ever fetched.
         for (let guard = 0; guard < 1000 && !this.cancelled; guard += 1) {
-            const page = await this.json<ContainerPage>(url("containerChildren", { id }, { limit: pageSize, after }));
+            const page = await this.listing<ContainerPage>(
+                url("containerChildren", { id }, { limit: pageSize, after })
+            );
             if (!page) {
                 return all;
             }
@@ -501,24 +529,66 @@ export class Backfill {
     /** A fetch whose body is parsed, or undefined if there was nothing to parse. */
     private async json<T>(path: string): Promise<T | undefined> {
         const answer = await this.fetch(path);
-        if (!answer) {
-            return undefined;
-        }
+        return answer && this.parse<T>(answer.body);
+    }
+
+    private parse<T>(body: Buffer): T | undefined {
         try {
-            return JSON.parse(answer.body.toString("utf8")) as T;
+            return JSON.parse(body.toString("utf8")) as T;
         } catch {
             return undefined;
         }
     }
 
     /**
-     * A fetch that skips what the copy already holds — and **answers from it**, rather than
-     * answering nothing.
+     * A fetch for the answers that say **what exists**, which always goes to the server.
+     *
+     * The roots and the children listings, and nothing else. {@link fetch} below trusts a held copy
+     * for a day, which is right for a body — a projection, a blob, a container row — because the
+     * worst it costs is a day-old version of something the walk already knows about. Applied to a
+     * *listing* the same rule makes the walk blind: the frontier of the tree is read out of the copy,
+     * so a container created anywhere else since that page was last fetched is not in it, is
+     * therefore never visited, and never has its row, its text, its blobs or its document copied.
+     * The pass reports `done` with a full bar, the settings line's item count does not move, and the
+     * new page opens blank offline while opening perfectly well online — which is precisely the
+     * shape of the bug reported on 2026-09-01. The copy was not stale for the six hours between
+     * passes; it was stale for the twenty-four the listing stayed "fresh".
+     *
+     * Discovery is one request per container per pass and it is the one the walk cannot economise on.
+     *
+     * **The copy is still the fallback, and only as a fallback.** A pass that loses the network half
+     * way, or meets a 5xx or a rate limit it has already waited out, reads the held page and carries
+     * on walking — otherwise a pass with no server stops at the root and the resumption story from
+     * {@link fetch} is lost. A 403 or a 404 is not a fallback: that is the server saying this is gone
+     * or not ours, and answering it out of the copy would keep a deleted subtree alive here for ever.
+     */
+    private async listing<T>(path: string): Promise<T | undefined> {
+        const answer = await this.request(path);
+        if (answer?.status === 200) {
+            return this.parse<T>(answer.body);
+        }
+        // A 4xx is the server answering *about this page*, and it is taken at its word. A 429 is not
+        // — `request` has already waited the window out once — and neither is a 5xx or a request that
+        // never landed at all; those are the network, and the copy stands in for them below.
+        if (answer && answer.status !== 429 && answer.status < 500) {
+            return undefined;
+        }
+        const held = this.options.held(path);
+        // Not counted as a skip: the request was made and is in `requests`, and `skipped` means the
+        // copy saved a request rather than stood in for one that failed.
+        return held && this.parse<T>(held.body);
+    }
+
+    /**
+     * A fetch for a **body** — a projection, a blob listing, a blob — that skips what the copy already
+     * holds and is still fresh, and **answers from it** rather than answering nothing.
      *
      * The difference is the whole of resumption. A pass that stopped half way left the top of the
-     * tree held and fresh, so the next pass skips re-downloading it; if a skip returned nothing, the
-     * walk would also lose the child ids in those listings and never reach the part that was never
-     * copied. Reading the held body costs one unseal and keeps the walk complete.
+     * tree held and fresh, so the next pass skips re-downloading it. Reading the held body costs one
+     * unseal and keeps the walk complete.
+     *
+     * **Not for a listing.** This used to answer the roots and the children too, and that is what
+     * made the walk blind to anything new: see {@link listing}.
      */
     private async fetch(path: string): Promise<{ status: number; body: Buffer } | undefined> {
         const held = this.options.held(path);

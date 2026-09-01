@@ -249,7 +249,7 @@ describe("the local copy's walk", () => {
         }
     });
 
-    it("skips what the copy already holds, and still walks through it", async () => {
+    it("skips the bodies the copy already holds, and asks for the listings again", async () => {
         const it_ = harness();
         await settle(
             (() => {
@@ -265,13 +265,135 @@ describe("the local copy's walk", () => {
         second.start();
         await settle(second);
 
-        // Nothing was fetched twice…
-        expect(it_.asked.filter((path) => !path.includes("/crdt"))).toEqual([]);
+        // No body fetched twice: the projections, the blob listings and the blob itself are held and
+        // fresh, and re-downloading them is the expensive half of a pass for no new information.
+        expect(it_.asked.filter((path) => /\/(text|blobs)$|^\/api\/blobs\//.test(path))).toEqual([]);
         expect(second.progress().skipped).toBeGreaterThan(0);
-        // …and the walk still reached every container, which is what makes a stopped pass resumable:
-        // the listings are read back out of the copy rather than skipped past.
+        // The listings, though, are asked for every time — they are how the walk learns what exists,
+        // and a held one is yesterday's answer to that question. See `Backfill.listing`.
+        expect(it_.asked).toContain("/api/containers/roots");
+        expect(it_.asked).toContain("/api/containers/root/children?limit=200");
         expect(second.progress().containers).toBe(3);
         expect(asked).toBeGreaterThan(0);
+    });
+
+    /**
+     * The bug reported on 2026-09-01, as a test.
+     *
+     * A document was made in the browser while the app was closed. The app came back, drew it in the
+     * sidebar — the shell was online, so that came from the server — and then: the settings line's
+     * item count did not move, and the page opened blank offline while opening perfectly online.
+     *
+     * The walk was reading the frontier of the tree out of its own copy. A children listing counted
+     * as "held and fresh" for twenty-four hours, so a pass in that window never saw the new row, never
+     * visited it, and reported `done` with a full bar over a copy that was a day behind.
+     */
+    it("finds a container created since the last pass", async () => {
+        const it_ = harness();
+        const rows = server();
+        const first = it_.make({ rows });
+        first.start();
+        await settle(first);
+
+        // Something new appears on the server, under the root, while the copy sits there.
+        rows.set("/api/containers/root/children?limit=200", {
+            items: [
+                { id: "doc", type: "document", hasChildren: false },
+                { id: "file", type: "file", hasChildren: false },
+                { id: "fresh", type: "document", hasChildren: false }
+            ],
+            nextCursor: null
+        });
+        rows.set("/api/containers/fresh/text", { text: "brand new", source: "platform" });
+        rows.set("/api/containers/fresh/blobs", []);
+        rows.set("/api/containers/fresh/children?limit=200", { items: [], nextCursor: null });
+        rows.set("/api/containers/fresh/crdt?kind=content", {
+            snapshot: Buffer.from("new").toString("base64"),
+            schema: "document@1"
+        });
+
+        it_.asked.length = 0;
+        const second = it_.make({ rows });
+        second.start();
+        await settle(second);
+
+        expect(second.progress().containers).toBe(4);
+        expect(it_.kept.has("/api/containers/fresh")).toBe(true);
+        expect(it_.applied.map((e) => `${e.id}:${e.kind}`)).toContain("fresh:content");
+    });
+
+    /**
+     * The other half of always asking: a pass that cannot ask must still walk.
+     *
+     * The network can go at any point in a pass that takes minutes, and a listing that is not
+     * answered is not evidence that the subtree is gone. Reading the held page keeps the walk
+     * complete — this is what makes a stopped pass resumable now that the listings are not skipped.
+     */
+    it("walks the copy's own listings when the server cannot answer one", async () => {
+        const it_ = harness();
+        const rows = server();
+        const first = it_.make({ rows });
+        first.start();
+        await settle(first);
+
+        // The root's listing now fails the way an unreachable server fails, mid-pass.
+        const second = it_.make({ rows, status: (path) => (path.endsWith("/children?limit=200") ? 500 : 200) });
+        second.start();
+        await settle(second);
+
+        // Still three: the frontier came out of the copy rather than stopping at the root.
+        expect(second.progress().containers).toBe(3);
+    });
+
+    /**
+     * A 404 or a 403 is the server answering, and it is answered honestly.
+     *
+     * Falling back to the copy for those would keep a deleted or newly-forbidden subtree walkable on
+     * this machine for as long as the copy lived, which is the opposite of the fix above.
+     */
+    it("does not answer a refused listing out of the copy", async () => {
+        const it_ = harness();
+        const rows = server();
+        const first = it_.make({ rows });
+        first.start();
+        await settle(first);
+
+        const second = it_.make({
+            rows,
+            status: (path) => (path === "/api/containers/root/children?limit=200" ? 404 : 200)
+        });
+        second.start();
+        await settle(second);
+
+        // The root, and nothing under it: the server said that page is gone.
+        expect(second.progress().containers).toBe(1);
+    });
+
+    /**
+     * A listing carries whole container rows, so a rename made elsewhere arrives free — but only if
+     * the walk writes it down. It used to skip on "we already have a row for this id", which meant
+     * the copy kept the first title it ever saw and offline the sidebar drew it.
+     */
+    it("rewrites a container's row when the listing says it changed", async () => {
+        const it_ = harness();
+        const rows = server();
+        const first = it_.make({ rows });
+        first.start();
+        await settle(first);
+        expect(it_.kept.get("/api/containers/doc")?.body.toString()).not.toContain("renamed");
+
+        rows.set("/api/containers/root/children?limit=200", {
+            items: [
+                { id: "doc", type: "document", title: "renamed", hasChildren: false },
+                { id: "file", type: "file", hasChildren: false }
+            ],
+            nextCursor: null
+        });
+        const second = it_.make({ rows });
+        second.start();
+        await settle(second);
+
+        expect(it_.kept.get("/api/containers/doc")?.body.toString()).toContain("renamed");
     });
 
     it("waits out a rate limit rather than pushing through it", async () => {

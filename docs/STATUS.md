@@ -9856,3 +9856,53 @@ had missed — both registered through `scope.withTypeProvider<…>().put(…)` 
 — and then by proving that matching guards **by name** says "unknown" for all 58 routes that take a
 user, because every guard is an anonymous function expression handed to `decorate`. It matches on
 function identity now, which is the thing that is actually true.
+
+## 2026-09-01 — the copy was reading its own listings, so it could not see anything new
+
+Reported from the app: **5553 items on this machine**, a page made in the browser while the app was
+closed, and then — the page in the sidebar (the shell was online, so that came from the server) but
+the item count unmoved, and the page **blank offline** while opening perfectly well online.
+
+The walk had one rule for everything it fetched: _skip what the copy already holds and is still
+fresh_, twenty-four hours. That is right for a body — a projection, a blob, a container row — where
+the worst it costs is a day-old copy of something the walk already knows about. Applied to a
+**listing** it takes the walk's eyes: the frontier of the tree _is_ the listing, so a pass inside
+that window read yesterday's page of children, never saw the new row, never visited it, and therefore
+never fetched its text, its blobs or its snapshot. It then reported `done` over a full bar. Nothing
+anywhere said the copy was a day behind the sidebar drawn on top of it.
+
+- **`Backfill.listing`** is the new door for the two answers that say _what exists_ —
+  `containerRoots` and `containerChildren`. It always asks the server. The copy is still the
+  fallback, and only a fallback: a request that never landed, a 5xx, or a 429 already waited out
+  reads the held page and the walk carries on, so a pass that loses the network half way still walks
+  the tree it copied last time. A 403 or a 404 is taken at its word — answering those from the copy
+  would keep a deleted subtree walkable here for ever.
+- **Rows are rewritten when they change.** `rows()` skipped on "we have a row for this id", so a
+  container renamed on another machine kept its old title in the copy for the copy's whole life. The
+  listing is fetched afresh now, so the bytes in hand are the server's current answer; comparing
+  costs nothing, because `held` was already being called and it is the unseal that is expensive.
+- **A pass runs at every launch**, whatever the watermark says. The six-hour gate is right for a
+  window that has been open all day and wrong for the one moment the app is _known_ to have missed
+  whatever happened while it was closed. Gated on a pass having **finished** rather than on a tick
+  having happened, because the first tick of a launch is usually the one where no window has signed
+  in yet and there is nothing to ask with. On a copy that is already current a pass is the listings
+  and the snapshots and nothing else — the other three requests per container are answered locally.
+
+### What was testing the bug rather than the fix
+
+`packages/desktop/test/backfill.test.ts` asserted that a second pass asks for **nothing** — the
+buggy behaviour, pinned. And `e2e-offline`'s harness scoped its walk by seeding `/api/containers/roots`
+into the copy and relying on the walk to read it back, which is the same mechanism. The harness now
+answers that URL _as the server_ for the length of a pass, which is the honest version of the same
+scoping, and still seeds the copy so the sidebar draws the fixture rather than the whole dev instance.
+
+`e2e-offline` has the report itself as a test: two passes with a page made between them, then offline,
+then the words on screen. Put the old `listing` back and it fails on `after.containers` — 2, expected 3.
+
+### Still true, and deliberately
+
+A **blob listing** and a **text projection** are still trusted for a day, so an attachment added to a
+container that already existed can wait that long. That is a body, not a frontier: the walk knows the
+container is there, and the cost of asking is one request per container per pass on each of them.
+Deletions are the other half nobody has asked for yet — a container dropped from a listing keeps its
+rows in the copy, because nothing walks the copy looking for what the server has stopped mentioning.

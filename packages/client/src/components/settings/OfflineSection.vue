@@ -138,7 +138,7 @@ const receivingNote = computed(() => {
         return `${progress.message ?? "Waiting."} Resuming in ${countdown.value}s.`;
     }
     if (progress.state === "done") {
-        return "Everything this account can read is on this machine. It checks again for new work every few hours.";
+        return "Everything this account can read is on this machine. It checks again when the app starts, and every few hours.";
     }
     if (progress.state === "running") {
         return undefined;

@@ -143,11 +143,14 @@ export interface Harness {
      *
      * **Bounded by handing it its own starting point.** The dev instance is ~800 containers behind a
      * 600-request window, so an unscoped pass would spend minutes waiting out rate limits and starve
-     * whatever else is using the stack. `from` is written into the copy as the answer to
-     * `/api/containers/roots` first, and the walk's own rule — skip what the copy already holds and is
-     * fresh, but *read it* rather than treating it as nothing — starts it there. That is the
-     * resumption path the class documents, used as-is: everything below the root is fetched from the
-     * server for real, by the real walk.
+     * whatever else is using the stack. `from` is answered to the walk **as the server's answer** for
+     * `/api/containers/roots`, for the length of the pass, so it starts there. Everything below the
+     * root is fetched from the server for real, by the real walk.
+     *
+     * This used to seed the copy instead and rely on the walk reading its own held listing. That is
+     * no longer a thing the walk does — a listing is how it learns what exists, and one it read out
+     * of the copy is yesterday's answer to that question, which is what left a page made in the
+     * browser uncopied and blank offline until the copy aged out a day later.
      */
     copyEverything: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
     /**
@@ -514,9 +517,26 @@ export async function startHarness(): Promise<Harness> {
     });
     const running = await local.start();
 
+    /**
+     * What this suite pretends the instance's roots are, while a walk is running.
+     *
+     * The walk asks the server for `/api/containers/roots` on every pass — it has to, or it cannot
+     * see anything made since the last one — so the copy can no longer be seeded to scope it. This
+     * is the honest replacement: the *server* says these are the roots, for the length of one pass,
+     * which is what keeps the walk inside the fixture instead of copying the whole dev instance.
+     */
+    let pretendRoots: unknown[] | undefined;
+
     // The walk behind "Everything" (ADR 0041), wired exactly as `main.ts` wires it.
     const backfill = new Backfill({
-        warm: (path, options) => local.warm(path, options),
+        warm: async (path, options) => {
+            if (pretendRoots && path === "/api/containers/roots") {
+                const body = Buffer.from(JSON.stringify(pretendRoots));
+                local.keep(path, "application/json", body);
+                return { status: 200, body };
+            }
+            return local.warm(path, options);
+        },
         held: (path) => local.held(path),
         keep: (path, contentType, body) => local.keep(path, contentType, body),
         store,
@@ -617,20 +637,29 @@ export async function startHarness(): Promise<Harness> {
         },
         gateway,
         copyEverything: async (from) => {
+            pretendRoots = from;
+            // Seeded as well as answered. The walk reads the server for this now, so the seed is not
+            // what scopes the pass any more — but the *shell* has already cached the instance's real
+            // roots by signing in, and leaving that row in place would have the sidebar draw the
+            // whole instance offline instead of the fixture.
             local.keep("/api/containers/roots", "application/json", Buffer.from(JSON.stringify(from)));
-            backfill.start();
-            await plugins.run();
-            for (let i = 0; i < 600; i += 1) {
-                if (backfill.progress().state !== "running") {
-                    break;
+            try {
+                backfill.start();
+                await plugins.run();
+                for (let i = 0; i < 600; i += 1) {
+                    if (backfill.progress().state !== "running") {
+                        break;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 50));
                 }
-                await new Promise((resolve) => setTimeout(resolve, 50));
+                const progress = backfill.progress();
+                if (progress.state !== "done") {
+                    throw new Error(`the copy did not finish: ${JSON.stringify(progress)}`);
+                }
+                return { containers: progress.containers, documents: progress.documents };
+            } finally {
+                pretendRoots = undefined;
             }
-            const progress = backfill.progress();
-            if (progress.state !== "done") {
-                throw new Error(`the copy did not finish: ${JSON.stringify(progress)}`);
-            }
-            return { containers: progress.containers, documents: progress.documents };
         },
         stop: async () => {
             backfill.stop();

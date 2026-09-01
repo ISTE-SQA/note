@@ -25,8 +25,9 @@ import {
 } from "@/state/containers";
 import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
-import { computed, onMounted, ref, useTemplateRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import ContainerRow from "./ContainerRow.vue";
+import { ROW_HEIGHT, flattenTree, type FlatRow } from "./flatten";
 import FavouriteRows from "./FavouriteRows.vue";
 import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
@@ -62,7 +63,96 @@ onMounted(() => {
 // element is passed as a getter rather than as a ref because all `auto-reveal` wants is somewhere to
 // look a row up, and this way it never has to care that the sidebar is a component at all.
 const treeElement = useTemplateRef<HTMLElement>("tree");
-useAutoReveal(() => treeElement.value);
+/**
+ * The rows' own container. Separate from {@link treeElement}, which is the whole sidebar body and sits
+ * *outside* the scroll box — asking it for the viewport with `closest` answers null, which is a
+ * virtual list that never learns it has been scrolled.
+ */
+const rowsElement = useTemplateRef<HTMLElement>("rowsElement");
+
+// --- the visible window -------------------------------------------------------------------------
+
+/**
+ * Every line the tree would draw, and the handful of them that are actually rendered.
+ *
+ * The rows used to nest: each one rendered its own children, so opening a directory with eight
+ * thousand things in it mounted eight thousand components before the first could be painted — 6.3
+ * seconds to the first row and 8.6 to settle, measured on 2026-09-01. They are one flat list now
+ * ({@link flattenTree}), positioned by index at a fixed stride, and only what fits on screen exists.
+ *
+ * The stride being a constant is what makes this cheap: no measuring, no observers per row, and a
+ * scroll position converts to an index with a division. It is also the constraint — every line must
+ * be {@link ROW_HEIGHT} tall, placeholders included, or the rows after it are drawn in the wrong place.
+ */
+const rows = computed<FlatRow[]>(() => flattenTree([...topLevel.value, ...sharedRoots.value]));
+
+/** The scroll box the rows live in. Owned by `ScrollArea`, so it is found rather than declared. */
+const viewport = ref<HTMLElement | undefined>(undefined);
+const scrollTop = ref(0);
+const viewportHeight = ref(0);
+
+/**
+ * How many rows above and below the visible run are kept mounted.
+ *
+ * Not a smoothness tweak: a row that does not exist cannot be focused, and the keyboard moves the
+ * selection one row past the edge routinely. Six is enough that the next row is already there when
+ * the focus arrives, and small enough that it costs nothing.
+ */
+const OVERSCAN = 6;
+
+const range = computed(() => {
+    const first = Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN);
+    const visible = Math.ceil((viewportHeight.value || 800) / ROW_HEIGHT) + OVERSCAN * 2;
+    return { first, last: Math.min(rows.value.length, first + visible) };
+});
+
+const windowed = computed(() =>
+    rows.value.slice(range.value.first, range.value.last).map((row, offset) => ({
+        row,
+        top: (range.value.first + offset) * ROW_HEIGHT
+    }))
+);
+
+// Set up here rather than beside the template ref above: the watcher inside runs immediately, and
+// what it reads is `rows`. Declared after it, that is a temporal dead zone away from a crash.
+useAutoReveal(
+    () => treeElement.value,
+    () => rows.value
+);
+
+/** The full height the rows would occupy, so the scrollbar means what it says. */
+const totalHeight = computed(() => rows.value.length * ROW_HEIGHT);
+
+function readViewport(): void {
+    const element = viewport.value;
+    if (element) {
+        scrollTop.value = element.scrollTop;
+        viewportHeight.value = element.clientHeight;
+    }
+}
+
+let observer: ResizeObserver | undefined;
+
+onMounted(() => {
+    viewport.value = rowsElement.value?.closest<HTMLElement>("[data-slot=scroll-area-viewport]") ?? undefined;
+    const element = viewport.value;
+    if (!element) {
+        return;
+    }
+    element.addEventListener("scroll", readViewport, { passive: true });
+    observer = new ResizeObserver(readViewport);
+    observer.observe(element);
+    readViewport();
+});
+
+onBeforeUnmount(() => {
+    viewport.value?.removeEventListener("scroll", readViewport);
+    observer?.disconnect();
+});
+
+// Collapsing a level shortens the list, and a scroll position past the new end leaves the window
+// looking at nothing. The browser corrects `scrollTop` itself; this is what notices that it did.
+watch(totalHeight, () => requestAnimationFrame(readViewport));
 
 // --- creating at the top level ------------------------------------------------------------------
 
@@ -254,6 +344,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                          space is the rest of that directory, not padding. It is what takes the drop
                          and what the "New…" menu below creates into. -->
                     <div
+                        ref="rowsElement"
                         class="flex flex-1 flex-col gap-0.5 px-1.5 py-1.5"
                         :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
                         role="tree"
@@ -270,15 +361,35 @@ async function onDrop(event: DragEvent): Promise<void> {
                             </div>
                         </template>
 
-                        <ContainerRow
-                            v-for="container in topLevel"
-                            :key="container.id"
-                            :container="container"
-                            :depth="0"
-                        />
-
-                        <!-- Somebody else's tree. Rendered as a row, because entering it is a decision. -->
-                        <ContainerRow v-for="root in sharedRoots" :key="root.id" :container="root" :depth="0" />
+                        <!--
+                            The rows are positioned rather than stacked: this box is as tall as the
+                            whole tree so the scrollbar is honest, and each rendered row sits at its
+                            index. Shared roots are in the same list — somebody else's tree is a row
+                            at the top level, because entering it is a decision — and everything
+                            below the visible run costs an object in an array rather than a component.
+                        -->
+                        <div class="relative" :style="{ height: `${totalHeight}px` }">
+                            <div
+                                v-for="entry in windowed"
+                                :key="entry.row.key"
+                                class="absolute inset-x-0"
+                                :style="{ top: `${entry.top}px` }"
+                            >
+                                <ContainerRow
+                                    v-if="entry.row.kind === 'row'"
+                                    :container="entry.row.container"
+                                    :depth="entry.row.depth"
+                                    :position="entry.row.position"
+                                    :siblings="entry.row.siblings"
+                                />
+                                <ContainerRow
+                                    v-else-if="containersById.get(entry.row.parentId)"
+                                    :container="containersById.get(entry.row.parentId)!"
+                                    :depth="entry.row.depth"
+                                    :placeholder="entry.row.kind"
+                                />
+                            </div>
+                        </div>
 
                         <p
                             v-if="!topLevelPending && topLevel.length === 0 && sharedRoots.length === 0"

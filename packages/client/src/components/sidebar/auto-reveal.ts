@@ -1,6 +1,7 @@
 import { containersById, ensureContainer, loadAncestors, reveal, selectedContainerId } from "@/state/containers";
 import { activeContainerId } from "@/state/layout";
 import { nextTick, watch } from "vue";
+import { ROW_HEIGHT, type FlatRow } from "./flatten";
 
 /**
  * The sidebar follows the panes: switch tabs and the tree selects what that tab is showing, opens
@@ -16,7 +17,14 @@ import { nextTick, watch } from "vue";
  * closed sidebar is unmounted (see `ShellView`), so "only when the sidebar is open" needs no condition
  * anywhere, and opening one reveals immediately because the watcher is created with the tree.
  */
-export function useAutoReveal(tree: () => HTMLElement | null | undefined): void {
+export function useAutoReveal(
+    tree: () => HTMLElement | null | undefined,
+    /**
+     * The flat list the tree is currently drawing. Passed in rather than recomputed here so that the
+     * index this scrolls to and the index the tree renders at can never be two different answers.
+     */
+    visibleRows: () => readonly FlatRow[]
+): void {
     /**
      * Which reveal is the current one. Everything below is asynchronous — ancestors arrive a request
      * per level, rows a render later — so a second tab switch while the first is still walking must
@@ -89,7 +97,49 @@ export function useAutoReveal(tree: () => HTMLElement | null | undefined): void 
                 row.scrollIntoView({ block: "nearest" });
                 return;
             }
+            // Not on screen is no longer the same as not there. Since the tree became a virtual list,
+            // a row outside the rendered window has no element to scroll to — and waiting for one is
+            // waiting for something that will only appear once the scroll has already happened. Its
+            // index in the flat list is where it would be, which is enough to put it on screen; the
+            // next pass then finds the element and does the `nearest` adjustment properly.
+            if (scrollToIndex(id)) {
+                continue;
+            }
             await new Promise((resolve) => setTimeout(resolve, 50));
         }
+    }
+
+    /**
+     * Scrolls the viewport to where the row *would* be, by its position in the flat list.
+     *
+     * Answers whether it moved, so a row that is simply not in the tree yet still falls through to
+     * the wait — the ancestors may not have finished loading.
+     */
+    function scrollToIndex(id: string): boolean {
+        const element = tree();
+        // Through the rows rather than from the sidebar body: the body wraps the scroll box, so
+        // `closest` from it finds nothing.
+        const viewport = element
+            ?.querySelector<HTMLElement>("[data-testid=container-tree]")
+            ?.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
+        if (!element || !viewport) {
+            return false;
+        }
+        const index = visibleRows().findIndex(
+            (row) => row.kind === "row" && (row.container.id === id || row.container.linkTo === id)
+        );
+        if (index < 0) {
+            return false;
+        }
+        const top = index * ROW_HEIGHT;
+        const alreadyThere =
+            top >= viewport.scrollTop && top + ROW_HEIGHT <= viewport.scrollTop + viewport.clientHeight;
+        if (alreadyThere) {
+            return false;
+        }
+        // Centred rather than flush: the row is arriving from off screen, and a row parked against the
+        // edge reads as the last one in the tree.
+        viewport.scrollTop = Math.max(0, top - viewport.clientHeight / 2);
+        return true;
     }
 }

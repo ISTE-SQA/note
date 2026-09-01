@@ -153,9 +153,16 @@ async function loadChildren(parentId: string, force = false): Promise<void> {
     try {
         const items: Container[] = [];
         let after: string | undefined;
-        // Bounded so a server that never stops handing out cursors cannot spin the tab.
+        // Bounded so a server that never stops handing out cursors cannot spin the tab. Fifty pages
+        // of the server's maximum is 25 000 children — and the bound is silent when it is reached, so
+        // it wants to be far enough out that nobody meets it. At the old page size of 200 it was
+        // 10 000 exactly, which a folder seeded for a scale test landed precisely on.
+        //
+        // The size is the server's cap rather than its default because this loop is the slow half of
+        // opening a large level: 8232 children were 42 round trips and 2.8 seconds of the 2.9 the
+        // sidebar took to settle, where 500 makes it 17.
         for (let page = 0; page < 50; page += 1) {
-            const result = await api.listChildren(parentId, after ? { after } : {});
+            const result = await api.listChildren(parentId, { limit: 500, ...(after ? { after } : {}) });
             items.push(...result.items);
             after = result.nextCursor ?? undefined;
             if (!after) {

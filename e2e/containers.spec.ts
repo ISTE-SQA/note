@@ -573,25 +573,27 @@ test.describe("the container tree", () => {
         // The gutter beside the folder's children — three pixels in, on the rule down its left edge,
         // level with the top of the child's row.
         await expand(page, folder, child);
-        const group = page.getByRole("treeitem", { name: folder, exact: true }).getByRole("group").first();
-        const box = (await group.boundingBox())!;
+        // The gutter is the child's own indentation now that the levels are not boxes: three pixels
+        // in from the folder's left edge is still the rule down its children's left side, and still
+        // has to answer with a line beside the child rather than with the level around it.
+        const folderBox = (await row(page, folder).boundingBox())!;
         const nested = (await row(page, child).boundingBox())!;
-        await dragOver(page, moved, { x: box.x + 3, y: nested.y + 2 });
+        await dragOver(page, moved, { x: folderBox.x + 3, y: nested.y + 2 });
         await expect(page.getByTestId("container-tree")).not.toHaveAttribute("data-dropping", "true");
-        await expect(group).not.toHaveAttribute("data-dropping", "true");
         await expect(
             page.getByRole("treeitem", { name: child, exact: true }).locator("[data-slot=drop-line]").first()
         ).toBeVisible();
 
         await page.mouse.up();
         // Beside the child, in the folder whose gutter it was — not at the top level, and not inside
-        // the child either: the line was drawn above it, not around it.
-        await expect(
-            page.getByRole("treeitem", { name: folder, exact: true }).getByRole("treeitem", { name: moved })
-        ).toBeVisible();
-        await expect(
-            page.getByRole("treeitem", { name: child, exact: true }).getByRole("treeitem", { name: moved })
-        ).toHaveCount(0);
+        // the child either: the line was drawn above it, not around it. Read from the levels the rows
+        // publish, since a flat list has no nesting to ask about.
+        const level = async (name: string): Promise<number> =>
+            Number(await page.getByRole("treeitem", { name, exact: true }).first().getAttribute("aria-level"));
+        // Polled rather than read once: the row is already on screen at the level it came from, so a
+        // single read races the move it is meant to be checking.
+        await expect.poll(async () => level(moved)).toBe(await level(child));
+        expect(await level(moved)).toBe((await level(folder)) + 1);
     });
 
     /**
@@ -665,18 +667,27 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
         await expect(rowCount(page, filler)).toHaveCount(0);
 
-        const group = page.getByRole("treeitem", { name: empty, exact: true }).getByRole("group").first();
-        await expect(group).toBeVisible();
-        await expect(group.getByText("Empty")).toBeVisible();
+        // The tree is a flat list of rows now (`components/sidebar/flatten.ts`), so the level's own
+        // space is no longer a box around its children — it is the "Empty" line drawn where they would
+        // be, and that line is what takes the drop.
+        const line = page.locator("[data-slot=container-placeholder]").filter({ hasText: "Empty" }).first();
+        await expect(line).toBeVisible();
 
-        const box = (await group.boundingBox())!;
+        const box = (await line.boundingBox())!;
         await dragOver(page, moved, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
-        await expect(group).toHaveAttribute("data-dropping", "true");
+        await expect(line).toHaveAttribute("data-dropping", "true");
 
         await page.mouse.up();
-        await expect(
-            page.getByRole("treeitem", { name: empty, exact: true }).getByRole("treeitem", { name: moved })
-        ).toBeVisible();
+        // Containment is not DOM nesting any more, so it is read the way the rows now publish it: the
+        // moved row is a level deeper than the folder, and directly below it.
+        const folderRow = page.getByRole("treeitem", { name: empty, exact: true });
+        const movedRow = page.getByRole("treeitem", { name: moved, exact: true });
+        await expect(movedRow).toBeVisible();
+        await expect(movedRow).toHaveAttribute(
+            "aria-level",
+            String(Number(await folderRow.getAttribute("aria-level")) + 1)
+        );
+        await expect(page.locator("[data-slot=container-placeholder]").filter({ hasText: "Empty" })).toHaveCount(0);
     });
 
     test("shows a change made in one tab in another tab, live", async ({ browser }) => {

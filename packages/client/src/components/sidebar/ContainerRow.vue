@@ -95,15 +95,39 @@ import {
     springLoaded
 } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
+import { GUIDE_OFFSET, INDENT } from "./flatten";
 
 /**
- * One row of the hierarchical sidebar, recursive in its own children (Note.md §6.2).
+ * One line of the hierarchical sidebar (Note.md §6.2).
+ *
+ * It used to render its own children, which made the component tree the containment tree and made a
+ * large level unaffordable — see `flatten.ts`. It now draws exactly one line, at the depth it is
+ * given, and `ContainerTree` decides which lines exist.
  *
  * The dual behaviour is the part that is easy to get wrong: **the chevron expands, clicking anywhere
  * else opens the container** — unless the row *is* a place rather than a thing, in which case the two
  * gestures are the same one. See {@link open}.
  */
-const props = defineProps<{ container: Container; depth: number }>();
+const props = defineProps<{
+    container: Container;
+    depth: number;
+    /**
+     * Where this row sits among its siblings, and how many there are. Only the flat list knows, and
+     * without them a screen reader has nothing: the rows are no longer nested inside their parent.
+     */
+    position?: number;
+    siblings?: number;
+    /**
+     * Renders the line an *open level* shows instead of children, with `container` being the level's
+     * own container rather than the line's.
+     *
+     * It is this component rather than one of its own because of what that line does: the empty one is
+     * the drop target for "inside this container", which used to be the indented box the children sat
+     * in. That box is gone with the nesting, and its drop handlers are here — reusing them is what
+     * keeps a deep, empty folder something a container can be dropped into.
+     */
+    placeholder?: "empty" | "pending";
+}>();
 
 /**
  * A **link** row (§2.3): a second name for a container that lives somewhere else. Its place in the
@@ -137,7 +161,7 @@ watch(
 );
 
 const isOpen = computed(() => expanded.has(props.container.id));
-const children = computed(() => childrenOf(treeId.value));
+/** Still the row's own business: the spinner it shows while the level it opened is being fetched. */
 const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
 const isSelected = computed(() => selectedContainerId.value === props.container.id);
@@ -531,8 +555,20 @@ const dropPosition = ref<DropPosition | undefined>(undefined);
  * each level's box.
  */
 const GUTTER = 6;
-const INDENT = 21;
 const reach = computed(() => `${-(GUTTER + INDENT * props.depth)}px`);
+
+/**
+ * How far in this row is drawn, and where the guide rules beside it fall.
+ *
+ * Both used to be structural: every level was a box with `ml-3.5 border-l pl-1.5`, so a row never had
+ * to know its own depth and the rule down each level's left edge was simply that box's border. A
+ * virtualised tree has no boxes to nest — the rows are one flat list so that only the visible ones
+ * need to exist — so the same 21px per level is a margin here, and each rule is a hairline drawn at
+ * the position that border used to occupy: 14px into its level, which is the centre of the chevron
+ * that opened it.
+ */
+const indent = computed(() => `${INDENT * props.depth}px`);
+const guides = computed(() => Array.from({ length: props.depth }, (_, level) => `${GUIDE_OFFSET + INDENT * level}px`));
 
 function onDragStart(event: DragEvent): void {
     if (renaming.value) {
@@ -796,15 +832,19 @@ async function place(outcome: { parentId: string; link: boolean }, dragged: stri
  */
 const droppingInChildren = ref(false);
 
-/** The box's own space — not a descendant row's, and not a grandchild's copy of this same box. */
+/**
+ * This line's own space, and not a row's.
+ *
+ * It used to ask about `container-children`, the indented box a level's children sat in — which no
+ * longer exists, so the question was silently always answered "no" and an empty level stopped taking
+ * drops entirely. The line drawn in the children's place is the box's successor, and since it holds
+ * no rows, being inside it is the whole test.
+ */
 function overOwnChildSpace(event: DragEvent): boolean {
     if (!(event.target instanceof Element)) {
         return true;
     }
-    return (
-        event.target.closest("[data-slot=container-row]") === null &&
-        event.target.closest("[data-slot=container-children]") === event.currentTarget
-    );
+    return event.target.closest("[data-slot=container-placeholder]") === event.currentTarget;
 }
 
 function onChildrenDragOver(event: DragEvent): void {
@@ -871,16 +911,62 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
 
 <template>
     <!--
-        The accessible name is set explicitly: a treeitem element contains its own subtree, so without
-        a label its computed name would be every descendant's title concatenated.
+        The line an open level shows in place of children. It is drawn at the children's depth and,
+        when the level is empty, takes the drop that the indented box used to take.
     -->
     <div
+        v-if="placeholder"
+        class="relative"
+        data-slot="container-placeholder"
+        :data-dropping="droppingInChildren || undefined"
+        @dragenter="onChildrenDragOver"
+        @dragover="onChildrenDragOver"
+        @dragleave="onChildrenDragLeave"
+        @drop="onChildrenDrop"
+    >
+        <span
+            v-for="guide in guides"
+            :key="guide"
+            aria-hidden="true"
+            class="absolute top-0 h-[34px] w-px bg-border"
+            :style="{ left: guide }"
+        />
+        <div
+            class="flex h-8 items-center rounded-md"
+            :class="droppingInChildren && 'ring-1 ring-brand ring-inset'"
+            :style="{ marginLeft: indent }"
+        >
+            <Skeleton v-if="placeholder === 'pending'" class="ml-2 h-3 w-24" />
+            <p v-else class="px-2 text-xs text-muted-foreground">Empty</p>
+        </div>
+    </div>
+
+    <!--
+        The accessible name is set explicitly: a treeitem element contains its own subtree, so without
+        a label its computed name would be every descendant's title concatenated.
+
+        `aria-level` was always here; what is new is that it is the *only* record of depth, because the
+        rows are siblings in the DOM now rather than nested. The guide rules beside the row are the
+        visual half of the same fact.
+    -->
+    <div
+        v-else
         role="treeitem"
+        class="relative"
         :aria-label="title || 'Untitled'"
         :aria-expanded="expandable ? isOpen : undefined"
         :aria-selected="isSelected"
         :aria-level="depth + 1"
+        :aria-posinset="position"
+        :aria-setsize="siblings"
     >
+        <span
+            v-for="guide in guides"
+            :key="guide"
+            aria-hidden="true"
+            class="absolute top-0 h-[34px] w-px bg-border"
+            :style="{ left: guide }"
+        />
         <ContextMenu>
             <ContextMenuTrigger as-child>
                 <!--
@@ -907,7 +993,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         dragging &&
                             `before:absolute before:-inset-y-px before:-right-1.5 before:left-(--row-reach) before:content-['']`
                     ]"
-                    :style="{ '--row-reach': reach }"
+                    :style="{ '--row-reach': reach, marginLeft: indent }"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
                     draggable="true"
@@ -1132,40 +1218,5 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
         </ContextMenu>
 
         <ContainerAppearanceDialog v-model:open="appearanceOpen" :container="subject" @save="saveAppearance" />
-
-        <!--
-            Indentation is a nested box with a rule down its left edge, not a growing left padding.
-            Both line the rows up; only this one draws the branch, and a tree six levels deep is much
-            easier to read back out when each level says where it came from. It also means a row never
-            has to know how deep it is to look right — `depth` survives only for `aria-level`.
-
-            `ml-3.5` is the chevron's centre, and therefore the point of the chevron once it has turned
-            to face down: 8px of row padding, less the button's half-pixel-out margin, plus half of a
-            16px button. The rule now falls straight out of the arrow that opened the level instead of
-            two pixels to the right of it — and being two pixels further left, with a narrower gutter
-            beside it, each level costs 21px rather than 25.
-        -->
-        <div
-            v-if="isOpen"
-            data-slot="container-children"
-            class="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l pl-1.5"
-            :class="droppingInChildren && 'rounded-md ring-1 ring-brand ring-inset'"
-            role="group"
-            :data-dropping="droppingInChildren || undefined"
-            @dragenter="onChildrenDragOver"
-            @dragover="onChildrenDragOver"
-            @dragleave="onChildrenDragLeave"
-            @drop="onChildrenDrop"
-        >
-            <template v-if="childrenPending && children.length === 0">
-                <div v-for="placeholder in 2" :key="placeholder" class="flex h-8 items-center px-2">
-                    <Skeleton class="h-3 w-24" />
-                </div>
-            </template>
-            <ContainerRow v-for="child in children" :key="child.id" :container="child" :depth="depth + 1" />
-            <p v-if="!childrenPending && children.length === 0" class="px-2 py-1 text-xs text-muted-foreground">
-                Empty
-            </p>
-        </div>
     </div>
 </template>

@@ -9978,3 +9978,28 @@ the builder itself is 62 MB.
 and `builds.mjs` ran its watches and queued nine builds at module load. So `--dry-run`, whose entire
 promise is that it starts nothing, started the most expensive thing in the stack. The runtime is
 behind a `main()` and a direct-execution check now, as `strays.mjs` has always been.
+
+## 2026-09-01 — 0.1.23, which is the half of the offline fix that reaches anybody
+
+The copy fix earlier today was entirely in `packages/desktop/src`, and that half reaches **nobody**
+without an installer — so the report came back unchanged: "the offline usage bug persists, maybe you
+need to release a new desktop version?" Yes. That is the standing hazard in `CLAUDE.md`'s release
+section, met head-on: a fix committed and a fix delivered are different events, and only one of them
+is visible from the app.
+
+Published for `win-x64`, carrying two desktop commits since 0.1.22 — the copy asking the server what
+exists (`9f612bd`) and the exhaustive offline route map (`45e1d00`).
+
+Checked rather than assumed, which is step 4 of the release flow:
+
+- `latest.yml` reports `sha512: Yopm…H4g==` and `size: 112676813`;
+- the same digest for the bytes in `dist/desktop/Note Setup 0.1.23.exe`;
+- and the same digest again for 112,676,813 bytes streamed back out of
+  `GET /api/desktop/updates/win-x64/Note Setup 0.1.23.exe` — the download hop nothing else exercises.
+
+`nativeContract: 2` on the release, so the shell and the app agree about the bridge. The
+`releases:write` token minted for the upload was revoked afterwards.
+
+**For whoever tests this:** launch the app once **online** after updating, then go offline. The walk
+runs at launch and needs a reachable server to run against; testing offline first measures the
+previous copy. See [[note-offline-app-runs-the-old-shell]] for the general shape of that trap.

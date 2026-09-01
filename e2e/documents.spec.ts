@@ -4,7 +4,9 @@ import {
     adminEmail,
     adminPassword,
     createContainer,
+    expandRow,
     pluginOrigin,
+    revealRow,
     testsRoot,
     testsRootId,
     waitUntilFindable
@@ -36,6 +38,22 @@ function row(page: Page, title: string) {
 }
 
 /**
+ * The same row, once it is one.
+ *
+ * The tree renders only the rows in its window, so a row below the fold is not merely invisible — it
+ * is not in the document, and waiting for it waits for ever. That bites in this file rather than
+ * anywhere else because `Tests` is emptied at the *start* of a run: by the time the later tests here
+ * create a fixture, it is dozens of rows down. It is why the collaborative-cursor test failed at 128
+ * of 139 in a full run and passed every time on its own.
+ *
+ * `revealRow` returns at once when the row is already there, so going through this costs nothing.
+ */
+async function shownRow(page: Page, title: string) {
+    await revealRow(page, title);
+    return row(page, title);
+}
+
+/**
  * Creates a directory inside the fixture directory, through the API.
  *
  * The embed test needs something that is *not* a document to embed, and it has to be something this
@@ -50,21 +68,21 @@ async function seedDirectory(title: string): Promise<void> {
 
 /** Creates a document inside the fixture directory, through that row's context menu, and opens it. */
 async function createDocument(page: Page, title: string): Promise<void> {
-    await row(page, testsRoot).click({ button: "right" });
+    (await shownRow(page, testsRoot)).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New…" }).click();
     await page.getByRole("menuitem", { name: "Document", exact: true }).click();
     const editor = page.getByLabel("Container name");
     await expect(editor).toBeFocused();
     await editor.fill(title);
     await editor.press("Enter");
-    await row(page, title).click();
+    (await shownRow(page, title)).click();
     await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
 }
 
 /** Opens the fixture directory, so that a container made in another context can be clicked here. */
 async function openFixtures(page: Page, expected: string): Promise<void> {
-    await row(page, testsRoot).getByRole("button").first().click();
-    await expect(row(page, expected)).toBeVisible();
+    await expandRow(page, testsRoot);
+    await expect(await shownRow(page, expected)).toBeVisible();
 }
 
 /**
@@ -138,7 +156,7 @@ async function centreOf(target: ReturnType<Page["locator"]>): Promise<{ x: numbe
  * drag, and it presses and releases in one call.
  */
 async function dragRowIntoDocument(page: Page, title: string, options?: { shift?: boolean }): Promise<void> {
-    const source = (await row(page, title).boundingBox())!;
+    const source = (await (await shownRow(page, title)).boundingBox())!;
     const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
     const x = view.x + view.width / 2;
     const y = view.y + view.height / 2;
@@ -162,7 +180,7 @@ async function dragRowIntoDocument(page: Page, title: string, options?: { shift?
  * For the table below, where *which part of a cell* is the whole question.
  */
 async function dragRowToPoint(page: Page, title: string, x: number, y: number): Promise<void> {
-    const source = (await row(page, title).boundingBox())!;
+    const source = (await (await shownRow(page, title)).boundingBox())!;
     await dragPointToPoint(page, { x: source.x + source.width / 2, y: source.y + source.height / 2 }, { x, y });
 }
 
@@ -279,7 +297,7 @@ test.describe("the document editor", () => {
         await signIn(page);
         // Creating the document in `Tests` already opened that level, so the seeded row is on screen.
         await createDocument(page, `Drops ${stamp}`);
-        await expect(row(page, target)).toBeVisible();
+        await expect(await shownRow(page, target)).toBeVisible();
 
         await dragRowIntoDocument(page, target);
         const embed = shown(page).locator(".cm-note-embed-block");
@@ -869,7 +887,7 @@ test.describe("the document editor", () => {
         await seedDirectory(target);
         await signIn(page);
         await createDocument(page, `Rings ${stamp}`);
-        await expect(row(page, target)).toBeVisible();
+        await expect(await shownRow(page, target)).toBeVisible();
 
         // A card in the page — the table itself — and a card in one of its cells.
         await type(page, "Before the table\n/table");

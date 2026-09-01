@@ -117,7 +117,7 @@
  */
 .cm-note-host,
 .note-markdown {
-    --note-measure: 56rem;
+    --note-measure: 84rem;
     /*
      * The same idea for the things *in* a document that are not text.
      *

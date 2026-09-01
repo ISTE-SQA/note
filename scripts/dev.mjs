@@ -15,6 +15,47 @@ import { fileURLToPath } from "node:url";
  */
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+/**
+ * Which plugins get a build watcher this run.
+ *
+ * **The stack's whole memory cost is here.** A `vite build --watch` is 0.4 GB for a small plugin and
+ * about 1.9 GB for `hylimo` or `excalidraw`, and there are fourteen of them: measured at **12.9 GB
+ * between them, thirteen minutes after starting**, on a 33 GB machine that also wants to run the
+ * tests. Most sessions touch one plugin or none.
+ *
+ * Capping the heap was the obvious answer and does not work: `--max-old-space-size=512` took
+ * excalidraw's watcher from 1.78 GB to 1.70 GB, because Rolldown is Rust and the bundle graph it
+ * holds is native allocation that V8's ceiling does not govern. Running fewer of them is the thing
+ * that actually helps.
+ *
+ * **A plugin without a watcher still works.** `scripts/serve-plugins.mjs` reads each plugin's `dist`
+ * per request and does not care whether anything is watching it, so an unwatched plugin is served
+ * exactly as it was last built. What you lose is the rebuild: edit an unwatched plugin and the
+ * origin goes on serving the previous build until `npm run -w <pkg> build` and
+ * `npm run plugins:sync`. That is the same hazard as a watcher that has silently died, and the
+ * reason `plugins:sync` exists — but here it is a thing you chose rather than a thing that
+ * happened to you.
+ *
+ *   npm run dev                          every plugin, as before
+ *   npm run dev -- --plugins=document    just that one, and its dist for the rest
+ *   npm run dev -- --plugins=mail,wiki   several
+ *   npm run dev -- --no-plugins          none; ~12 GB back
+ *   npm run dev -- --dry-run             say what would start, and start nothing
+ *
+ * Names are the labels in the log prefix, so `--plugins=document` is the thing that writes
+ * `[document]`. An unknown name is refused rather than ignored, because a typo that silently watches
+ * nothing is the same failure as `--no-plugins` and much harder to notice.
+ */
+function chosenPlugins(argv) {
+    if (argv.includes("--no-plugins")) {
+        return new Set();
+    }
+    const flag = argv.find((arg) => arg.startsWith("--plugins="));
+    return flag ? new Set(flag.slice("--plugins=".length).split(",").filter(Boolean)) : undefined;
+}
+
+const chosen = chosenPlugins(process.argv.slice(2));
+
 const processes = [
     { name: "tsc", color: "[35m", command: "npm", args: ["run", "watch"] },
     { name: "server", color: "[36m", command: "npm", args: ["run", "dev:server"] },
@@ -39,20 +80,62 @@ const processes = [
     // The render service (D13). Chromium is launched on the first job, not at startup, so an
     // instance nobody exports from costs a Node process and nothing else.
     { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
-    { name: "calendar", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-calendar", "dev"] },
-    { name: "directory", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-directory", "dev"] },
-    { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
-    { name: "drawing", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-excalidraw", "dev"] },
-    { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"] },
-    { name: "hylimo", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-hylimo", "dev"] },
-    { name: "literature", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-literature", "dev"] },
-    { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] },
-    { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"] },
-    { name: "mail", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mail", "dev"] },
-    { name: "chat", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-rocketchat", "dev"] },
-    { name: "wiki", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mediawiki", "dev"] },
-    { name: "workflow", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-workflow", "dev"] },
-    { name: "agent", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-chat", "dev"] },
+    {
+        name: "calendar",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-calendar", "dev"],
+        builds: true
+    },
+    {
+        name: "directory",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-directory", "dev"],
+        builds: true
+    },
+    {
+        name: "document",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-document", "dev"],
+        builds: true
+    },
+    {
+        name: "drawing",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-excalidraw", "dev"],
+        builds: true
+    },
+    { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"], builds: true },
+    { name: "hylimo", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-hylimo", "dev"], builds: true },
+    {
+        name: "literature",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-literature", "dev"],
+        builds: true
+    },
+    { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"], builds: true },
+    { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"], builds: true },
+    { name: "mail", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mail", "dev"], builds: true },
+    {
+        name: "chat",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-rocketchat", "dev"],
+        builds: true
+    },
+    { name: "wiki", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mediawiki", "dev"], builds: true },
+    {
+        name: "workflow",
+        color: "[33m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-workflow", "dev"],
+        builds: true
+    },
+    { name: "agent", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-chat", "dev"], builds: true },
     // The two plugin *services* (D9). Each needs a service token, which an admin issues once
     // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
     // token nobody has issued yet is the normal state of a fresh checkout, and mail being
@@ -197,7 +280,46 @@ function start({ name, color, command, args, optional }) {
     children.push(child);
 }
 
+const buildable = processes.filter((spec) => spec.builds).map((spec) => spec.name);
+if (chosen) {
+    const unknown = [...chosen].filter((name) => !buildable.includes(name));
+    if (unknown.length > 0) {
+        process.stderr.write(
+            `${"\u001b[36m"}[dev]${reset} no such plugin: ${unknown.join(", ")}\n` +
+                `${"\u001b[36m"}[dev]${reset} there is a build watcher for: ${buildable.join(", ")}\n`
+        );
+        process.exit(1);
+    }
+}
+
+/*
+ * Said at startup, because the cost of this stack was invisible until somebody watched `htop` — and
+ * `dev:doctor` correctly reported nothing, since none of the watchers were stray. They were all
+ * doing exactly what they were told.
+ */
+const watching = chosen ? [...chosen] : buildable;
+process.stdout.write(
+    `${"\u001b[36m"}[dev]${reset} ${watching.length} of ${buildable.length} plugin build watchers` +
+        `${watching.length === buildable.length ? " — about 13 GB once warm; `--plugins=<names>` or `--no-plugins` runs fewer" : ` (${watching.join(", ") || "none"})`}\n`
+);
+
+/*
+ * **Nothing started.** Two sessions share this checkout often enough that "let me just try it" costs
+ * somebody else their ports, their `dist/` and their afternoon — so the way to check what a set of
+ * flags selects is to ask, rather than to find out.
+ */
+if (process.argv.includes("--dry-run")) {
+    for (const spec of processes) {
+        const skipped = spec.builds && chosen && !chosen.has(spec.name);
+        process.stdout.write(`  ${skipped ? "skip" : "start"}  ${spec.name}\n`);
+    }
+    process.exit(0);
+}
+
 for (const spec of processes) {
+    if (spec.builds && chosen && !chosen.has(spec.name)) {
+        continue;
+    }
     if (spec.waitFor) {
         // Not awaited: everything else starts now, and this one joins when its input exists.
         void waitForFile(spec.waitFor, spec.name, spec.color).then((ready) => {

@@ -118,6 +118,9 @@ docker compose -f infra/docker-compose.yaml up -d    # postgres, redis, rustfs, 
 npm run db:migrate           # apply Drizzle migrations
 npm run seed:admin           # create the first admin account (interactive/env-driven)
 npm run dev                  # the whole stack; the client is built and served, not hot-reloaded
+npm run dev -- --plugins=document,mail   # only those plugins rebuild; ~11 GB less (see below)
+npm run dev -- --no-plugins  # no plugin rebuilds at all
+npm run dev -- --dry-run     # say what would start, and start nothing
 npm run typecheck            # tsc -b + vue-tsc
 npm run lint:check           # eslint
 npm test                     # vitest
@@ -133,6 +136,27 @@ npm run check                # everything above except test:desktop; the stand-i
 
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
+
+### The stack costs about 13 GB, and most of it is optional
+
+A plugin's `vite build --watch` holds **0.4 GB for a small plugin and about 1.9 GB for `hylimo` or
+`excalidraw`**, and `npm run dev` starts fourteen of them: measured at **12.9 GB thirteen minutes
+after starting**, on a 33 GB machine that also has to run the tests. Two sessions in this checkout at
+once is twice that, and the second one is usually somebody else's.
+
+**Capping the heap does not work**, so do not reach for it: `--max-old-space-size=512` took
+excalidraw's watcher from 1.78 GB to 1.70 GB, because Rolldown is Rust and the module graph it holds
+is native allocation V8's ceiling does not govern.
+
+What works is running fewer of them. `npm run dev -- --plugins=document` watches one;
+`--no-plugins` watches none. **An unwatched plugin still works** — `scripts/serve-plugins.mjs` reads
+each plugin's `dist` per request and does not care whether anything is watching it, so it is served
+exactly as it was last built. What you give up is the rebuild: edit an unwatched plugin and the origin
+goes on serving the previous build until `npm run -w <pkg> build` and `npm run plugins:sync`.
+
+`npm run dev:doctor` now reports what the checkout is holding whether or not anything is stray —
+which was the gap that let this run for a whole afternoon, because every watcher was live, owned, and
+behaving exactly as told.
 
 ### 4242 is the real application, and there is no second one
 

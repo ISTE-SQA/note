@@ -127,6 +127,30 @@ export function strays() {
     return all.filter((entry) => !owned.has(entry.pid) && isWatcher(entry.argv));
 }
 
+/**
+ * What this checkout's processes are holding, stray or not.
+ *
+ * **The question the doctor could not answer.** It was built to find watchers nobody owns, and it is
+ * good at that — but on 2026-09-01 the box was at 20 GB with **nothing stray at all**: fourteen live
+ * plugin watchers, every one of them a child of the supervisor, doing exactly what they were told.
+ * `dev:doctor` said "No abandoned build watchers", which was true and useless.
+ *
+ * A watcher is 0.4 GB for a small plugin and about 1.9 GB for `hylimo` or `excalidraw`, so a full
+ * stack is around 13 GB before anything is asked of it. That is a number worth being able to see
+ * without reaching for `htop`, and `npm run dev -- --plugins=<names>` is the thing to do about it.
+ */
+export function footprint() {
+    const mine = processes().filter((entry) => entry.cwd === root || entry.cwd.startsWith(`${root}/`));
+    const watchers = mine.filter((entry) => isWatcher(entry.argv));
+    const total = mine.reduce((sum, entry) => sum + megabytes(entry.pid), 0);
+    return {
+        processes: mine.length,
+        watchers: watchers.length,
+        watcherMegabytes: watchers.reduce((sum, entry) => sum + megabytes(entry.pid), 0),
+        megabytes: total
+    };
+}
+
 function megabytes(pid) {
     try {
         const status = readFileSync(`/proc/${pid}/status`, "utf8");
@@ -170,6 +194,22 @@ export async function reap({ log = () => {} } = {}) {
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
     const found = strays();
+
+    // Said first and always, because "nothing is stray" is not the same as "nothing is wrong", and
+    // for a whole afternoon those two answers were indistinguishable.
+    const held = footprint();
+    const gigabytes = (held.megabytes / 1024).toFixed(1);
+    process.stdout.write(
+        `This checkout is holding ~${gigabytes} GB across ${held.processes} processes, ` +
+            `${held.watchers} of them build watchers (~${(held.watcherMegabytes / 1024).toFixed(1)} GB).\n`
+    );
+    if (held.watcherMegabytes > 8 * 1024) {
+        process.stdout.write(
+            "That is most of a working machine. `npm run dev -- --plugins=<names>` or `--no-plugins` " +
+                "starts fewer; an unwatched plugin is still served from its last build.\n"
+        );
+    }
+
     if (found.length === 0) {
         process.stdout.write("No abandoned build watchers. \n");
     } else if (process.argv.includes("--kill")) {

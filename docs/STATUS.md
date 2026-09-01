@@ -59,6 +59,29 @@ early, and it is a fixture, not data. Delete that one directory to undo all of i
     One of them caught a real bug first: `overOwnChildSpace` still asked about `container-children`,
     the box that no longer exists, so **an emptied level had silently stopped taking drops**.
 
+- **The directory view pages and windows too**, on the same reasoning: opening `Scale Test` in a tab
+  was 1292ms and 43 requests, with 8232 `<li>` in the document, and is now **110ms and 2 requests with
+  38 rows**. An embed is exempt from both halves — it has no viewport, so there is no window to compute
+  and nothing that scrolling could ask for; it draws the first page at once and takes the rest in the
+  background, which keeps the promise that an embedded directory shows all of itself.
+- **Surveyed the rest, and two are capped rather than windowed.** `MailList` stops at 200 messages and
+  `LibraryView` at 500, in both cases silently: no line at the end, no request for more, the listing
+  simply ends. Neither is a scale fixture's problem today and neither was asked for, but a mailbox
+  reaching 201 is ordinary. RocketChat pages its history already.
+- **The window drag strip takes a drop.** In the desktop app the region beside the tabs is
+  `-webkit-app-region: drag`, which swallows every event inside it, so dragging a container there did
+  nothing. It now gives the region up for as long as something is being carried and takes the drop as
+  "open in this pane". The desktop e2e asserts the property flips `drag` → `no-drag` → `drag`, checked
+  by putting the bug back.
+- **The e2e suite needed the same lesson the code did.** Ten shell tests, and the two spec files that
+  open a fixture root, were reaching for rows that a virtual list does not put in the document until
+  they are scrolled to; helpers reveal a row before touching it. One of those failures was not the
+  suite's fault: `overEmptySpace` named the deleted `container-children` box, so the _tree_ claimed the
+  line an empty level draws, both handlers ran, and a container dropped into an empty folder sometimes
+  moved to the top level instead. Full run ends at 4 failures, which is the set this branch started
+  from — three of them identical, the fourth (`shows two people editing one document, with cursors`)
+  passes 3/3 alone and fails only under a loaded parallel run.
+
 **2026-08-31: a copy asks which build, not which file.**
 
 Asked for: "a bit stricter versioning — basically that it does not need to check anything, but that

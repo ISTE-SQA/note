@@ -54,6 +54,7 @@ import {
     toggleExpanded
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
+import { noteTreeClick } from "./auto-reveal";
 import { isFavourite, toggleFavourite } from "@/state/favourites";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
@@ -223,8 +224,32 @@ const badged = computed(() => carriesBadge.value && !isOpen.value);
 
 // --- opening and expanding --------------------------------------------------------------------
 
-function open(): void {
+function open(event: MouseEvent): void {
     if (renaming.value) {
+        return;
+    }
+    /**
+     * **The second click of a double is handled here, not by a `dblclick` listener.**
+     *
+     * `detail` is the browser's own count of consecutive clicks at the same spot — the very number it
+     * uses to decide whether to raise `dblclick` — so reading it costs nothing and is available on the
+     * click that is already being handled. Two things follow, and both were wrong before.
+     *
+     * The row no longer **undoes itself**. `click` fires twice in a double-click and `dblclick` once,
+     * so double-clicking a closed folder ran expand, then collapse, then open: the tab appeared and the
+     * folder was shut again, having visibly opened on the way. Skipping the single-click action on the
+     * second click is what "double-click opens it" has to mean for a gesture whose first half also does
+     * something.
+     *
+     * And it no longer depends on `dblclick` surviving the first click's work. That event is only
+     * raised if the second click lands on the same element; the first click here expands a level,
+     * fetches its children and re-renders a virtual list, and anything that replaces the row under the
+     * pointer in that window silently costs the gesture — which is exactly the "only works if it did
+     * not decide to expand" that this is answering. A `click` is delivered to whatever is under the
+     * pointer, carrying the count regardless.
+     */
+    if (event.detail >= 2) {
+        openPermanently();
         return;
     }
     if (structural.value) {
@@ -242,6 +267,10 @@ function open(): void {
         }
         return;
     }
+    // Auto-reveal follows whatever tab this is about to open, and would scroll this row — the one
+    // under the pointer — to bring it fully into view if it is clipped by the edge. That moves it out
+    // from under a double-click in progress. See `noteTreeClick`.
+    noteTreeClick(treeId.value);
     // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
     // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
     // or dragged — the VS Code rule.
@@ -254,7 +283,8 @@ function open(): void {
 
 /**
  * Double-click keeps the container open for good — the other half of the VS Code rule above, and the
- * reason renaming is not on this gesture. A tree where double-clicking renames is a tree where the
+ * reason renaming is not on this gesture. Reached from {@link open} on the second click rather than
+ * from a `dblclick` listener; see the note there. A tree where double-clicking renames is a tree where the
  * ordinary way to open something puts you in an edit box you did not ask for; rename lives on the
  * context menu, where a destructive-ish action belongs.
  *
@@ -1001,7 +1031,6 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     :data-dropping-files="droppingFiles || undefined"
                     draggable="true"
                     @click="open"
-                    @dblclick="openPermanently"
                     @focusin="onFocusIn"
                     @focusout="onFocusOut"
                     @dragstart="onDragStart"

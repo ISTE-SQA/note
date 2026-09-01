@@ -17,6 +17,30 @@ import { ROW_HEIGHT, type FlatRow } from "./flatten";
  * closed sidebar is unmounted (see `ShellView`), so "only when the sidebar is open" needs no condition
  * anywhere, and opening one reveals immediately because the watcher is created with the tree.
  */
+/**
+ * The row the tree itself has just opened, and when.
+ *
+ * **A click in the tree must not move what it clicked.** Auto-reveal follows the panes, so opening a
+ * row sets off a reveal of that same row a moment later — and `scrollIntoView({block:"nearest"})`
+ * moves a row that is *clipped* by the edge of the viewport, which is exactly the row somebody is
+ * most likely to be clicking near. The pointer is then over a different row, and the second click of
+ * their double-click goes there: measured at 22px of movement, a lost double-click, and a preview tab
+ * opened on a neighbour they never pointed at.
+ *
+ * Recorded here rather than inferred from the selection, which is what an earlier version of this did
+ * and had to stop doing: `openContainer` selects before it opens, so *every* door — a search hit, the
+ * palette, a plugin's `ui.open` — looked like a tree click and none of them scrolled. Only the tree's
+ * own click handler writes this.
+ */
+let openedFromTheTree: { id: string; at: number } | undefined;
+
+/** How long that claim holds. Long enough for the reveal it set off, short enough to be forgotten. */
+const graceMs = 800;
+
+export function noteTreeClick(id: string): void {
+    openedFromTheTree = { id, at: Date.now() };
+}
+
 export function useAutoReveal(
     tree: () => HTMLElement | null | undefined,
     /**
@@ -90,6 +114,11 @@ export function useAutoReveal(
      * that is the last one" when there are forty more below it.
      */
     async function bringIntoView(id: string, token: number): Promise<void> {
+        // The user pointed at this row a moment ago. It is on screen by definition, it is under their
+        // pointer, and they may be halfway through a double-click on it. See {@link noteTreeClick}.
+        if (openedFromTheTree?.id === id && Date.now() - openedFromTheTree.at < graceMs) {
+            return;
+        }
         for (let attempt = 0; attempt < 30 && token === pass; attempt++) {
             await nextTick();
             const row = tree()?.querySelector(`[data-container-id="${CSS.escape(id)}"]`);

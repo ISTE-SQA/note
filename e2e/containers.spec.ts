@@ -323,6 +323,50 @@ test.describe("the container tree", () => {
     });
 
     /**
+     * **A double-click must not undo its own first click.**
+     *
+     * `click` fires twice in a double-click and `dblclick` once, so a folder ran expand, then
+     * collapse, then open: the tab appeared and the folder was shut again, having visibly opened on
+     * the way. Both halves are asserted, because the tab opening was never the part that broke.
+     *
+     * The gap between the clicks is deliberate and is the point. Playwright's own `dblclick` sends
+     * both within a few milliseconds — faster than the fetch and re-render the first one sets off —
+     * so it never meets the state a person meets. `clickCount` is what makes Chromium raise the
+     * gesture, which leaves the spacing free.
+     */
+    test("leaves a folder open when a double click opens it, at human speed", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const place = `Held open ${stamp}`;
+        const placeId = await createContainer(admin, await testsRootId(admin), "directory", place);
+        await createContainer(admin, placeId, "document", `Inside ${stamp}`);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expandRow(page, testsRoot);
+        await revealRow(page, place);
+
+        const item = page.getByRole("treeitem", { name: place, exact: true }).first();
+        await expect(item).toHaveAttribute("aria-expanded", "false");
+
+        const box = await row(page, place).boundingBox();
+        expect(box).not.toBeNull();
+        const x = box!.x + Math.min(box!.width - 14, 120);
+        const y = box!.y + box!.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down({ clickCount: 1 });
+        await page.mouse.up({ clickCount: 1 });
+        await page.waitForTimeout(220);
+        await page.mouse.down({ clickCount: 2 });
+        await page.mouse.up({ clickCount: 2 });
+
+        await expect(page.getByTestId("directory-view").first()).toBeVisible({ timeout: 15_000 });
+        // The half that was broken: it opened, and it stayed open.
+        await expect(item).toHaveAttribute("aria-expanded", "true");
+    });
+
+    /**
      * A place whose **plugin** draws nothing is still a place, and the platform lists it.
      *
      * `probe-shelf` is `structural: true` with no `render` — the shape a wiki category, a calendar's

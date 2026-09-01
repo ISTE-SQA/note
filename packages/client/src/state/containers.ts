@@ -145,6 +145,45 @@ export function ensureChildren(parentId: string): Promise<void> {
     return loadChildren(parentId);
 }
 
+/**
+ * How many children a request asks for. The server's maximum, because the cost of a level is round
+ * trips rather than rows: 8232 children were 42 requests at the old 200 and are 17 at this.
+ */
+const PAGE = 500;
+
+/**
+ * Where the next page of a parent's children starts, for the parents that have one. Its presence is
+ * the answer to "is there more of this level", which the sidebar draws as a line at the end of it.
+ */
+const nextChildCursor = reactive(new Map<string, string>());
+/** How many pages of each parent have been taken, so a refresh restores what was there. */
+const childPages = new Map<string, number>();
+
+/** Whether the server has more children of this container than the store has asked for. */
+export function hasMoreChildren(id: string): boolean {
+    return nextChildCursor.has(id);
+}
+
+function rememberCursor(parentId: string, cursor: string | undefined): void {
+    if (cursor) {
+        nextChildCursor.set(parentId, cursor);
+    } else {
+        nextChildCursor.delete(parentId);
+    }
+}
+
+/**
+ * The **first** page of a level, or as many pages as it had before when refreshing.
+ *
+ * Opening a level used to fetch all of it before drawing any of it, which for a directory of eight
+ * thousand was seventeen round trips and about three seconds of nothing happening. The rest arrives
+ * through {@link loadMoreChildren} as the level is scrolled, so what a person waits for is one
+ * request rather than the size of the folder.
+ *
+ * A refresh — after a create, a move, or somebody else's change on the socket — takes the pages the
+ * level already had rather than dropping back to one. Resetting would be correct and would shorten
+ * the list under a reader who had scrolled into it, which is worse than the requests it saves.
+ */
 async function loadChildren(parentId: string, force = false): Promise<void> {
     if (loadingChildren.has(parentId) || (!force && loadedChildren.has(parentId))) {
         return;
@@ -153,28 +192,73 @@ async function loadChildren(parentId: string, force = false): Promise<void> {
     try {
         const items: Container[] = [];
         let after: string | undefined;
-        // Bounded so a server that never stops handing out cursors cannot spin the tab. Fifty pages
-        // of the server's maximum is 25 000 children — and the bound is silent when it is reached, so
-        // it wants to be far enough out that nobody meets it. At the old page size of 200 it was
-        // 10 000 exactly, which a folder seeded for a scale test landed precisely on.
-        //
-        // The size is the server's cap rather than its default because this loop is the slow half of
-        // opening a large level: 8232 children were 42 round trips and 2.8 seconds of the 2.9 the
-        // sidebar took to settle, where 500 makes it 17.
-        for (let page = 0; page < 50; page += 1) {
-            const result = await api.listChildren(parentId, { limit: 500, ...(after ? { after } : {}) });
+        // Bounded so a server that never stops handing out cursors cannot spin the tab.
+        const wanted = force ? Math.min(50, Math.max(1, childPages.get(parentId) ?? 1)) : 1;
+        let taken = 0;
+        for (; taken < wanted; taken += 1) {
+            const result = await api.listChildren(parentId, { limit: PAGE, ...(after ? { after } : {}) });
             items.push(...result.items);
             after = result.nextCursor ?? undefined;
             if (!after) {
+                taken += 1;
                 break;
             }
         }
+        childPages.set(parentId, taken);
+        rememberCursor(parentId, after);
         adoptChildren(parentId, items);
     } catch (error) {
         report("Could not load the contents of that container", error);
     } finally {
         loadingChildren.delete(parentId);
     }
+}
+
+/**
+ * The next page of a level already open, appended.
+ *
+ * Called by the sidebar when its window reaches the end of what has been fetched. It appends rather
+ * than adopting, because adopting prunes anything not in the list it was given — which for a page is
+ * every row above it.
+ */
+export async function loadMoreChildren(parentId: string): Promise<void> {
+    const after = nextChildCursor.get(parentId);
+    if (!after || loadingChildren.has(parentId)) {
+        return;
+    }
+    loadingChildren.add(parentId);
+    try {
+        const result = await api.listChildren(parentId, { limit: PAGE, after });
+        rememberCursor(parentId, result.nextCursor ?? undefined);
+        childPages.set(parentId, (childPages.get(parentId) ?? 1) + 1);
+        appendChildren(parentId, result.items);
+    } catch (error) {
+        report("Could not load the rest of that container", error);
+    } finally {
+        loadingChildren.delete(parentId);
+    }
+}
+
+/** Adds a page to a level, leaving everything already there alone. */
+function appendChildren(parentId: string, items: Container[]): void {
+    for (const item of items) {
+        cache(item);
+    }
+    const known = new Set(childIds.get(parentId) ?? []);
+    const merged = [...(childIds.get(parentId) ?? [])];
+    for (const item of items) {
+        if (!known.has(item.id)) {
+            merged.push(item.id);
+        }
+    }
+    // Sorted rather than concatenated: a page arrives in order, but a container created while the
+    // level was open is already in the list at a position the server has not been asked about.
+    childIds.set(
+        parentId,
+        resolve(merged)
+            .sort(compareSiblings)
+            .map((item) => item.id)
+    );
 }
 
 function adoptChildren(parentId: string, items: Container[]): void {

@@ -1,5 +1,5 @@
 import type { Container } from "@note/protocol";
-import { childrenOf, expanded, loadingChildren } from "@/state/containers";
+import { childrenOf, expanded, hasMoreChildren, loadingChildren } from "@/state/containers";
 
 /**
  * The tree, as the one flat list a virtualised sidebar can window over.
@@ -111,6 +111,13 @@ function walk(
             ancestors.add(treeId);
             walk(children, depth + 1, key, rows, ancestors);
             ancestors.delete(treeId);
+            if (hasMoreChildren(treeId)) {
+                // The end of what has been fetched, drawn as a line of its own. It is both the sign
+                // that there is more and the trigger for asking: `ContainerTree` loads the next page
+                // when this row comes near its window, which is what makes a large level arrive as
+                // it is read rather than all at once before any of it can be shown.
+                rows.push({ kind: "pending", key: `${key}/more`, depth: depth + 1, parentId: treeId });
+            }
         } else if (loadingChildren.has(treeId)) {
             rows.push({ kind: "pending", key: `${key}/…`, depth: depth + 1, parentId: treeId });
         } else {

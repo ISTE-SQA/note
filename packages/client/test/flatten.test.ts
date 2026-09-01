@@ -1,5 +1,5 @@
 import { flattenTree } from "@/components/sidebar/flatten";
-import { ensureChildren, expanded, loadingChildren } from "@/state/containers";
+import { ensureChildren, expanded, hasMoreChildren, loadMoreChildren, loadingChildren } from "@/state/containers";
 import type { Container } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,9 +12,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 /** What the store would have fetched, per parent. Filled by {@link children} before each walk. */
 const listings = new Map<string, Container[]>();
 
+/** Parents the fake server hands out in pages, so a cursor is exercised rather than described. */
+const paged = new Map<string, Container[][]>();
+const requests: { parentId: string; after?: string }[] = [];
+
 vi.mock("@/state/auth", () => ({
     api: {
-        listChildren: async (parentId: string) => ({ items: listings.get(parentId) ?? [], nextCursor: null })
+        listChildren: async (parentId: string, options: { after?: string } = {}) => {
+            requests.push({ parentId, ...(options.after ? { after: options.after } : {}) });
+            const pages = paged.get(parentId);
+            if (!pages) {
+                return { items: listings.get(parentId) ?? [], nextCursor: null };
+            }
+            const index = options.after ? Number(options.after) : 0;
+            return {
+                items: pages[index] ?? [],
+                nextCursor: index + 1 < pages.length ? String(index + 1) : null
+            };
+        }
     },
     currentUser: { value: undefined }
 }));
@@ -57,6 +72,8 @@ async function children(parentId: string, items: Container[]): Promise<void> {
 let run = 0;
 beforeEach(() => {
     listings.clear();
+    paged.clear();
+    requests.length = 0;
     run += 1;
 });
 const uid = (name: string): string => `${name}-${run}`;
@@ -151,5 +168,60 @@ describe("flattenTree", () => {
             [key("a", "a1", "a1x"), 2],
             [key("b"), 0]
         ]);
+    });
+
+    /**
+     * Opening a level used to fetch every page of it before drawing any of it. What a reader waits
+     * for now is one request, and the rest is asked for as the level is scrolled.
+     */
+    describe("a level too big to fetch at once", () => {
+        it("takes one page on opening, and says there is more", async () => {
+            const big = container(uid("big"), "home");
+            paged.set(uid("big"), [
+                [container(uid("p1a"), uid("big")), container(uid("p1b"), uid("big"))],
+                [container(uid("p2a"), uid("big"))]
+            ]);
+            await ensureChildren(uid("big"));
+            expanded.add(uid("big"));
+
+            expect(requests).toHaveLength(1);
+            expect(hasMoreChildren(uid("big"))).toBe(true);
+            expect(flattenTree([big]).map((row) => row.kind)).toEqual(["row", "row", "row", "pending"]);
+        });
+
+        it("appends the next page without dropping the one already there", async () => {
+            const big = container(uid("big"), "home");
+            paged.set(uid("big"), [
+                [container(uid("p1a"), uid("big")), container(uid("p1b"), uid("big"))],
+                [container(uid("p2a"), uid("big"))]
+            ]);
+            await ensureChildren(uid("big"));
+            expanded.add(uid("big"));
+
+            await loadMoreChildren(uid("big"));
+
+            expect(requests).toHaveLength(2);
+            expect(hasMoreChildren(uid("big"))).toBe(false);
+            // Every row from both pages, and no line at the end: there is nothing more to ask for.
+            expect(flattenTree([big]).map((row) => row.key)).toEqual([
+                key("big"),
+                key("big", "p1a"),
+                key("big", "p1b"),
+                key("big", "p2a")
+            ]);
+        });
+
+        it("asks for nothing more once the level is exhausted", async () => {
+            const small = container(uid("small"), "home");
+            await children(uid("small"), [container(uid("only"), uid("small"))]);
+            expanded.add(uid("small"));
+
+            const before = requests.length;
+            await loadMoreChildren(uid("small"));
+            expect(requests).toHaveLength(before);
+            expect(hasMoreChildren(uid("small"))).toBe(false);
+            // And no line at the end of it, so the sidebar has nothing to keep asking about.
+            expect(flattenTree([small]).map((row) => row.kind)).toEqual(["row", "row"]);
+        });
     });
 });

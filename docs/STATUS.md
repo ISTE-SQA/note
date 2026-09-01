@@ -46,9 +46,15 @@ early, and it is a fixture, not data. Delete that one directory to undo all of i
     measuring: rows land at exactly the same x (62, 83, …), the same 32px tall, 34px apart.
   - Depth is no longer in the DOM, so the rows publish it: `aria-level` with `aria-posinset` and
     `aria-setsize`, which is the ARIA arrangement for a tree that is not physically nested.
-  - The client pages children by 500 rather than 200 — 42 round trips became 17, which was almost the
-    whole of the remaining settle time. It also moves the **silent** truncation in `loadChildren` from
-    10 000 children to 25 000; the folder seeded for this landed exactly on the old figure.
+  - **A level arrives as it is read.** Opening one used to fetch every page of it before drawing any:
+    at 500 per request (up from 200) that was still 17 round trips and about three seconds of nothing.
+    `loadChildren` now takes **one** page and remembers the cursor; `flattenTree` draws a line at the
+    end of a partly-loaded level, and the tree asks for the next page when that line comes within
+    twenty rows of its window. **Opening the folder: 1 request, first row at 98ms** (from 830ms, and
+    6.3s before any of this); scrolling to the bottom pulls the remaining 16 pages in and ends on the
+    real last row. Pages **append** — `adoptChildren` prunes whatever it is not given, which for page
+    two is every row above it — and a refresh re-takes the pages the level already had rather than
+    dropping back to one, which would shorten the list under someone who had scrolled into it.
   - Two e2e tests asserted the nested DOM and were rewritten to assert what the flat tree publishes.
     One of them caught a real bug first: `overOwnChildSpace` still asked about `container-children`,
     the box that no longer exists, so **an emptied level had silently stopped taking drops**.

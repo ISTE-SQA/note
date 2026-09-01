@@ -17,6 +17,7 @@ import {
     containersById,
     homeContainer,
     link as linkContainer,
+    loadMoreChildren,
     loadRoots,
     move as moveContainer,
     sharedRoots,
@@ -118,6 +119,28 @@ const windowed = computed(() =>
 useAutoReveal(
     () => treeElement.value,
     () => rows.value
+);
+
+/**
+ * Fetches the next page of a level whose end is in sight.
+ *
+ * The trigger is the line {@link flattenTree} puts at the end of a partly-loaded level, and the margin
+ * is generous on purpose: arriving at the end and *then* asking is a stall the reader sees, where
+ * asking twenty rows early is a request that has usually landed by the time they get there.
+ */
+const REACH_AHEAD = 20;
+watch(
+    () => [range.value.first, range.value.last, rows.value.length] as const,
+    () => {
+        const upto = Math.min(rows.value.length, range.value.last + REACH_AHEAD);
+        for (let index = range.value.first; index < upto; index += 1) {
+            const row = rows.value[index];
+            if (row?.kind === "pending") {
+                void loadMoreChildren(row.parentId);
+            }
+        }
+    },
+    { immediate: true }
 );
 
 /** The full height the rows would occupy, so the scrollbar means what it says. */

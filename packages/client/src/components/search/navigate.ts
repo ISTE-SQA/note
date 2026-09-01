@@ -12,10 +12,9 @@ import type { ContainerSearchHit, RevealTarget } from "@note/plugin-api";
  */
 export type OpenableHit = Omit<ContainerSearchHit, "id"> & { id?: string };
 import { router } from "@/router";
-import { anythingCapturesOpen, capturesOpen, isStructural } from "@/state/container-types";
-import { ensureContainer, loadAncestors, reveal, select } from "@/state/containers";
+import { anythingCapturesOpen, capturesOpen } from "@/state/container-types";
+import { ensureContainer, loadAncestors, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
-import { hasView } from "@/state/plugins";
 import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
 
@@ -141,23 +140,19 @@ export async function openContainer(containerId: string, options: OpenOptions = 
     }
 
     /**
-     * A structural container is a **place**, and what opening one means depends on whether its plugin
-     * has anything to draw for it.
+     * A structural container is a **place**, and opening one opens it.
      *
-     * A directory does: a listing of what is in it, which is a perfectly good pane and the thing a
-     * person means by "open that folder". A calendar's month or a wiki's file drawer does not — those
-     * *are* their children — so opening one still means showing it where it lives, expanded in the
-     * tree. Decided here rather than in the sidebar because every other door leads here too, and a
-     * search hit on a folder must not behave differently from a double-click on the same row.
+     * It used to depend on whether the place's plugin drew anything: a directory got its listing, and
+     * a calendar's month or a wiki's file drawer got `reveal` — shown where it lives, expanded in the
+     * tree — on the reasoning that those *are* their children and there was nothing else to show. The
+     * reasoning held right up to the part where somebody double-clicks a category of four hundred
+     * pages and the shell answers by highlighting a row. The platform now lists any place whose plugin
+     * has no view of its own (`ContainerHost` → `ContainerListing`), so there is always something
+     * behind the gesture and no branch left to take here.
      *
      * The sidebar's *single* click never reaches this: a place is toggled by clicking it, which is
      * `ContainerRow.open`. This is the deliberate gesture — double-click, a search hit, `ui.open`.
      */
-    if (isStructural(container.type) && !hasView(container.type)) {
-        reveal(containerId, { expand: true });
-        return;
-    }
-
     await ensureViewGroupsLoaded();
     // `replace` names a tab whose subject has moved — see `OpenTabOptions.replace`.
     openInLayout(containerId, {

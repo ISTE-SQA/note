@@ -6,6 +6,7 @@ import { uiSheet } from "@/lib/ui-stylesheet";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
+import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
 import { containersById, ensureContainer } from "@/state/containers";
 import { registerContainerInstance } from "@/state/container-instances";
@@ -469,15 +470,18 @@ watch(theme, () => {
             :view-key="viewKey"
         />
 
+        <!--
+            A place whose plugin draws nothing is still a place, and what is in it is worth looking at:
+            the platform lists it, with the listing a directory gets. This used to be a sentence saying
+            the contents were in the sidebar, which is true, and is the shell declining the request.
+        -->
+        <ContainerListing v-else-if="noView && structural" :container-id="containerId" />
+
         <div v-else-if="noView" class="flex h-full items-center justify-center p-10">
             <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
                 <FolderTree class="size-5" />
                 <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
-                <template v-if="structural">
-                    A {{ typeLabel }} holds other containers and has no view of its own. Its contents are in the
-                    sidebar.
-                </template>
-                <template v-else>This {{ typeLabel }} has nothing to show here.</template>
+                This {{ typeLabel }} has nothing to show here.
             </p>
         </div>
 

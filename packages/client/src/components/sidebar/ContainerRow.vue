@@ -54,7 +54,6 @@ import {
     toggleExpanded
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
-import { hasView } from "@/state/plugins";
 import { isFavourite, toggleFavourite } from "@/state/favourites";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
@@ -266,7 +265,7 @@ function open(): void {
  * calendar's month) is left alone: there would be nothing behind the door.
  */
 function openPermanently(): void {
-    if (renaming.value || (structural.value && !hasView(subject.value.type))) {
+    if (renaming.value) {
         return;
     }
     void openContainer(treeId.value, { exact: true });

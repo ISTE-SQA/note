@@ -208,14 +208,21 @@ export const containerTypeManifestSchema = z.object({
      */
     secrets: z.array(z.string().min(1).max(120)).default([]),
     /**
-     * A type that is **pure structure**: it holds other containers and has nothing of its own to
-     * show. A directory is the obvious one, and a mail account or a wiki mirror is the same shape —
-     * a place in the tree whose whole content is what is under it.
+     * A type that is **a place**: it holds other containers rather than content of its own. A
+     * directory is the obvious one, and a mail account or a wiki mirror is the same shape.
      *
-     * The shell reads this as "there is no view to open": clicking such a row in the sidebar expands
-     * it instead of putting it in a tab, and `render` is never asked for `full`. It may still be
-     * asked for `embed`, because an embed is a listing inside somebody else's document rather than a
-     * place you navigate to — a structural type that has nothing to say there simply omits `render`.
+     * **It is a claim about the gesture, and only that.** Clicking such a row in the sidebar expands
+     * it instead of putting it in a tab, because what a place is mostly for is getting at what is
+     * inside it. It is not a claim that there is nothing to see: the deliberate gesture — a
+     * double-click, a search hit, `ui.open` — opens one, `render` is asked for `full` like any other
+     * type, and a type that answers with nothing is listed *by the platform*, which draws the same
+     * searchable listing a directory draws. The shell used to read this field as "there is no view to
+     * open" and answer the gesture by revealing the row in the tree, which for a wiki category of four
+     * hundred pages is the shell declining a question it can answer.
+     *
+     * `embed` was always still offered, because an embed is a listing inside somebody else's document
+     * rather than a place you navigate to — a structural type with nothing to say there simply omits
+     * `render`.
      *
      * It is declared here, in the manifest, rather than hard-coded against `"directory"`, because
      * the tree is open to plugins: a type that exists only to contain is a shape the platform has to
@@ -302,9 +309,9 @@ export const containerTypeManifestSchema = z.object({
      * changes **only indexing**: the projection is unchanged, so the agent, `read_container` and
      * export all still get the transcript.
      *
-     * Not the same as {@link structural}, which says there is no view to open. These types have very
-     * good views — that is why the container is worth finding **by name**, which is what the title
-     * row still does.
+     * Not the same as {@link structural}, which is about what a single click on the row does. These
+     * types have very good views — that is why the container is worth finding **by name**, which is
+     * what the title row still does.
      */
     textSummarisesChildren: z.boolean().default(false),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */

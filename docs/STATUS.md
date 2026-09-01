@@ -2,7 +2,59 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-01 (last): a tree that does not pay for what it is not showing.**
+**2026-09-01 (later): a place you can open, search, and reach the end of.**
+
+Asked for three things about the same screens — "the double click to open does not work in these
+special folders (it should, and have basically the same UI as the folder)", "an always on top search
+bar for all these", and "nothing should just silently stop after a certain amount of messages".
+
+- **A structural container whose plugin draws nothing now opens, and the platform lists it.** A wiki
+  category, a calendar's month, a chat server's people: `openPermanently` and `openContainer` both
+  refused the gesture, and the pane behind the refusal said _"its contents are in the sidebar"_ — true,
+  and the shell declining what it was asked. A category holds hundreds of pages; the sidebar is a
+  column four hundred pixels wide. `ContainerHost` → `components/listing/ContainerListing.vue` draws
+  it now, with **the same component a directory uses** rather than one that resembles it. Not a core
+  view: `core-views.ts` is keyed by type and names what the _platform_ creates, and this is the
+  opposite question. A plugin that grows a view takes the pane back by existing.
+- **One listing, in `@note/ui/container-list`** (ADR 0026's argument, third instance after
+  `schema-form` and `time`): the shell and a plugin in a shadow root both draw it and neither can
+  import the other. `ContainerList` is the screen; `usePagedChildren` is the paging, with the _fetch_
+  left to the caller because the two reach the platform through different doors. A link is drawn as
+  what it points at — title, icon, type, plus the chain badge the sidebar uses — and keeps its own id.
+- **The search box goes to the server** (`?query=` on `containerChildren`). It has to: a listing is
+  paged, so filtering the rows in hand searches however far somebody scrolled and presents that as the
+  answer. Two things this turned up.
+  - **It must match the title on the screen, not the one in the column.** A `link` holds no title of
+    its own and shows its target's, and a wiki category is a folder of nothing but links — so a filter
+    on `container.title` returns nothing for every row being displayed, while looking correct
+    everywhere else.
+  - **Reaching through a link in SQL reaches past the ACL**, so it is undone after the guard has
+    answered: a link that matched only through a target its reader cannot follow is dropped. A filter
+    that can be typed at repeatedly is otherwise an oracle — "acquisition", "acquisitions", and a row
+    that appears and disappears has spelled out a word from a title nobody granted you. Both halves
+    have a test and both were checked by putting the bug back.
+- **Nothing stops at a round number any more.** `everyChild` in `@note/plugin-api` is the paging loop,
+  once. A shelf stopped at 500 sources, an account at 200 folders, a conversation at 200 messages,
+  four wiki `toText` projections at 500 titles — every one a plausible number that nothing on screen
+  mentioned. Four of them were `toText`, where the damage is quietest: the agent reads a wiki that
+  ends mid-alphabet and cannot tell.
+  - **The mail folder was also the wrong 200.** Rows are ordered in the view, newest first, while the
+    platform pages by sort key — so the cut was 200 arbitrary conversations with a plausible order
+    imposed afterwards, and the filter above the list answered "No thread matches" for mail that was
+    in the folder. It takes every page now, drawing the first immediately and sorting per page, and
+    says "Still loading this folder…" at the bottom while it does.
+- **The Tailwind `@source` globs were wrong, and had been for a long time.** Both builds scanned
+  `components/ui` while the comment beside one said "everything the package ships". `schema-form`,
+  `snippet` and `time` survived on coincidence — every utility they used was also used somewhere the
+  shell compiles for itself. `max-w-4xl` in the new listing was the first that was not: the class
+  landed on the element, `max-width` computed to `none`, and a listing meant to be capped at a
+  readable column ran the full width of a 1500px pane. **Nothing fails when this is wrong**, which is
+  the part to remember.
+- Verified in a browser against the running instance, not only by tests: the wiki category opens with
+  four rows drawn as their target pages, the search narrows it to one, the directory pane draws its
+  first row in ~135ms, and mail's search box holds at y=56 with the list scrolled to the bottom.
+
+**2026-09-01: a tree that does not pay for what it is not showing.**
 
 Asked for a folder of ten thousand entries "to test that the UI scales well to this with virtual
 lists etc." — and the seeding itself was the first finding, so this ended up being two pieces of work.

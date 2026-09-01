@@ -672,6 +672,59 @@ test.describe("the shell", () => {
         await expect(page.locator("[data-new-workspace]")).toBeVisible();
     });
 
+    /**
+     * A tooltip opens when the user asked for one, and a focus handed back by a closing overlay is not
+     * a request (`@note/ui/lib/gesture`).
+     *
+     * The bug this is written for: the settings dialog gives the focus back to the tile that opened it,
+     * reka's tooltip opens on `focus`, and nothing was left that would ever close the label — the
+     * pointer is elsewhere, so no `pointerleave` is coming, and the focus stays put, so no `blur` is
+     * either. "Settings and account" sat over the sidebar until the next click somewhere else. Both of
+     * the product's tooltips are checked, because both open on a focus: the tile's label is reka's, and
+     * the bell's is the delegated `data-tip` of ADR 0018.
+     */
+    test("does not label a tile the focus was handed back to", async ({ page }) => {
+        await signIn(page);
+
+        const settings = page.getByTestId("rail-settings");
+        const label = page.locator("[data-slot=tooltip-content]");
+
+        // The pointer asking is still answered.
+        await settings.hover();
+        await expect(label).toContainText("Settings and account");
+
+        // The press is the answer to the question, so the label goes with the dialog it opened.
+        await settings.click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await expect(label).toHaveCount(0);
+
+        await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        // The tile has the focus back — that part is right, and is why the label used to reappear.
+        await expect(settings).toBeFocused();
+        await page.mouse.move(700, 400);
+        await expect(label).toHaveCount(0);
+
+        // The same for Escape, which is a key and was therefore read as the keyboard walking here.
+        await settings.click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await expect(label).toHaveCount(0);
+
+        // And for the bell, whose label is an attribute rather than a component.
+        const bell = page.getByTestId("rail-notifications");
+        const tip = page.getByTestId("plugin-tooltip");
+        await bell.hover();
+        await expect(tip).toHaveText("Notifications");
+        await bell.click();
+        await expect(page.getByTestId("notification-centre")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("notification-centre")).toHaveCount(0);
+        await expect(bell).toBeFocused();
+        await expect(tip).toHaveCount(0);
+    });
+
     test("gives a plugin's editor its own keys but never the shell's", async ({ page }) => {
         await resetLayout(admin);
         const title = `Shortcut ${Date.now()}`;

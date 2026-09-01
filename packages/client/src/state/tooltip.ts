@@ -1,3 +1,4 @@
+import { focusWasWalkedHere } from "@note/ui/lib/gesture";
 import { ref, type Directive, type Ref } from "vue";
 
 /**
@@ -22,6 +23,9 @@ import { ref, type Directive, type Ref } from "vue";
  *
  * One at a time, module-scope, in the style of `state/picker.ts`: a second tooltip on screen is always
  * a bug, and a singleton cannot have one.
+ *
+ * A focus opens one only when the keyboard walked here (`@note/ui/lib/gesture`, ADR 0109). The focus
+ * an overlay hands back to the control that opened it, on its way out, is not that.
  */
 
 export type TooltipSide = "top" | "bottom" | "left" | "right";
@@ -63,9 +67,10 @@ export function attachTooltip(
 
     const onEnter = (): void => open(false);
     const onFocus = (event: FocusEvent): void => {
-        // Keyboard focus only. A tooltip popping up on the button you just *clicked* is noise: you know
-        // what it does, you did it.
-        if ((event.target as HTMLElement).matches(":focus-visible")) {
+        // Focus the *keyboard walked here*, only. A tooltip popping up on the button you just clicked
+        // is noise — you know what it does, you did it — and one that appears because a dialog gave
+        // the focus back on its way out has nothing left that would ever close it. See `lib/gesture`.
+        if (focusWasWalkedHere() && (event.target as HTMLElement).matches(":focus-visible")) {
             open(true);
         }
     };
@@ -225,9 +230,10 @@ export function installTips(): () => void {
 
     const onFocus = (event: FocusEvent): void => {
         const element = tipped(event);
-        // Keyboard focus only. A tooltip popping up on the button you just *clicked* is noise: you know
-        // what it does, you did it.
-        if (element && element.matches(":focus-visible")) {
+        // As in `attachTooltip`: the keyboard has to have walked here. `:focus-visible` alone says yes
+        // to the focus a closing dialog hands back to the button that opened it, which is a label with
+        // no pointer to leave it and no blur coming (`lib/gesture`).
+        if (element && focusWasWalkedHere() && element.matches(":focus-visible")) {
             openTip(element, () => label(element), sideOf(element), true);
         }
     };

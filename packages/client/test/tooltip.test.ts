@@ -32,6 +32,26 @@ function hover(target: Element): void {
     target.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, composed: true }));
 }
 
+/** A key, as `lib/gesture` sees it: what the user did last decides whether a focus may open a label. */
+function press(key: string): void {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, composed: true }));
+}
+
+/**
+ * The focus arriving on `target`, which is what a closing dialog does to the button that opened it —
+ * and Chrome calls that focus `:focus-visible`, because the Escape that closed the dialog was a key.
+ *
+ * jsdom does not: its `:focus-visible` is false for exactly the case this is about, so a test that
+ * trusted it would pass with or without the guard. The browser's answer is stubbed in, which is what
+ * makes these tests about the rule in `lib/gesture` rather than about nwsapi.
+ */
+function focus(target: HTMLElement): void {
+    const matches = target.matches.bind(target);
+    target.matches = (selector: string): boolean => (selector === ":focus-visible" ? true : matches(selector));
+    target.focus();
+    target.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+}
+
 /** The pause before a label appears, plus a frame. */
 function waitForOpen(): void {
     vi.advanceTimersByTime(400);
@@ -78,6 +98,39 @@ describe("data-tip", () => {
         waitForOpen();
         expect(activeTooltip.value?.label).toBe("Check now");
         expect(activeTooltip.value?.side).toBe("bottom");
+    });
+});
+
+describe("a focus", () => {
+    it("labels the control the keyboard walked onto, at once", () => {
+        document.body.innerHTML = `<button data-tip="Close">x</button>`;
+        press("Tab");
+        focus(document.querySelector("button")!);
+
+        // No pause: the label is the answer to "what did I just land on".
+        expect(activeTooltip.value?.label).toBe("Close");
+    });
+
+    it("labels nothing when it arrives on its own", () => {
+        // Every overlay in the product gives the focus back to the control that opened it as it
+        // closes, and Escape is the ordinary way to close one. The label that used to open here had
+        // nothing left that would take it away — no pointer to leave, no blur coming — so it sat over
+        // the sidebar until the next click somewhere else.
+        document.body.innerHTML = `<button data-tip="Settings and account">x</button>`;
+        press("Escape");
+        focus(document.querySelector("button")!);
+
+        waitForOpen();
+        expect(activeTooltip.value).toBeUndefined();
+    });
+
+    it("labels nothing on the button that was just clicked", () => {
+        document.body.innerHTML = `<button data-tip="Close">x</button>`;
+        document.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
+        focus(document.querySelector("button")!);
+
+        waitForOpen();
+        expect(activeTooltip.value).toBeUndefined();
     });
 });
 

@@ -147,3 +147,4 @@ Nothing outstanding.
 | [0106](0106-ask-which-build-not-which-file.md)                             | A copy asks which build, not which file                                             | accepted   |
 | [0107](0107-a-double-may-model-the-network-not-the-platform.md)            | A double may model the network, not the platform                                    | superseded |
 | [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)       | The platform has a declared surface, and two backends implement it                  | accepted   |
+| [0109](0109-a-tooltip-opens-when-it-was-asked-for.md)                      | A tooltip opens when it was asked for                                               | accepted   |

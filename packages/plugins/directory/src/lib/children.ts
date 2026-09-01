@@ -1,3 +1,4 @@
+import type { ChildPage } from "@note/ui/container-list";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
@@ -30,12 +31,19 @@ export async function loadChildren(ctx: ContainerContext): Promise<Container[]> 
  * of a directory before it can draw any of it: eight thousand children were seventeen round trips
  * before the first row appeared. `toText` still takes all of them in one go, which is right — a text
  * projection that stopped at the first five hundred would be a listing that quietly lies.
+ *
+ * `query` is passed to the server rather than applied to the answer, which is the only way a search
+ * box over a paged listing can mean "this directory" instead of "the part of it I have fetched".
  */
 export async function loadChildPage(
     ctx: ContainerContext,
-    after?: string
-): Promise<{ items: Container[]; next: string | undefined }> {
-    const page = await ctx.containers.children(ctx.containerId, { limit: pageSize, ...(after ? { after } : {}) });
+    options: { after?: string | undefined; query?: string | undefined } = {}
+): Promise<ChildPage> {
+    const page = await ctx.containers.children(ctx.containerId, {
+        limit: pageSize,
+        ...(options.after ? { after: options.after } : {}),
+        ...(options.query ? { query: options.query } : {})
+    });
     return { items: page.items, next: page.nextCursor ?? undefined };
 }
 

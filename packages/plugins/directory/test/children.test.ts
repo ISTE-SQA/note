@@ -81,7 +81,7 @@ describe("loadChildPage", () => {
         expect(first.next).toBe("1");
         expect(asked).toHaveLength(1);
 
-        const second = await loadChildPage(ctx, first.next);
+        const second = await loadChildPage(ctx, { after: first.next });
         expect(second.items.map((item) => item.id)).toEqual(["b"]);
         // No cursor is what "that was the last of it" looks like to the view.
         expect(second.next).toBeUndefined();
@@ -91,5 +91,19 @@ describe("loadChildPage", () => {
         const { ctx, asked } = context([[child("a")]]);
         await loadChildPage(ctx);
         expect(asked[0]).not.toHaveProperty("after");
+    });
+
+    it("hands the search to the server rather than filtering the page it got back", async () => {
+        const { ctx, asked } = context([[child("a")]]);
+        await loadChildPage(ctx, { query: "kestrel" });
+        // The whole point: one page of a level is not the level, so a filter applied here would
+        // search however far the listing had been paged and quietly call that the answer.
+        expect(asked[0]).toMatchObject({ query: "kestrel" });
+    });
+
+    it("leaves an empty search off the request entirely", async () => {
+        const { ctx, asked } = context([[child("a")]]);
+        await loadChildPage(ctx, { query: "" });
+        expect(asked[0]).not.toHaveProperty("query");
     });
 });

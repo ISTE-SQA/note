@@ -14,7 +14,12 @@
  * The shell's own buttons, dialogs and menus are in `@note/ui` now, so Tailwind has to scan there
  * too — without this the shell keeps its markup and loses every utility those components rely on.
  */
-@source "../../ui/src/components/ui";
+/*
+ * `components`, not `components/ui`: the shell draws `@note/ui`'s own components too — a container
+ * listing, a schema form, a relative timestamp — and a utility only one of those uses is otherwise
+ * emitted by nobody. See the note beside the same `@source` in `@note/ui/styles.css`.
+ */
+@source "../../ui/src/components";
 
 /*
  * Design tokens (Note.md §2.4.1). These have to reach *inside* a plugin's shadow root, and they do:

@@ -25,8 +25,21 @@
 @import "./theme.css";
 @import "./base.css";
 
-/* The components this sheet has to cover: everything the package ships. */
-@source "./components/ui";
+/*
+ * The components this sheet has to cover: everything the package ships — which means `./components`
+ * and not `./components/ui`.
+ *
+ * It said `./components/ui` for a long time while claiming this, and the claim was the correct one:
+ * the package also ships `schema-form`, `snippet`, `time` and `container-list`, all of them drawn in
+ * the shell *and* inside plugins' shadow roots, and none of them scanned by anything. They looked
+ * fine, because every utility they used was also used by something the shell compiles for itself, so
+ * the rule was always emitted by another route. `container-list` is where that ran out: `max-w-4xl`
+ * appeared nowhere else in the repo, the class landed on the element, `max-width` computed to `none`,
+ * and a listing meant to be capped at a readable column ran the full width of a 1500px pane.
+ *
+ * Nothing fails when this is wrong. The class list is right and the rule is simply absent.
+ */
+@source "./components";
 
 /*
  * The focus ring `Input` and `Textarea` wear, as something a plugin can put on a box it drew itself.

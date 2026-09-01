@@ -1,7 +1,11 @@
 # 0107 — A double may model the network, not the platform
 
-- **Status:** proposed
+- **Status:** superseded by [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)
 - **Date:** 2026-09-01
+- **Superseded:** 2026-09-01 — it named the test doubles as the defect when the defect is that the
+  seam ADR 0039 already created has no declared surface, and it argued from "the browser is the
+  primary deployment", which is not true: the desktop app is. The evidence here stands and is carried
+  forward; the decision does not.
 - **Touches:** [ADR 0039](0039-the-desktop-app-is-a-local-origin.md) — the desktop app is a local
   origin, and the copy is keyed by the URL the shell asked with
 - **Touches:** [ADR 0041](0041-the-local-copy.md) — the local copy is a sealed cache of what the

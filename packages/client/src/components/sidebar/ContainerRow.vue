@@ -888,6 +888,10 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
         return;
     }
     event.preventDefault();
+    // The tree's own handler is an ancestor of this line and answers with "the top level". Guarding
+    // there is not enough on its own: both handlers would run and the later move would win, which is
+    // a race rather than a rule.
+    event.stopPropagation();
 
     const files = [...(event.dataTransfer?.files ?? [])];
     if (files.length > 0) {

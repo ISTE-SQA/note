@@ -258,7 +258,12 @@ function overEmptySpace(event: DragEvent): boolean {
     }
     return (
         event.target.closest("[data-slot=container-row]") === null &&
-        event.target.closest("[data-slot=container-children]") === null
+        // The line an open level draws in place of its children belongs to *that* level, not to the
+        // top one. It used to be a box (`container-children`) nested inside the row; flattening the
+        // tree made it a row of its own, and this guard went on naming the box — so the tree claimed
+        // it, and a container dropped on an empty folder was moved to the top level instead. Both
+        // handlers ran, which is why it showed up as a flake rather than as a straight failure.
+        event.target.closest("[data-slot=container-placeholder]") === null
     );
 }
 

@@ -316,7 +316,16 @@ const chip =
         -->
         <ScrollArea class="min-w-0 flex-1" :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined">
             <div class="library-list flex flex-col gap-2.5 px-5 pt-4 pb-8">
-                <header class="flex flex-none items-center gap-2">
+                <!--
+                    Pinned rather than scrolled away with the rows. It filters the list under it, so it
+                    has to be reachable from wherever in that list somebody has got to; one you must
+                    scroll back to the top to reach is a search box for the top of the shelf. `-mx-5
+                    px-5` takes it back out to the full width of the scroller, and the background is
+                    opaque, so rows do not show through beside it.
+                -->
+                <header
+                    class="sticky -top-4 z-10 -mx-5 -mt-4 flex flex-none items-center gap-2 bg-background px-5 pt-4 pb-2"
+                >
                     <Input
                         v-model="query"
                         class="h-8 min-w-0 flex-1"

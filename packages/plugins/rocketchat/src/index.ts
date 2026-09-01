@@ -10,6 +10,7 @@ import { readMessage, readRoom, speakerName } from "./lib/config";
 import { searchContacts, sendInvitation } from "./lib/contacts";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
@@ -39,18 +40,24 @@ async function bodyOf(ctx: ContainerContext, containerId: string): Promise<strin
  * offered to open a tab and nothing else — the composer's frame never appeared, because the drag
  * never reached it.
  */
+/**
+ * How many messages of a room a text projection reads bodies for. See the room's `toText`: the
+ * listing is complete, this bounds the reading.
+ */
+const transcriptLimit = 300;
+
 const server: ContainerTypeImpl = {
     type: "rocketchat-server",
     render(): Component {
         return ChatView;
     },
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 100 });
+        const sections = await everyChild(ctx.containers, ctx.containerId);
         const lines: string[] = [ctx.container.value.title];
-        for (const section of page.items) {
+        for (const section of sections) {
             lines.push(`\n${section.title}`);
-            const rooms = await ctx.containers.children(section.id, { limit: 300 });
-            lines.push(...rooms.items.map((room) => `  ${room.title}`));
+            const rooms = await everyChild(ctx.containers, section.id);
+            lines.push(...rooms.map((room) => `  ${room.title}`));
         }
         return lines.join("\n");
     },
@@ -115,8 +122,8 @@ const group: ContainerTypeImpl = {
         return ChatView;
     },
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 300 });
-        return [ctx.container.value.title, ...page.items.map((room) => room.title)].join("\n");
+        const rooms = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...rooms.map((room) => room.title)].join("\n");
     },
     /**
      * A section draws the whole client with one of the three groups in it, so a hit found here is
@@ -163,17 +170,42 @@ const channel: ContainerTypeImpl = {
      * flattened thread is four people appearing to talk past each other.
      */
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 300 });
+        /**
+         * **The one place here that stays bounded, and therefore has to say so.**
+         *
+         * Everything else in this plugin takes every page, because a listing that stops is a wrong
+         * listing wearing a right one's clothes. A busy room is where that turns around: its
+         * transcript is not a few hundred rows but a hundred thousand, and reading them all would
+         * spend the reader's whole character budget before reaching anything recent.
+         *
+         * Two things follow, and the old shape got both wrong. The **listing** is taken in full,
+         * because it is cheap — ids and config, five hundred to a request — and it is the only way to
+         * know which messages are the recent ones: `children` pages in *tree order*, so asking for
+         * three hundred returned the room's **oldest** three hundred, sorted convincingly by date
+         * afterwards. An agent reading a busy room got its opening and nothing since. What is bounded
+         * is the part that actually costs: one `bodyOf` per message.
+         *
+         * And the cut is written into the text, where the reader is, rather than left to be inferred
+         * from a transcript that begins abruptly. A bound somebody can see is a decision; the same
+         * bound in silence is the bug.
+         */
+        const children = await everyChild(ctx.containers, ctx.containerId);
         const info = readRoom(ctx.container.value);
         const lines: string[] = [`${info.kind === "d" ? "" : "#"}${ctx.container.value.title}`];
         if (info.topic) {
             lines.push(info.topic);
         }
 
-        const messages = page.items
+        const everything = children
             .filter((item) => item.type === "rocketchat-message")
             .map((container) => ({ container, info: readMessage(container) }))
             .sort((left, right) => Date.parse(left.info.at) - Date.parse(right.info.at));
+        if (everything.length > transcriptLimit) {
+            lines.push(
+                `(the most recent ${transcriptLimit} of ${everything.length} messages; the earlier ones are not shown)`
+            );
+        }
+        const messages = everything.slice(-transcriptLimit);
         const replies = new Map<string, typeof messages>();
         for (const message of messages.filter((entry) => entry.info.threadId)) {
             const thread = replies.get(message.info.threadId) ?? [];
@@ -247,8 +279,8 @@ const draft: ContainerTypeImpl = {
 const people: ContainerTypeImpl = {
     type: "rocketchat-people",
     async toText(ctx): Promise<string> {
-        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
-        return [ctx.container.value.title, ...page.items.map((entry) => entry.title)].join("\n");
+        const people = await everyChild(ctx.containers, ctx.containerId);
+        return [ctx.container.value.title, ...people.map((entry) => entry.title)].join("\n");
     }
 };
 

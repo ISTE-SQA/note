@@ -10105,3 +10105,19 @@ position is only good while the display it was on still exists.** Unplug the sec
 `x: 2400` opens the window where nobody can see it, with no way back that does not involve finding
 this JSON file. If the rectangle overlaps no current display, the size is kept and the position is
 dropped, and Electron centres it. `window-bounds.test.ts` is five tests over that function.
+
+## 2026-09-01 — 0.1.24 published
+
+Carries three desktop changes since 0.1.23: the stable loopback origin and the remembered window
+bounds (`3518ccf`), and the walk pacing off the server's stated budget rather than a constant
+(`1de9ff8`'s client half).
+
+Checked the same way: `latest.yml` reports `sha512: Df0r…SpOA==` / `size: 112680189`, the bytes in
+`dist/desktop/Note Setup 0.1.24.exe` hash to the same value, and so do 112,680,189 bytes streamed
+back out of `GET /api/desktop/updates/win-x64/Note Setup 0.1.24.exe`. `nativeContract: 2`. Token
+revoked; no live `releases:write` token remains.
+
+**One thing to say when somebody tests the workspace fix.** No installed app has ever written an
+`originPort`, so **0.1.24's first launch still comes up empty** — it binds a port and writes it down.
+The rail, the layouts and the drafts survive from the _second_ launch onward. Window size and
+position are read from the session file rather than from browser storage, so those work immediately.

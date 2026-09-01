@@ -38,113 +38,114 @@ Nothing outstanding.
 
 ## Written
 
-| #                                                                          | Subject                                                                             | Status     |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------- |
-| [0001](0001-document-editor-core.md)                                       | Document editor core — CodeMirror 6 over markdown source                            | accepted   |
-| [0002](0002-desktop-shell-electron.md)                                     | The desktop shell is Electron                                                       | accepted   |
-| [0003](0003-sql-authoritative-containment-tree.md)                         | SQL-authoritative containment tree, for now                                         | superseded |
-| [0004](0004-plugin-runtime-and-mounting.md)                                | Plugins share the shell's Vue runtime instead of bundling it                        | accepted   |
-| [0005](0005-blob-storage-and-uploads.md)                                   | Presigned uploads, verified server-side; blobs are reached through a container      | accepted   |
-| [0006](0006-background-jobs-and-the-render-service.md)                     | BullMQ for background work; a container-scoped token for the render service         | accepted   |
-| [0008](0008-the-shell-layout-document.md)                                  | The shell's layout is one flat document per view group, stored per user             | accepted   |
-| [0009](0009-the-agent-chat-is-a-container.md)                              | The agent's chat is a container with a server-owned message tree                    | accepted   |
-| [0010](0010-accounts-secrets-and-plugin-services.md)                       | Accounts are containers, secrets are not, and a service writes through the platform | accepted   |
-| [0011](0011-document-sections-are-containers.md)                           | A document's sections are containers, derived from its headings                     | accepted   |
-| [0012](0012-one-drag-many-drop-targets.md)                                 | One drag payload; the target decides what a drop does                               | accepted   |
-| [0013](0013-view-state-belongs-to-the-view.md)                             | What a view is doing is kept outside the components drawing it                      | accepted   |
-| [0014](0014-a-mirrored-wiki-page-is-a-document.md)                         | A mirrored wiki page is a document, translated at mirror time                       | accepted   |
-| [0015](0015-a-drawing-is-an-id-keyed-map-of-elements.md)                   | A drawing is an id-keyed map of elements, and the editor arbitrates                 | accepted   |
-| [0016](0016-a-container-reserves-the-space-it-uses.md)                     | A container reserves the space it uses; the shell's floating chrome moves           | accepted   |
-| [0017](0017-a-reservation-is-the-visible-box.md)                           | A reservation is the box you drew, and the shell keeps one distance from it         | accepted   |
-| [0018](0018-one-tooltip-for-the-whole-product.md)                          | One tooltip for the whole product, `data-tip`                                       | accepted   |
-| [0019](0019-a-saved-workspace-is-saved-on-purpose.md)                      | A saved workspace is saved on purpose, not as you work                              | accepted   |
-| [0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) | An embedded container is a child of the section it is written under                 | accepted   |
-| [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source           | accepted   |
-| [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component   | accepted   |
-| [0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md)            | A mirror lists by itself and fetches when asked — plus plugin context-menu actions  | accepted   |
-| [0024](0024-the-prose-of-a-record-is-a-document-under-it.md)               | The prose of a record is a document under it, not a field in it                     | accepted   |
-| [0025](0025-an-unsent-message-is-a-container.md)                           | An unsent message is a container, filed where it will be sent from                  | accepted   |
-| [0026](0026-a-shared-ui-library-crosses-into-plugins.md)                   | A shared UI library crosses into plugins                                            | accepted   |
-| [0027](0027-a-conversation-belongs-to-the-account.md)                      | A conversation belongs to the account, and a folder can point at it                 | accepted   |
-| [0028](0028-structural-is-about-the-gesture.md)                            | `structural` is a claim about the gesture, not about whether there is a view        | accepted   |
-| [0029](0029-contacts-are-a-question-every-plugin-answers.md)               | Contacts are a question every plugin answers; the channel delivers                  | accepted   |
-| [0030](0030-an-export-remembers-what-it-was.md)                            | An export remembers what it was, so no link travels with the message                | accepted   |
-| [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                          | accepted   |
-| [0032](0032-somebody-elses-quote-is-our-embed.md)                          | Somebody else's quote is our embed                                                  | accepted   |
-| [0033](0033-signing-in-is-a-setting.md)                                    | Signing in is a setting, not a shape                                                | accepted   |
-| [0034](0034-three-questions-about-an-outbound-url.md)                      | Three questions about an outbound URL, asked in one place                           | accepted   |
-| [0035](0035-what-the-agent-may-do.md)                                      | What the agent may do, and who says so — risk classes, modes and approval           | accepted   |
-| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform             | accepted   |
-| [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                  | proposed   |
-| [0038](0038-a-plugins-dependencies-are-its-backends.md)                    | A package that compiles to a bundle has no runtime dependencies                     | accepted   |
-| [0039](0039-the-desktop-app-is-a-local-origin.md)                          | The desktop app is a local origin                                                   | accepted   |
-| [0040](0040-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a movable tree                                              | accepted   |
-| [0041](0041-the-local-copy.md)                                             | The local copy is a sealed cache of what the server answered                        | accepted   |
-| [0042](0042-the-peer-in-the-middle.md)                                     | The desktop app is a peer in the middle                                             | accepted   |
-| [0043](0043-an-unsendable-message-waits.md)                                | An unsendable message waits, and goes exactly once                                  | accepted   |
-| [0044](0044-offline-search-is-over-what-you-have.md)                       | Offline search is over what this machine has                                        | superseded |
-| [0045](0045-a-copy-you-can-live-on.md)                                     | A copy you can live on                                                              | accepted   |
-| [0046](0046-structure-with-no-server.md)                                   | Structure with no server                                                            | accepted   |
-| [0047](0047-a-browser-container-is-the-shells.md)                          | A browser container belongs to the shell, not to a plugin                           | proposed   |
-| [0048](0048-a-tunnel-for-this-app-only.md)                                 | The VPN is a tunnel for this app, not for this machine                              | accepted   |
-| [0049](0049-a-turn-is-a-job-with-a-durable-spine.md)                       | A turn is a job with a durable spine                                                | accepted   |
-| [0050](0050-what-the-assistant-remembers.md)                               | What the assistant remembers                                                        | accepted   |
-| [0051](0051-a-message-is-a-document.md)                                    | A chat's messages are written into documents                                        | accepted   |
-| [0052](0052-a-platform-type-can-have-a-plugins-face.md)                    | A platform type can have a plugin's face                                            | accepted   |
-| [0053](0053-a-notification-is-something-you-asked-for.md)                  | A notification is something you asked for                                           | accepted   |
-| [0054](0054-a-wire-carries-its-own-route.md)                               | A wire carries its own route                                                        | accepted   |
-| [0055](0055-an-agent-step-declares-its-authority.md)                       | An agent step declares its authority                                                | accepted   |
-| [0056](0056-a-container-on-the-canvas.md)                                  | A container on the canvas                                                           | accepted   |
-| [0057](0057-the-assistant-writes-a-workflow.md)                            | The assistant writes a workflow, and never turns one on                             | accepted   |
-| [0058](0058-a-plugin-writes-its-own-layout.md)                             | A plugin's service writes its own layout, and the assistant fills a table           | accepted   |
-| [0059](0059-search-is-a-question-a-container-answers.md)                   | Search is a question a container answers                                            | accepted   |
-| [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                | superseded |
-| [0061](0061-the-local-copy-is-a-database.md)                               | The local copy is a database, not a cache of answers                                | accepted   |
-| [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)              | A mirror can be asked what it has not fetched                                       | accepted   |
-| [0063](0063-an-outbound-read-is-a-pull.md)                                 | An outbound read is a pull                                                          | accepted   |
-| [0064](0064-a-hit-row-says-what-the-reader-cannot-see.md)                  | A hit row says what the reader cannot already see                                   | accepted   |
-| [0065](0065-reaching-out-is-off-until-somebody-says-so.md)                 | Reaching out is off until somebody says so                                          | accepted   |
-| [0066](0066-the-word-you-are-still-typing.md)                              | The word you are still typing                                                       | accepted   |
-| [0067](0067-a-typo-is-a-word-typed-wrong.md)                               | A typo is a word typed wrong                                                        | accepted   |
-| [0068](0068-a-passkey-belongs-to-an-origin.md)                             | A passkey belongs to an origin, and the desktop app is not it                       | accepted   |
-| [0069](0069-a-socket-says-which-room-to-read.md)                           | A socket says which room to read                                                    | accepted   |
-| [0070](0070-a-mailbox-is-not-a-window.md)                                  | A mailbox is not a window                                                           | accepted   |
-| [0071](0071-an-appointment-repeats-and-answers-back.md)                    | An appointment repeats, and answers back                                            | accepted   |
-| [0072](0072-a-table-cell-is-a-page.md)                                     | A table cell is a page                                                              | accepted   |
-| [0073](0073-a-lookup-fills-the-gaps.md)                                    | A lookup fills the gaps, and a title is a question                                  | accepted   |
-| [0074](0074-a-settled-turn-says-what-it-did.md)                            | A settled turn says what it did                                                     | superseded |
-| [0075](0075-a-new-subscriber-is-told-who-is-here.md)                       | A new subscriber is told who is already here                                        | accepted   |
-| [0076](0076-a-cell-is-a-box.md)                                            | A cell is a box, and a card in one needs a width                                    | accepted   |
-| [0077](0077-one-page-many-editors.md)                                      | One page, many editors, one selected card                                           | accepted   |
-| [0078](0078-a-drag-inside-a-card-belongs-to-the-card.md)                   | A drag that starts inside a card belongs to the card                                | accepted   |
-| [0079](0079-a-text-drag-is-a-move-between-editors.md)                      | A text drag is a move, and the box around an editor is the editor's                 | accepted   |
-| [0080](0080-an-invitation-that-was-sent-can-be-taken-back.md)              | An invitation that has been sent can be moved, and taken back                       | accepted   |
-| [0081](0081-a-block-lands-between-blocks.md)                               | A block lands between blocks, and says so before it lands                           | accepted   |
-| [0082](0082-a-block-moves-within-one-page.md)                              | A block moves within one page, and a cell says where                                | accepted   |
-| [0083](0083-an-embedded-document-is-a-document.md)                         | An embedded document is a document, and can be typed in                             | accepted   |
-| [0084](0084-a-block-of-a-page-belongs-to-the-page.md)                      | A block of a page belongs to the page                                               | accepted   |
-| [0085](0085-a-diagram-is-a-program.md)                                     | A diagram is a program, and one language server draws every one of them             | accepted   |
-| [0086](0086-saving-a-new-event-invites-the-people-on-it.md)                | Saving a new event invites the people on it                                         | accepted   |
-| [0087](0087-opening-is-a-gesture-a-container-can-capture.md)               | Opening is a gesture, and a container can capture it                                | accepted   |
-| [0088](0088-a-search-finds-the-page-and-lands-on-the-words.md)             | A search finds the page, and lands on the words                                     | accepted   |
-| [0089](0089-the-editor-holds-the-readers-place.md)                         | The editor holds the reader's place                                                 | accepted   |
-| [0090](0090-a-mail-is-a-conversation-from-the-first-one.md)                | A mail is a conversation from the first one                                         | accepted   |
-| [0091](0091-an-approval-belongs-where-the-decision-was-made.md)            | An approval belongs where the decision was made                                     | accepted   |
-| [0092](0092-a-turn-ends-when-the-answer-does.md)                           | A turn ends when the answer does                                                    | accepted   |
-| [0093](0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md)        | A skill is _how_, and whoever owns the thing writes it                              | accepted   |
-| [0094](0094-a-yes-to-a-container-is-a-yes-to-what-goes-in-it.md)           | A yes to a container is a yes to what goes in it                                    | accepted   |
-| [0095](0095-a-turn-says-things-before-it-answers.md)                       | A turn says things before it answers, and they belong where it said them            | accepted   |
-| [0096](0096-an-embed-draws-the-thing-not-the-editor.md)                    | An embed draws the thing, not the editor                                            | accepted   |
-| [0097](0097-an-answer-is-rendered-while-it-is-half-written.md)             | An answer is rendered while it is half-written                                      | accepted   |
-| [0098](0098-a-drop-lands-where-it-was-pointed.md)                          | A drop lands where it was pointed, and says so first                                | accepted   |
-| [0099](0099-a-notification-looks-like-what-it-is-about.md)                 | A notification looks like what it is about — an icon and a colour the emitter picks | accepted   |
-| [0100](0100-a-token-is-not-a-session.md)                                   | A token is not a session — scoped, revocable credentials for scripts                | accepted   |
-| [0101](0101-the-installer-comes-from-the-instance.md)                      | The installer comes from the instance, and the app updates from it                  | accepted   |
-| [0102](0102-a-registration-follows-the-build.md)                           | A registration follows the build, without anybody asking it to                      | accepted   |
-| [0103](0103-the-everything-walk-copies-and-does-not-pull.md)               | The "Everything" walk copies this instance, and does not pull from anyone else's    | accepted   |
-| [0104](0104-an-update-installs-itself-on-the-way-out.md)                   | An update installs itself, on the way out                                           | accepted   |
-| [0105](0105-a-bundle-is-a-list-its-build-writes.md)                        | A bundle is a list its build writes, and the copy fetches all of it                 | accepted   |
-| [0106](0106-ask-which-build-not-which-file.md)                             | A copy asks which build, not which file                                             | accepted   |
-| [0107](0107-a-double-may-model-the-network-not-the-platform.md)            | A double may model the network, not the platform                                    | superseded |
-| [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)       | The platform has a declared surface, and two backends implement it                  | accepted   |
-| [0109](0109-a-tooltip-opens-when-it-was-asked-for.md)                      | A tooltip opens when it was asked for                                               | accepted   |
+| #                                                                          | Subject                                                                                   | Status     |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- |
+| [0001](0001-document-editor-core.md)                                       | Document editor core — CodeMirror 6 over markdown source                                  | accepted   |
+| [0002](0002-desktop-shell-electron.md)                                     | The desktop shell is Electron                                                             | accepted   |
+| [0003](0003-sql-authoritative-containment-tree.md)                         | SQL-authoritative containment tree, for now                                               | superseded |
+| [0004](0004-plugin-runtime-and-mounting.md)                                | Plugins share the shell's Vue runtime instead of bundling it                              | accepted   |
+| [0005](0005-blob-storage-and-uploads.md)                                   | Presigned uploads, verified server-side; blobs are reached through a container            | accepted   |
+| [0006](0006-background-jobs-and-the-render-service.md)                     | BullMQ for background work; a container-scoped token for the render service               | accepted   |
+| [0008](0008-the-shell-layout-document.md)                                  | The shell's layout is one flat document per view group, stored per user                   | accepted   |
+| [0009](0009-the-agent-chat-is-a-container.md)                              | The agent's chat is a container with a server-owned message tree                          | accepted   |
+| [0010](0010-accounts-secrets-and-plugin-services.md)                       | Accounts are containers, secrets are not, and a service writes through the platform       | accepted   |
+| [0011](0011-document-sections-are-containers.md)                           | A document's sections are containers, derived from its headings                           | accepted   |
+| [0012](0012-one-drag-many-drop-targets.md)                                 | One drag payload; the target decides what a drop does                                     | accepted   |
+| [0013](0013-view-state-belongs-to-the-view.md)                             | What a view is doing is kept outside the components drawing it                            | accepted   |
+| [0014](0014-a-mirrored-wiki-page-is-a-document.md)                         | A mirrored wiki page is a document, translated at mirror time                             | accepted   |
+| [0015](0015-a-drawing-is-an-id-keyed-map-of-elements.md)                   | A drawing is an id-keyed map of elements, and the editor arbitrates                       | accepted   |
+| [0016](0016-a-container-reserves-the-space-it-uses.md)                     | A container reserves the space it uses; the shell's floating chrome moves                 | accepted   |
+| [0017](0017-a-reservation-is-the-visible-box.md)                           | A reservation is the box you drew, and the shell keeps one distance from it               | accepted   |
+| [0018](0018-one-tooltip-for-the-whole-product.md)                          | One tooltip for the whole product, `data-tip`                                             | accepted   |
+| [0019](0019-a-saved-workspace-is-saved-on-purpose.md)                      | A saved workspace is saved on purpose, not as you work                                    | accepted   |
+| [0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) | An embedded container is a child of the section it is written under                       | accepted   |
+| [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source                 | accepted   |
+| [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component         | accepted   |
+| [0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md)            | A mirror lists by itself and fetches when asked — plus plugin context-menu actions        | accepted   |
+| [0024](0024-the-prose-of-a-record-is-a-document-under-it.md)               | The prose of a record is a document under it, not a field in it                           | accepted   |
+| [0025](0025-an-unsent-message-is-a-container.md)                           | An unsent message is a container, filed where it will be sent from                        | accepted   |
+| [0026](0026-a-shared-ui-library-crosses-into-plugins.md)                   | A shared UI library crosses into plugins                                                  | accepted   |
+| [0027](0027-a-conversation-belongs-to-the-account.md)                      | A conversation belongs to the account, and a folder can point at it                       | accepted   |
+| [0028](0028-structural-is-about-the-gesture.md)                            | `structural` is a claim about the gesture, not about whether there is a view              | accepted   |
+| [0029](0029-contacts-are-a-question-every-plugin-answers.md)               | Contacts are a question every plugin answers; the channel delivers                        | accepted   |
+| [0030](0030-an-export-remembers-what-it-was.md)                            | An export remembers what it was, so no link travels with the message                      | accepted   |
+| [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                                | accepted   |
+| [0032](0032-somebody-elses-quote-is-our-embed.md)                          | Somebody else's quote is our embed                                                        | accepted   |
+| [0033](0033-signing-in-is-a-setting.md)                                    | Signing in is a setting, not a shape                                                      | accepted   |
+| [0034](0034-three-questions-about-an-outbound-url.md)                      | Three questions about an outbound URL, asked in one place                                 | accepted   |
+| [0035](0035-what-the-agent-may-do.md)                                      | What the agent may do, and who says so — risk classes, modes and approval                 | accepted   |
+| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform                   | accepted   |
+| [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                        | proposed   |
+| [0038](0038-a-plugins-dependencies-are-its-backends.md)                    | A package that compiles to a bundle has no runtime dependencies                           | accepted   |
+| [0039](0039-the-desktop-app-is-a-local-origin.md)                          | The desktop app is a local origin                                                         | accepted   |
+| [0040](0040-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a movable tree                                                    | accepted   |
+| [0041](0041-the-local-copy.md)                                             | The local copy is a sealed cache of what the server answered                              | accepted   |
+| [0042](0042-the-peer-in-the-middle.md)                                     | The desktop app is a peer in the middle                                                   | accepted   |
+| [0043](0043-an-unsendable-message-waits.md)                                | An unsendable message waits, and goes exactly once                                        | accepted   |
+| [0044](0044-offline-search-is-over-what-you-have.md)                       | Offline search is over what this machine has                                              | superseded |
+| [0045](0045-a-copy-you-can-live-on.md)                                     | A copy you can live on                                                                    | accepted   |
+| [0046](0046-structure-with-no-server.md)                                   | Structure with no server                                                                  | accepted   |
+| [0047](0047-a-browser-container-is-the-shells.md)                          | A browser container belongs to the shell, not to a plugin                                 | proposed   |
+| [0048](0048-a-tunnel-for-this-app-only.md)                                 | The VPN is a tunnel for this app, not for this machine                                    | accepted   |
+| [0049](0049-a-turn-is-a-job-with-a-durable-spine.md)                       | A turn is a job with a durable spine                                                      | accepted   |
+| [0050](0050-what-the-assistant-remembers.md)                               | What the assistant remembers                                                              | accepted   |
+| [0051](0051-a-message-is-a-document.md)                                    | A chat's messages are written into documents                                              | accepted   |
+| [0052](0052-a-platform-type-can-have-a-plugins-face.md)                    | A platform type can have a plugin's face                                                  | accepted   |
+| [0053](0053-a-notification-is-something-you-asked-for.md)                  | A notification is something you asked for                                                 | accepted   |
+| [0054](0054-a-wire-carries-its-own-route.md)                               | A wire carries its own route                                                              | accepted   |
+| [0055](0055-an-agent-step-declares-its-authority.md)                       | An agent step declares its authority                                                      | accepted   |
+| [0056](0056-a-container-on-the-canvas.md)                                  | A container on the canvas                                                                 | accepted   |
+| [0057](0057-the-assistant-writes-a-workflow.md)                            | The assistant writes a workflow, and never turns one on                                   | accepted   |
+| [0058](0058-a-plugin-writes-its-own-layout.md)                             | A plugin's service writes its own layout, and the assistant fills a table                 | accepted   |
+| [0059](0059-search-is-a-question-a-container-answers.md)                   | Search is a question a container answers                                                  | accepted   |
+| [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                      | superseded |
+| [0061](0061-the-local-copy-is-a-database.md)                               | The local copy is a database, not a cache of answers                                      | accepted   |
+| [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)              | A mirror can be asked what it has not fetched                                             | accepted   |
+| [0063](0063-an-outbound-read-is-a-pull.md)                                 | An outbound read is a pull                                                                | accepted   |
+| [0064](0064-a-hit-row-says-what-the-reader-cannot-see.md)                  | A hit row says what the reader cannot already see                                         | accepted   |
+| [0065](0065-reaching-out-is-off-until-somebody-says-so.md)                 | Reaching out is off until somebody says so                                                | accepted   |
+| [0066](0066-the-word-you-are-still-typing.md)                              | The word you are still typing                                                             | accepted   |
+| [0067](0067-a-typo-is-a-word-typed-wrong.md)                               | A typo is a word typed wrong                                                              | accepted   |
+| [0068](0068-a-passkey-belongs-to-an-origin.md)                             | A passkey belongs to an origin, and the desktop app is not it                             | accepted   |
+| [0069](0069-a-socket-says-which-room-to-read.md)                           | A socket says which room to read                                                          | accepted   |
+| [0070](0070-a-mailbox-is-not-a-window.md)                                  | A mailbox is not a window                                                                 | accepted   |
+| [0071](0071-an-appointment-repeats-and-answers-back.md)                    | An appointment repeats, and answers back                                                  | accepted   |
+| [0072](0072-a-table-cell-is-a-page.md)                                     | A table cell is a page                                                                    | accepted   |
+| [0073](0073-a-lookup-fills-the-gaps.md)                                    | A lookup fills the gaps, and a title is a question                                        | accepted   |
+| [0074](0074-a-settled-turn-says-what-it-did.md)                            | A settled turn says what it did                                                           | superseded |
+| [0075](0075-a-new-subscriber-is-told-who-is-here.md)                       | A new subscriber is told who is already here                                              | accepted   |
+| [0076](0076-a-cell-is-a-box.md)                                            | A cell is a box, and a card in one needs a width                                          | accepted   |
+| [0077](0077-one-page-many-editors.md)                                      | One page, many editors, one selected card                                                 | accepted   |
+| [0078](0078-a-drag-inside-a-card-belongs-to-the-card.md)                   | A drag that starts inside a card belongs to the card                                      | accepted   |
+| [0079](0079-a-text-drag-is-a-move-between-editors.md)                      | A text drag is a move, and the box around an editor is the editor's                       | accepted   |
+| [0080](0080-an-invitation-that-was-sent-can-be-taken-back.md)              | An invitation that has been sent can be moved, and taken back                             | accepted   |
+| [0081](0081-a-block-lands-between-blocks.md)                               | A block lands between blocks, and says so before it lands                                 | accepted   |
+| [0082](0082-a-block-moves-within-one-page.md)                              | A block moves within one page, and a cell says where                                      | accepted   |
+| [0083](0083-an-embedded-document-is-a-document.md)                         | An embedded document is a document, and can be typed in                                   | accepted   |
+| [0084](0084-a-block-of-a-page-belongs-to-the-page.md)                      | A block of a page belongs to the page                                                     | accepted   |
+| [0085](0085-a-diagram-is-a-program.md)                                     | A diagram is a program, and one language server draws every one of them                   | accepted   |
+| [0086](0086-saving-a-new-event-invites-the-people-on-it.md)                | Saving a new event invites the people on it                                               | accepted   |
+| [0087](0087-opening-is-a-gesture-a-container-can-capture.md)               | Opening is a gesture, and a container can capture it                                      | accepted   |
+| [0088](0088-a-search-finds-the-page-and-lands-on-the-words.md)             | A search finds the page, and lands on the words                                           | accepted   |
+| [0089](0089-the-editor-holds-the-readers-place.md)                         | The editor holds the reader's place                                                       | accepted   |
+| [0090](0090-a-mail-is-a-conversation-from-the-first-one.md)                | A mail is a conversation from the first one                                               | accepted   |
+| [0091](0091-an-approval-belongs-where-the-decision-was-made.md)            | An approval belongs where the decision was made                                           | accepted   |
+| [0092](0092-a-turn-ends-when-the-answer-does.md)                           | A turn ends when the answer does                                                          | accepted   |
+| [0093](0093-a-skill-is-how-and-whoever-owns-the-thing-writes-it.md)        | A skill is _how_, and whoever owns the thing writes it                                    | accepted   |
+| [0094](0094-a-yes-to-a-container-is-a-yes-to-what-goes-in-it.md)           | A yes to a container is a yes to what goes in it                                          | accepted   |
+| [0095](0095-a-turn-says-things-before-it-answers.md)                       | A turn says things before it answers, and they belong where it said them                  | accepted   |
+| [0096](0096-an-embed-draws-the-thing-not-the-editor.md)                    | An embed draws the thing, not the editor                                                  | accepted   |
+| [0097](0097-an-answer-is-rendered-while-it-is-half-written.md)             | An answer is rendered while it is half-written                                            | accepted   |
+| [0098](0098-a-drop-lands-where-it-was-pointed.md)                          | A drop lands where it was pointed, and says so first                                      | accepted   |
+| [0099](0099-a-notification-looks-like-what-it-is-about.md)                 | A notification looks like what it is about — an icon and a colour the emitter picks       | accepted   |
+| [0100](0100-a-token-is-not-a-session.md)                                   | A token is not a session — scoped, revocable credentials for scripts                      | accepted   |
+| [0101](0101-the-installer-comes-from-the-instance.md)                      | The installer comes from the instance, and the app updates from it                        | accepted   |
+| [0102](0102-a-registration-follows-the-build.md)                           | A registration follows the build, without anybody asking it to                            | accepted   |
+| [0103](0103-the-everything-walk-copies-and-does-not-pull.md)               | The "Everything" walk copies this instance, and does not pull from anyone else's          | accepted   |
+| [0104](0104-an-update-installs-itself-on-the-way-out.md)                   | An update installs itself, on the way out                                                 | accepted   |
+| [0105](0105-a-bundle-is-a-list-its-build-writes.md)                        | A bundle is a list its build writes, and the copy fetches all of it                       | accepted   |
+| [0106](0106-ask-which-build-not-which-file.md)                             | A copy asks which build, not which file                                                   | accepted   |
+| [0107](0107-a-double-may-model-the-network-not-the-platform.md)            | A double may model the network, not the platform                                          | superseded |
+| [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)       | The platform has a declared surface, and two backends implement it                        | accepted   |
+| [0109](0109-a-tooltip-opens-when-it-was-asked-for.md)                      | A tooltip opens when it was asked for                                                     | accepted   |
+| [0110](0110-a-transcript-is-a-document-like-the-others.md)                 | A transcript is a document like the others, and a growing value is never a repeated write | accepted   |

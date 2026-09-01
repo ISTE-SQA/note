@@ -9711,3 +9711,40 @@ Two more things the report showed:
   back. The app has the stamp on disk and answers it now.
 
 **Published 0.1.21 (win-x64)**, verified through 4242: 112,673,669 bytes, sha512 matching disk.
+
+## 2026-09-01 — it was the VM, and most of the week comes back out (0.1.22)
+
+_"It actually was a bug in the transportation layer of the VM with stale connections."_
+
+**The app was right every time it said it could not reach the server.** Everything from 0.1.19 on was
+built to find something on this side of the wire, and there was nothing there. The entries above are
+left standing because they are what happened, and this is the correction beneath them.
+
+Taken out — 954 lines against 23:
+
+- **Settings → Diagnostics**, the report, the window's trail, the `noteDebug` console flag and the IPC
+  behind them; the log ring, the runtime level and the file rotation, all of which existed to make
+  that report worth sending.
+- **The lifecycle and power logging**, the updater's running commentary, the store's closing line, the
+  VPN's state changes, and `still cannot reach the server` every thirty seconds.
+- **The bare socket, the control request and the per-family check.** They did their job — the report
+  they produced is what identified the transport layer, in one line, after five rounds of theories —
+  and they earn nothing now the answer is known.
+- **The unpooled probe dispatcher and `resetHttp`**, the fix for a wedged HTTP client that the control
+  request then proved was not happening; and **the escalating probe deadline**, the fix for a
+  slow-to-return server that was not happening either.
+
+Kept, because each fixed something that was really wrong and has a test that fails without it: the
+gateway's heartbeat and the credential it could not renew, the frames held for a server that was not
+there, the teardown that outlived its own quit, one deadline asked for rather than remembered, an
+impatience that cannot arm itself, the guard on reading a closed copy, and the connection dot telling
+the truth about a socket the window cannot see. `error.cause` stays in the log too: "fetch failed"
+with the reason thrown away was a bug in the logger, not a diagnostic.
+
+**What to take from it.** The instrument was worth building and was worth removing. What it cost was
+built one release at a time on the strength of a theory each time; what it earned was one line —
+`tcp: connected, control: { answered: false }` — that could have been the first question rather than
+the sixth. When an app insists it cannot reach something, ask what a plain socket does, before
+explaining why the app might be wrong.
+
+**Published 0.1.22 (win-x64)**, verified through 4242: 112,657,765 bytes, sha512 matching disk.

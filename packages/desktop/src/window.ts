@@ -1,6 +1,7 @@
-import { BrowserWindow, Menu, shell as electronShell, type BrowserWindowConstructorOptions } from "electron";
+import { BrowserWindow, Menu, screen, shell as electronShell, type BrowserWindowConstructorOptions } from "electron";
 import { join } from "node:path";
 import { launchHeader } from "./origin.js";
+import type { WindowBounds } from "./session.js";
 
 /**
  * The application window.
@@ -34,6 +35,42 @@ export interface WindowOptions {
     secret: string;
     preload: string;
     development: boolean;
+    /** Where the window was last, and where to put it back. See {@link WindowOptions.onBounds}. */
+    bounds?: WindowBounds;
+    /** Told whenever the window is moved, resized or maximised, so the next launch can restore it. */
+    onBounds?: (bounds: WindowBounds) => void;
+}
+
+/** The default, for a machine that has never run this before. */
+const defaultBounds = { width: 1440, height: 900 };
+
+/**
+ * The remembered place, if it is still a place on this desktop.
+ *
+ * A saved position is only good while the display it was on exists. Unplug the second monitor and
+ * `x: 2400` puts the window somewhere nobody can see it, and there is no way back that does not
+ * involve knowing the file this was written to. So the rectangle has to *overlap* some display the
+ * machine currently has; if it does not, the size is kept and the position is dropped, which lets
+ * Electron centre it on the primary display.
+ */
+export function onScreen(bounds: WindowBounds | undefined): Partial<WindowBounds> {
+    if (!bounds) {
+        return defaultBounds;
+    }
+    const size = { width: Math.max(720, bounds.width), height: Math.max(480, bounds.height) };
+    if (bounds.x === undefined || bounds.y === undefined) {
+        return size;
+    }
+    const visible = screen.getAllDisplays().some((display) => {
+        const area = display.workArea;
+        return (
+            bounds.x! < area.x + area.width &&
+            bounds.x! + size.width > area.x &&
+            bounds.y! < area.y + area.height &&
+            bounds.y! + size.height > area.y
+        );
+    });
+    return visible ? { ...size, x: bounds.x, y: bounds.y } : size;
 }
 
 export function createWindow(options: WindowOptions): BrowserWindow {
@@ -45,8 +82,7 @@ export function createWindow(options: WindowOptions): BrowserWindow {
     }
 
     const common: BrowserWindowConstructorOptions = {
-        width: 1440,
-        height: 900,
+        ...onScreen(options.bounds),
         minWidth: 720,
         minHeight: 480,
         // Painted before the first frame, so a cold start is not a white flash in a dark room.
@@ -98,10 +134,52 @@ export function createWindow(options: WindowOptions): BrowserWindow {
     });
 
     registerAccelerators(window, options.development);
+    rememberBounds(window, options.onBounds);
 
     window.once("ready-to-show", () => window.show());
+    if (options.bounds?.maximized) {
+        window.maximize();
+    }
     void window.loadURL(options.url);
     return window;
+}
+
+/**
+ * Writes the window's place down as it changes.
+ *
+ * Debounced, because `resize` fires on every frame of a drag and each one would be a synchronous
+ * write of the session file. And it reads `getNormalBounds()` rather than `getBounds()`: a maximised
+ * window's bounds are the screen's, so saving those would mean un-maximising gave a window the size
+ * of the display, with nothing to return to.
+ */
+function rememberBounds(window: BrowserWindow, onBounds: ((bounds: WindowBounds) => void) | undefined): void {
+    if (!onBounds) {
+        return;
+    }
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const write = (): void => {
+        clearTimeout(pending);
+        pending = setTimeout(() => {
+            if (window.isDestroyed()) {
+                return;
+            }
+            const { x, y, width, height } = window.getNormalBounds();
+            onBounds({ x, y, width, height, maximized: window.isMaximized() });
+        }, 400);
+        pending.unref?.();
+    };
+    window.on("resize", write);
+    window.on("move", write);
+    window.on("maximize", write);
+    window.on("unmaximize", write);
+    // The last word, and not debounced: a close that waited 400 ms would not be written at all.
+    window.on("close", () => {
+        clearTimeout(pending);
+        if (!window.isDestroyed()) {
+            const { x, y, width, height } = window.getNormalBounds();
+            onBounds({ x, y, width, height, maximized: window.isMaximized() });
+        }
+    });
 }
 
 /** What the menu used to provide, put back where the menu was. */

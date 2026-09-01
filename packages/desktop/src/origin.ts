@@ -257,14 +257,49 @@ export class LocalOrigin {
             });
         });
 
-        await new Promise<void>((resolve, reject) => {
-            server.once("error", reject);
-            server.listen(0, "127.0.0.1", resolve);
-        });
+        /*
+         * **The same port as last launch, because the port is part of the origin.**
+         *
+         * This was `listen(0)` — whatever the operating system has free — which is right for a server
+         * nobody has to find, and wrong for one whose address a browser uses as an identity. The
+         * window loads `http://127.0.0.1:<port>`, so a new port every launch is a **new origin every
+         * launch**, and everything a browser keys by origin starts empty: `localStorage` above all,
+         * which under ADR 0019 is where the shell keeps the arrangement you are working in, which
+         * workspaces the rail has open, and which plugin updates you have already seen. The web
+         * version at a fixed address keeps all of it. See {@link Session.originPort} for what the
+         * randomness was buying and why the launch secret is what actually guards this.
+         *
+         * A remembered port that something else has taken is not an error — it is Tuesday, on a
+         * machine with other software on it. Falling back to a fresh one costs this launch its
+         * `localStorage` and nothing else, and the new port is what gets remembered.
+         */
+        const remembered = this.options.session.originPort();
+        const bind = (port: number): Promise<void> =>
+            new Promise<void>((resolve, reject) => {
+                server.once("error", reject);
+                server.listen(port, "127.0.0.1", () => {
+                    server.removeListener("error", reject);
+                    resolve();
+                });
+            });
+        if (remembered) {
+            try {
+                await bind(remembered);
+            } catch (error) {
+                this.options.log.info(
+                    { err: error, port: remembered },
+                    "the port this app used last time is taken; asking for another"
+                );
+                await bind(0);
+            }
+        } else {
+            await bind(0);
+        }
         this.server = server;
         const address = server.address();
         const port = typeof address === "object" && address ? address.port : 0;
-        this.options.log.info({ port }, "local origin listening");
+        this.options.session.rememberOriginPort(port);
+        this.options.log.info({ port, remembered: port === remembered }, "local origin listening");
 
         return {
             url: `http://127.0.0.1:${port}/?__note_desktop=${encodeURIComponent(this.secret)}`,

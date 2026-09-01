@@ -389,6 +389,9 @@ function open(): void {
     if (!running || !session) {
         return;
     }
+    // Captured, because the callback below outlives this narrowing: `session` is a module-level
+    // `let` that a sign-out can clear, and a closure over it is not narrowed by the guard above.
+    const held = session;
     // With no server configured there is nothing to load a shell from, so the first-run page is what
     // the window opens on. Either way the navigation carries the launch secret, which is what earns
     // the page the cookie its subresources are let through with.
@@ -401,7 +404,11 @@ function open(): void {
         secret: running.secret,
         titleBarHeight,
         preload: preloadPath(),
-        development
+        development,
+        // Where it was last, and where to write the next one. Part of the same report as the
+        // workspaces: the app did not remember anything about how it had been left.
+        ...(held.windowBounds() && { bounds: held.windowBounds() }),
+        onBounds: (bounds) => held.rememberWindowBounds(bounds)
     });
     window.on("closed", () => {
         window = undefined;

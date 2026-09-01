@@ -71,8 +71,21 @@ interface Persisted {
     storeKey?: string;
     /** This installation's identity on the socket. See {@link Session.clientId}. */
     clientId?: string;
+    /** The loopback port the shell is served on. See {@link Session.originPort}. */
+    originPort?: number;
+    /** Where the window was, and how big. See {@link Session.windowBounds}. */
+    window?: WindowBounds;
     /** How to get to the server when it is inside a university network (ADR 0048). */
     vpn?: VpnPersisted;
+}
+
+/** A window's place on the desktop, as Electron reports and accepts it. */
+export interface WindowBounds {
+    x?: number;
+    y?: number;
+    width: number;
+    height: number;
+    maximized?: boolean;
 }
 
 interface VpnPersisted {
@@ -263,6 +276,74 @@ export class Session {
             this.save();
         }
         return this.state.clientId;
+    }
+
+    /**
+     * The loopback port the local origin listens on — **remembered, because it is part of an origin**.
+     *
+     * `LocalOrigin` bound port 0 and took whatever the operating system handed over, which is the
+     * right instinct for a server nobody has to find and the wrong one here: the window's URL is
+     * `http://127.0.0.1:<port>`, and that string is the **origin**. Everything a browser keys by
+     * origin therefore died with each launch — `localStorage` above all, which under ADR 0019 is
+     * where the shell keeps the arrangement you are actually working in, which workspaces are open in
+     * the rail, and which plugin updates you have already seen. The web version at a fixed address
+     * remembers all of it; the desktop app started every launch as a stranger, and the report was
+     * exactly that: "in contrast to the web version, the desktop app does not seem to remember opened
+     * workspaces".
+     *
+     * **What this costs, said plainly.** The port being random per *launch* was one layer of the
+     * comment in `origin.ts` — "a page in somebody's browser that guesses the port gets 403". It is
+     * now random per *installation*. The layer that does the actual work is untouched: the launch
+     * secret is still `randomBytes(24)` minted per start and still checked on every single request,
+     * so guessing the port correctly still gets a 403 before the proxy has looked at the path. What
+     * an attacker gains is that a port learned once stays learned — and a port they cannot use.
+     *
+     * Undefined until the first launch has bound one. A port that is taken when the app next starts
+     * is not an error: `LocalOrigin` falls back to asking for another, and remembers that instead.
+     */
+    originPort(): number | undefined {
+        return this.state.originPort;
+    }
+
+    rememberOriginPort(port: number): void {
+        if (this.state.originPort === port) {
+            return;
+        }
+        this.state.originPort = port;
+        this.save();
+    }
+
+    /**
+     * Where the window was last, so it opens where it was left.
+     *
+     * Every application on the desktop does this and it is only worth a comment because of what it
+     * was: a hard-coded 1440×900, centred, on every launch — so a person on a large monitor who had
+     * put the window where they wanted it found it back in the middle at half the size, every time.
+     * It was part of the same report as the workspaces ({@link Session.originPort}): the app did not
+     * remember anything about how it had been left.
+     *
+     * `maximized` is kept separately because a maximised window's bounds are the screen's, and
+     * restoring those as ordinary bounds gives a window that covers the screen and is not maximised —
+     * which cannot be un-maximised, only dragged.
+     */
+    windowBounds(): WindowBounds | undefined {
+        return this.state.window;
+    }
+
+    rememberWindowBounds(bounds: WindowBounds): void {
+        const held = this.state.window;
+        if (
+            held &&
+            held.x === bounds.x &&
+            held.y === bounds.y &&
+            held.width === bounds.width &&
+            held.height === bounds.height &&
+            held.maximized === bounds.maximized
+        ) {
+            return;
+        }
+        this.state.window = bounds;
+        this.save();
     }
 
     /** The local store's key, made on first use. See `store/crypto.ts` for why it is kept this way. */

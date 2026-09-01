@@ -120,6 +120,75 @@ const withSecret = (path: string, init: RequestInit = {}): Promise<Response> =>
         headers: { ...(init.headers ?? {}), [launchHeader]: running.secret }
     });
 
+/**
+ * The window's URL is `http://127.0.0.1:<port>`, and that string is the **origin** — so the port is
+ * not an implementation detail a browser is indifferent to, it is the identity everything client-side
+ * is keyed by. `listen(0)` gave a fresh one every launch, which meant a fresh `localStorage` every
+ * launch, which meant the shell forgot the arrangement it was in, which workspaces the rail had open
+ * and which plugin updates had been seen (ADR 0019). The web version at a fixed address kept all of
+ * it; the app came back a stranger every time.
+ */
+describe("the origin's address", () => {
+    it("comes back on the same port a second time, so the shell keeps what it stored", async () => {
+        const file = join(dir, "stable.json");
+        const shell = new ShellSource({
+            bundled: join(dir, "bundled"),
+            cacheRoot: join(dir, "cache-stable"),
+            session: new Session(file, box, log),
+            log
+        });
+
+        const first = new LocalOrigin({ session: new Session(file, box, log), shell, log });
+        const one = await first.start();
+        await first.stop();
+
+        // A second launch: a new process would read the same file, so a new `Session` does too.
+        const second = new LocalOrigin({ session: new Session(file, box, log), shell, log });
+        const two = await second.start();
+        await second.stop();
+
+        expect(two.port).toBe(one.port);
+        expect(two.url.split("/?")[0]).toBe(one.url.split("/?")[0]);
+        // The secret is not the port: it is minted per launch and is what actually guards the origin.
+        expect(two.secret).not.toBe(one.secret);
+    });
+
+    /**
+     * A remembered port that something else has taken is Tuesday, not an error. The launch loses its
+     * `localStorage` and nothing else — and the port it does get is the one remembered next time, so
+     * the app settles rather than fighting for an address for ever.
+     */
+    it("asks for another when the remembered port is taken, and remembers that one", async () => {
+        const file = join(dir, "taken.json");
+        const shell = new ShellSource({
+            bundled: join(dir, "bundled"),
+            cacheRoot: join(dir, "cache-taken"),
+            session: new Session(file, box, log),
+            log
+        });
+
+        const first = new LocalOrigin({ session: new Session(file, box, log), shell, log });
+        const one = await first.start();
+        await first.stop();
+
+        // Somebody else on this machine now holds it.
+        const squatter = createServer(() => {});
+        await new Promise<void>((resolve) => squatter.listen(one.port, "127.0.0.1", resolve));
+
+        const second = new LocalOrigin({ session: new Session(file, box, log), shell, log });
+        const two = await second.start();
+        expect(two.port).not.toBe(one.port);
+        await second.stop();
+        await new Promise<void>((resolve) => squatter.close(() => resolve()));
+
+        // …and the app settled on the new one rather than going back to fighting for the old.
+        const third = new LocalOrigin({ session: new Session(file, box, log), shell, log });
+        const three = await third.start();
+        await third.stop();
+        expect(three.port).toBe(two.port);
+    });
+});
+
 describe("the launch secret", () => {
     it("refuses a request that does not carry it", async () => {
         const response = await fetch(`http://127.0.0.1:${running.port}/`);

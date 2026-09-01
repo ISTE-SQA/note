@@ -10067,3 +10067,41 @@ The same walk, the same 777 containers, the same 3,457 requests, nothing cached:
 
 Sixty times. Extrapolated to the instance the report was about — twenty thousand containers, ~89,000
 requests — that is two and a half **hours** against two and a half **minutes**.
+
+## 2026-09-01 — the app came back a stranger every launch
+
+"In contrast to the web version, the desktop app does not seem to remember opened workspaces etc."
+
+**The port was part of an origin, and nobody had noticed.** `LocalOrigin` bound `listen(0)` — whatever
+the operating system has free — which is exactly right for a server nobody has to find, and exactly
+wrong for one whose address a browser uses as an identity. The window loads
+`http://127.0.0.1:<port>`, so a fresh port every launch is a **fresh origin every launch**, and every
+browser store keyed by origin came up empty:
+
+- the working arrangement and each workspace's draft (`local-view-groups.ts`, ADR 0019 — "a reload
+  finds the window exactly as it was left");
+- which workspaces the rail has open (`rail.ts`);
+- which plugin updates have already been seen (`what-changed.ts`).
+
+The web version at `localhost:4242` keeps all of it, which is precisely the contrast in the report.
+
+The port is remembered in the session file and rebound next launch. A port something else has taken
+is not an error — it is Tuesday on a machine with other software on it — so the app asks for another
+and remembers _that_, which is what stops it fighting for one address for ever.
+
+**What the randomness was buying, and what it costs to give up.** `origin.ts` argued "the port is
+random ... a page in somebody's browser that guesses the port gets 403". It is now random per
+_installation_ rather than per _launch_. The layer doing the actual work is untouched: the launch
+secret is still `randomBytes(24)`, minted per start, checked on every request — so a guessed port
+still gets a 403 before the proxy has looked at the path. What an attacker gains is a port they
+learned once and still cannot use.
+
+### The "etc."
+
+The window's own size and position were not remembered either — a hard-coded 1440×900, centred, every
+launch. They are kept now, with `getNormalBounds()` so a maximised window does not save the screen's
+rectangle as its restored size, and with one guard that is the only interesting part: **a remembered
+position is only good while the display it was on still exists.** Unplug the second monitor and
+`x: 2400` opens the window where nobody can see it, with no way back that does not involve finding
+this JSON file. If the rectangle overlaps no current display, the size is kept and the position is
+dropped, and Electron centres it. `window-bounds.test.ts` is five tests over that function.

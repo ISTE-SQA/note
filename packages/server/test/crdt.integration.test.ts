@@ -361,6 +361,56 @@ describe("live synchronisation", () => {
         }
     });
 
+    /**
+     * **A socket's frames take effect in the order they were sent.**
+     *
+     * The shell lets a document's lease go and takes it again when the container drawing it is
+     * remounted — a table on a page whose line above it was just deleted — and on the way out it
+     * flushes the last edit, so one socket sends `update`, `unsubscribe`, `subscribe` in three
+     * consecutive frames. The gateway used to start a task per frame: the update waited on two
+     * database round trips before it applied, the subscribe on one before it exported, and about one
+     * time in eight the snapshot went out without the edit. The sender is excluded from the fan-out of
+     * its own update, so nothing ever brought it back. Measured on 2026-09-02 as a card dropped into a
+     * table cell that left the page and arrived nowhere (`e2e/documents.spec.ts`).
+     */
+    it("answers a re-subscribe with the update sent just before it on the same socket", async () => {
+        const containerId = await newContainer("Reopened");
+        const client = await connect();
+        try {
+            client.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+            await client.waitFor(
+                (frame) => frame.type === "subscribed" && frame.containerId === containerId,
+                "subscribed"
+            );
+            await client.waitForBinary((header) => header.type === "snapshot", "first snapshot");
+
+            // Back to back, with nothing awaited between them: exactly what the shell sends.
+            const author = clientDoc(31);
+            client.socket.send(
+                encodeBinaryFrame({ channel: "sync", type: "update", containerId }, author.update("kept"))
+            );
+            client.socket.send(JSON.stringify({ channel: "sync", type: "unsubscribe", containerId }));
+            client.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+
+            const snapshots = () =>
+                client.binary
+                    .map((bytes) => decodeBinaryFrame(bytes))
+                    .filter((frame) => frame?.header.type === "snapshot");
+            const deadline = Date.now() + 5000;
+            while (snapshots().length < 2) {
+                if (Date.now() > deadline) {
+                    throw new Error("timed out waiting for the second snapshot");
+                }
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            const mirror = new LoroDoc();
+            mirror.import(snapshots()[1]!.payload);
+            expect(mirror.getText("body").toString()).toBe("kept");
+        } finally {
+            client.close();
+        }
+    });
+
     it("tells a new subscriber who is already in the document", async () => {
         /**
          * ADR 0075. Presence was a pure relay, so a peer who had opened a document and stopped moving

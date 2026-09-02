@@ -1039,6 +1039,13 @@ test.describe("the document editor", () => {
      * retargeted at every shadow boundary, so a drag starting anywhere inside the table arrived as a
      * drag of the table itself. Dragged by the **caption** here on purpose — the strip the shell draws
      * is the part of a card that is chrome, and `data-note-embed-grip` is what says so.
+     *
+     * And a fourth way for the card to vanish, about one run in eight until 2026-09-02, that was not in
+     * the browser at all: the cell wrote the embed, the page let the card go, the table remounted and
+     * re-opened its document, and the server answered that re-subscribe with a snapshot taken
+     * *before* the update flushed on the same socket a millisecond earlier — the gateway ran every
+     * frame as a task of its own. `ws/gateway.ts` now takes a socket's sync frames in order, and
+     * `crdt.integration.test.ts` sends the three frames back to back.
      */
     test("drops a card from the page into a cell of the table below it", async ({ page }) => {
         const stamp = Date.now();

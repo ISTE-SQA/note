@@ -132,6 +132,30 @@ export async function registerWebSocketGateway(
         let service: ServiceConnection | undefined;
         let alive = true;
 
+        /**
+         * The sync channel, **in the order the client sent it**.
+         *
+         * Every frame used to start a task of its own, and two consecutive frames then raced each
+         * other through the database: an `update` waits on two round trips before it applies, a
+         * `subscribe` on one before it exports, so a client that flushed an edit and re-subscribed in
+         * the same breath was answered with a snapshot from before its own edit — which nothing
+         * delivered afterwards, since the fan-out of an update skips the connection it came from. The
+         * shell does exactly that whenever a container is remounted over an open lease, and the edit
+         * it lost was a card dropped into a table cell: gone from the page it left, and never in the
+         * cell (`e2e/documents.spec.ts`, measured 2026-09-02 at about one drop in eight).
+         *
+         * One chain per socket rather than per document: `reauth` changes what every later frame is
+         * allowed to do, and the `unsubscribe` and `subscribe` that follow a flush are about the same
+         * document anyway. Ping and the agent channel stay outside it — a heartbeat should not queue
+         * behind an export, and a turn runs for seconds.
+         */
+        let ordered: Promise<void> = Promise.resolve();
+        const inOrder = (work: () => Promise<void> | void): void => {
+            ordered = ordered.then(work).catch((error: unknown) => {
+                log.error({ err: error }, "a sync frame failed");
+            });
+        };
+
         const sendRaw = (message: unknown) => {
             if (socket.readyState === socket.OPEN) {
                 socket.send(JSON.stringify(message));
@@ -189,7 +213,8 @@ export async function registerWebSocketGateway(
                     return;
                 }
                 const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw as Buffer);
-                void sync.update(connection, bytes);
+                const owner = connection;
+                inOrder(() => sync.update(owner, bytes));
                 return;
             }
 
@@ -313,50 +338,54 @@ export async function registerWebSocketGateway(
                     fail(wsCloseCodes.handshakeFailed, "Hello expected first");
                     return;
                 }
+                const owner = connection;
 
                 switch (message.type) {
-                    case "reauth": {
-                        // A refreshed token for the same account, and nothing else. The registry files
-                        // a connection under the user it said hello as, so letting the principal
-                        // become a different person leaves the socket in the wrong bucket — receiving
-                        // the first account's notifications while authenticated as the second — and
-                        // leaks the entry when it closes. Switching account is a new connection.
-                        let refreshed: AuthPrincipal;
-                        try {
-                            refreshed = await verifyAccessToken(app.config, message.accessToken);
-                        } catch {
-                            fail(wsCloseCodes.unauthorized, "Invalid access token");
-                            return;
-                        }
-                        if (refreshed.userId !== connection.principal.userId) {
-                            fail(wsCloseCodes.unauthorized, "This socket belongs to another account");
-                            return;
-                        }
-                        // Every subscription was authorised against the credential being replaced, and
-                        // a render token narrows what this session may address. Re-subscribing is one
-                        // frame; keeping a subscription the new credential never asked for is not.
-                        if (refreshed.scope?.containerId !== connection.principal.scope?.containerId) {
-                            sync.detach(connection);
-                        }
-                        connection.principal = refreshed;
+                    case "reauth":
+                        inOrder(async () => {
+                            // A refreshed token for the same account, and nothing else. The registry
+                            // files a connection under the user it said hello as, so letting the
+                            // principal become a different person leaves the socket in the wrong
+                            // bucket — receiving the first account's notifications while
+                            // authenticated as the second — and leaks the entry when it closes.
+                            // Switching account is a new connection.
+                            let refreshed: AuthPrincipal;
+                            try {
+                                refreshed = await verifyAccessToken(app.config, message.accessToken);
+                            } catch {
+                                fail(wsCloseCodes.unauthorized, "Invalid access token");
+                                return;
+                            }
+                            if (refreshed.userId !== owner.principal.userId) {
+                                fail(wsCloseCodes.unauthorized, "This socket belongs to another account");
+                                return;
+                            }
+                            // Every subscription was authorised against the credential being
+                            // replaced, and a render token narrows what this session may address.
+                            // Re-subscribing is one frame; keeping a subscription the new credential
+                            // never asked for is not.
+                            if (refreshed.scope?.containerId !== owner.principal.scope?.containerId) {
+                                sync.detach(owner);
+                            }
+                            owner.principal = refreshed;
+                        });
                         return;
-                    }
                     case "ping":
                         connection.send({ channel: "system", type: "pong" });
                         return;
                     case "subscribe":
-                        await sync.subscribe(connection, message);
+                        inOrder(() => sync.subscribe(owner, message));
                         return;
                     case "unsubscribe":
-                        sync.unsubscribe(connection, message);
+                        inOrder(() => sync.unsubscribe(owner, message));
                         return;
                     case "awareness":
-                        sync.presence(connection, message);
+                        inOrder(() => sync.presence(owner, message));
                         return;
                     case "agentSend":
-                        // Runs for seconds. That is safe here because every frame is handled in its
-                        // own task (the IIFE above), so a turn in progress does not stop the socket
-                        // from reading the abort that ends it.
+                        // Runs for seconds. That is safe here because the agent channel is handled in
+                        // a task of its own (the IIFE above), outside the sync chain, so a turn in
+                        // progress does not stop the socket from reading the abort that ends it.
                         await agent.send(connection, message);
                         return;
                     case "agentAbort":

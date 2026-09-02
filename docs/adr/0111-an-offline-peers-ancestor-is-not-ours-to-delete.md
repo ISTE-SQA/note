@@ -80,7 +80,18 @@ Rewriting is the other shape, and it is the one that is unbounded: one 2 KB key 
 
 **History stays. Snapshots remain `{ mode: "snapshot" }`, and shallow snapshots are declined.**
 
-`Note.md` §3.2's sentence is wrong in both directions and should read:
+### What `Note.md` §3.2 has to become
+
+Two edits, and the second is ADR 0110's rather than this one's — collected here because they are in the
+same section and a session working in a worktree cannot reach the file, which lives outside the
+repository.
+
+**Delete the last bullet entirely.** There is no exception any more:
+
+> ~~**One exception, written down:** the agent's `chat` containers (§8.1) store their messages in SQL
+> rather than in a Loro doc. …~~
+
+**And replace the persistence bullet**, whose sentence is wrong in both directions:
 
 > **Persistence:** an append-only `crdt_update` table (container_id, seq, peer, payload) plus a
 > periodic **snapshot** row. Load = latest snapshot + subsequent updates. A compaction job folds the

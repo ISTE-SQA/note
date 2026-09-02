@@ -1,10 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "electron";
+import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "./logger.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
 import { Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
-import { loadKey } from "./store/crypto.js";
+import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { url } from "@note/protocol";
@@ -87,6 +88,10 @@ let courier: Courier | undefined;
 let vpn: VpnRoute | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 let checkpointing: ReturnType<typeof setInterval> | undefined;
+/** The store's key, when the operating system will hold one. Absent means no local copy, ever. */
+let sealer: Sealer | undefined;
+/** Whose copy is open (ADR 0112). Undefined while nobody is signed in, or there is no keyring. */
+let copyAccount: { id: string; email: string } | undefined;
 /** Set by the first `will-quit`, so the teardown below runs once rather than once per pass. */
 let shuttingDown = false;
 /**
@@ -126,115 +131,7 @@ async function start(): Promise<void> {
         session,
         log
     });
-    // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
-    // the app then runs online-only, which is a refusal rather than a silent downgrade of the one
-    // thing somebody asked for when they chose to keep a copy.
-    const sealer = loadKey(safeStorage, session.storeKey(), (value) => session!.rememberStoreKey(value));
-    if (sealer) {
-        store = new LocalStore(join(app.getPath("userData"), "local", "store.sqlite"), sealer, log);
-    } else {
-        log.warn("no OS keyring; this machine keeps no local copy");
-    }
-
-    // The peer in the middle (ADR 0042). It needs somewhere to keep documents, so it exists only
-    // where the local copy does — an installation that keeps nothing forwards the socket instead, and
-    // is exactly as offline-capable as a browser tab, which is what "nothing" means.
-    if (store && sealer) {
-        documents = new LocalDocuments(store, log);
-        /**
-         * The local copy's database (ADR 0061), and the index that lives in it.
-         *
-         * Started here and **not awaited**. Reading a checkpoint back is about a quarter of a second
-         * and a cold boot is a second and a bit; neither is time a window should spend not existing.
-         * Nothing on the launch path searches, and every query inside waits for the open on its own.
-         */
-        database = new LocalDatabase(join(app.getPath("userData"), "local", "index.pglite"), sealer, log);
-        projection = new Projection(database, store, documents, log);
-        search = new LocalSearch(database);
-        // A document's text moving is a row that needs reading again. The listing half comes through
-        // the proxy; this is the half the CRDT peer owns.
-        documents.onChanged((containerId) => projection?.touched(containerId));
-        void database
-            .open()
-            .then(async ({ loaded }) => {
-                if (!loaded) {
-                    // Nothing came back from disk: a first launch, a discarded checkpoint, or a copy
-                    // that was filled before this database existed. The harvest is the only thing
-                    // that finds those, and it is a walk over the cache rather than a request.
-                    await projection?.rebuild();
-                }
-            })
-            .catch((error: unknown) => {
-                // An index that will not come up is a search that has to go to the server, which is
-                // what happened before any of this existed. It is not a reason to refuse to start.
-                log.error({ err: error }, "the local database could not be opened; searching needs the server");
-            });
-        snapshots = new Snapshots(store, documents, session, log);
-        gateway = new SyncGateway({
-            session,
-            documents,
-            log,
-            route: vpn,
-            // The window's socket ends in this process, so it is open whether or not there is a
-            // server and the shell cannot tell the difference from where it stands. This is the only
-            // way it ever finds out.
-            onChange: (online) => window?.webContents.send("note:server-changed", online),
-            // Kept beside the copy rather than in the session file: it describes what is in the
-            // store, and it dies with the store's contents (see `LocalStore.clear`).
-            registryVersion: {
-                read: () => {
-                    const written = Number(store!.meta(registryVersionKey));
-                    return Number.isInteger(written) && written >= 0 ? written : undefined;
-                },
-                write: (version) => {
-                    store!.setMeta(registryVersionKey, String(version));
-                    // Called only when the number actually moved, which makes it the one moment
-                    // there is anything to do: a plugin was installed, upgraded, enabled or
-                    // disabled. The timer below is then only a safety net for a socket that never
-                    // connected, rather than the way this is normally noticed.
-                    void pluginAssets?.run();
-                }
-            }
-        });
-        outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
-        offlineContainers = new OfflineContainers(store, documents, outbox, log);
-        courier = new Courier({
-            session,
-            outbox,
-            log,
-            // The only place an access token ever appears in this process is the socket's hello, and
-            // the gateway is what sees it. A courier with no token waits, which is the same thing it
-            // does with no network.
-            token: () => gateway?.token,
-            store,
-            onChange: () => window?.webContents.send("note:outbox-changed")
-        });
-        courier.start();
-        // Something may have been waiting since the last time this machine was on. Tried once at
-        // startup rather than only on the sweep, so opening the app is enough to send it.
-        setTimeout(() => void courier?.drain(), 2_000).unref?.();
-    }
-
-    origin = new LocalOrigin({
-        session,
-        shell: shellSource,
-        log,
-        route: vpn,
-        ...(store && { store }),
-        ...(gateway && { gateway }),
-        ...(search && { search }),
-        ...(projection && { projection }),
-        ...(offlineContainers && { containers: offlineContainers }),
-        ...(outbox && {
-            outbox: {
-                queue: outbox,
-                // Which actions may wait is the plugin's declaration, read from the registry the
-                // shell has already fetched — which the local copy is holding, so this works with no
-                // server, which is the only time it is asked.
-                deferrable: (pluginId, action) => deferrableActions(pluginId).includes(action)
-            }
-        })
-    });
+    origin = new LocalOrigin({ session, shell: shellSource, log, route: vpn });
 
     updater = new Updater({
         session,
@@ -245,107 +142,36 @@ async function start(): Promise<void> {
     updater.start();
     watchPower();
 
-    /**
-     * The "Everything" walk (ADR 0041), when that is the setting.
-     *
-     * Considered on a timer rather than started once, for the same reason the updater waits: it goes
-     * through the proxy carrying the window's own bearer, and at launch the window has not made a
-     * request yet. A pass that finds no credential stops without a watermark, so the next tick picks
-     * it up — and a pass that finished recently is left alone rather than re-walked, which is what
-     * makes a frequent tick free.
-     *
-     * **One pass per launch is not "recently".** See `consider`.
-     */
-    if (store) {
-        /** Whether a pass has run to the end since this process started. See `consider` below. */
-        let walkedThisLaunch = false;
-        backfill = new Backfill({
-            warm: (path) => origin!.warm(path),
-            held: (path) => origin!.held(path),
-            keep: (path, contentType, body) => origin!.keep(path, contentType, body),
-            store,
-            ...(documents && { documents }),
-            log,
-            // Only the ends of a pass: `report` fires on every request, and a line per request in
-            // the log would be the copy's own noise drowning out everything it was copying past.
-            onProgress: (progress) => {
-                if (progress.state === "done") {
-                    walkedThisLaunch = true;
-                }
-                if (progress.state !== "running") {
-                    log.info({ ...progress }, "the local copy's pass ended");
-                }
-            }
-        });
-        const consider = (): void => {
-            if (session?.policy().mode !== "all") {
-                return;
-            }
-            const last = backfill?.completedAt();
-            /*
-             * The six-hour gate, and the one launch it does not apply to.
-             *
-             * It is right for a window that has been open all day, and wrong for the moment this app
-             * starts — the one moment it is *known* to have missed whatever happened while it was
-             * closed. Somebody who makes a page in the browser, opens the app, sees it in the sidebar
-             * (the shell is online, so that came from the server), and then finds the settings line's
-             * item count unmoved and the page blank offline is watching this gate, not a copy that is
-             * working. The walk skips every body it already holds, so a pass over a copy that is
-             * already current is the listings and the documents and nothing else.
-             *
-             * Gated on a pass having *finished* rather than on a tick having happened, because the
-             * first tick of a launch is very often the one where the window has not signed in yet and
-             * there is nothing to ask with. That stands down without a watermark, and this is what
-             * lets the next tick pick it up.
-             */
-            if (walkedThisLaunch && last && Date.now() - Date.parse(last) < 6 * 60 * 60 * 1000) {
-                return;
-            }
-            backfill?.start();
-        };
-        // Every minute rather than every ten. A pass that stood down — no signed-in window yet, at
-        // launch — writes no watermark, so this tick is what picks it back up; ten minutes of a
-        // settings panel saying it is waiting, when the window signed in nine minutes ago, is its
-        // own bug report. The tick costs nothing while a pass runs or one finished recently.
-        setTimeout(consider, 20_000).unref?.();
-        backfilling = setInterval(consider, 60_000);
-        backfilling.unref?.();
-
-        /*
-         * The plugins' own code (ADR 0105).
-         *
-         * On **every** setting that keeps anything, not only "Everything": the walk above copies
-         * content, and this copies the machinery that draws it. A document copied without the
-         * document plugin's chunks is a container that cannot be opened, which is the same as not
-         * having copied it.
-         *
-         * Its own timer, and a slow one. A pass over a bundle that is already here is an indexed
-         * lookup per file and nothing else, so the cost of asking often is nearly zero — but the
-         * answer only changes when a plugin is installed or upgraded, so there is no reason to ask
-         * often either. Five minutes picks up an upgrade while somebody is still at the machine.
-         */
-        pluginAssets = new PluginAssets({
-            warm: (path) => origin!.warm(path),
-            holds: (path) => origin!.holds(path),
-            registry: () => readRegistry(store!),
-            // The socket is told when the plugins change, so nothing here has to go and look.
-            version: () => gateway?.registryVersion,
-            watermark: {
-                read: () => store!.meta(pluginAssetsKey),
-                write: (value) => store!.setMeta(pluginAssetsKey, value)
-            },
-            log
-        });
-        const copyPlugins = (): void => {
-            if (session?.policy().mode === "nothing") {
-                return;
-            }
-            void pluginAssets?.run();
-        };
-        setTimeout(copyPlugins, 25_000).unref?.();
-        copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
-        copyingPlugins.unref?.();
+    // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
+    // the app then runs online-only, which is a refusal rather than a silent downgrade of the one
+    // thing somebody asked for when they chose to keep a copy.
+    sealer = loadKey(safeStorage, session.storeKey(), (value) => session!.rememberStoreKey(value));
+    if (!sealer) {
+        log.warn("no OS keyring; this machine keeps no local copy");
     }
+    /*
+     * And it belongs to an account (ADR 0112). It is opened for whoever the session says is signed
+     * in — now, when a launch remembers somebody, or at the sign-in that first says who — and when a
+     * different account signs in on this installation the open copy is closed and that account's is
+     * opened instead. The closed one is not deleted: it is still its owner's copy, and a backup is
+     * the second thing a copy is for (ADR 0045).
+     */
+    const remembered = session.user();
+    if (sealer && remembered) {
+        openCopy({ id: remembered.id, email: remembered.email });
+    } else if (sealer) {
+        log.info("nobody is signed in yet; the local copy opens at sign-in");
+    }
+    session.onUserChanged((user) => {
+        if (!sealer || copyAccount?.id === user.id) {
+            return;
+        }
+        if (copyAccount) {
+            log.info({ from: copyAccount.email, to: user.email }, "another account signed in; swapping the local copy");
+        }
+        void closeCopy();
+        openCopy({ id: user.id, email: user.email });
+    });
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
     // that decides what to drop on every request spends more time deciding than fetching.
@@ -383,6 +209,296 @@ async function start(): Promise<void> {
 
     registerHandlers();
     open();
+}
+
+/** Where one account's copy lives: its own directory, so that opening one never touches another. */
+function copyDirectory(userData: string, accountId: string): string {
+    return join(userData, "local", "accounts", accountId);
+}
+
+/**
+ * A copy made before copies belonged to accounts (ADR 0112) sat directly in `local/`. It was that
+ * account's all along — there was only ever one — so the first account to sign in after the change
+ * takes it over, by moving the files rather than reading them back. Once, and only into a directory
+ * that does not exist yet: a second account arriving later finds nothing to adopt and starts empty.
+ */
+function adoptLegacyCopy(userData: string, target: string): void {
+    const local = join(userData, "local");
+    if (existsSync(target) || !existsSync(local)) {
+        return;
+    }
+    const entries = readdirSync(local).filter((entry) => entry !== "accounts");
+    if (!entries.some((entry) => /^(store|outbox)\.sqlite|^index\.pglite/.test(entry))) {
+        return;
+    }
+    mkdirSync(target, { recursive: true });
+    for (const entry of entries) {
+        try {
+            renameSync(join(local, entry), join(target, entry));
+        } catch (error) {
+            log.warn({ err: error, entry }, "could not move part of the older local copy into the account's");
+        }
+    }
+    log.info({ target, entries: entries.length }, "adopted the local copy made before copies were per account");
+}
+
+/** How many accounts other than the open one keep a copy on this machine. They are kept, closed. */
+function otherCopies(userData: string): number {
+    try {
+        return readdirSync(join(userData, "local", "accounts")).filter((entry) => entry !== copyAccount?.id).length;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * Opens one account's copy and everything that lives on it (ADR 0041, 0042, 0043, 0046, 0061),
+ * and attaches it to the origin. The mirror of {@link closeCopy}.
+ */
+function openCopy(account: { id: string; email: string }): void {
+    if (!sealer || !session || !origin) {
+        return;
+    }
+    const userData = app.getPath("userData");
+    const dir = copyDirectory(userData, account.id);
+    adoptLegacyCopy(userData, dir);
+    mkdirSync(dir, { recursive: true });
+    copyAccount = account;
+    const held = session;
+    const key = sealer;
+
+    store = new LocalStore(join(dir, "store.sqlite"), key, log);
+
+    // The peer in the middle (ADR 0042). It needs somewhere to keep documents, so it exists only
+    // where the local copy does — an installation that keeps nothing forwards the socket instead, and
+    // is exactly as offline-capable as a browser tab, which is what "nothing" means.
+    documents = new LocalDocuments(store, log);
+    /**
+     * The local copy's database (ADR 0061), and the index that lives in it.
+     *
+     * Started here and **not awaited**. Reading a checkpoint back is about a quarter of a second
+     * and a cold boot is a second and a bit; neither is time a window should spend not existing.
+     * Nothing on the launch path searches, and every query inside waits for the open on its own.
+     */
+    database = new LocalDatabase(join(dir, "index.pglite"), key, log);
+    projection = new Projection(database, store, documents, log);
+    search = new LocalSearch(database);
+    // A document's text moving is a row that needs reading again. The listing half comes through
+    // the proxy; this is the half the CRDT peer owns.
+    documents.onChanged((containerId) => projection?.touched(containerId));
+    void database
+        .open()
+        .then(async ({ loaded }) => {
+            if (!loaded) {
+                // Nothing came back from disk: a first launch, a discarded checkpoint, or a copy
+                // that was filled before this database existed. The harvest is the only thing
+                // that finds those, and it is a walk over the cache rather than a request.
+                await projection?.rebuild();
+            }
+        })
+        .catch((error: unknown) => {
+            // An index that will not come up is a search that has to go to the server, which is
+            // what happened before any of this existed. It is not a reason to refuse to start.
+            log.error({ err: error }, "the local database could not be opened; searching needs the server");
+        });
+    snapshots = new Snapshots(store, documents, held, log);
+    const openedStore = store;
+    gateway = new SyncGateway({
+        session: held,
+        documents,
+        log,
+        route: vpn,
+        // The window's socket ends in this process, so it is open whether or not there is a
+        // server and the shell cannot tell the difference from where it stands. This is the only
+        // way it ever finds out.
+        onChange: (online) => window?.webContents.send("note:server-changed", online),
+        // Kept beside the copy rather than in the session file: it describes what is in the
+        // store, and it dies with the store's contents (see `LocalStore.clear`).
+        registryVersion: {
+            read: () => {
+                const written = Number(openedStore.meta(registryVersionKey));
+                return Number.isInteger(written) && written >= 0 ? written : undefined;
+            },
+            write: (version) => {
+                openedStore.setMeta(registryVersionKey, String(version));
+                // Called only when the number actually moved, which makes it the one moment
+                // there is anything to do: a plugin was installed, upgraded, enabled or
+                // disabled. The timer below is then only a safety net for a socket that never
+                // connected, rather than the way this is normally noticed.
+                void pluginAssets?.run();
+            }
+        }
+    });
+    outbox = new Outbox(join(dir, "outbox.sqlite"), key, log);
+    offlineContainers = new OfflineContainers(store, documents, outbox, log);
+    courier = new Courier({
+        session: held,
+        outbox,
+        log,
+        // The only place an access token ever appears in this process is the socket's hello, and
+        // the gateway is what sees it. A courier with no token waits, which is the same thing it
+        // does with no network.
+        token: () => gateway?.token,
+        store,
+        onChange: () => window?.webContents.send("note:outbox-changed")
+    });
+    courier.start();
+    // Something may have been waiting since the last time this machine was on. Tried once at
+    // startup rather than only on the sweep, so opening the app is enough to send it.
+    setTimeout(() => void courier?.drain(), 2_000).unref?.();
+
+    origin.attachCopy({
+        store,
+        gateway,
+        search,
+        projection,
+        containers: offlineContainers,
+        outbox: {
+            queue: outbox,
+            // Which actions may wait is the plugin's declaration, read from the registry the
+            // shell has already fetched — which the local copy is holding, so this works with no
+            // server, which is the only time it is asked.
+            deferrable: (pluginId, action) => deferrableActions(pluginId).includes(action)
+        }
+    });
+
+    /**
+     * The "Everything" walk (ADR 0041), when that is the setting.
+     *
+     * Considered on a timer rather than started once, for the same reason the updater waits: it goes
+     * through the proxy carrying the window's own bearer, and at launch the window has not made a
+     * request yet. A pass that finds no credential stops without a watermark, so the next tick picks
+     * it up — and a pass that finished recently is left alone rather than re-walked, which is what
+     * makes a frequent tick free.
+     *
+     * **One pass per launch is not "recently".** See `consider`.
+     */
+    /** Whether a pass has run to the end since this copy was opened. See `consider` below. */
+    let walkedThisLaunch = false;
+    const attachedTo = origin;
+    backfill = new Backfill({
+        warm: (path) => attachedTo.warm(path),
+        held: (path) => attachedTo.held(path),
+        keep: (path, contentType, body) => attachedTo.keep(path, contentType, body),
+        store,
+        documents,
+        log,
+        // Only the ends of a pass: `report` fires on every request, and a line per request in
+        // the log would be the copy's own noise drowning out everything it was copying past.
+        onProgress: (progress) => {
+            if (progress.state === "done") {
+                walkedThisLaunch = true;
+            }
+            if (progress.state !== "running") {
+                log.info({ ...progress }, "the local copy's pass ended");
+            }
+        }
+    });
+    const consider = (): void => {
+        if (held.policy().mode !== "all") {
+            return;
+        }
+        const last = backfill?.completedAt();
+        /*
+         * The six-hour gate, and the one launch it does not apply to.
+         *
+         * It is right for a window that has been open all day, and wrong for the moment this app
+         * starts — the one moment it is *known* to have missed whatever happened while it was
+         * closed. Somebody who makes a page in the browser, opens the app, sees it in the sidebar
+         * (the shell is online, so that came from the server), and then finds the settings line's
+         * item count unmoved and the page blank offline is watching this gate, not a copy that is
+         * working. The walk skips every body it already holds, so a pass over a copy that is
+         * already current is the listings and the documents and nothing else.
+         *
+         * Gated on a pass having *finished* rather than on a tick having happened, because the
+         * first tick of a launch is very often the one where the window has not signed in yet and
+         * there is nothing to ask with. That stands down without a watermark, and this is what
+         * lets the next tick pick it up.
+         */
+        if (walkedThisLaunch && last && Date.now() - Date.parse(last) < 6 * 60 * 60 * 1000) {
+            return;
+        }
+        backfill?.start();
+    };
+    // Every minute rather than every ten. A pass that stood down — no signed-in window yet, at
+    // launch — writes no watermark, so this tick is what picks it back up; ten minutes of a
+    // settings panel saying it is waiting, when the window signed in nine minutes ago, is its
+    // own bug report. The tick costs nothing while a pass runs or one finished recently.
+    setTimeout(consider, 20_000).unref?.();
+    backfilling = setInterval(consider, 60_000);
+    backfilling.unref?.();
+
+    /*
+     * The plugins' own code (ADR 0105).
+     *
+     * On **every** setting that keeps anything, not only "Everything": the walk above copies
+     * content, and this copies the machinery that draws it. A document copied without the
+     * document plugin's chunks is a container that cannot be opened, which is the same as not
+     * having copied it.
+     *
+     * Its own timer, and a slow one. A pass over a bundle that is already here is an indexed
+     * lookup per file and nothing else, so the cost of asking often is nearly zero — but the
+     * answer only changes when a plugin is installed or upgraded, so there is no reason to ask
+     * often either. Five minutes picks up an upgrade while somebody is still at the machine.
+     */
+    pluginAssets = new PluginAssets({
+        warm: (path) => attachedTo.warm(path),
+        holds: (path) => attachedTo.holds(path),
+        registry: () => readRegistry(openedStore),
+        // The socket is told when the plugins change, so nothing here has to go and look.
+        version: () => gateway?.registryVersion,
+        watermark: {
+            read: () => openedStore.meta(pluginAssetsKey),
+            write: (value) => openedStore.setMeta(pluginAssetsKey, value)
+        },
+        log
+    });
+    const copyPlugins = (): void => {
+        if (held.policy().mode === "nothing") {
+            return;
+        }
+        void pluginAssets?.run();
+    };
+    setTimeout(copyPlugins, 25_000).unref?.();
+    copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
+    copyingPlugins.unref?.();
+    log.info({ account: account.email, dir }, "opened the local copy");
+}
+
+/**
+ * Closes the open copy, in the order the parts depend on one another, and detaches it from the
+ * origin. Nothing on disk is touched. Answers with the database's last checkpoint, which is the one
+ * step that cannot finish synchronously; `will-quit` holds the quit for it.
+ */
+function closeCopy(): Promise<void> | undefined {
+    origin?.detachCopy();
+    clearInterval(backfilling);
+    clearInterval(copyingPlugins);
+    backfilling = undefined;
+    copyingPlugins = undefined;
+    backfill?.stop("The copy was closed.");
+    courier?.stop();
+    outbox?.close();
+    // Anything typed in the last few seconds, before the copy goes. The debounce that keeps a
+    // burst of keystrokes from being a burst of writes is exactly what would lose them here.
+    documents?.flush();
+    gateway?.close();
+    store?.close();
+    const closing = database?.close();
+    store = undefined;
+    documents = undefined;
+    database = undefined;
+    projection = undefined;
+    search = undefined;
+    snapshots = undefined;
+    gateway = undefined;
+    outbox = undefined;
+    offlineContainers = undefined;
+    courier = undefined;
+    backfill = undefined;
+    pluginAssets = undefined;
+    copyAccount = undefined;
+    return closing;
 }
 
 function open(): void {
@@ -650,7 +766,10 @@ function registerHandlers(): void {
             policy: session?.policy() ?? null,
             // Reported so the settings dialog can show what the setting has actually cost.
             usage: store?.size() ?? { bytes: 0, rows: 0 },
-            available: store !== undefined,
+            available: sealer !== undefined,
+            // Whose copy is open, and how many other accounts keep one here (ADR 0112).
+            account: copyAccount ?? null,
+            others: otherCopies(app.getPath("userData")),
             // What the copy is doing about it, so "Everything" is visibly a thing that happens
             // rather than a checkbox that goes quiet.
             backfill: backfill ? { ...backfill.progress(), completedAt: backfill.completedAt() } : null,
@@ -808,32 +927,21 @@ app.on("will-quit", (event) => {
     }
     shuttingDown = true;
     clearInterval(enforcing);
-    clearInterval(backfilling);
-    clearInterval(copyingPlugins);
-    backfill?.stop("The app is closing.");
     clearInterval(checkpointing);
-    courier?.stop();
     // The helper exits on its own when this process goes — it watches the pipe — but saying so is
     // what makes the gateway free the session now rather than when it times out.
     vpn?.stop();
-    outbox?.close();
-    // Anything typed in the last few seconds, before the process goes. The debounce that keeps a
-    // burst of keystrokes from being a burst of writes is exactly what would lose them here.
-    documents?.flush();
-    gateway?.close();
     updater?.stop();
     void origin?.stop();
-    store?.close();
 
     /**
-     * The last checkpoint, which is the one thing here that cannot finish synchronously.
+     * The copy, and with it the last checkpoint — the one thing here that cannot finish synchronously.
      *
      * The quit is held for it — otherwise every session ends by throwing away whatever arrived since
      * the last timer, and the index would be a little behind the copy on every launch. Held for at
      * most a few seconds: this is a cache, and a cache is never worth a window that will not close.
      */
-    const closing = database?.close();
-    database = undefined;
+    const closing = closeCopy();
     if (!closing || installing) {
         return;
     }

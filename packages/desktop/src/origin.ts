@@ -50,6 +50,17 @@ import { setupHtml, setupPolicy, setupScript } from "./setup-page.js";
  * before the proxy has looked at the path.
  */
 
+/** The parts of {@link OriginOptions} that are the local copy's, and come and go with it. */
+export type CopyParts = Pick<OriginOptions, "store" | "gateway" | "outbox" | "search" | "projection" | "containers">;
+const copyKeys = [
+    "store",
+    "gateway",
+    "outbox",
+    "search",
+    "projection",
+    "containers"
+] as const satisfies readonly (keyof CopyParts)[];
+
 export interface OriginOptions {
     session: Session;
     shell: ShellSource;
@@ -239,6 +250,26 @@ export class LocalOrigin {
     private readonly secret = randomBytes(24).toString("base64url");
 
     constructor(private readonly options: OriginOptions) {}
+
+    /**
+     * Hands this origin the local copy's parts, or takes them away.
+     *
+     * The copy belongs to an account (ADR 0112) and the origin does not: it is built once, before
+     * anybody has signed in, and serves the shell for as long as the app runs. So the copy is
+     * attached to it when an account is known and swapped when a different one signs in, rather
+     * than the origin being rebuilt around each. Everything here reads `this.options` at the moment
+     * of a request, which is what makes the swap safe.
+     */
+    attachCopy(copy: CopyParts): void {
+        this.detachCopy();
+        Object.assign(this.options, copy);
+    }
+
+    detachCopy(): void {
+        for (const key of copyKeys) {
+            delete this.options[key];
+        }
+    }
 
     async start(): Promise<RunningOrigin> {
         const server = createServer((request, response) => {

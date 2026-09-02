@@ -99,6 +99,8 @@ interface VpnPersisted {
 
 export class Session {
     private state: Persisted = {};
+    /** Told when the account a session belongs to changes; see {@link onUserChanged}. */
+    private readonly userListeners: ((user: User) => void)[] = [];
 
     constructor(
         private readonly file: string,
@@ -160,9 +162,24 @@ export class Session {
             // session offline either, so a note of when it last could is a note about nothing.
             return;
         }
+        const previous = this.user()?.id;
         this.state.user = this.box.encryptString(JSON.stringify(parsed.data)).toString("base64");
         this.state.lastOnline = new Date().toISOString();
         this.save();
+        if (previous !== parsed.data.id) {
+            for (const listener of this.userListeners) {
+                listener(parsed.data);
+            }
+        }
+    }
+
+    /**
+     * Called when the answer to "whose session is this" changes: a first sign-in, or somebody else
+     * signing in on the same installation. The local copy is opened per account (ADR 0112), and this
+     * is how it learns which one.
+     */
+    onUserChanged(listener: (user: User) => void): void {
+        this.userListeners.push(listener);
     }
 
     /** Who this session belongs to, as far as the last answer from the server said. */

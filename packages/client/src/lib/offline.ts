@@ -79,6 +79,14 @@ export interface OfflineState {
      * being asked for.
      */
     available: boolean;
+    /**
+     * Whose copy this is (ADR 0112). A copy is kept per account and opens only for the account it
+     * belongs to; absent from an app that predates the distinction, and null while nobody is
+     * signed in.
+     */
+    account?: { id: string; email: string } | null;
+    /** How many other accounts keep a copy on this machine. Those are kept, and closed. */
+    others?: number;
 }
 
 /** One thing waiting to be sent (ADR 0043). */
@@ -153,7 +161,9 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             usage: answer.usage ?? { bytes: 0, rows: 0 },
             available: answer.available ?? false,
             backfill: answer.backfill ?? null,
-            plugins: answer.plugins ?? null
+            plugins: answer.plugins ?? null,
+            account: answer.account ?? null,
+            others: answer.others ?? 0
         };
         return undefined;
     } catch (error) {

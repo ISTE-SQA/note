@@ -403,6 +403,20 @@ const options = [
         </p>
 
         <!--
+            Whose copy it is (ADR 0112). A copy is kept per account and opens only for that account;
+            another account signing in on this installation gets a copy of its own, and this one stays
+            on the disk, closed, so it is still there as a backup when its owner comes back.
+        -->
+        <p v-if="offlineState?.account" class="text-xs text-muted-foreground" data-testid="offline-account">
+            This copy belongs to {{ offlineState.account.email }}.
+            <template v-if="offlineState.others">
+                {{ offlineState.others }} other {{ offlineState.others === 1 ? "account keeps" : "accounts keep" }} a
+                copy on this machine; each opens only for the account it belongs to, and signing out deletes none of
+                them.
+            </template>
+        </p>
+
+        <!--
             Both directions, as bars. "Everything" is the one setting whose whole point is work that
             happens later and elsewhere, and the outbox is the same thing pointing the other way; a
             setting like that with no measure under it is indistinguishable from one that does

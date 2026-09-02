@@ -6,6 +6,7 @@ import type { CrdtService } from "../crdt/service.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
+import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent } from "./service.js";
 
 /**
@@ -40,6 +41,7 @@ import type { ContainerChangeEvent } from "./service.js";
 /** A container's structural columns, as the mirror wants to see them. */
 interface RegionRow {
     id: string;
+    type: string;
     parentId: string | null;
     sortKey: string;
     deletedAt: Date | null;
@@ -49,6 +51,8 @@ export interface TreeDeps {
     db: Database;
     crdt: CrdtService;
     acl: AclService;
+    /** For the containment rule a peer's move is held to, exactly as a REST move is. */
+    types: ContainerTypeRegistry;
     log: Logger;
     /** Where an update the server itself made goes, so open sockets see it. Wired by the app. */
     publish: (containerId: string, payload: Uint8Array) => void;
@@ -184,12 +188,31 @@ export class TreeService {
      * what a container created by a disconnected peer looks like for the moment between its structural
      * update arriving and its row being created, and deleting the node would be the server erasing an
      * edit it merely arrived at out of order.
+     *
+     * ### A peer's placement is checked before it is believed (ADR 0112)
+     *
+     * The document is the authority on *order*, and it is a peer's to edit with `edit` on the ACL
+     * root. It is not the authority on *which region a container is in*: that is what the ACL is, and
+     * a REST move that would carry a container out of its governing chain needs `admin`
+     * (`ContainerService.assertMayReparent`). The first version of this wrote whatever parent a node
+     * named straight into `parent_id`, which let anybody with `edit` on a shared folder move the
+     * owner's document under a folder of their own — where they own the chain, and are therefore
+     * `admin` on it — with one binary frame. So a placement is written only when its parent is a row
+     * in this same region, is not in the trash, and would take the child by the containment rule; a
+     * placement that fails any of those is **reverted in the document** to what the columns say, and
+     * the stray node — one naming a container that has a row but lives in another region — is
+     * detached. A node naming a container with no row at all is still left alone, for the reason
+     * above.
      */
     async reconcile(docId: string): Promise<ContainerChangeEvent[]> {
         const doc = await this.deps.crdt.document(docId, "tree");
         const tree = new ContainerTree(doc, docId);
         const rows = new Map((await this.region(docId)).map((row) => [row.id, row]));
         const changes: ContainerChangeEvent[] = [];
+        /** Placements the document has to be talked out of, and what to put back. */
+        const reverts: { containerId: string; parentId: string }[] = [];
+        /** Nodes naming a container that exists and is somebody else's region's business. */
+        const strays = new Set<string>();
 
         for (const placement of tree.placements()) {
             if (placement.containerId === docId || placement.parentId === null) {
@@ -198,11 +221,30 @@ export class TreeService {
             }
             const row = rows.get(placement.containerId);
             if (!row) {
-                this.deps.log.debug(
-                    { docId, containerId: placement.containerId },
-                    "tree document names a container this server has no row for"
-                );
+                if (await this.existsElsewhere(placement.containerId)) {
+                    strays.add(placement.containerId);
+                } else {
+                    this.deps.log.debug(
+                        { docId, containerId: placement.containerId },
+                        "tree document names a container this server has no row for"
+                    );
+                }
                 continue;
+            }
+
+            if (row.parentId !== placement.parentId) {
+                const parent = rows.get(placement.parentId);
+                const refusal = await this.refuses(row, parent);
+                if (refusal) {
+                    this.deps.log.warn(
+                        { docId, containerId: row.id, parentId: placement.parentId, refusal },
+                        "a peer's placement was refused and reverted"
+                    );
+                    if (row.parentId !== null) {
+                        reverts.push({ containerId: row.id, parentId: row.parentId });
+                    }
+                    continue;
+                }
             }
 
             if (row.parentId !== placement.parentId || row.sortKey !== placement.sortKey) {
@@ -231,7 +273,52 @@ export class TreeService {
             }
         }
 
+        if (reverts.length > 0 || strays.size > 0) {
+            // One write, after the columns: this publishes an update and the settle it causes runs
+            // this method again, which then finds the document and the columns agreeing.
+            await this.write(docId, (held) => {
+                for (const revert of reverts) {
+                    held.place(revert.containerId, revert.parentId);
+                }
+                for (const stray of strays) {
+                    // Childless by now: whatever a peer hung under it has just been moved back.
+                    held.detach(stray);
+                }
+                return undefined;
+            });
+        }
+
         return changes;
+    }
+
+    /**
+     * Why a peer's placement of `row` under `parent` is not one the columns will take, or undefined
+     * when it is. The same three questions `ContainerService.create` and `move` ask, in the same
+     * order — a placement that a REST call would refuse is refused here too.
+     */
+    private async refuses(row: RegionRow, parent: RegionRow | undefined): Promise<string | undefined> {
+        if (!parent) {
+            return "the parent is not in this document's region";
+        }
+        if (parent.deletedAt !== null) {
+            return "the parent is in the trash";
+        }
+        try {
+            await this.deps.types.assertCreatableIn(row.type, parent.type);
+        } catch {
+            return `a ${row.type} cannot be put inside a ${parent.type}`;
+        }
+        return undefined;
+    }
+
+    /** Whether a container id the region does not hold is nonetheless a row somewhere else. */
+    private async existsElsewhere(containerId: string): Promise<boolean> {
+        const [row] = await this.deps.db
+            .select({ id: containers.id })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        return row !== undefined;
     }
 
     // --- columns → document ---------------------------------------------------------------------
@@ -332,6 +419,7 @@ export class TreeService {
     private async region(docId: string): Promise<RegionRow[]> {
         const rows = await this.deps.db.execute<{
             id: string;
+            type: string;
             parent_id: string | null;
             sort_key: string;
             // A raw `execute` hands back whatever the driver made of the column, which for a
@@ -340,21 +428,22 @@ export class TreeService {
             deleted_at: Date | string | null;
         }>(sql`
             with recursive region as (
-                select c.id, c.parent_id, c.sort_key, c.deleted_at
+                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at
                 from ${containers} c
                 where c.id = ${docId}
                 union all
-                select c.id, c.parent_id, c.sort_key, c.deleted_at
+                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at
                 from ${containers} c
                 join region on c.parent_id = region.id
                 -- A child that broke inheritance is governed by itself: it is the root of its own
                 -- document, and neither it nor its subtree belongs to this one.
                 where c.inherit_acl
             )
-            select id, parent_id, sort_key, deleted_at from region
+            select id, type, parent_id, sort_key, deleted_at from region
         `);
         return rows.map((row) => ({
             id: row.id,
+            type: row.type,
             parentId: row.parent_id,
             sortKey: row.sort_key,
             deletedAt: row.deleted_at === null ? null : new Date(row.deleted_at)

@@ -314,20 +314,16 @@ export class PluginServiceClient {
      *
      * Only the service's **own** container types: the wider rule that lets one reach a child two
      * manifests agreed on does not extend to raw bytes, because what those bytes mean belongs to
-     * whoever declared the layout.
+     * whoever declared the layout. And only the **content** document: where a container sits is an
+     * access-control decision the platform makes through `moveContainer` (ADR 0112).
      */
-    async writeContainerCrdt(
-        id: string,
-        update: Uint8Array,
-        kind: "content" | "tree" = "content",
-        signal?: AbortSignal
-    ): Promise<number> {
+    async writeContainerCrdt(id: string, update: Uint8Array, signal?: AbortSignal): Promise<number> {
         const response = await this.request<WriteContainerCrdtResponse>(
             `/api/containers/${encodeURIComponent(id)}/crdt`,
             {
                 method: "PUT",
                 body: {
-                    kind,
+                    kind: "content",
                     update: Buffer.from(update).toString("base64")
                 } satisfies WriteContainerCrdtRequest,
                 // A CRDT update is idempotent by construction: applying the same changes twice leaves

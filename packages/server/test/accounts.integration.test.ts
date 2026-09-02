@@ -668,6 +668,18 @@ describe("a layout of a plugin's own, written by a service", () => {
         expect(refused.statusCode).toBe(404);
     });
 
+    it("writes the content document only, never the tree (ADR 0112)", async () => {
+        const token = await serviceToken();
+        const gridId = await makeGrid(token);
+        const refused = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(token),
+            payload: { kind: "tree", update: Buffer.from(update("nope").bytes).toString("base64") }
+        });
+        expect(refused.statusCode).toBe(400);
+    });
+
     it("takes a service token and not a user's", async () => {
         const token = await serviceToken();
         const gridId = await makeGrid(token);

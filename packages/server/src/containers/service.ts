@@ -632,17 +632,31 @@ export class ContainerService {
     }
 
     /** Soft delete: the container goes to the trash, and so does everything beneath it. */
+    /**
+     * Sends a subtree to the trash.
+     *
+     * **The document first, then the columns** — the order `move` already keeps, and for the same
+     * reason. The columns used to be written first, and a settle of the tree document landing in
+     * the gap (the one from this container's own creation, a moment earlier) read a document that
+     * did not know about the deletion yet, saw a row that did, and "restored" it: `deletedAt` came
+     * back null a millisecond after a 204. Written this way round, a settle in the gap finds the
+     * document deleted and the row not, and marks the row — the same thing the SQL below is about
+     * to do — so the two directions can only ever agree.
+     */
     async remove(actor: Actor, containerId: string): Promise<void> {
         await this.acl.requireActor(actor, containerId, "edit");
-        // `now()` rather than a JavaScript Date: a raw `sql` template has no column type to infer
-        // from, and the driver will not serialise a bare Date.
+        const row = await this.row(containerId);
+        const deletedAt = row.deletedAt ?? new Date();
+        await this.tree?.setDeleted(containerId, deletedAt);
+        // Cast rather than bound as a Date: a raw `sql` template has no column type to infer from,
+        // and the driver will not serialise a bare Date.
         await this.db.execute(sql`
             with recursive subtree as (
                 select id from ${containers} where id = ${containerId}
                 union all
                 select c.id from ${containers} c join subtree on c.parent_id = subtree.id
             )
-            update ${containers} set deleted_at = now(), updated_at = now()
+            update ${containers} set deleted_at = ${deletedAt.toISOString()}::timestamptz, updated_at = now()
             where id in (
                 select id from subtree
                 -- The links that point into what is being deleted go with it. A link is a second name
@@ -651,13 +665,13 @@ export class ContainerService {
                 union select id from ${containers} where link_target_id in (select id from subtree)
             ) and deleted_at is null
         `);
-        const row = await this.row(containerId);
-        await this.tree?.setDeleted(containerId, row.deletedAt ?? new Date());
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
     }
 
+    /** Takes a subtree out of the trash. The document first, for the reason {@link remove} gives. */
     async restore(actor: Actor, containerId: string): Promise<Container> {
         const permission = await this.acl.requireActor(actor, containerId, "edit");
+        await this.tree?.setDeleted(containerId, null);
         await this.db.execute(sql`
             with recursive subtree as (
                 select id from ${containers} where id = ${containerId}
@@ -671,7 +685,6 @@ export class ContainerService {
             )
         `);
         const row = await this.row(containerId);
-        await this.tree?.setDeleted(containerId, null);
         this.emit({ containerId, parentId: row.parentId, change: "restored" });
         return toDto(row, permission, await this.hasChildren(containerId));
     }

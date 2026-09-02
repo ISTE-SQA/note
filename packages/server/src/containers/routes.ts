@@ -273,6 +273,12 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
      * type means is their business, and a service that may write those bytes may write anything into
      * it. So this checks `containerTypes` itself and the wider rule stays where it was.
      *
+     * **Content only.** The tree document is where a container's *place* is decided, and a place is
+     * an ACL question (ADR 0112): a service that could write one could move every inheriting child
+     * of its container anywhere it liked. No plugin has ever needed to, and the request schema no
+     * longer offers it — a service that wants a container elsewhere asks `POST /move`, which is
+     * guarded like every other structural change.
+     *
      * The update is applied as a peer's changes and published to whoever has the container open, so a
      * table the assistant filled appears in front of a person looking at it rather than on reload.
      */

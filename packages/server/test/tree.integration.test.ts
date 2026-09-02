@@ -244,6 +244,99 @@ describe("a peer's structural edit", () => {
     });
 });
 
+describe("a peer's placement is checked before it is believed (ADR 0112)", () => {
+    const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test` };
+    let strangerRootId: string;
+
+    async function asPeer(mutation: (tree: ContainerTree) => void): Promise<void> {
+        const snapshot = await crdt.exportFrom(rootId, "tree", undefined);
+        const peer = new LoroDoc();
+        peer.import(snapshot);
+        const before = peer.oplogVersion();
+        mutation(new ContainerTree(peer, rootId));
+        peer.commit();
+        await crdt.applyUpdate(rootId, "tree", peer.export({ mode: "update", from: before }), "a-peer");
+        await crdt.settleNow(rootId, "tree");
+        // The revert is a write of its own and publishes an update; let that settle too, so the
+        // document read back below is the one after the server has had its say.
+        await crdt.settleNow(rootId, "tree");
+    }
+
+    beforeAll(async () => {
+        await db.insert(users).values({
+            id: stranger.id,
+            email: stranger.email,
+            displayName: stranger.email,
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        await db
+            .insert(identities)
+            .values({ id: uuidv7(), userId: stranger.id, provider: "local", subject: stranger.id });
+        strangerRootId = (await service.ensureUserRoot(stranger.id)).id;
+    });
+
+    /**
+     * The attack this exists for. A collaborator with `edit` on the owner's folder may reorder and
+     * re-file things *inside* it; they may not carry the owner's document into a folder of their own,
+     * because they own that chain and the ACL walk would then make them `admin` on it. The REST move
+     * refuses this without `admin`; the document path must refuse it too.
+     */
+    it("refuses to move a container under a parent outside the document's region", async () => {
+        const shared = await makeDirectory(rootId, "Shared");
+        const page = await makeDirectory(shared, "OwnersPage");
+        const mine = (
+            await service.create(stranger.id, {
+                type: "directory",
+                parentId: strangerRootId,
+                title: "Mine",
+                icon: null,
+                config: null,
+                linkTo: null
+            })
+        ).id;
+
+        await asPeer((peerTree) => {
+            // A node naming the stranger's own folder, hung under the root so the tree accepts it…
+            peerTree.place(mine, rootId);
+            // …and the owner's page moved beneath it.
+            peerTree.place(page, mine);
+        });
+
+        // The columns never followed: the page is where it was, and the walk still says so.
+        expect((await columns(page)).parentId).toBe(shared);
+        expect(await app.server.aclService.resolve(stranger.id, page)).toBeUndefined();
+        // And the document was talked out of it: the page is back under its folder, and the node
+        // for a container that lives in another region is gone.
+        const placed = await placements(rootId);
+        expect(placed.get(page)?.parentId).toBe(shared);
+        expect(placed.has(mine)).toBe(false);
+        // The stranger's own folder is untouched by any of this.
+        expect((await columns(mine)).parentId).toBe(strangerRootId);
+    });
+
+    it("refuses a parent that is in the trash", async () => {
+        const bin = await makeDirectory(rootId, "Binned");
+        const page = await makeDirectory(rootId, "StaysOut");
+        await service.remove(owner.id, bin);
+
+        await asPeer((peerTree) => peerTree.place(page, bin));
+
+        expect((await columns(page)).parentId).toBe(rootId);
+        expect((await placements(rootId)).get(page)?.parentId).toBe(rootId);
+    });
+
+    it("still takes a move within the region, which is what a peer is for", async () => {
+        const from = await makeDirectory(rootId, "StillFrom");
+        const to = await makeDirectory(rootId, "StillTo");
+        const page = await makeDirectory(from, "StillPage");
+
+        await asPeer((peerTree) => peerTree.place(page, to));
+
+        expect((await columns(page)).parentId).toBe(to);
+    });
+});
+
 describe("rebuilding a document from the columns", () => {
     it("is idempotent and leaves the order alone", async () => {
         const parent = await makeDirectory(rootId, "Rebuildable");

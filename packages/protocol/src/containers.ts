@@ -495,7 +495,12 @@ export const containerCrdtQuerySchema = z.object({
  * Base64, for the reason the read gives: the one thing a service has to get right is `btoa`.
  */
 export const writeContainerCrdtRequestSchema = z.object({
-    kind: z.enum(["content", "tree"]).default("content"),
+    /**
+     * Only ever the content document. A container's place in the tree is an access-control
+     * decision (ADR 0112), and the routes that make one — create, move, delete — are the way to
+     * change it.
+     */
+    kind: z.literal("content").default("content"),
     /** A Loro update, base64. `export({ mode: "update", from })` on the service's own document. */
     update: z.string().min(1).max(8_000_000)
 });

@@ -332,6 +332,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         db,
         crdt,
         acl,
+        types: containerTypes,
         log: server.log,
         publish: (containerId, payload) => sync.publishServerUpdate(containerId, "tree", payload)
     });

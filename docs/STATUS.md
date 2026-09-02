@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-02 (later): `chat-crdt` landed on `main`, and what landing it turned up.**
+
+Merged `chat-crdt` (ADR 0110, ADR 0111, five commits) as `9877c71`; the only conflict was this file.
+The live migration `docs/adr/0110-chat-document-live-migration.sql` was applied by hand to the dev
+database after the user confirmed dropping its 1374 chats and 3780 messages (all test chats), the
+two `Note.md` §3.2 edits ADR 0111 spells out are applied, and `note_chatcrdt` is dropped. Verified:
+lint, format and typecheck clean; 92 client/plugin files, 1146 tests green; 42 server/container-model
+files, 671 tests green after the two fixes below; `test:offline` and `test:desktop` run against the
+merged stack; and a chat opened in a browser draws, takes a message, and still shows it after a
+reload — the transcript is coming back over `sync` from `chat@1`.
+
+- **A `ready` blob whose object the store has lost made every later upload of that file a 500**, for
+  ever. Two blob integration tests had been red on this machine since 2026-08-28 on exactly that:
+  fixed test bytes whose objects vanished from rustfs while their rows stayed `ready` with
+  `refcount 7`. `receiveUpload` compared the incoming bytes against nothing and never wrote. Now a
+  ready row over a missing key takes the store-and-verify path with a warning in the log. Regression
+  test in `blobs.integration.test.ts`; verified by stashing the fix.
+- **The desktop image did not know about `packages/plugins/disposable`** — `desktop-image.test.ts`
+  caught the workspace added this morning, and the COPY line is in.
+- **`npm run typecheck` is the check; the `[tsc]` watcher's `TS6307` about `chat-document.ts` is
+  not.** The supervisor's `tsc -b --watch` had not re-globbed for the new file; a fresh `tsc -b` was
+  clean.
+- **`dev.log` is 2 M lines after four e2e runs.** `LOG_LEVEL=debug` in `.env` logs every request
+  with its headers; that, not the 22 `event stream socket error` lines from startup, is what made
+  yesterday's log 950 MB. Worth an `info` in `.env` for a box that runs the suite.
+
 **2026-09-02: the flaky e2e tests, round two — two of them were product bugs.**
 
 Asked to "fix the flaky tests", after a day in which the full suite failed one to six tests a run with

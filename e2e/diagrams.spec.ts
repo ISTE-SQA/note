@@ -183,11 +183,24 @@ test.describe("a HyLiMo diagram", () => {
 
         // A wrapped line would be two lines tall, and the indentation guides beside it would point at
         // a line that starts halfway across the pane. Every rendered line is one line tall.
-        const heights = await view(page)
-            .locator(".cm-line")
-            .evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().height)));
-        expect(heights.length).toBeGreaterThan(1);
-        expect(new Set(heights).size, `every line is one line tall, got ${heights.join(", ")}`).toBe(1);
+        //
+        // Polled rather than read once: the text has just been inserted, and CodeMirror redraws a
+        // moment after the browser's own insertion, so a single reading can land on a line that is
+        // still being drawn — measured at 0px once, on a loaded machine, and never twice.
+        await expect
+            .poll(
+                () =>
+                    view(page)
+                        .locator(".cm-line")
+                        .evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().height)))
+                        .then((heights) =>
+                            heights.length > 1 && new Set(heights).size === 1
+                                ? "every line is one line tall"
+                                : `line heights ${heights.join(", ")}`
+                        ),
+                { message: "every line is one line tall" }
+            )
+            .toBe("every line is one line tall");
 
         const pane = page.getByTestId("hylimo-source-pane").first();
         const viewport = pane.locator("[data-slot='scroll-area-viewport']").first();

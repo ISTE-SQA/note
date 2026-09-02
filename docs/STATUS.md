@@ -2,6 +2,50 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-02: the flaky e2e tests, round two — two of them were product bugs.**
+
+Asked to "fix the flaky tests", after a day in which the full suite failed one to six tests a run with
+a different face each time. Four full runs today on a freshly started stack: 127/2, 129/0, 129/0,
+128/1 — and every failure was investigated from its trace rather than re-run.
+
+- **A plugin is disabled for the whole instance, and the suite's isolation is per account.**
+  `plugins.spec.ts` threw the switch on the isolation probe to test disabling, and for the second it
+  was off every other worker had it off too: eight tests in `containers.spec.ts` and `shell.spec.ts`
+  draw probe containers, and they failed with a pane unmounting mid-test and nothing in the failure to
+  connect it to this file. `packages/plugins/disposable` (`dev.note.disposable`, "Disposable
+  fixture") exists so the gesture is safe: one type, one line of text, and nothing depends on it. It is
+  in `firstParty` in `e2e/global-setup.ts` and in the `build:plugins` and `typecheck:plugins` chains.
+- **The container picker swallowed a typed `/` while the folder's listing was in flight** — a
+  product bug. `Tests/Place/` typed without pausing arrived with the children of `Tests` still on
+  their way, the walk judged the second slash against an empty list, stripped it, and the reader was
+  left one level short of where they had typed themselves. `ContainerQuickPick.vue` now holds the
+  slash while `listPending` and judges it again when the folder answers; only a folder that has
+  answered and has nothing that matches gives the slash back. Made deterministic with a `page.route`
+  delaying `children` by 800ms: 2/2 failed without the fix, 2/2 passed with it.
+- **`Ctrl+F` in a PDF a moment after opening it answered "nothing", twice over** — a product bug in
+  two layers. The reader is registered by `PdfViewer`, a fetch and a chunk after the container, so a
+  search in that gap found no reader and said "only PDFs can be searched inside" about a PDF. And once
+  the reader existed it was asked before pdf.js had parsed anything: `extract()` returned at once for a
+  document still opening. `lib/readers.ts` has `whenReader` (bounded by the panel's signal and 15s),
+  `search` waits on it for a PDF shown in full, `emptyMessage` says "has not finished loading" rather
+  than "only PDFs", and the viewer's extraction awaits the open in progress. Delaying
+  `blobs/*/content` by 1.5s: 2/2 failed without, 2/2 passed with.
+- **`scrolls a long line sideways` read the line heights once**, right after inserting text, and
+  caught CodeMirror mid-redraw: `22, 0, 22, 22`, once in four runs. It polls now.
+- **Not reproduced today, and worth saying so:** `captures a plugin's open, and leaves the tree
+pointing at what it names` failed two runs in four yesterday — `Tests` found in the tree and then
+  absent for five seconds, eight seconds into the test — and passed four in four today. Nothing about
+  it changed. What did change is the stack: yesterday's had been up for a day with a 950 MB `dev.log`;
+  today's was started fresh. Treat a recurrence as a question about the stack's health before the
+  test. `holds the reader's place while scrolling up past a card` also passed four in four; its
+  residual (a card scrolled away before it was ever mounted, then regrown above the reader) is still
+  the open question from 2026-09-01 and was not touched.
+- **The technique that made the two product bugs certain** is in the commit messages and worth
+  keeping: read the failing run's `trace.zip` (`*.network` names the request still in flight when the
+  assertion ran), add a `page.route` that delays exactly that request, and the flake fails every
+  time; stash the fix and it still fails, restore it and it passes. Remove the route before
+  committing.
+
 **2026-09-01 (later): a place you can open, search, and reach the end of.**
 
 Asked for three things about the same screens — "the double click to open does not work in these

@@ -190,7 +190,19 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const notificationService = new NotificationService(db, acl, server.log);
     const authService = new AuthService(db, config, server.log);
     const passkeyService = new PasskeyService(db, config, server.log);
-    const chatService = new ChatService(db, acl, containerService, authService, server.log);
+    // The transcript is the chat container's own `chat@1` document, so this needs the CRDT service and
+    // a way onto the wire. `sync` is built two hundred lines below — it needs the websocket plugin —
+    // and referencing it from inside the closure is safe for the same reason `attachContent` is: no
+    // chat is written before the server is listening.
+    const chatService = new ChatService(
+        db,
+        acl,
+        containerService,
+        crdt,
+        authService,
+        (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload),
+        server.log
+    );
     // Stopping a turn on a person (ADR 0035). Keyed by user rather than by chat, because ADR 0037's
     // workflows have no conversation to ask in and this is the half of that decision that would have
     // been expensive to undo.
@@ -312,7 +324,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
 
     const connections = new ConnectionRegistry();
     const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
-    const sync = new SyncHub(connections, crdt, acl, bus, server.log);
+    const sync = new SyncHub(connections, crdt, acl, containerTypes, bus, server.log);
     // The containment tree, as a CRDT (ADR 0040). Built here because it needs the sync hub to publish
     // what the server itself changes, and attached to the container service, which from now on writes
     // the document before it writes `parent_id` and `sort_key`.

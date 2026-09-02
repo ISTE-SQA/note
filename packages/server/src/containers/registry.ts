@@ -1,7 +1,7 @@
 import { placementAllowed } from "@note/container-model";
 import { eq } from "drizzle-orm";
 import type { Database } from "../db/index.js";
-import { plugins } from "../db/schema.js";
+import { containers, plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { manifestOf } from "../plugins/registry.js";
@@ -51,6 +51,22 @@ export interface ContainerTypeDescriptor {
      * rest as bytes belonging to their plugin.
      */
     crdtSchema?: string;
+    /**
+     * The platform is the **only** writer of this type's content document, so the sync gateway refuses
+     * an `update` frame for one from a user connection (ADR 0009's "nothing is ever deleted by
+     * editing", enforced rather than merely unimplemented).
+     *
+     * A `chat` is the case this exists for. Its transcript became an ordinary Loro document, and a
+     * content document is writable by anyone holding `edit` — which on a *shared* chat would let a
+     * second person rewrite what the first one asked the assistant. The rows it replaced had no such
+     * door: there was no API that edited a past message, and the guarantee was held up by the absence
+     * of one. Absence stops being an argument the moment the transcript is a document like any other,
+     * so the refusal is written down here instead.
+     *
+     * Not the same claim as {@link derived}, which is about who decides a container *exists* and is
+     * advisory in the shell. This one is enforced on the wire.
+     */
+    serverAuthored?: boolean;
     /** JSON Schema for `container.config` — what the shell asks before creating one. */
     configSchema?: Record<string, unknown>;
     /**
@@ -144,6 +160,13 @@ const builtIn: ContainerTypeDescriptor[] = [
         pluginId: "note.core",
         label: "Chat",
         icon: "sparkles",
+        // The transcript is a CRDT the platform owns and reads (`chat-document.ts`), which is the
+        // third such layout after `document@1` and `workflow@1`. It used to be `chat` and
+        // `chat_message` rows — §3.2's one exception to D2, and no longer an exception.
+        crdtSchema: "chat@1",
+        // ...and the platform is its only writer. See `serverAuthored` for why that has to be a rule
+        // on the wire rather than a consequence of there being no route.
+        serverAuthored: true,
         // Any folder. A conversation is usually *about* something and belongs beside it; which
         // folder new chats land in when nobody says is a per-user preference now
         // (`UserSettings.defaultChatFolderId`), not a container type of its own.
@@ -399,6 +422,27 @@ export class ContainerTypeRegistry {
 
     async knownTypes(): Promise<ContainerTypeDescriptor[]> {
         return [...(await this.ready()).values()];
+    }
+
+    /**
+     * Whether the platform is the only writer of this container's content document.
+     *
+     * By id rather than by type because the one caller — the sync gateway — is holding a container id
+     * and a frame, and looking the type up itself would put a second query for the same row in a
+     * second place. A container that does not exist, or whose type is not registered, answers `false`:
+     * this guard refuses writes, and the checks that refuse *unknown* containers are `subscribe`'s
+     * and `require`'s, which have already run by the time a frame reaches here.
+     */
+    async serverAuthored(containerId: string): Promise<boolean> {
+        const [row] = await this.db
+            .select({ type: containers.type })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!row) {
+            return false;
+        }
+        return (await this.ready()).get(row.type)?.serverAuthored === true;
     }
 
     /** The types the sidebar may offer under a parent of the given type. */

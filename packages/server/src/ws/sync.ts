@@ -10,6 +10,7 @@ import {
     type SyncUnsubscribe
 } from "@note/protocol";
 import type { AclService } from "../containers/acl.js";
+import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerChangeEvent } from "../containers/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import { AppError } from "../http/errors.js";
@@ -90,6 +91,8 @@ export class SyncHub {
         private readonly registry: ConnectionRegistry,
         private readonly crdt: CrdtService,
         private readonly acl: AclService,
+        /** For {@link ContainerTypeRegistry.serverAuthored}: which documents a user may not write. */
+        private readonly types: ContainerTypeRegistry,
         private readonly bus: Bus,
         private readonly log: Logger
     ) {}
@@ -304,6 +307,22 @@ export class SyncHub {
                 kind,
                 code: "rejected",
                 message: "Subscribe before sending updates"
+            });
+            return;
+        }
+
+        if (kind === "content" && (await this.types.serverAuthored(containerId))) {
+            // A transcript is a record of what was said, and since it became an ordinary content
+            // document `edit` on the container would otherwise be a licence to rewrite it — on a
+            // *shared* chat, somebody else's questions included. The platform writes this document
+            // through `CrdtService.mutate`, which does not come through here.
+            connection.send({
+                channel: "sync",
+                type: "syncError",
+                containerId,
+                kind,
+                code: "rejected",
+                message: "This container's content is written by the platform"
             });
             return;
         }

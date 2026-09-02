@@ -1,3 +1,4 @@
+export * from "./chat-document.js";
 export * from "./containment.js";
 export * from "./sort-key.js";
 export * from "./tree.js";

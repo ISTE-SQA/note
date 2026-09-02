@@ -46,6 +46,81 @@ pointing at what it names` failed two runs in four yesterday — `Tests` found i
   time; stash the fix and it still fails, restore it and it passes. Remove the route before
   committing.
 
+**2026-09-01/02: §3.2 has no exceptions, a rule about what a CRDT write costs, and one bound it turns
+out we cannot have.**
+
+Asked why the server's SQL still had chat tables when the agent looked like a plugin, and then — once
+that turned out to be a face-versus-runtime confusion — whether at least the _storage_ could be like
+every other container's. It could. ADR 0110.
+
+- **A chat's content is `chat@1`, an ordinary Loro document.** `chat` and `chat_message` are dropped,
+  along with three enums that only ever described a message. `container-model/chat-document.ts` holds
+  the layout beside `workflow-document.ts`: maps keyed by id, plain values, reading is total. Both of
+  ADR 0009's reasons for the exception had expired without anybody noticing — **ADR 0049 had already
+  moved the durable write to the round boundary**, which is exactly a document's cadence, and
+  `workflow@1` had already demonstrated the layout for a server-authored pointer graph.
+- **Nothing on the wire changed.** `ChatNode`, `Chat` and `ChatTranscript` are untouched, so
+  `runtime.ts`, `turns.ts`, the routes and the whole chat plugin are untouched too. `ChatService` is
+  the only thing that was rewritten, plus the two other files that read the rows.
+- **What stayed is what was never content.** `chat_turn` is a turn in flight and the three approval
+  tables are a consent record; a `chat_turn` is to a chat what `workflow_run` is to a workflow. Their
+  foreign keys point at `container` now, because that is all a chat is.
+- **`serverAuthored`, and the guard on the wire.** ADR 0009 promised "nothing is ever deleted by
+  editing" and held it up with an _absence_ — no route edited a past message. A content document has
+  no such absence: `edit` on a shared chat would be a licence to rewrite somebody else's questions. The
+  type declares it, `ws/sync.ts` refuses the frame, and the platform's own writes go through
+  `CrdtService.mutate`, which does not pass that door.
+- **A message's document id is derived** (`sha256("chat-message:" + chatId + ":" + nodeId)`). The
+  projection used to claim a message with `update … where container_id is null` — a thing a row can do
+  and a last-write-wins map key cannot, so two servers would both win in turn and leave an orphan
+  page. Both compute the same id now, both insert, and the primary key refuses the second.
+- **Two behaviour changes, stated rather than discovered later.** "Recent chats" orders by the
+  container's `updated_at`, so a rename moves a conversation up the list; and a chat's text projection
+  is keyed on the CRDT log position instead of a 60-second TTL, which is a correctness gain — the
+  position makes `documentThrough` wait for this instance to have caught up.
+
+**And the rule the whole thing turned on, now in `CLAUDE.md` §3: a growing value must never be the
+unit of a repeated write.** A `LoroMap` key is a last-write-wins register whose op carries the whole
+value, the log is append-only, and snapshots keep full history — so a value written once per round
+costs `Σ k·S`. Measured: a 24-round rail of 2 KB steps is 602 KB as one array against 51 KB id-keyed.
+The repository had found this four times before and named it none of them — twice from merge semantics
+(`workflow-document.ts`, `table/model.ts`) and twice from frame rate (excalidraw's throttle, the
+workflow canvas's `@node-drag-stop`).
+
+- **Excalidraw was the one place still paying it.** A freedraw stroke grows _during_ the burst of
+  writes, which is the one thing the 200 ms throttle cannot fix: a 20-second stroke cost 1198 KB of
+  updates and 139 KB of permanent snapshot, against 33 KB and 46 KB. Splitting `points` out is wrong
+  there — an element is one plain value precisely so `reconcileElements` picks one _whole_ element by
+  `version` — so the element under the pointer (`appState.newElement`) is left out of the throttled
+  writes and written whole on pointer-up, which is what `binding.ts` already said it was waiting for.
+- **The regression test asserts the shape of the curve, not a byte count**, and was verified by putting
+  the bug back: the array layout measures 3.83 where the assertion is < 2.6.
+
+**And the thing that looked owed turned out to be declined — ADR 0111.** `crdt/service.ts` writes
+**full-history** snapshots while §3.2 promises "shallow snapshots keep history bounded"; nothing in
+the tree has ever called one. I recorded that as owed work worth more than either change above. Asked
+whether it is even possible given unbounded offline support and no per-replica bookkeeping, and it is
+not:
+
+- A shallow snapshot deletes the **common ancestor** an offline peer merges against. Measured against
+  a replica that forked, went offline and came back after a compaction: with local edits its push
+  throws `dependencies of the import are missing`, and in both cases its pull comes back **silently
+  stale** — a plausible small diff, imported without complaint, leaving it sixty versions behind. The
+  desktop is a real Loro peer with durable offline edits (ADR 0042), so this is not theoretical.
+- And it would have bought a **flat factor of two**. Additive growth is already linear: adding N × 2 KB
+  measures 2.01× at every size, whether as map keys or appended text, with a per-op overhead constant
+  to three digits (17.2 bytes at 1k ops, 17.8 at 8k). The second copy — the op beside the state — is
+  the entire prize.
+
+So history stays, `Note.md` §3.2's sentence is what needs correcting, and **the rule above gets heavier
+rather than lighter**: with history kept, a rewrite is the only unbounded term, so "a growing value
+must never be the unit of a repeated write" is what _makes_ additive growth linear rather than a way of
+making it cheaper. The audit worth doing is for additions wearing a rewrite's clothes — which is what
+both faults above were, and neither looked like one at the call site.
+
+`exportFrom` keeps a latent trap and no guard, because nothing reaches it. Anyone reaching for
+`shallow-snapshot` again adds the guard first; ADR 0111 says where.
+
 **2026-09-01 (later): a place you can open, search, and reach the end of.**
 
 Asked for three things about the same screens — "the double click to open does not work in these

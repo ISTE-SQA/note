@@ -1,11 +1,12 @@
-import { betweenMany } from "@note/container-model";
+import { createHash } from "node:crypto";
+import { betweenMany, readChatActivePath, readChatTranscript, writeChatNode } from "@note/container-model";
 import { findMarkdownTables, toAst, toPlainText } from "@note/editor-model";
 import { and, eq, isNull } from "drizzle-orm";
-import { uuidv7 } from "uuidv7";
 import type { ContentWriter } from "../containers/content.js";
 import type { ContainerService } from "../containers/service.js";
+import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { chatMessages, chats, containers } from "../db/schema.js";
+import { containers } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 
 /**
@@ -24,8 +25,8 @@ import type { Logger } from "../logger.js";
  *
  * ## The row is the transcript; the document is the artefact
  *
- * `chat_message` stays the authority for what was said, because that is what the conversation is read
- * from, what a version switch walks and what a fork copies (ADR 0009). The document is written once,
+ * The `chat@1` document stays the authority for what was said, because that is what the conversation
+ * is read from, what a version switch walks and what a fork copies (ADR 0009). The document is written once,
  * when the message settles, and then belongs to whoever is looking at it — the same one-way shape a
  * mirrored mail or chat message already has (§3.2). Editing the document does not rewrite history, and
  * history does not overwrite the edit.
@@ -79,6 +80,7 @@ export class ChatMessageProjection {
     constructor(
         private readonly db: Database,
         private readonly containers: ContainerService,
+        private readonly crdt: CrdtService,
         private readonly log: Logger
     ) {}
 
@@ -127,45 +129,84 @@ export class ChatMessageProjection {
         }
     }
 
-    private async write(chatContainerId: string, chat: ChatRow, message: Pending, sortKey: string): Promise<void> {
-        const id = uuidv7();
-        await this.db.insert(containers).values({
-            id,
-            type: documentType,
-            pluginId: "note.core",
-            parentId: chatContainerId,
-            rootId: chat.rootId,
-            sortKey,
-            title: message.title,
-            icon: message.role === "user" ? promptIcon : answerIcon,
-            // The chat's owner: a conversation shared with somebody shares what was said in it, and
-            // the document inherits that ACL by sitting inside it.
-            ownerId: chat.ownerId
-        });
+    /**
+     * The document a message is written into, derived from the chat and the node rather than fresh.
+     *
+     * This is what makes the write safe for two servers reconciling one chat at once. It used to be a
+     * `uuidv7` plus a compare-and-set on `chat_message.container_id is null` — a claim a row can hold
+     * and a Loro map key cannot, because a map write is last-write-wins and both servers would win in
+     * turn, leaving one orphan document under the conversation.
+     *
+     * A derived id moves the race to where it can still be settled atomically: both servers compute
+     * the *same* id, both insert it, and the primary key refuses the second. The node's `containerId`
+     * goes back to being what it always read as — a record that the document exists — rather than the
+     * lock.
+     *
+     * Both halves are in the hash because a **fork reuses node ids** (ADR 0009): the same nodeId in
+     * two chats is two different messages and two different documents.
+     */
+    private documentIdFor(chatContainerId: string, nodeId: string): string {
+        const digest = createHash("sha256").update(`chat-message:${chatContainerId}:${nodeId}`).digest();
+        const bytes = Buffer.from(digest.subarray(0, 16));
+        // Version 8 (custom) and the RFC 4122 variant, so what lands in a `uuid` column is a real UUID
+        // rather than sixteen bytes that happen to be printed like one.
+        bytes[6] = (bytes[6]! & 0x0f) | 0x80;
+        bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+        const hex = bytes.toString("hex");
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
 
-        // The claim is written before the content, so two servers reconciling the same chat at once
-        // cannot both decide this message has no document. The loser's insert above is wasted and its
-        // row is left parentless-but-harmless; the `where` here is what makes the race safe.
-        const claimed = await this.db
-            .update(chatMessages)
-            .set({ containerId: id })
-            .where(
-                and(
-                    eq(chatMessages.chatId, chatContainerId),
-                    eq(chatMessages.id, message.nodeId),
-                    isNull(chatMessages.containerId)
-                )
-            )
-            .returning({ id: chatMessages.id });
-        if (claimed.length === 0) {
-            await this.db.delete(containers).where(eq(containers.id, id));
+    private async write(chatContainerId: string, chat: ChatRow, message: Pending, sortKey: string): Promise<void> {
+        const id = this.documentIdFor(chatContainerId, message.nodeId);
+        // The insert is the claim. A second server that got here first owns the document and this one
+        // stops — including when the document was written and has since been deleted, which is the
+        // behaviour the dangling id used to give: a message gets one document, once, ever.
+        const inserted = await this.db
+            .insert(containers)
+            .values({
+                id,
+                type: documentType,
+                pluginId: "note.core",
+                parentId: chatContainerId,
+                rootId: chat.rootId,
+                sortKey,
+                title: message.title,
+                icon: message.role === "user" ? promptIcon : answerIcon,
+                // The chat's owner: a conversation shared with somebody shares what was said in it, and
+                // the document inherits that ACL by sitting inside it.
+                ownerId: chat.ownerId
+            })
+            .onConflictDoNothing()
+            .returning({ id: containers.id });
+        if (inserted.length === 0) {
+            // Somebody else wrote it. Record it on the node anyway if that has not happened yet, so
+            // the transcript can still link to the page.
+            await this.claim(chatContainerId, message.nodeId, id);
             return;
         }
 
         await this.content!.apply(id, message.content, "replace");
+        await this.claim(chatContainerId, message.nodeId, id);
         this.containers.emit({ containerId: id, parentId: chatContainerId, change: "created" });
         this.log.debug({ chatId: chatContainerId, nodeId: message.nodeId, containerId: id }, "wrote a message");
     }
+
+    /** Records the document on the node, which is what the transcript renders from (ADR 0051). */
+    private async claim(chatContainerId: string, nodeId: string, containerId: string): Promise<void> {
+        const applied = await this.crdt.mutate(chatContainerId, "content", (doc) => {
+            const node = readChatTranscript(doc, chatContainerId).nodes.find((entry) => entry.id === nodeId);
+            if (!node || node.containerId === containerId) {
+                return;
+            }
+            writeChatNode(doc, { ...node, containerId });
+        });
+        if (applied) {
+            this.publish?.(chatContainerId, applied.payload);
+        }
+    }
+
+    /** Set by the chat service, so a window watching the conversation sees the page appear. */
+    publish: ((containerId: string, payload: Uint8Array) => void) | undefined;
 
     private async chatRow(chatContainerId: string): Promise<ChatRow | undefined> {
         const [row] = await this.db
@@ -201,31 +242,11 @@ export class ChatMessageProjection {
      * as saying is still what happened.
      */
     private async pending(chatContainerId: string): Promise<Pending[]> {
-        const rows = await this.db
-            .select({
-                id: chatMessages.id,
-                activeChildId: chatMessages.activeChildId,
-                role: chatMessages.role,
-                content: chatMessages.content,
-                status: chatMessages.status,
-                containerId: chatMessages.containerId
-            })
-            .from(chatMessages)
-            .where(eq(chatMessages.chatId, chatContainerId));
-        const byId = new Map(rows.map((row) => [row.id, row]));
-        const [chat] = await this.db
-            .select({ activeChildId: chats.activeChildId })
-            .from(chats)
-            .where(eq(chats.containerId, chatContainerId))
-            .limit(1);
-
+        const doc = await this.crdt.document(chatContainerId, "content");
         const pending: Pending[] = [];
-        let current = chat?.activeChildId ? byId.get(chat.activeChildId) : undefined;
-        // Bounded by the node count, like `activePath`: three operations write these pointers, and a
-        // cycle among them must not hang a turn.
-        for (let depth = 0; current && depth <= rows.length; depth += 1) {
-            const node = current;
-            current = node.activeChildId ? byId.get(node.activeChildId) : undefined;
+        // `readChatActivePath` already walks the pointers with the cycle bound this needed a
+        // hand-written loop for while it was reading rows.
+        for (const node of readChatActivePath(doc, chatContainerId)) {
             if (node.containerId || !settled(node.status) || node.content.trim() === "") {
                 continue;
             }

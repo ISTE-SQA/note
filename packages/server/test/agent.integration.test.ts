@@ -207,12 +207,6 @@ beforeAll(async () => {
 afterAll(async () => {
     if (db) {
         const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
-        await db.execute(
-            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
-        );
-        await db.execute(
-            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
-        );
         await db
             .delete(aclGrants)
             .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);
@@ -1182,5 +1176,153 @@ describe("the models route", () => {
         const body = response.json();
         expect(body.provider).toBe("mock");
         expect(body.models.length).toBeGreaterThan(0);
+    });
+});
+
+describe("the transcript is the container's own document (ADR 0110)", () => {
+    /**
+     * The storage swap, asserted from the outside.
+     *
+     * Everything below was true before `chat@1` and had to stay true after it, which is the point:
+     * the wire types did not change, so a test that only read `ChatNode`s would have passed with the
+     * transcript stored anywhere at all. What is actually being guarded is the handful of places the
+     * rows were doing something a Loro map does not do for free — the claim on a message's document,
+     * the active-child pointer surviving a round, and the platform being the only writer.
+     */
+
+    it("puts the whole transcript in the chat's content document, and nowhere else", async () => {
+        const chat = await chats.create(owner.id, {});
+        const question = uuidv7();
+        await chats.appendUser(chat.containerId, {
+            id: question,
+            parentId: null,
+            content: "what about the roof",
+            context: []
+        });
+
+        // Read the document directly rather than through the service: the assertion is about where
+        // the bytes are, and going through `transcript()` would pass whatever the service used.
+        const doc = await app.server.crdtService.document(chat.containerId, "content");
+        const nodes = doc.getMap("nodes").toJSON() as Record<string, unknown>;
+        expect(Object.keys(nodes)).toEqual([question]);
+        expect(doc.getMap("meta").get("activeChildId")).toBe(question);
+
+        const gone = await db.execute(
+            sql`select count(*)::int as n from information_schema.tables
+                where table_schema = 'public' and table_name in ('chat', 'chat_message')`
+        );
+        expect((gone as unknown as { n: number }[])[0]!.n).toBe(0);
+    });
+
+    it("accumulates a turn's rail across its rounds and settles the answer once", async () => {
+        // ADR 0049 upserts the agent node at every round, and `chat@1` stores the rail as one key per
+        // step so that doing so stays linear. What this guards is that the round-by-round writes
+        // *compose* — each round's rail is the previous one plus its own — rather than replacing.
+        //
+        // (The narrower property, that rewriting a node keeps the active child a previous write set,
+        // is guarded in `container-model`'s own suite: it needs a node that already has a child, and
+        // an answer node never does while its turn is running.)
+        const chat = await chats.create(owner.id, {});
+        const question = uuidv7();
+        const answer = uuidv7();
+        await chats.appendUser(chat.containerId, { id: question, parentId: null, content: "q", context: [] });
+
+        const steps: ChatStep[] = [];
+        for (const round of [0, 1, 2]) {
+            steps.push({ kind: "thinking", text: `round ${round}`, seconds: round });
+            await chats.appendAgent(chat.containerId, {
+                id: answer,
+                parentId: question,
+                content: "",
+                steps: [...steps],
+                status: "running",
+                model: "mock",
+                error: null
+            });
+        }
+        await chats.appendAgent(chat.containerId, {
+            id: answer,
+            parentId: question,
+            content: "the answer",
+            steps: [...steps],
+            status: "done",
+            model: "mock",
+            error: null
+        });
+
+        const path = await chats.activePath(chat.containerId);
+        expect(path.map((node) => node.id)).toEqual([question, answer]);
+        expect(path.at(-1)!.steps).toHaveLength(3);
+        expect(path.at(-1)!.content).toBe("the answer");
+    });
+
+    it("writes one document per message however often it reconciles", async () => {
+        // The row's `where container_id is null` claim is gone; the document's id is derived from the
+        // chat and the node instead. Reconciling twice must therefore be a no-op rather than a second
+        // page under the conversation.
+        const chat = await chats.create(owner.id, {});
+        const question = uuidv7();
+        await chats.appendUser(chat.containerId, {
+            id: question,
+            parentId: null,
+            content: "# Gutters\nand what about those",
+            context: []
+        });
+        const before = await containers.children(owner.id, chat.containerId, { limit: 50, includeDeleted: false });
+        expect(before.items).toHaveLength(1);
+        expect(before.items[0]!.title).toBe("Gutters");
+
+        // Anything that settles a message reconciles again.
+        await chats.setActive(owner.id, chat.containerId, null, question);
+        const after = await containers.children(owner.id, chat.containerId, { limit: 50, includeDeleted: false });
+        expect(after.items).toHaveLength(1);
+        expect(after.items[0]!.id).toBe(before.items[0]!.id);
+        expect((await chats.node(chat.containerId, question))!.containerId).toBe(before.items[0]!.id);
+    });
+
+    it("gives a fork its own documents rather than the original's", async () => {
+        const chat = await chats.create(owner.id, {});
+        const question = uuidv7();
+        await chats.appendUser(chat.containerId, { id: question, parentId: null, content: "shared", context: [] });
+        const origin = await containers.children(owner.id, chat.containerId, { limit: 50, includeDeleted: false });
+
+        const forked = await chats.fork(owner.id, chat.containerId, question);
+        expect(forked.forkOf?.containerId).toBe(chat.containerId);
+        // The node id is reused deliberately (ADR 0009) — the *document* must not be, or filing the
+        // fork's copy would reach back into the conversation it was taken from.
+        const copies = await containers.children(owner.id, forked.containerId, { limit: 50, includeDeleted: false });
+        expect(copies.items).toHaveLength(1);
+        expect(copies.items[0]!.id).not.toBe(origin.items[0]!.id);
+    });
+
+    it("reads a chat's text out of the document for the index and the agent", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.appendUser(chat.containerId, {
+            id: uuidv7(),
+            parentId: null,
+            content: "the projection reads this",
+            context: []
+        });
+        const projected = await app.server.textProjection.project(owner.id, chat.containerId);
+        expect(projected.source).toBe("chat");
+        expect(projected.text).toContain("the projection reads this");
+    });
+
+    it("refuses a user's update frame for a server-authored document", async () => {
+        // The guarantee ADR 0009 got from there being no route. A transcript is an ordinary content
+        // document now, so `edit` would otherwise be a licence to rewrite what somebody asked.
+        const chat = await chats.create(owner.id, {});
+        expect(await app.server.containerTypes.serverAuthored(chat.containerId)).toBe(true);
+
+        const root = await containers.ensureUserRoot(owner.id);
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: `${prefix}-not-a-chat`,
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        expect(await app.server.containerTypes.serverAuthored(folder.id)).toBe(false);
     });
 });

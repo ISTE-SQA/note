@@ -1,6 +1,17 @@
 import {
-    chatNodeSchema,
-    chatStepSchema,
+    chatIsEmpty,
+    chatSchemaName,
+    linkChatNode,
+    readChatActivePath,
+    readChatMeta,
+    readChatNode,
+    readChatTranscript,
+    writeChatMeta,
+    writeChatNode,
+    writeChatSteps,
+    type ChatMeta
+} from "@note/container-model";
+import {
     type AgentMode,
     type ChatNodeStatus,
     type Chat,
@@ -12,19 +23,22 @@ import {
     type UpdateChatRequest
 } from "@note/protocol";
 import { toPlainText } from "@note/editor-model";
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import type { LoroDoc } from "loro-crdt";
 import type { AuthService } from "../auth/service.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
+import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { chatMessages, chats, containers, users, type ChatMessageRow } from "../db/schema.js";
+import { containers, users } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { ContentWriter } from "../containers/content.js";
 import { ChatMessageProjection } from "./message-projection.js";
 
 /**
- * The chat transcript: a **tree of messages** hanging off a chat container (Note.md §8.1, ADR 0009).
+ * The chat transcript: a **tree of messages** in the chat container's own Loro document
+ * (Note.md §8.1, ADR 0009 as amended, `chat@1`).
  *
  * The tree is the whole design. A linear list would make an edited prompt either destroy the answer
  * it produced or duplicate the conversation; a tree makes it a *sibling*, and the `< 1/2 >` switcher
@@ -32,11 +46,29 @@ import { ChatMessageProjection } from "./message-projection.js";
  * out of that shape and nothing else is needed:
  *
  *  - **send** — insert a node under a parent, and make it that parent's active child;
- *  - **switch** — bend one `active_child_id` pointer to a sibling;
+ *  - **switch** — bend one `activeChildId` pointer to a sibling;
  *  - **fork** — copy the active path down to a node into a *new* chat container, and carry on there.
  *
- * The active conversation is what you get by following `active_child_id` from the chat's root. Every
+ * The active conversation is what you get by following `activeChildId` from the chat's root. Every
  * node is kept, so nothing a person said is ever thrown away by an edit.
+ *
+ * ### Where it is stored, and why that changed
+ *
+ * It was two SQL tables, and §3.2 recorded them as the one deliberate exception to "content lives in
+ * a Loro document". ADR 0009 gave two reasons and neither survived: streaming would have been a write
+ * per token — but ADR 0049 already moved the durable write to the **round boundary**, which is the
+ * cadence this document has — and the shapes a transcript needs would have been modelled inside a
+ * CRDT with no opinion about them, which `workflow@1` has since done for a server-authored pointer
+ * graph. So a chat is now a container whose content is `chat@1`, like everything else.
+ *
+ * Two consequences worth naming, because they are the price:
+ *
+ *  - **The platform is the only writer.** A content document is writable by anybody holding `edit`,
+ *    which on a shared chat would be a licence to rewrite somebody else's questions. The type is
+ *    `serverAuthored`, and `ws/sync.ts` refuses an `update` frame for one — the guarantee ADR 0009
+ *    got from there being no route is now a rule instead of an absence.
+ *  - **A step is its own key.** See `chat-document.ts`: the rail is written once per round, and one
+ *    growing array value would make a turn quadratic in its own rounds.
  */
 
 /** The container type a chat is. Core, not a plugin — §8 makes the agent a platform feature. */
@@ -79,12 +111,18 @@ export class ChatService {
         private readonly db: Database,
         private readonly acl: AclService,
         private readonly containers: ContainerService,
+        private readonly crdt: CrdtService,
         // For `defaultChatFolderId`: where a chat with no place of its own goes is a per-user
         // preference now, not a container type.
         private readonly users: AuthService,
+        /** So a window with the conversation open sees the turn land rather than waiting for a reload. */
+        private readonly publish: (containerId: string, payload: Uint8Array) => void,
         private readonly log: Logger
     ) {
-        this.messages = new ChatMessageProjection(db, containers, log);
+        this.messages = new ChatMessageProjection(db, containers, crdt, log);
+        // The projection writes `containerId` onto the node it just filed, which is a change to the
+        // transcript like any other and has to reach the window that is watching it.
+        this.messages.publish = publish;
     }
 
     /**
@@ -117,7 +155,31 @@ export class ChatService {
     }
 
     /**
-     * Creates a chat container and its state row.
+     * Applies a change to the transcript and puts it on the wire.
+     *
+     * The one write path. `CrdtService.mutate` is what the platform uses to author a document it owns
+     * — the same door `WorkflowAuthoring` and `ContentWriter` go through — and it does not pass the
+     * `serverAuthored` guard in `ws/sync.ts`, which only stands between a *user connection* and this
+     * document.
+     */
+    private async write<T>(containerId: string, mutation: (doc: LoroDoc) => T): Promise<T> {
+        let result!: T;
+        const applied = await this.crdt.mutate(containerId, "content", (doc) => {
+            result = mutation(doc);
+        });
+        if (applied) {
+            this.publish(containerId, applied.payload);
+        }
+        return result;
+    }
+
+    /** The transcript document, for the reads. */
+    private async doc(containerId: string): Promise<LoroDoc> {
+        return this.crdt.document(containerId, "content");
+    }
+
+    /**
+     * Creates a chat container.
      *
      * A chat goes in an ordinary folder now, so where a *placeless* one goes is a preference rather
      * than a type. The rail's agent button has no place in mind — a chat started from the panel is a
@@ -135,8 +197,7 @@ export class ChatService {
             config: null,
             linkTo: null
         });
-        const [row] = await this.db.insert(chats).values({ containerId: container.id }).returning();
-        return this.toDto(row!, container.title);
+        return this.ensure(userId, container.id);
     }
 
     /**
@@ -185,30 +246,23 @@ export class ChatService {
     }
 
     /**
-     * The chat's state, creating the row if the container was made through the ordinary container API
-     * (the sidebar's "New…" menu, an import, a test). A chat container without a chat row is a chat
-     * with no messages, not an error — the row carries state, not existence.
+     * The chat's state.
+     *
+     * There is nothing to create any more: a chat container made through the ordinary container API
+     * (the sidebar's "New…" menu, an import, a test) has an empty `chat@1` document from the moment
+     * it exists, which is exactly what a chat with no messages is. The name is kept because every
+     * caller reads as "make sure this is a chat and give me its state", which is still what it does.
      */
     async ensure(userId: string, containerId: string): Promise<Chat> {
         const container = await this.containers.get(userId, containerId);
         if (container.type !== chatContainerType) {
             throw badRequest("That container is not a chat");
         }
-        const [existing] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
-        if (existing) {
-            return this.toDto(existing, container.title);
-        }
-        const [created] = await this.db
-            .insert(chats)
-            .values({ containerId })
-            // Two windows opening the same fresh chat at once is a race the database can settle.
-            .onConflictDoNothing()
-            .returning();
-        if (created) {
-            return this.toDto(created, container.title);
-        }
-        const [row] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
-        return this.toDto(row!, container.title);
+        const meta = readChatMeta(await this.doc(containerId));
+        return this.toDto(containerId, container.title, container.ownerId, meta, {
+            createdAt: container.createdAt,
+            updatedAt: container.updatedAt
+        });
     }
 
     /**
@@ -216,15 +270,25 @@ export class ChatService {
      *
      * Scoped to ownership rather than to permission on purpose: a chat shared with you is a container
      * in your sidebar like any other, and it does not belong in the list of conversations *you* have
-     * been having. Ordered by the chat's own `updated_at`, which a turn bumps and a rename does not.
+     * been having.
+     *
+     * Ordered by the **container's** `updated_at`, which is the change this made: there is no longer a
+     * `chat` row with a timestamp of its own, so a turn bumps the container (see {@link touch}) and a
+     * rename bumps it too. That is a real difference — renaming a conversation moves it up the recent
+     * list — and it is the uniform answer rather than a second notion of "recent" for one type.
      */
     async list(userId: string, limit = 30): Promise<ChatSummary[]> {
         const rows = await this.db
-            .select({ containerId: chats.containerId, title: containers.title, updatedAt: chats.updatedAt })
-            .from(chats)
-            .innerJoin(containers, eq(containers.id, chats.containerId))
-            .where(and(eq(containers.ownerId, userId), isNull(containers.deletedAt)))
-            .orderBy(desc(chats.updatedAt))
+            .select({ containerId: containers.id, title: containers.title, updatedAt: containers.updatedAt })
+            .from(containers)
+            .where(
+                and(
+                    eq(containers.ownerId, userId),
+                    eq(containers.type, chatContainerType),
+                    isNull(containers.deletedAt)
+                )
+            )
+            .orderBy(desc(containers.updatedAt))
             .limit(limit);
         return rows.map((row) => ({ ...row, updatedAt: row.updatedAt.toISOString() }));
     }
@@ -232,27 +296,21 @@ export class ChatService {
     /** Every node, not just the active path: the versions are what the switcher walks. */
     async transcript(userId: string, containerId: string): Promise<ChatTranscript> {
         const chat = await this.ensure(userId, containerId);
-        const rows = await this.db
-            .select()
-            .from(chatMessages)
-            .where(eq(chatMessages.chatId, containerId))
-            .orderBy(asc(chatMessages.createdAt));
-        return { chat, nodes: rows.map(toNode) };
+        const { nodes } = readChatTranscript(await this.doc(containerId), containerId);
+        return { chat, nodes };
     }
 
     async update(userId: string, containerId: string, patch: UpdateChatRequest): Promise<Chat> {
         await this.acl.require(userId, containerId, "edit");
-        const chat = await this.ensure(userId, containerId);
-        const [row] = await this.db
-            .update(chats)
-            .set({
+        await this.ensure(userId, containerId);
+        await this.write(containerId, (doc) => {
+            writeChatMeta(doc, {
                 ...(patch.model !== undefined && { model: patch.model }),
-                ...(patch.mode !== undefined && { mode: patch.mode }),
-                updatedAt: new Date()
-            })
-            .where(eq(chats.containerId, containerId))
-            .returning();
-        return this.toDto(row!, chat.title);
+                ...(patch.mode !== undefined && { mode: patch.mode })
+            });
+        });
+        await this.touch(containerId);
+        return this.ensure(userId, containerId);
     }
 
     /**
@@ -270,19 +328,7 @@ export class ChatService {
             // Pointing a parent at somebody else's child would detach a branch and orphan another.
             throw conflict("That message is not a child of that branch point");
         }
-        if (parentId === null) {
-            await this.db
-                .update(chats)
-                .set({ activeChildId: childId, updatedAt: new Date() })
-                .where(eq(chats.containerId, containerId));
-            await this.project(containerId);
-            return;
-        }
-        await this.db
-            .update(chatMessages)
-            .set({ activeChildId: childId })
-            .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, parentId)));
-        await this.touch(containerId);
+        await this.link(containerId, parentId, childId);
         // The whole conversation below the switch point is a different conversation now, so the rows
         // under it are different rows.
         await this.project(containerId);
@@ -314,68 +360,51 @@ export class ChatService {
             config: null,
             linkTo: null
         });
-        const [row] = await this.db
-            .insert(chats)
-            .values({
-                containerId: created.id,
+
+        await this.write(created.id, (doc) => {
+            writeChatMeta(doc, {
                 model: origin.model,
                 activeChildId: inherited[0]?.id ?? null,
                 forkOfContainerId: containerId,
-                forkAtNodeId: atNodeId
-            })
-            .returning();
-
-        if (inherited.length > 0) {
-            await this.db.insert(chatMessages).values(
-                inherited.map((node, index) => ({
+                forkAtNodeId: atNodeId,
+                createdAt: new Date().toISOString()
+            });
+            inherited.forEach((node, index) => {
+                writeChatNode(doc, {
                     id: node.id,
-                    chatId: created.id,
                     parentId: node.parentId,
                     // The last inherited node is a leaf again: what follows it is the fork's own future.
                     activeChildId: inherited[index + 1]?.id ?? null,
                     role: node.role,
                     content: node.content,
-                    steps: node.steps as unknown[],
                     status: node.status,
                     model: node.model,
                     error: node.error,
-                    context: node.context
-                }))
-            );
-        }
+                    context: node.context,
+                    // Not the origin's documents: a fork's messages are its own, so filing one of them
+                    // does not reach back into the conversation it was taken from. The projection
+                    // writes fresh ones below.
+                    containerId: null,
+                    createdAt: node.createdAt
+                });
+                writeChatSteps(doc, node.id, node.steps);
+            });
+        });
+
         this.log.debug({ from: containerId, to: created.id, at: atNodeId }, "forked a chat");
-        // The copy carries the messages it inherited, and they are copies: a fork's documents are its
-        // own, so filing one of them does not reach back into the conversation it was taken from.
         await this.project(created.id);
-        return this.toDto(row!, created.title);
+        return this.ensure(userId, created.id);
     }
 
     // --- what the turn runtime uses ----------------------------------------------------------------
 
-    /** The conversation as it is displayed: root, then `active_child_id` all the way down. */
+    /** The conversation as it is displayed: root, then `activeChildId` all the way down. */
     async activePath(containerId: string): Promise<ChatNode[]> {
-        const rows = await this.db.select().from(chatMessages).where(eq(chatMessages.chatId, containerId));
-        const byId = new Map(rows.map((row) => [row.id, row]));
-        const [chat] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
-
-        const path: ChatNode[] = [];
-        let current = chat?.activeChildId ? byId.get(chat.activeChildId) : undefined;
-        // Bounded by the node count: a cycle in the pointers would otherwise be an infinite loop, and
-        // the pointers are written by three different operations.
-        for (let depth = 0; current && depth <= rows.length; depth += 1) {
-            path.push(toNode(current));
-            current = current.activeChildId ? byId.get(current.activeChildId) : undefined;
-        }
-        return path;
+        return readChatActivePath(await this.doc(containerId), containerId);
     }
 
     async node(containerId: string, nodeId: string): Promise<ChatNode | undefined> {
-        const [row] = await this.db
-            .select()
-            .from(chatMessages)
-            .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, nodeId)))
-            .limit(1);
-        return row ? toNode(row) : undefined;
+        return readChatNode(await this.doc(containerId), containerId, nodeId);
     }
 
     /**
@@ -388,63 +417,59 @@ export class ChatService {
         if (await this.node(containerId, node.id)) {
             throw conflict("That message id already exists in this chat");
         }
-        const [row] = await this.db
-            .insert(chatMessages)
-            .values({
+        await this.write(containerId, (doc) => {
+            writeChatNode(doc, {
                 id: node.id,
-                chatId: containerId,
                 parentId: node.parentId,
+                activeChildId: null,
                 role: "user",
                 content: node.content,
-                context: node.context
-            })
-            .returning();
-        await this.link(containerId, node.parentId, node.id);
+                status: "done",
+                model: null,
+                error: null,
+                context: node.context,
+                containerId: null,
+                createdAt: new Date().toISOString()
+            });
+            this.pointAt(doc, node.parentId, node.id);
+        });
+        await this.touch(containerId);
         await this.nameFromFirstPrompt(containerId, node.content);
         // A prompt is a message too, and this is where it lands as a document. Re-read afterwards
-        // rather than returning the inserted row: the projection has just written `container_id` onto
-        // it, and a node that reaches the browser without it is a message with no page — which is what
-        // the transcript renders, and what the table import needs (ADR 0051).
+        // rather than returning what was written: the projection has just put `containerId` on it, and
+        // a node that reaches the browser without it is a message with no page — which is what the
+        // transcript renders, and what the table import needs (ADR 0051).
         await this.project(containerId);
-        return (await this.node(containerId, node.id)) ?? toNode(row!);
+        return (await this.node(containerId, node.id))!;
     }
 
-    /** Stores a settled answer. Called once per turn, when the stream is over. */
+    /** Stores an answer. Called at every round of a running turn, and once more when it settles. */
     async appendAgent(containerId: string, node: AppendAgentNode): Promise<ChatNode> {
-        const [row] = await this.db
-            .insert(chatMessages)
-            .values({
+        await this.write(containerId, (doc) => {
+            const existing = readChatNode(doc, containerId, node.id);
+            writeChatNode(doc, {
                 id: node.id,
-                chatId: containerId,
                 parentId: node.parentId,
                 role: "agent",
                 content: node.content,
-                steps: node.steps as unknown[],
                 status: node.status,
                 model: node.model,
-                error: node.error
-            })
-            .onConflictDoUpdate({
-                target: [chatMessages.chatId, chatMessages.id],
-                set: {
-                    content: node.content,
-                    steps: node.steps as unknown[],
-                    status: node.status,
-                    model: node.model,
-                    error: node.error
-                }
-            })
-            .returning();
-        await this.link(containerId, node.parentId, node.id);
+                error: node.error,
+                context: existing?.context ?? [],
+                containerId: existing?.containerId ?? null,
+                createdAt: existing?.createdAt ?? new Date().toISOString()
+            });
+            writeChatSteps(doc, node.id, node.steps);
+            this.pointAt(doc, node.parentId, node.id);
+        });
+        await this.touch(containerId);
         // Only once the turn has settled. This is called at every round of a running turn (ADR 0049),
         // and a projection that ran on each of them would go looking for work it cannot do yet — on
         // the path a person is waiting on.
         if (node.status !== "running" && node.status !== "awaiting") {
             await this.project(containerId);
-            // As in `appendUser`: a settled node has to carry the document the projection just wrote.
-            return (await this.node(containerId, node.id)) ?? toNode(row!);
         }
-        return toNode(row!);
+        return (await this.node(containerId, node.id))!;
     }
 
     /**
@@ -456,25 +481,26 @@ export class ChatService {
      * covers is the path it was made from, and `summaryThrough` names the node it reaches.
      */
     async setSummary(containerId: string, summary: string, throughNodeId: string): Promise<void> {
-        await this.db
-            .update(chats)
-            .set({ summary, summaryThroughNodeId: throughNodeId, updatedAt: new Date() })
-            .where(eq(chats.containerId, containerId));
+        await this.write(containerId, (doc) => {
+            writeChatMeta(doc, { summary, summaryThroughNodeId: throughNodeId });
+        });
+        await this.touch(containerId);
     }
 
-    /** Points a parent (or the chat itself) at its new active child. */
-    private async link(containerId: string, parentId: string | null, childId: string): Promise<void> {
+    /** Points a parent (or the chat itself) at its new active child, inside an open mutation. */
+    private pointAt(doc: LoroDoc, parentId: string | null, childId: string): void {
         if (parentId === null) {
-            await this.db
-                .update(chats)
-                .set({ activeChildId: childId, updatedAt: new Date() })
-                .where(eq(chats.containerId, containerId));
+            writeChatMeta(doc, { activeChildId: childId });
             return;
         }
-        await this.db
-            .update(chatMessages)
-            .set({ activeChildId: childId })
-            .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, parentId)));
+        linkChatNode(doc, parentId, childId);
+    }
+
+    /** The same, as its own write. */
+    private async link(containerId: string, parentId: string | null, childId: string): Promise<void> {
+        await this.write(containerId, (doc) => {
+            this.pointAt(doc, parentId, childId);
+        });
         await this.touch(containerId);
     }
 
@@ -505,23 +531,37 @@ export class ChatService {
         this.containers.emit({ containerId, parentId: container.parentId, change: "updated" });
     }
 
+    /**
+     * Marks the conversation as having just been used.
+     *
+     * The container's own column, because the chat's is gone. Deliberately not routed through
+     * `ContainerService`: this is not a change to the container — nothing about its title, place or
+     * permissions moved — and announcing one on every round of a turn would put a tree event on every
+     * socket forty times an answer.
+     */
     private async touch(containerId: string): Promise<void> {
-        await this.db.update(chats).set({ updatedAt: new Date() }).where(eq(chats.containerId, containerId));
+        await this.db.update(containers).set({ updatedAt: new Date() }).where(eq(containers.id, containerId));
     }
 
-    private async toDto(row: typeof chats.$inferSelect, title: string): Promise<Chat> {
+    private async toDto(
+        containerId: string,
+        title: string,
+        ownerId: string,
+        meta: ChatMeta,
+        stamps: { createdAt: string; updatedAt: string }
+    ): Promise<Chat> {
         return {
-            containerId: row.containerId,
+            containerId,
             title,
-            model: row.model,
-            mode: row.mode,
-            effectiveMode: await this.modeOf(row),
-            activeChildId: row.activeChildId,
-            forkOf: await this.forkOrigin(row),
-            summary: row.summary,
-            summaryThrough: row.summaryThroughNodeId,
-            createdAt: row.createdAt.toISOString(),
-            updatedAt: row.updatedAt.toISOString()
+            model: meta.model,
+            mode: meta.mode,
+            effectiveMode: await this.modeOf(ownerId, meta.mode),
+            activeChildId: meta.activeChildId,
+            forkOf: await this.forkOrigin(meta),
+            summary: meta.summary,
+            summaryThrough: meta.summaryThroughNodeId,
+            createdAt: meta.createdAt ?? stamps.createdAt,
+            updatedAt: stamps.updatedAt
         };
     }
 
@@ -536,30 +576,29 @@ export class ChatService {
      * The **owner's** default and not the reader's: a shared chat has one mode, and which it is
      * cannot depend on who happens to have it open.
      */
-    async modeOf(row: typeof chats.$inferSelect): Promise<AgentMode> {
-        if (row.mode) {
-            return row.mode;
-        }
-        const [container] = await this.db
-            .select({ ownerId: containers.ownerId })
-            .from(containers)
-            .where(eq(containers.id, row.containerId))
-            .limit(1);
-        if (!container) {
-            return "ask";
+    async modeOf(ownerId: string, declared: AgentMode | null): Promise<AgentMode> {
+        if (declared) {
+            return declared;
         }
         const [user] = await this.db
             .select({ settings: users.settings })
             .from(users)
-            .where(eq(users.id, container.ownerId))
+            .where(eq(users.id, ownerId))
             .limit(1);
         return user?.settings?.defaultAgentMode ?? "ask";
     }
 
-    /** The mode of a chat by id, for a caller holding no row — the turn runtime. */
+    /** The mode of a chat by id, for a caller holding no container — the turn runtime. */
     async mode(containerId: string): Promise<AgentMode> {
-        const [row] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
-        return row ? this.modeOf(row) : "ask";
+        const [container] = await this.db
+            .select({ ownerId: containers.ownerId })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!container) {
+            return "ask";
+        }
+        return this.modeOf(container.ownerId, readChatMeta(await this.doc(containerId)).mode);
     }
 
     /**
@@ -567,46 +606,21 @@ export class ChatService {
      * link labelled with a name from three renames ago is a link to somewhere the reader does not
      * recognise. A deleted origin degrades to no divider at all rather than to a dead link.
      */
-    private async forkOrigin(row: typeof chats.$inferSelect): Promise<Chat["forkOf"]> {
-        if (!row.forkOfContainerId || !row.forkAtNodeId) {
+    private async forkOrigin(meta: ChatMeta): Promise<Chat["forkOf"]> {
+        if (!meta.forkOfContainerId || !meta.forkAtNodeId) {
             return null;
         }
         const [origin] = await this.db
             .select({ title: containers.title, deletedAt: containers.deletedAt })
             .from(containers)
-            .where(eq(containers.id, row.forkOfContainerId))
+            .where(eq(containers.id, meta.forkOfContainerId))
             .limit(1);
         if (!origin || origin.deletedAt) {
             return null;
         }
-        return { containerId: row.forkOfContainerId, title: origin.title, at: row.forkAtNodeId };
+        return { containerId: meta.forkOfContainerId, title: origin.title, at: meta.forkAtNodeId };
     }
 }
 
-function toNode(row: ChatMessageRow): ChatNode {
-    // Parsed rather than cast: `steps` is JSON the platform wrote, but it was written by an older
-    // build the moment this file changes, and a step shape that no longer validates should degrade to
-    // "no steps" rather than break a whole transcript.
-    return chatNodeSchema.parse({
-        id: row.id,
-        chatId: row.chatId,
-        parentId: row.parentId,
-        activeChildId: row.activeChildId,
-        role: row.role,
-        content: row.content,
-        steps: safeSteps(row.steps),
-        status: row.status,
-        model: row.model,
-        error: row.error,
-        context: row.context,
-        containerId: row.containerId,
-        createdAt: row.createdAt.toISOString()
-    });
-}
-
-function safeSteps(value: unknown): unknown[] {
-    if (!Array.isArray(value)) {
-        return [];
-    }
-    return value.filter((step) => chatStepSchema.safeParse(step).success);
-}
+/** Re-exported so callers do not have to reach into `@note/container-model` for one constant. */
+export { chatSchemaName, chatIsEmpty };

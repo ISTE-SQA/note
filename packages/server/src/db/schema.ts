@@ -771,75 +771,23 @@ export const plugins = pgTable(
 export type PluginRow = typeof plugins.$inferSelect;
 
 // --- the agent's chats -------------------------------------------------------------------------------
+//
+// A chat's *transcript* is not here. It was `chat` and `chat_message` — §3.2's one exception to
+// "content lives in a Loro document" — and it is now the container's own `chat@1` document, written
+// by `ChatService` through `CrdtService.mutate` and read by `container-model/chat-document.ts`.
+//
+// What stays is what was never content: a turn in flight, and the record of what somebody consented
+// to. A `chat_turn` is to a chat what `workflow_run` is to a workflow, and nobody has ever called
+// that an exception either. Each keys off the chat *container*, because that is all a chat is now.
 
-export const chatRole = pgEnum("chat_role", ["user", "agent"]);
-/**
- * How much a chat's turns may do without stopping to ask (ADR 0035).
- *
- * On the **chat** rather than on the user or on the turn. Not the user, because the same person wants
- * `auto` while the assistant is drafting in a scratch folder and `ask` while it is loose in a shared
- * tree — and those are two conversations, not two accounts. Not the turn, because a setting that
- * resets every message is a setting nobody can rely on, and because reopening a conversation should
- * show what it was running under.
- */
-export const agentMode = pgEnum("agent_mode", ["auto", "ask"]);
-/**
- * `running` and `awaiting` are new in ADR 0049: an agent node is written when its turn starts rather
- * than when it settles, so a reload during a turn shows the answer so far instead of a prompt with
- * nothing under it. Every node written before that ADR is one of the three settled values.
- */
-export const chatNodeStatus = pgEnum("chat_node_status", ["running", "awaiting", "done", "error", "aborted"]);
+// `chat_role`, `agent_mode` and `chat_node_status` were Postgres enums until the transcript became a
+// document. All three described a *message*, so all three left with `chat_message`: the role, the
+// status and the mode are fields of `chat@1` now, validated by the protocol's zod schemas on the way
+// out of the document rather than by the column on the way into a row.
+//
+// `chat_turn_state` below is a different enum with overlapping values and stays, because a turn is
+// still a row.
 
-/**
- * A chat's own state (Note.md §8.1, ADR 0009). The transcript is *not* a CRDT document: the agent is
- * the only writer of an answer, a turn lands whole or not at all, and the branching the UI needs —
- * edit, retry, fork — is a pointer flip rather than a text merge. There is nothing here for a merge
- * algorithm to decide, so the platform's one exception to "content lives in a Loro doc" is written
- * down in an ADR rather than assumed.
- *
- * Keyed by the chat *container*, which is what carries the title, the ACL and the place in the tree.
- */
-export const chats = pgTable("chat", {
-    containerId: uuid("container_id")
-        .primaryKey()
-        .references(() => containers.id, { onDelete: "cascade" }),
-    /** The first node of the active path. Null until the first turn. */
-    activeChildId: uuid("active_child_id"),
-    /** The model the next turn uses. Null means the instance default. */
-    model: text("model"),
-    /**
-     * Null means "whatever the user's default is at the time" (`UserSettings.defaultAgentMode`),
-     * rather than a copy of it taken when the chat was made. A chat created before somebody changed
-     * their mind about auto mode should follow the change, and a chat where they set it explicitly
-     * should not — which is exactly the difference between null and a value.
-     */
-    mode: agentMode("mode"),
-    /** Set on a fork: the chat it was taken from, and the node it was taken at. */
-    forkOfContainerId: uuid("fork_of_container_id").references(() => containers.id, { onDelete: "set null" }),
-    forkAtNodeId: uuid("fork_at_node_id"),
-    /**
-     * A summary of everything before {@link summaryThroughNodeId}, and the node it reaches (ADR 0050).
-     *
-     * Written when the conversation outgrows what is worth sending, and sent in place of the messages
-     * it stands for. The transcript itself is **not** touched: every message is still a row, still in
-     * the tree, still searchable. Only what goes to the model is shortened, which is why this lives
-     * here rather than replacing anything.
-     */
-    summary: text("summary"),
-    summaryThroughNodeId: uuid("summary_through_node_id"),
-    createdAt,
-    updatedAt
-});
-
-/**
- * One message. A **tree**, not a list: `parentId` is the message it follows and `activeChildId` says
- * which of its children the conversation currently continues with. Editing a prompt or retrying an
- * answer inserts a sibling, and the `< 1/2 >` switcher walks the siblings of a parent.
- *
- * Node ids come from the client so that an optimistically rendered message and the stored one are the
- * same object. They are UUIDs and unique per chat only — a fork copies a prefix under a new chat id
- * without touching the rows it copied.
- */
 /**
  * A plugin's settings **for one user**, beside `plugin.settings`, which is the installation's.
  *
@@ -864,46 +812,6 @@ export const pluginUserSettings = pgTable(
     (table) => [primaryKey({ columns: [table.userId, table.pluginId] })]
 );
 
-export const chatMessages = pgTable(
-    "chat_message",
-    {
-        id: uuid("id").notNull(),
-        chatId: uuid("chat_id")
-            .notNull()
-            .references(() => chats.containerId, { onDelete: "cascade" }),
-        parentId: uuid("parent_id"),
-        activeChildId: uuid("active_child_id"),
-        role: chatRole("role").notNull(),
-        content: text("content").notNull().default(""),
-        /** The visible timeline: thinking blocks and tool calls, in order (`ChatStep[]`). */
-        steps: jsonb("steps").$type<unknown[]>().notNull().default([]),
-        status: chatNodeStatus("status").notNull().default("done"),
-        model: text("model"),
-        error: text("error"),
-        /** The containers this turn was given as context — the view group's open tabs (§8.1). */
-        context: jsonb("context").$type<string[]>().notNull().default([]),
-        /**
-         * The **document** this message was written into (ADR 0051).
-         *
-         * A message is a row here and a container in the tree: the row is the transcript, and the
-         * document is the thing you can link to, embed, drag beside the work it is about and read on
-         * its own. The link is a column rather than a search of the chat's children because a document
-         * is an ordinary container the moment it exists — somebody may move it, and a projection that
-         * located it by looking under the chat would decide it was missing and write a second one.
-         *
-         * No foreign key on purpose: the document may be deleted, and a deleted document must not
-         * take the message it mirrors with it. A dangling id means "there was one, and it is gone",
-         * which is what stops the projection from silently making another.
-         */
-        containerId: uuid("container_id"),
-        createdAt
-    },
-    (table) => [
-        primaryKey({ name: "chat_message_pk", columns: [table.chatId, table.id] }),
-        index("chat_message_parent_idx").on(table.chatId, table.parentId)
-    ]
-);
-
 /**
  * "Approve, and stop asking about this in this conversation" (ADR 0035).
  *
@@ -920,7 +828,7 @@ export const agentGrants = pgTable(
     {
         chatId: uuid("chat_id")
             .notNull()
-            .references(() => chats.containerId, { onDelete: "cascade" }),
+            .references(() => containers.id, { onDelete: "cascade" }),
         /** The operation's name, as the registry knows it — `move_container`, `run_action`. */
         tool: text("tool").notNull(),
         /** Who said so. A chat can be shared, and "who stopped the asking" is worth being able to answer. */
@@ -955,7 +863,7 @@ export const agentOwned = pgTable(
     {
         chatId: uuid("chat_id")
             .notNull()
-            .references(() => chats.containerId, { onDelete: "cascade" }),
+            .references(() => containers.id, { onDelete: "cascade" }),
         containerId: uuid("container_id")
             .notNull()
             .references(() => containers.id, { onDelete: "cascade" }),
@@ -983,7 +891,7 @@ export const chatTurns = pgTable(
         id: uuid("id").primaryKey(),
         chatId: uuid("chat_id")
             .notNull()
-            .references(() => chats.containerId, { onDelete: "cascade" }),
+            .references(() => containers.id, { onDelete: "cascade" }),
         userId: uuid("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
@@ -1052,7 +960,7 @@ export const agentApprovals = pgTable(
         userId: uuid("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
-        chatId: uuid("chat_id").references(() => chats.containerId, { onDelete: "cascade" }),
+        chatId: uuid("chat_id").references(() => containers.id, { onDelete: "cascade" }),
         /** The operation's name, as the registry knows it. */
         tool: text("tool").notNull(),
         /** `write` or `confirm` — the two classes that can ask. */
@@ -1076,10 +984,8 @@ export const agentApprovals = pgTable(
 export type ChatTurnRow = typeof chatTurns.$inferSelect;
 export type AgentApprovalRow = typeof agentApprovals.$inferSelect;
 
-export type ChatRow = typeof chats.$inferSelect;
 export type AgentGrantRow = typeof agentGrants.$inferSelect;
 export type AgentOwnedRow = typeof agentOwned.$inferSelect;
-export type ChatMessageRow = typeof chatMessages.$inferSelect;
 
 export type ContainerRow = typeof containers.$inferSelect;
 export type NewContainerRow = typeof containers.$inferInsert;

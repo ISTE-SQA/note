@@ -4,12 +4,11 @@ import { and, eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApprovalService } from "../src/agent/approvals.js";
-import { ChatService } from "../src/agent/chats.js";
+import type { ChatService } from "../src/agent/chats.js";
 import type { LlmProvider } from "../src/agent/provider.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AgentTurns } from "../src/agent/turns.js";
 import { hashPassword } from "../src/auth/passwords.js";
-import { AuthService } from "../src/auth/service.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
 import { ContainerTypeRegistry } from "../src/containers/registry.js";
@@ -160,13 +159,10 @@ beforeAll(async () => {
     close = owned.close;
     app = await buildApp(config, { db });
     containers = app.server.containerService;
-    chats = new ChatService(
-        db,
-        new AclService(db),
-        containers,
-        new AuthService(db, config, app.server.log),
-        app.server.log
-    );
+    // The app's own, rather than a second one built here: a chat's transcript is its container's
+    // `chat@1` document now, so a service without the CRDT publisher would write turns that no open
+    // window ever hears about — which is exactly the thing these tests are about.
+    chats = app.server.chats;
 
     await db.insert(users).values({
         id: owner.id,
@@ -184,12 +180,6 @@ afterAll(async () => {
         const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
         await db.execute(sql`delete from chat_turn where user_id in ${ids}`);
         await db.execute(sql`delete from agent_approval where user_id in ${ids}`);
-        await db.execute(
-            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
-        );
-        await db.execute(
-            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
-        );
         await db
             .delete(aclGrants)
             .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);

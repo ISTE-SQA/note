@@ -169,12 +169,6 @@ afterAll(async () => {
             sql`delete from agent_grant where chat_id in (select id from container where owner_id in ${ids})`
         );
         await db.execute(sql`delete from agent_approval where user_id in ${ids}`);
-        await db.execute(
-            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
-        );
-        await db.execute(
-            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
-        );
         await db
             .delete(aclGrants)
             .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);

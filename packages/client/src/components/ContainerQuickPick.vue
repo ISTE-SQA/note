@@ -405,11 +405,28 @@ const chosen = computed(() => active.value ?? keys.value[0]);
 /**
  * `/` walks. Typing it takes the best match for what was in front of it and goes in — so `pro/` is
  * "into Projects", and the field is a path again rather than a query with a slash in it.
+ *
+ * **A slash typed before the folder has answered waits for the answer.** Entering a folder asks for
+ * its children, and somebody typing a path does not pause between segments: `Tests/Place/` arrives
+ * with the listing of `Tests` still on its way, and a walk that judged the second slash against an
+ * empty list swallowed it — the field then read `Place`, a query, and the reader was left standing one
+ * level short of where they had typed themselves. So while the listing is pending the slash stays,
+ * and it is judged again the moment the folder has something to say. Only a folder that has answered
+ * and has nothing that matches gives the slash back as a keystroke to be undone.
  */
 watch(text, (value) => {
-    if (!value.endsWith("/")) {
-        return;
+    if (value.endsWith("/")) {
+        walk(value);
     }
+});
+
+watch(listPending, (pending) => {
+    if (!pending && text.value.endsWith("/")) {
+        walk(text.value);
+    }
+});
+
+function walk(value: string): void {
     const { segments } = splitPath(value);
     const last = segments.at(-1);
     const target = last
@@ -421,11 +438,11 @@ watch(text, (value) => {
     } else if (!last) {
         text.value = "";
         goTo(undefined);
-    } else {
+    } else if (!listPending.value) {
         // Nothing to go into: leave the slash alone rather than swallowing a keystroke silently.
         text.value = value.slice(0, -1);
     }
-});
+}
 
 function onKeydown(event: KeyboardEvent): void {
     switch (event.key) {

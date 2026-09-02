@@ -77,6 +77,7 @@ test.describe("the plugin system", () => {
         const admin = await adminApi();
         await install(admin.api, admin.token, "directory");
         await install(admin.api, admin.token, "probe");
+        await install(admin.api, admin.token, "disposable");
         // The fixture directory every test here right-clicks to make a probe in. Made rather than
         // assumed: `globalSetup` deletes it at the start of a run, the spec files run in parallel in
         // accounts of their own, and a file that waits for another file to create its fixtures is a
@@ -230,7 +231,25 @@ test.describe("the plugin system", () => {
         const probeAgain = dialog.locator("[data-slot=plugin-row]").filter({ hasText: "Isolation probe" });
         await expect(probeAgain.getByLabel("Heading label")).toHaveValue("Probe under test");
 
-        await probeAgain.getByRole("switch", { name: "Enable Isolation probe" }).click();
+        await closeSettings(page);
+
+        /*
+         * **The switch is thrown on the disposable fixture, never on the probe.**
+         *
+         * Disabling a plugin takes its container types out of the registry for the whole *instance*,
+         * and the suite's isolation is per account: for the second this test spends with a plugin
+         * off, every other worker has it off too. Eight tests in `containers.spec.ts` and
+         * `shell.spec.ts` draw probe containers, and they were failing here — a pane unmounting
+         * mid-test, taking a half-typed search with it — with nothing in the failure to connect it to
+         * this file. `dev.note.disposable` exists so that this gesture is safe: one type, one line of
+         * text, and nothing anywhere depends on it.
+         */
+        const spare = `Disposable ${Date.now()}`;
+        await createDisposable(page, spare);
+
+        await openSettings(page, "Plugins");
+        const disposable = dialog.locator("[data-slot=plugin-row]").filter({ hasText: "Disposable fixture" });
+        await disposable.getByRole("switch", { name: "Enable Disposable fixture" }).click();
         await closeSettings(page);
 
         // The container is still there; nothing renders it any more, and the shell says exactly that.
@@ -241,12 +260,12 @@ test.describe("the plugin system", () => {
         await openSettings(page, "Plugins");
         await dialog
             .locator("[data-slot=plugin-row]")
-            .filter({ hasText: "Isolation probe" })
-            .getByRole("switch", { name: "Enable Isolation probe" })
+            .filter({ hasText: "Disposable fixture" })
+            .getByRole("switch", { name: "Enable Disposable fixture" })
             .click();
         await closeSettings(page);
 
-        await expect(page.getByTestId("probe-heading")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("disposable-body")).toBeVisible({ timeout: 15_000 });
     });
 });
 
@@ -262,6 +281,19 @@ async function closeSettings(page: Page): Promise<void> {
 }
 
 /** Creates a probe container inside the fixture directory, through its context menu, and opens it. */
+/** Creates a disposable-fixture container inside the fixture directory, and opens it. */
+async function createDisposable(page: Page, title: string): Promise<void> {
+    await row(page, testsRoot).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New\u2026" }).click();
+    await page.getByRole("menuitem", { name: "Disposable", exact: true }).click();
+    const editor = page.getByLabel("Container name");
+    await expect(editor).toBeFocused();
+    await editor.fill(title);
+    await editor.press("Enter");
+    await row(page, title).click();
+    await expect(page.getByTestId("disposable-body")).toBeVisible({ timeout: 15_000 });
+}
+
 async function createProbe(page: Page, title: string): Promise<void> {
     await row(page, testsRoot).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New…" }).click();

@@ -19,9 +19,11 @@ import {
  * another. `chat` and `workflow` are here because the agent and the canvas are plugins now (ADR 0052)
  * — without them those containers open as unknown types and the agent's button is not drawn at all.
  * `table` because a chat imports a markdown table into one (ADR 0051), and `hylimo` because
- * `diagrams.spec.ts` opens one (ADR 0085).
+ * `diagrams.spec.ts` opens one (ADR 0085). `disposable` is the one nothing depends on, which is what
+ * it is for: `plugins.spec.ts` disables it, and a plugin is disabled for the whole instance rather
+ * than for the worker that did it.
  */
-const firstParty = ["chat", "directory", "document", "file", "hylimo", "probe", "table", "workflow"];
+const firstParty = ["chat", "directory", "disposable", "document", "file", "hylimo", "probe", "table", "workflow"];
 
 /**
  * Three things, before the run starts: make sure every worker has an account of its own, throw away

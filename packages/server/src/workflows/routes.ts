@@ -175,10 +175,14 @@ export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void
             }
             const runId = await app.workflows.runner.start({
                 workflowId: request.params.id,
-                // The **owner**, not the person who pressed the button. A workflow's authority is one
-                // person's, decided when it was made, and readable off the canvas — a shared graph
-                // that ran as whoever clicked would mean the same picture doing different things.
-                userId: container.ownerId ?? userId,
+                // The **person who pressed the button**, not the owner (ADR 0112). It used to be the
+                // owner, on the reasoning that a graph's authority should be one person's and
+                // readable off the canvas — which made a workflow shared at `edit` a way to read and
+                // write everything its owner could: edit the graph to name any of their containers,
+                // press Run, read the outputs. A run now acts with exactly the authority of whoever
+                // started it, which is the same rule the agent has always followed. A triggered run
+                // still acts as the owner, because nobody pressed anything; see `subscriptions.ts`.
+                userId,
                 trigger: {
                     id: "manual",
                     label: "Run by hand",

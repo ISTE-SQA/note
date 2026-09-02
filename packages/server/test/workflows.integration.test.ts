@@ -917,7 +917,66 @@ describe("a notify step decides how its notification looks", () => {
     });
 });
 
-describe("a run acts with the owner's authority", () => {
+describe("a run acts as the person who started it (ADR 0112)", () => {
+    /**
+     * The attack this exists for. A workflow shared at `edit` used to run as its owner, and editing
+     * the graph needs only `edit` too — so whoever it was shared with could point a node at any of
+     * the owner's containers, press Run, and read the answer out of the run history.
+     */
+    it("runs with the starter's permissions, not the owner's", async () => {
+        const secret = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `${prefix}-nobody-elses`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }, 0),
+                node("c", "container", { container: secret.id }, 1),
+                node("r", "read", {}, 2)
+            ],
+            [
+                { from: "c", fromPort: "container", to: "r", toPort: "container" },
+                { from: "t", fromPort: "time", to: "r", toPort: "after" }
+            ]
+        );
+        await app.server.aclService.replaceGrants(workflowId, owner.id, [
+            { subjectType: "user", subjectId: stranger.id, level: "edit" }
+        ]);
+
+        // The owner reads their own folder, as before.
+        const asOwner = await run(workflowId);
+        expect(asOwner.nodes.find((entry) => entry.nodeId === "r")?.state).toBe("done");
+
+        // The collaborator may start it — and the run is theirs, so the folder is out of reach.
+        const started = await app.server.inject({
+            method: "POST",
+            url: `/api/workflows/${workflowId}/runs`,
+            headers: auth(stranger.token),
+            payload: {}
+        });
+        expect(started.statusCode).toBe(202);
+        const runId = started.json().runId as string;
+        await app.server.jobs.idle();
+
+        const [row] = await db
+            .select({ userId: workflowRuns.userId })
+            .from(workflowRuns)
+            .where(sql`id = ${runId}`);
+        expect(row?.userId).toBe(stranger.id);
+
+        const outcome = await app.server.inject({
+            method: "GET",
+            url: `/api/workflows/${workflowId}/runs/${runId}`,
+            headers: auth(stranger.token)
+        });
+        expect(outcome.statusCode).toBe(200);
+        const nodes = outcome.json().nodes as { nodeId: string; state: string }[];
+        expect(nodes.find((entry) => entry.nodeId === "r")?.state).not.toBe("done");
+        // Not the title either: a refusal must not name what it refused.
+        expect(JSON.stringify(outcome.json())).not.toContain("nobody-elses");
+    });
+
     it("refuses to be started by somebody who may only view it", async () => {
         const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "manual" })], []);
         const response = await app.server.inject({

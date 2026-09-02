@@ -383,6 +383,35 @@ describe("the two steps of an upload", () => {
         expect(served.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
     });
 
+    it("stores the bytes again when the store has lost the object a ready row names", async () => {
+        const bytes = new TextEncoder().encode(`lost object ${prefix} ${Date.now()}`);
+        const first = await upload(owner.token, folderA, bytes, "text/plain");
+        expect(first.status).toBe("ready");
+        // A bucket emptied by hand and a row left saying `ready`: the shape this guards against.
+        const key = BlobStorage.key(digestOf(bytes));
+        await app.server.blobStorage.delete(key);
+        expect(await app.server.blobStorage.head(key)).toBeUndefined();
+
+        // The same file again, from another container. This used to be a 500, and stayed one for
+        // every later upload of the file: compared against nothing, and never written.
+        const ticketResponse = await requestTicket(owner.token, folderB, bytes, "text/plain");
+        expect(ticketResponse.statusCode).toBe(201);
+        const ticket = ticketResponse.json() as UploadTicket;
+        expect(ticket.upload).not.toBeNull();
+        const stored = await putBytes(ticket, folderB, owner.token, bytes);
+        expect(stored.statusCode).toBe(200);
+        expect((stored.json() as Blob).id).toBe(first.id);
+        expect(await app.server.blobStorage.head(key)).toBeDefined();
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${first.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        expect(served.body).toBe(new TextDecoder().decode(bytes));
+    });
+
     it("refuses a file larger than the upload limit", async () => {
         const bytes = new TextEncoder().encode("small");
         const response = await app.server.inject({

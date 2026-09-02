@@ -145,7 +145,21 @@ export class BlobService {
         // it would be the whole of what stands between one account and another account's file. So the
         // bytes are read to the end and matched against the stored object, and the reference is
         // written only if they are the same file.
-        if (row.status === "ready") {
+        //
+        // **Unless the stored object is gone.** A row that says `ready` over a key the store no longer
+        // has — a bucket emptied by hand, an object collected by mistake — used to make this a 500 for
+        // every later upload of the same file, for ever: the bytes were compared against nothing and
+        // nothing was ever written. The uploader holds the file, the digest is verified below while
+        // it streams, and the row is already the right one, so the honest answer is to store what
+        // they sent and say so in the log.
+        const stored = row.status === "ready" ? await this.storage.head(row.storageKey) : undefined;
+        if (row.status === "ready" && !stored) {
+            this.log.warn(
+                { blobId, sha256: row.sha256, storageKey: row.storageKey },
+                "the stored object of a ready blob is missing; storing this upload in its place"
+            );
+        }
+        if (row.status === "ready" && stored) {
             const identical = await this.matchesStoredObject(row, body);
             if (!identical) {
                 // Deliberately not destructive. The stored object belongs to whoever uploaded it and

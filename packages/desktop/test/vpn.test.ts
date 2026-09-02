@@ -370,7 +370,11 @@ describe("the helper itself", () => {
         await route.refresh();
 
         expect(route.status().state).toBe("failed");
-        expect(route.status().reason).toContain("cannot reach the VPN gateway");
+        // Polled, because the two halves of a failure arrive separately: the process ends and the
+        // line it wrote on the way out is parsed a tick later. `refresh()` is finished as soon as
+        // the helper is gone, so reading the reason on the next line catches "the tunnel stopped
+        // (exit 1)" whenever the machine was busy enough to schedule the exit before the read.
+        await expect.poll(() => route.status().reason, { timeout: 5_000 }).toContain("cannot reach the VPN gateway");
     });
 });
 

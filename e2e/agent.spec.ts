@@ -184,6 +184,11 @@ test.describe("the agent", () => {
 
         // The conversation is now the new branch: one turn, not three.
         await expect(panel(page).getByTestId("chat-message")).toHaveCount(2, { timeout: 30_000 });
+        // And that turn has *finished*, which `ask` waits for and this had not: the prompt and its
+        // answer are on screen a moment before the answer settles, and a version switched while a
+        // turn is still running is a switch the arriving answer re-renders over. On an idle machine
+        // the mock provider closes that window before anybody could click into it.
+        await expect(panel(page).getByTestId("agent-stop")).toHaveCount(0, { timeout: 30_000 });
         await expect(panel(page).getByTestId("chat-versions")).toContainText("2/2");
 
         // Nothing was destroyed. Stepping back restores the original prompt *and* what followed it.

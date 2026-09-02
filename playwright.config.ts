@@ -83,6 +83,22 @@ export default defineConfig({
      * "N did not run" **with exit code 0**, which reads exactly like a suite that passed.
      */
     fullyParallel: false,
+    /**
+     * Ten seconds for an assertion, where Playwright's default is five.
+     *
+     * Not a way of tolerating a slow product: an assertion that passes still passes as fast as it
+     * ever did, and the 30s **test** timeout below is untouched, so anything genuinely stuck still
+     * fails and fails quickly. What this changes is the margin under load. Eight browsers, a Fastify
+     * server and a Postgres share this machine, and a renderer that waits its turn for a few hundred
+     * milliseconds at the wrong moment is the whole of the difference between five seconds and six.
+     *
+     * The suite had been buying that margin one assertion at a time — there are some forty
+     * `{ timeout: 10_000 }` and `{ timeout: 20_000 }` overrides in these specs, each added the day a
+     * particular line went red in a full run and passed on its own. The ones nobody had got to yet
+     * are what failed: a chat's message count, a sidebar row after a reveal. This is the same
+     * decision made once, in the place it belongs.
+     */
+    expect: { timeout: 10_000 },
     workers: process.env.CI ? 2 : workersForThisMachine(),
     forbidOnly: Boolean(process.env.CI),
     retries: process.env.CI ? 1 : 0,

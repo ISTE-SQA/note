@@ -11,6 +11,7 @@ import {
     aclGrants,
     identities,
     notifications,
+    plugins,
     users,
     workflowRunNodes,
     workflowRuns,
@@ -42,6 +43,17 @@ import { nextDue } from "../src/workflows/index.js";
 
 const prefix = `wtest-${Date.now()}`;
 const password = "test-password-not-secret";
+/**
+ * A plugin of this suite's own, for the one test that needs a service token.
+ *
+ * Emphatically **not** whichever plugin the instance happens to have installed. Issuing a service
+ * token invalidates the previous one (`PluginRegistry.issueServiceToken`), and a plugin row is
+ * instance-global on the one development database every suite shares — so a test that took
+ * `list()[0]` and re-issued its credential invalidated the token another file was holding, and
+ * `accounts.integration.test.ts` failed about one run in five with "Invalid service token" on a
+ * request nothing had touched. A credential is only a test's to rotate if the test made it.
+ */
+const pluginId = "dev.note.wtest";
 
 let config: Config;
 let app: App;
@@ -182,6 +194,19 @@ beforeAll(async () => {
     owner.token = await login(owner);
     stranger.token = await login(stranger);
     rootId = (await containers.ensureUserRoot(owner.id)).id;
+
+    // Straight into the table rather than through `POST /api/plugins`: the install path fetches the
+    // manifest from the plugin's own origin, and this needs a row rather than a server. It declares
+    // no triggers, which is what the test below is about.
+    await db
+        .insert(plugins)
+        .values({
+            id: pluginId,
+            url: `http://127.0.0.1:1/${prefix}`,
+            version: "1.0.0",
+            manifest: { id: pluginId, version: "1.0.0", name: "Workflow fixture" }
+        })
+        .onConflictDoNothing();
 });
 
 afterAll(async () => {
@@ -199,6 +224,7 @@ afterAll(async () => {
         await db.execute(sql`delete from session where user_id in ${ids}`);
         await db.execute(sql`delete from identity where user_id in ${ids}`);
         await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+        await db.execute(sql`delete from plugin where id = ${pluginId}`);
     }
     await app?.close();
     await close?.();
@@ -602,16 +628,7 @@ describe("subscriptions are derived from the graph", () => {
 
 describe("a plugin may only fire its own triggers", () => {
     it("refuses a trigger the platform raises", async () => {
-        const token = await app.server.pluginRegistry
-            .list()
-            .then((plugins) => plugins[0])
-            .then(async (plugin) =>
-                plugin ? (await app.server.pluginRegistry.issueServiceToken(plugin.id)).token : undefined
-            );
-        if (!token) {
-            // No plugin installed in this test instance; the route's other guard is unit-tested.
-            return;
-        }
+        const { token } = await app.server.pluginRegistry.issueServiceToken(pluginId);
         const response = await app.server.inject({
             method: "POST",
             url: "/api/plugin/triggers",

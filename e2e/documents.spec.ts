@@ -1064,6 +1064,11 @@ test.describe("the document editor", () => {
         await command.click();
         const cell = shown(page).locator('td[data-cell="1-1"]').first();
         await expect(cell).toBeVisible({ timeout: 20_000 });
+        // The cell's **editor**, not just its `<td>`. A cell is a document of its own (ADR 0072) and
+        // the thing that takes a drop is the editor inside it; the box is drawn a beat before that
+        // editor exists, and a card dropped into the gap is let go of by the page and taken by
+        // nobody — it does not land somewhere wrong, it disappears.
+        await expect(cell.locator(".cm-content").first()).toBeVisible({ timeout: 20_000 });
 
         const caption = content(page).locator(".cm-note-embed-block [data-note-embed-grip]").first();
         const from = (await caption.boundingBox())!;
@@ -1761,6 +1766,21 @@ test.describe("the document editor", () => {
             .click();
         await expect(content(page)).toContainText("MARK-000", { timeout: 20_000 });
         await expect(shown(page).locator(".cm-note-embed-block").first()).toBeVisible({ timeout: 20_000 });
+        /*
+         * And the card has *arrived*, not merely been drawn as the strip it starts as.
+         *
+         * The space a card keeps while it is scrolled away is the height it was last measured at
+         * (`drawnSizes` in `editor/widgets.ts`), and a reload empties that map. So the height
+         * recorded here is whatever the card was when the reader left it: wait only for the block
+         * and it is the placeholder, the collapse reserves 30 pixels for a 400-pixel card, and
+         * scrolling back up throws the reader twenty-three lines down — the bug's own signature,
+         * arriving for a reason no reader could produce. Waiting for the container's text is
+         * waiting for the card to be a card. What follows still measures the thing this test is
+         * about: the card is destroyed when it leaves the viewport either way.
+         */
+        await expect(shown(page).locator(".cm-note-embed").first()).toContainText("INSIDE-011", {
+            timeout: 20_000
+        });
 
         // Watch the top of the pane from inside the page: a reading per frame, so a throw that is
         // corrected before the next assertion could run is still in the record.

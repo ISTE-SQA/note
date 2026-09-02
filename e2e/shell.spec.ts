@@ -990,6 +990,12 @@ test.describe("the shell", () => {
 
         await signIn(page);
         await expect(page.getByTestId("rail-notifications")).toBeVisible();
+        // **And the socket is up**, which the stopwatch below assumes and nothing else here waits
+        // for. A `notify` frame is not queued for a window that is still connecting — it is sent to
+        // the sockets that exist — so a notification emitted a moment too early is not late, it is
+        // missing, and the badge then waits for a reload the test never does. On a loaded machine
+        // the connect is exactly what slips past the emit.
+        await expect(page.getByTestId("rail-settings")).toHaveAttribute("aria-label", /— connected$/);
 
         const title = `Service notice ${Date.now()}`;
         const emitted = await api.post("/api/notifications", {

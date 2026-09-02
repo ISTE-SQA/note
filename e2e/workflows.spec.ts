@@ -88,6 +88,51 @@ async function wire(page: Page, from: ReturnType<typeof port>, to: ReturnType<ty
     await page.waitForTimeout(150);
 }
 
+/**
+ * A point on the canvas with nothing on it, searched from the bottom-right corner inwards.
+ *
+ * Clicking the canvas is how a test clears the selection, and the corner is the obvious place to aim
+ * — but the canvas fits its graph to the pane, so where the boxes and the wires between them end up
+ * is a function of how many there are and how wide the pane is, and a fixed inset lands on one often
+ * enough to matter. Clicking a box or a wire *selects* it, the panel stays on that step's
+ * properties, and the assertion reads as the shell having failed to move the tab strip back.
+ *
+ * Asked of the browser rather than worked out from bounding boxes: an edge is a path whose box is
+ * the rectangle between its two ends, which covers most of a small graph and is empty nearly
+ * everywhere inside. `elementFromPoint` is the same question the click itself will ask, and it is
+ * asked through the shadow root the plugin's view lives in.
+ */
+async function emptyCanvasPoint(page: Page): Promise<{ x: number; y: number }> {
+    const pane = (await page.locator(".vue-flow__pane").boundingBox())!;
+    for (let inset = 30; inset < Math.min(pane.width, pane.height); inset += 25) {
+        const x = pane.x + pane.width - inset;
+        const y = pane.y + pane.height - inset;
+        const clear = await page.evaluate(
+            ([px, py]) => {
+                let element = document.elementFromPoint(px, py);
+                while (element?.shadowRoot) {
+                    const inner = element.shadowRoot.elementFromPoint(px, py);
+                    if (!inner || inner === element) {
+                        break;
+                    }
+                    element = inner;
+                }
+                return Boolean(
+                    element &&
+                    element.closest(".vue-flow") &&
+                    !element.closest(".vue-flow__node") &&
+                    !element.closest(".vue-flow__edge")
+                );
+            },
+            [x, y]
+        );
+        if (clear) {
+            return { x, y };
+        }
+    }
+    throw new Error("every point along the diagonal has a step or a wire on it");
+}
+
 async function addStep(page: Page, templateId: string, search?: string): Promise<void> {
     await page.getByTestId("workflow-tab-add").click();
     if (search) {
@@ -196,8 +241,8 @@ test.describe("the workflow canvas", () => {
          * only a browser can be asked.
          */
         await expect(page.getByTestId("workflow-tab-step")).toHaveAttribute("data-state", "active");
-        const pane = (await page.locator(".vue-flow__pane").boundingBox())!;
-        await page.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40);
+        const empty = await emptyCanvasPoint(page);
+        await page.mouse.click(empty.x, empty.y);
         await expect(page.getByTestId("workflow-tab-add")).toHaveAttribute("data-state", "active");
         await expect(page.getByTestId("workflow-picker-search")).toBeVisible();
 

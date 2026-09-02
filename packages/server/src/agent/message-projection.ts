@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { betweenMany, readChatActivePath, readChatTranscript, writeChatNode } from "@note/container-model";
+import { readChatActivePath, readChatTranscript, writeChatNode } from "@note/container-model";
 import { findMarkdownTables, toAst, toPlainText } from "@note/editor-model";
 import { and, eq, isNull } from "drizzle-orm";
 import type { ContentWriter } from "../containers/content.js";
@@ -109,15 +109,9 @@ export class ChatMessageProjection {
             return;
         }
 
-        // Appended after whatever is already under the chat, in the order they were said. Keys are
-        // handed out once, at creation, and never rewritten: a document somebody has since dragged
-        // elsewhere in the level is theirs to have moved.
-        const last = await this.lastKey(chatContainerId);
-        const keys = betweenMany(last, null, pending.length);
-
-        for (const [index, message] of pending.entries()) {
+        for (const message of pending) {
             try {
-                await this.write(chatContainerId, chat, message, keys[index]!);
+                await this.write(chatContainerId, chat, message);
             } catch (error) {
                 // One message failing must not stop the rest, and must never fail the turn that
                 // produced it: the answer is given either way, and the next settle tries again.
@@ -156,8 +150,15 @@ export class ChatMessageProjection {
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
 
-    private async write(chatContainerId: string, chat: ChatRow, message: Pending, sortKey: string): Promise<void> {
+    private async write(chatContainerId: string, chat: ChatRow, message: Pending): Promise<void> {
         const id = this.documentIdFor(chatContainerId, message.nodeId);
+        // Appended after whatever is already under the chat, in the order they were said — and placed
+        // in the tree document while the key is worked out, which is the half this used to skip. A
+        // key of its own from `fractional-indexing` was not wrong so much as unplaced: the document
+        // never learnt about the row, so the first container created *inside* a message — the table a
+        // markdown table becomes (ADR 0051) — found a parent the document had never heard of and
+        // rebuilt the whole ACL root to recover. Correct, and far longer than the create could wait.
+        const sortKey = await this.containers.placeOnInsert(id, chatContainerId);
         // The insert is the claim. A second server that got here first owns the document and this one
         // stops — including when the document was written and has since been deleted, which is the
         // behaviour the dangling id used to give: a message gets one document, once, ever.
@@ -215,22 +216,6 @@ export class ChatMessageProjection {
             .where(and(eq(containers.id, chatContainerId), isNull(containers.deletedAt)))
             .limit(1);
         return row;
-    }
-
-    /**
-     * The key to append after: whatever sits last under the chat right now.
-     *
-     * Ordered ascending and read from the end rather than ordered descending, so that this asks the
-     * database exactly the question every other reader of a level asks — a sort key is a fractional
-     * string and the two orders are not mirror images of each other under every collation.
-     */
-    private async lastKey(chatContainerId: string): Promise<string | null> {
-        const rows = await this.db
-            .select({ sortKey: containers.sortKey })
-            .from(containers)
-            .where(and(eq(containers.parentId, chatContainerId), isNull(containers.deletedAt)))
-            .orderBy(containers.sortKey);
-        return rows.at(-1)?.sortKey ?? null;
     }
 
     /**

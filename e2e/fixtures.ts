@@ -246,6 +246,16 @@ export async function revealRow(page: Page, title: string): Promise<void> {
     if ((await viewport.count()) === 0) {
         return;
     }
+    // And for the tree to have *rows in it*, which is not the same as the viewport existing. An empty
+    // tree cannot be scrolled, so every step of the sweep below is a no-op against a level that has
+    // not arrived yet — and the sweep is the only thing that scrolls, so the caller's assertion then
+    // waits ten seconds beside a viewport nothing will move again. A row of some kind is the cheapest
+    // proof that the first `children` call has landed.
+    await page
+        .getByRole("treeitem")
+        .first()
+        .waitFor({ state: "attached", timeout: 15_000 })
+        .catch(() => undefined);
     const item = page.getByRole("treeitem", { name: title, exact: true });
     if ((await item.count()) > 0) {
         return;

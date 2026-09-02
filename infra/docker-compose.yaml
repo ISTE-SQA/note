@@ -21,6 +21,20 @@ services:
     logging: *default-logging
     image: postgres:17-alpine
     restart: unless-stopped
+    # Four hundred connections, where the image's default is a hundred.
+    #
+    # The unit suite runs its files in parallel, one worker per core, and each of the twenty-two
+    # integration files builds its own app with its own pool of `DATABASE_POOL_MAX` (10). Twenty
+    # workers is therefore up to two hundred connections against a limit of a hundred, and what the
+    # run reports is `FATAL 53300` — "sorry, too many clients already" — surfacing as a dozen or two
+    # failed assertions in files the change under test never touched, a different set every run.
+    # That reads exactly like a flaky suite, and cost two sessions before it was named.
+    #
+    # Raised here rather than by shrinking the pools: a pool small enough to fit is a pool a request
+    # can wait behind while a transaction holds a connection, which trades a loud failure for a
+    # thirty-second timeout. The connections are opened lazily and a Postgres backend that is idle
+    # costs little, so the ceiling is only that — a ceiling.
+    command: ["postgres", "-c", "max_connections=400"]
     environment:
       POSTGRES_USER: note
       POSTGRES_PASSWORD: note

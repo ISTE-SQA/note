@@ -1,5 +1,5 @@
 import { ContainerTree, unorderedSortKey, type ContainerPlacement } from "@note/container-model";
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Database } from "../db/index.js";
 import { containers } from "../db/schema.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -37,6 +37,14 @@ import type { ContainerChangeEvent } from "./service.js";
  *   document turns out to be missing what SQL knows about, and when a split gives an ACL root a
  *   document of its own.
  */
+
+/**
+ * How many placements one `update ... from (values ...)` carries in {@link TreeService.rebuild}.
+ *
+ * Large enough that an ordinary region is one or two statements, small enough that the parameter
+ * list stays well inside what the driver and Postgres will take (three parameters per row).
+ */
+const rebuildBatch = 2_000;
 
 /** A container's structural columns, as the mirror wants to see them. */
 interface RegionRow {
@@ -372,16 +380,29 @@ export class TreeService {
         // Loro's fractional indices are not the ones `fractional-indexing` produced, so every sort key
         // in the region is rewritten from what the document now says. Order is unchanged: the document
         // was built in the order the columns already had.
-        for (const placement of placed) {
-            if (placement.containerId === docId) {
-                continue;
-            }
-            await this.deps.db
-                .update(containers)
-                .set({ parentId: placement.parentId, sortKey: placement.sortKey })
-                .where(
-                    and(eq(containers.id, placement.containerId), sql`${containers.sortKey} <> ${placement.sortKey}`)
-                );
+        //
+        // **In batches, not one statement per node.** This used to be a `for` loop with an `await`
+        // inside it, which is a round trip per container: on a region of seventeen thousand — an
+        // ordinary size for an account a test suite has been writing into for weeks — the repair took
+        // about a hundred seconds, and the create that triggered it never answered. A repair that
+        // takes longer than the request waiting on it is not a repair; the caller times out, retries,
+        // and rebuilds again.
+        const rewritten = placed.filter((placement) => placement.containerId !== docId && placement.parentId !== null);
+        for (let at = 0; at < rewritten.length; at += rebuildBatch) {
+            const batch = rewritten.slice(at, at + rebuildBatch);
+            const values = sql.join(
+                batch.map(
+                    (placement) =>
+                        sql`(${placement.containerId}::uuid, ${placement.parentId}::uuid, ${placement.sortKey}::text)`
+                ),
+                sql`, `
+            );
+            await this.deps.db.execute(sql`
+                update ${containers} as c
+                set parent_id = v.parent_id, sort_key = v.sort_key
+                from (values ${values}) as v(id, parent_id, sort_key)
+                where c.id = v.id and c.sort_key <> v.sort_key
+            `);
         }
     }
 

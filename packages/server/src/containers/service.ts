@@ -383,7 +383,7 @@ export class ContainerService {
                 pluginId: descriptor.pluginId,
                 parentId: parent.id,
                 rootId: parent.rootId,
-                sortKey: this.tree ? await this.tree.place(id, parent.id) : await this.appendKey(parent.id),
+                sortKey: await this.placeOnInsert(id, parent.id),
                 title: request.title,
                 icon: request.icon ?? descriptor.icon,
                 ownerId,
@@ -750,6 +750,20 @@ export class ContainerService {
             }
         }
         return result;
+    }
+
+    /**
+     * The sort key a row about to be inserted should carry, placing its node in the tree document on
+     * the way (ADR 0040).
+     *
+     * Public because one caller inserts its own rows: a chat message's document has an id derived
+     * from the chat and the node, so that two servers reconciling one conversation cannot both make
+     * one and the insert itself is the claim (ADR 0051). It still has to be *placed* — a row nothing
+     * placed is a container the tree document has never heard of, and the next create underneath it
+     * pays for that as a whole-region rebuild.
+     */
+    async placeOnInsert(containerId: string, parentId: string): Promise<string> {
+        return this.tree ? await this.tree.place(containerId, parentId) : await this.appendKey(parentId);
     }
 
     private async appendKey(parentId: string): Promise<string> {

@@ -80,14 +80,27 @@ export class RedisBus implements Bus {
     }
 
     static async connect(config: Config, log: Logger, instanceId: string): Promise<Bus> {
+        // Built outside the `try` so the fallback can put them down again: a client whose `connect()`
+        // rejected goes on retrying in the background for ever otherwise, and an instance that has
+        // fallen back to the local bus is not using them for anything.
+        const publisher = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
+        const subscriber = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
         try {
-            const publisher = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
-            const subscriber = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2 });
+            // ioredis emits `error` as well as rejecting `connect()`, and an unhandled `error` on an
+            // EventEmitter is a process-level crash in Node — so this is not only about the noise a
+            // fallback prints. Falling back to the local bus is a supported outcome (below), and a
+            // Redis that goes away *after* connecting must not take the API down with it; the
+            // rejection and the client's own reconnect are what handle both. `BullJobs.connect`
+            // does the same for the same reason.
+            publisher.on("error", (err: unknown) => log.debug({ err }, "the bus publisher's connection errored"));
+            subscriber.on("error", (err: unknown) => log.debug({ err }, "the bus subscriber's connection errored"));
             await Promise.all([publisher.connect(), subscriber.connect()]);
             await subscriber.subscribe(channel);
             log.info("connected to the Redis fan-out bus");
             return new RedisBus(publisher, subscriber, log, instanceId);
         } catch (error) {
+            publisher.disconnect();
+            subscriber.disconnect();
             log.warn({ err: error }, "Redis unavailable; falling back to an in-process bus (single instance only)");
             return new LocalBus();
         }

@@ -2,6 +2,56 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-02 (security review): three access-control fixes, and one thing left open.**
+
+A review against three invariants — invite-only registration, nothing without sign-in, only your own
+or shared content — found the first two holding and the third breaking once anything is shared at
+`edit`. ADR 0112 records the rule and the three fixes; the review's other findings are listed at the
+end of this entry as open items.
+
+- **The tree reconciler believed any parent a peer named** (`containers/tree.ts`). A collaborator
+  with `edit` on a shared folder could move the owner's document under a folder of their own and be
+  `admin` on it by the ordinary walk. A placement is now written only when the parent is in the same
+  region, not trashed, and takes the child by the containment rule; anything else is reverted in the
+  document and a node naming a container from another region is detached. `PUT /containers/:id/crdt`
+  no longer accepts `kind: "tree"` (protocol schema and SDK both narrowed; no plugin used it).
+- **A shared workflow ran as its owner.** `POST /workflows/:id/runs` now runs as the person who
+  pressed the button. Triggered runs still run as the owner — nobody pressed anything.
+- **The desktop copy is per account** (`local/accounts/<user id>/`), opened at launch or at sign-in
+  and swapped when another account signs in. **Nothing is deleted:** the previous account's copy
+  stays on disk as a backup, and Settings → Offline copy says whose copy is open and how many others
+  the machine holds. A copy from before this change is adopted by the first account that signs in.
+  `Session.onUserChanged` is the hook; `LocalOrigin.attachCopy` is how the origin takes the swap.
+
+- **Found on the way: delete and restore wrote the columns before the tree document.** A settle
+  landing in the gap — the one from the container's own creation a moment earlier — read a document
+  that did not know about the deletion, saw a row that did, and "restored" it. `deletedAt` came back
+  null a millisecond after a 204, once in every few runs of `plugin-service.integration.test.ts`
+  beside another file. `ContainerService.remove`/`restore` now write the document first, as `move`
+  always has, so a settle in the gap can only agree with what the SQL is about to do.
+
+**Node is `v24.20.0` / npm `11.19.0` via nvm** (`nvm alias default`), and `~/.profile` puts the
+default's bin on PATH for non-interactive shells. That is what makes `deps:audit` — and so
+`npm run check` — pass on this box at all: the earlier 24.11.1 bundled npm 11.6.2, which ignores
+`min-release-age`. A shell that still reports 11.6.2 inherited a stale PATH. Playwright's Chromium
+was also missing on this box (`npx playwright install chromium`), which is why one full `check`
+reported every e2e test failed at `browserType.launch`.
+
+Open from the review, not fixed here: projection tickets are a sequential counter and are not bound
+to the plugin that received them (`containers/text.ts`); plugin RPC reads the row before the ACL
+(`plugins/routes.ts`, an existence oracle); agent events fan out to render-scoped sockets
+(`ws/agent.ts`); `walk()` follows a link without a service-type check; service tokens never expire by
+default; `http://` origins are accepted by the desktop configure step and installers are unsigned.
+
+**Why SQLite and PGlite both exist on the desktop**, since it was asked: SQLite (`node:sqlite`, no
+native module) is the sealed **response cache** plus the outbox and the CRDT documents — bytes the
+server answered, keyed by path, encrypted per value (ADR 0041). PGlite is the **projection** of those
+responses into `container` and `search_document` rows, so offline search runs the server's own SQL
+(`websearch_to_tsquery`, `ts_headline`, the subtree CTE) rather than an approximation (ADR 0061).
+They could be one: ADR 0061 considered and declined "keep the cache and swap FTS5 for PGlite", and
+the reverse — everything in PGlite — is blocked by PGlite being single-connection, in-memory, and
+checkpointed rather than durable, which is fine for an index and not for the outbox.
+
 **2026-09-02 (later): `chat-crdt` landed on `main`, and what landing it turned up.**
 
 Merged `chat-crdt` (ADR 0110, ADR 0111, five commits) as `9877c71`; the only conflict was this file.

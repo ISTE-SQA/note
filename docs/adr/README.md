@@ -150,3 +150,4 @@ Nothing outstanding.
 | [0109](0109-a-tooltip-opens-when-it-was-asked-for.md)                      | A tooltip opens when it was asked for                                                     | accepted   |
 | [0110](0110-a-transcript-is-a-document-like-the-others.md)                 | A transcript is a document like the others, and a growing value is never a repeated write | accepted   |
 | [0111](0111-an-offline-peers-ancestor-is-not-ours-to-delete.md)            | An offline peer's ancestor is not ours to delete                                          | accepted   |
+| [0112](0112-an-edit-grant-is-not-the-owners-authority.md)                  | An `edit` grant is not the owner's authority                                              | accepted   |

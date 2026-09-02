@@ -42,13 +42,62 @@ export interface PdfFinder {
 
 const readers = new WeakMap<ContainerContext, PdfFinder>();
 
+/** Whoever asked for a reader this context does not have yet — see {@link whenReader}. */
+const waiting = new WeakMap<ContainerContext, Set<(finder: PdfFinder) => void>>();
+
 export function registerReader(ctx: ContainerContext, finder: PdfFinder): () => void {
     readers.set(ctx, finder);
+    const callers = waiting.get(ctx);
+    if (callers) {
+        waiting.delete(ctx);
+        for (const resolve of callers) {
+            resolve(finder);
+        }
+    }
     return () => {
         if (readers.get(ctx) === finder) {
             readers.delete(ctx);
         }
     };
+}
+
+/** How long a search will wait for a PDF's reader before answering with nothing. */
+export const SEARCH_WAIT_MS = 15_000;
+
+/**
+ * The reader for this view, once there is one.
+ *
+ * A PDF's reader is not there the moment its container is: the bytes are a fetch away, and the viewer
+ * that registers it is a chunk of its own that arrives after them. `Ctrl+F` pressed in that gap used
+ * to be answered at once with nothing — and, through `emptyMessage`, with "only PDFs can be searched",
+ * about a PDF. So a search asked of a PDF that has no reader yet waits for one instead, up to
+ * `SEARCH_WAIT_MS`, and gives up when the panel withdraws the question (`signal`) or the reader never
+ * comes — a viewer that failed to load registers nothing, and a search that hung on it would be a
+ * spinner over a file whose own view is already saying what went wrong.
+ */
+export function whenReader(ctx: ContainerContext, signal: AbortSignal): Promise<PdfFinder | undefined> {
+    const known = readers.get(ctx);
+    if (known) {
+        return Promise.resolve(known);
+    }
+    if (signal.aborted) {
+        return Promise.resolve(undefined);
+    }
+    return new Promise((resolve) => {
+        const callers = waiting.get(ctx) ?? new Set();
+        waiting.set(ctx, callers);
+        const settle = (finder: PdfFinder | undefined): void => {
+            callers.delete(arrived);
+            clearTimeout(timer);
+            signal.removeEventListener("abort", giveUp);
+            resolve(finder);
+        };
+        const arrived = (finder: PdfFinder): void => settle(finder);
+        const giveUp = (): void => settle(undefined);
+        const timer = setTimeout(giveUp, SEARCH_WAIT_MS);
+        signal.addEventListener("abort", giveUp, { once: true });
+        callers.add(arrived);
+    });
 }
 
 /**

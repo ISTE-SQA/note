@@ -86,6 +86,15 @@ function setScale(value: number): void {
 // --- opening ------------------------------------------------------------------------------------
 
 let generation = 0;
+/**
+ * The open in progress, for a search that arrives before it is done.
+ *
+ * The reader is registered the moment this component exists (`registerReader`, below), which is a
+ * fetch and a chunk before pdf.js has parsed anything: `Ctrl+F` pressed in that gap found no document
+ * to read and answered "nothing matches" about a file that had not been looked at. `extract` waits for
+ * this first, so the answer is about the document rather than about the moment.
+ */
+let opening: Promise<void> = Promise.resolve();
 /** Listeners that need options, undone together when the reader goes away. */
 const cleanups: (() => void)[] = [];
 
@@ -130,10 +139,14 @@ async function destroy(): Promise<void> {
     await opened?.loadingTask.destroy().catch(() => undefined);
 }
 
-onMounted(() => void open(props.bytes));
+onMounted(() => {
+    opening = open(props.bytes);
+});
 watch(
     () => props.bytes,
-    (bytes) => void open(bytes)
+    (bytes) => {
+        opening = open(bytes);
+    }
 );
 onBeforeUnmount(() => {
     generation += 1;
@@ -281,10 +294,11 @@ let extraction: Promise<void> | undefined;
  * nobody asked for if they only wanted to read it. Awaiting each page yields between them, which
  * keeps the stutter to a page at a time.
  */
-function extract(): Promise<void> {
+async function extract(): Promise<void> {
+    await opening;
     const opened = doc.value;
     if (!opened || pageTexts.value) {
-        return Promise.resolve();
+        return;
     }
     extraction ??= (async () => {
         const mine = generation;

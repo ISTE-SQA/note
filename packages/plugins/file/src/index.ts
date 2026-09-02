@@ -1,9 +1,9 @@
 import FileExport from "./views/FileExport.vue";
 import FileView from "./views/FileView.vue";
-import { readerFor } from "./lib/readers";
+import { readerFor, whenReader } from "./lib/readers";
 import "./style.css";
 import { manifest } from "../manifest";
-import { readFileConfig } from "./lib/config";
+import { isPdf, readFileConfig } from "./lib/config";
 import { createFileContainer, fileFromArgs, parentFromArgs } from "./lib/upload";
 import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
@@ -15,6 +15,15 @@ import type { Component } from "vue";
  * because two Vue runtimes cannot patch each other's VNodes. `pdfjs-dist` *is* bundled, worker
  * included — see `pdf.ts` for why it runs on the main thread.
  */
+/**
+ * Whether this view will have a reader to search with, once it has finished loading: a PDF, shown in
+ * full. A preview registers none (`PdfViewer`), and nothing that is not a PDF ever does.
+ */
+function expectsReader(ctx: Parameters<NonNullable<ContainerTypeImpl["search"]>>[0]): boolean {
+    const config = readFileConfig(ctx.container.value);
+    return ctx.mode === "full" && config !== undefined && isPdf(config.contentType);
+}
+
 const file: ContainerTypeImpl = {
     type: "file",
 
@@ -36,10 +45,12 @@ const file: ContainerTypeImpl = {
      * page, and how many. Only the reader knows that, because only the reader has the page geometry
      * to box the hit on.
      *
-     * Non-PDF files yield nothing and say why through {@link emptyMessage}.
+     * Non-PDF files yield nothing and say why through {@link emptyMessage}. A PDF whose reader has
+     * not arrived yet is waited for — see {@link whenReader} — because `Ctrl+F` a moment after opening
+     * a file is the most ordinary thing in the world, and "nothing" was the wrong answer to it.
      */
     async *search(ctx, request: ContainerSearchRequest): AsyncGenerator<ContainerSearchHit> {
-        const reader = readerFor(ctx);
+        const reader = expectsReader(ctx) ? await whenReader(ctx, request.signal) : readerFor(ctx);
         if (!reader) {
             return;
         }
@@ -84,7 +95,9 @@ const file: ContainerTypeImpl = {
     emptyMessage(ctx) {
         const reader = readerFor(ctx);
         if (!reader) {
-            return "Only PDFs can be searched inside for now.";
+            return expectsReader(ctx)
+                ? "This PDF has not finished loading, so nothing in it could be searched yet."
+                : "Only PDFs can be searched inside for now.";
         }
         return reader.hasText() === false
             ? "This PDF is a scan with no text in it, so there is nothing to search."

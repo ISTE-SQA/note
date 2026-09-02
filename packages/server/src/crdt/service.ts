@@ -14,7 +14,21 @@ export type DocKind = "content" | "tree";
  *
  * Storage is an append-only update log plus periodic snapshots. Loading is "newest snapshot, then
  * every update above its watermark". Compaction writes a fresh snapshot and drops the updates it
- * subsumes; full history is explicitly not a product feature, so nothing has to be kept forever.
+ * subsumes — so the **row count** is bounded and the history is not: a snapshot is
+ * `export({ mode: "snapshot" })`, which carries the whole oplog, and compaction folds the rows into it
+ * rather than dropping what they said.
+ *
+ * **That is deliberate (ADR 0111), and it is the opposite of what this comment used to claim.** The
+ * shallow variant would truncate history at a frontier, and the desktop is a real Loro peer holding
+ * durable offline edits (ADR 0042) — so the ancestor a returning replica merges against is one we do
+ * not know we can spare unless we record where every replica is. Worse, the failure is quiet:
+ * {@link CrdtService.exportFrom} across a truncated frontier does not throw, it answers with a
+ * plausible small diff that leaves the replica silently stale. What is bounded instead is what a
+ * *write* costs — see CLAUDE.md §3, "a growing value must never be the unit of a repeated write".
+ *
+ * Anyone reaching for `shallow-snapshot` adds the guard in `exportFrom` **first**: `crdt_snapshot`
+ * already stores an encoded `oplogVersion`, and a replica behind it needs a full snapshot rather than
+ * a diff.
  */
 
 /** Write a snapshot after this many updates, or this long after the first un-snapshotted one. */

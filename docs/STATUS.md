@@ -2,7 +2,8 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-01 (later still): §3.2 has no exceptions, and a rule about what a CRDT write costs.**
+**2026-09-01/02: §3.2 has no exceptions, a rule about what a CRDT write costs, and one bound it turns
+out we cannot have.**
 
 Asked why the server's SQL still had chat tables when the agent looked like a plugin, and then — once
 that turned out to be a face-versus-runtime confusion — whether at least the _storage_ could be like
@@ -51,11 +52,30 @@ workflow canvas's `@node-drag-stop`).
 - **The regression test asserts the shape of the curve, not a byte count**, and was verified by putting
   the bug back: the array layout measures 3.83 where the assertion is < 2.6.
 
-**Owed, and deliberately not done here.** `crdt/service.ts` writes **full-history** snapshots while
-§3.2 says "shallow snapshots keep history bounded" — nothing in the tree has ever called one, and a
-shallow snapshot measured 4 KB against 393 KB. It is not a flag flip: `export({ mode: "update", from })`
-across a truncated frontier **does not throw**, it returns a plausible diff that leaves a lagging
-client silently behind. Its own ADR, and worth more than either change above.
+**And the thing that looked owed turned out to be declined — ADR 0111.** `crdt/service.ts` writes
+**full-history** snapshots while §3.2 promises "shallow snapshots keep history bounded"; nothing in
+the tree has ever called one. I recorded that as owed work worth more than either change above. Asked
+whether it is even possible given unbounded offline support and no per-replica bookkeeping, and it is
+not:
+
+- A shallow snapshot deletes the **common ancestor** an offline peer merges against. Measured against
+  a replica that forked, went offline and came back after a compaction: with local edits its push
+  throws `dependencies of the import are missing`, and in both cases its pull comes back **silently
+  stale** — a plausible small diff, imported without complaint, leaving it sixty versions behind. The
+  desktop is a real Loro peer with durable offline edits (ADR 0042), so this is not theoretical.
+- And it would have bought a **flat factor of two**. Additive growth is already linear: adding N × 2 KB
+  measures 2.01× at every size, whether as map keys or appended text, with a per-op overhead constant
+  to three digits (17.2 bytes at 1k ops, 17.8 at 8k). The second copy — the op beside the state — is
+  the entire prize.
+
+So history stays, `Note.md` §3.2's sentence is what needs correcting, and **the rule above gets heavier
+rather than lighter**: with history kept, a rewrite is the only unbounded term, so "a growing value
+must never be the unit of a repeated write" is what _makes_ additive growth linear rather than a way of
+making it cheaper. The audit worth doing is for additions wearing a rewrite's clothes — which is what
+both faults above were, and neither looked like one at the call site.
+
+`exportFrom` keeps a latent trap and no guard, because nothing reaches it. Anyone reaching for
+`shallow-snapshot` again adds the guard first; ADR 0111 says where.
 
 **2026-09-01 (later): a place you can open, search, and reach the end of.**
 

@@ -48,13 +48,14 @@ import {
  * 102 KB. The turn loop's own bound is `maxRounds = 24`, and a `thinking` step may carry 200 000
  * characters, so this is not a tail case. The cost lands in three places — the rows written, the
  * bytes broadcast to every open window on the path a person is waiting on, and the snapshot, which
- * `crdt/service.ts` writes with full history and therefore keeps.
+ * `crdt/service.ts` writes with full history and therefore keeps — deliberately, and permanently
+ * (ADR 0111).
  *
  * `content` is deliberately *not* given the same treatment: `runtime.ts` only ever assigns
  * `state.answer` in its terminal branches, so a node's content is written empty at each round and
  * once with the answer at the end. It does not accumulate, so it does not amplify.
  *
- * See the rule in Note.md §3.2 — *a growing value must never be the unit of a repeated write*.
+ * See the rule in CLAUDE.md §3 — *a growing value must never be the unit of a repeated write*.
  *
  * ### Reading is total
  *

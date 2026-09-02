@@ -149,3 +149,4 @@ Nothing outstanding.
 | [0108](0108-the-platform-has-a-declared-surface-and-two-backends.md)       | The platform has a declared surface, and two backends implement it                        | accepted   |
 | [0109](0109-a-tooltip-opens-when-it-was-asked-for.md)                      | A tooltip opens when it was asked for                                                     | accepted   |
 | [0110](0110-a-transcript-is-a-document-like-the-others.md)                 | A transcript is a document like the others, and a growing value is never a repeated write | accepted   |
+| [0111](0111-an-offline-peers-ancestor-is-not-ours-to-delete.md)            | An offline peer's ancestor is not ours to delete                                          | accepted   |

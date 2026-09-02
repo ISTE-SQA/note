@@ -82,7 +82,8 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 - **A growing value must never be the unit of a repeated write** (ADR 0110). A `LoroMap` key is a
   last-write-wins register: the op carries the **whole** value, because a plain value is opaque to Loro
   and it cannot know the new array shares its first twenty entries with the old one. The log is
-  append-only and snapshots keep full history, so a value of size `k·S` written once per round costs
+  append-only and snapshots keep full history **on purpose** (ADR 0111 — truncating it would delete the
+  ancestor an offline peer merges against), so a value of size `k·S` written once per round costs
   `Σ k·S` — quadratic — where one key per item costs `n·S`. Measured: a 24-round rail of 2 KB steps is
   602 KB as one array against 51 KB id-keyed, and a 20-second freehand stroke was 1198 KB against
   33 KB. It is worst where it is least visible, because the bytes go to **every open window on the
@@ -90,6 +91,13 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   the map by id, or make the growing part a real Loro container that diffs), or **reduce the repeats**
   (write once when the gesture ends, not once per frame). A value that is written repeatedly and does
   not grow is fine — `workflow-document.ts` says so about its own nodes and is right.
+
+  This is the invariant the storage model rests on, not a tuning knob. A document costs
+  `2 × (bytes ever added) + ~18 bytes per op + (bytes ever replaced)`, and only the third term is
+  unbounded — so **adding stays linear exactly as long as nothing that is semantically an addition is
+  implemented as a rewrite**. Neither of the two faults that produced this rule looked like a rewrite
+  at the call site: both read as "append a step" and "append a point".
+
 - **Never hand-write, generate or copy shadcn-vue components.** Install them with the official CLI:
   `npx shadcn-vue@latest add <name>` (run from `packages/client`). Re-add with `--overwrite` to update.
   `src/components/ui/**` is CLI-owned output — excluded from prettier and eslint, never hand-edited.

@@ -139,12 +139,17 @@ position now, like `document@1`, instead of on `updatedAt` with a 60-second TTL 
 makes `documentThrough` wait for this instance to have caught up, which is what stops a second
 server's answer being projected from a transcript missing its last turn.
 
-**Full-history snapshots are still what `crdt/service.ts` writes.** §3.2 says "shallow snapshots keep
-history bounded" and nothing in the tree calls one; a shallow snapshot measured 4 KB against 393 KB on
-a synthetic case. It is not adopted here and it is not a detail of this change: `export({ mode:
-"update", from })` across a truncated frontier **does not throw**, it returns a plausible diff that
-leaves a lagging client silently behind, so adopting it means tracking each snapshot's frontier and
-forcing a full resync for anyone older. That is its own ADR.
+**Full-history snapshots are still what `crdt/service.ts` writes**, and [ADR 0111](0111-an-offline-peers-ancestor-is-not-ours-to-delete.md)
+has since settled why: they stay. This ADR guessed the other way — it called shallow snapshots owed
+work worth more than anything here, on the strength of one synthetic measurement (4 KB against 393 KB)
+and before either half of the question had been checked. Both halves came out against it. A shallow
+snapshot deletes the common ancestor an offline peer merges against, which cannot be done safely
+without recording where every replica is; and the growth it would have saved is a flat factor of two,
+because additive growth is already linear.
+
+The consequence for **this** ADR is that its rule gets heavier rather than lighter. With history kept,
+a rewrite is the only unbounded term, so _a growing value must never be the unit of a repeated write_
+is what makes additive growth linear rather than a way of making it cheaper.
 
 **The migration is a fold, not an addition**, per the repository's practice: `0000_init.sql` is edited
 in place and the ledger stays one row. The diff against the live schema is exactly two tables, three

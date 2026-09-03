@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef, type ComputedRef } from "vue";
+import { computed, ref, type ComputedRef } from "vue";
 
 /**
  * Space a container has claimed, and which the shell's floating chrome must keep out of (ADR 0016).
@@ -35,9 +35,29 @@ export interface ReservedBox {
     left: number;
 }
 
-const elements = shallowRef<HTMLElement[]>([]);
+/**
+ * **A plain array, deliberately.** Registering is a write and must not also be a read.
+ *
+ * A plugin's component may reserve from inside a reactive effect — the agent's composer does, because
+ * the element is a template ref that arrives after the first run — and everything an effect reads
+ * becomes a dependency of it. Held in a `shallowRef`, this list was read by every registration
+ * (`[...elements.value, element]`) and written by it, so every reserving effect depended on the
+ * registry it was writing to. One such effect is invisible: Vue does not re-queue a job that
+ * triggered itself. Two of them — two agent chats side by side — invalidate each other for ever, and
+ * the window died with a `RangeError` out of `flushJobs` (reported 2026-09-04).
+ *
+ * The reactivity that {@link reservedBoxes} needs is {@link generation} alone, which is *set* from a
+ * plain counter rather than incremented through the ref, so that too is a write and not a read.
+ */
+const elements: HTMLElement[] = [];
 /** Bumped whenever anything moves, so the boxes below are recomputed and nothing else is. */
 const generation = ref(0);
+let changes = 0;
+
+/** The one way anything in here says "something moved" — a write, never a read. See {@link elements}. */
+function bump(): void {
+    generation.value = ++changes;
+}
 
 /**
  * One observer for every reserved element. `ResizeObserver` catches the composer growing a line; a
@@ -50,20 +70,21 @@ let sizes: ResizeObserver | undefined;
 function observer(): ResizeObserver {
     // Built on the first reservation rather than on import: this module is also read by a unit test
     // and by the render service's page, neither of which has a `ResizeObserver` at module scope.
-    sizes ??= new ResizeObserver(() => {
-        generation.value += 1;
-    });
+    sizes ??= new ResizeObserver(bump);
     return sizes;
 }
 
 export function reserveSpace(element: HTMLElement): () => void {
-    elements.value = [...elements.value, element];
+    elements.push(element);
     observer().observe(element);
-    generation.value += 1;
+    bump();
     return () => {
         observer().unobserve(element);
-        elements.value = elements.value.filter((known) => known !== element);
-        generation.value += 1;
+        const at = elements.indexOf(element);
+        if (at >= 0) {
+            elements.splice(at, 1);
+        }
+        bump();
     };
 }
 
@@ -96,7 +117,7 @@ function onScreen(element: HTMLElement): boolean {
 export const reservedBoxes: ComputedRef<ReservedBox[]> = computed(() => {
     void generation.value;
     const boxes: ReservedBox[] = [];
-    for (const element of elements.value) {
+    for (const element of elements) {
         if (!onScreen(element)) {
             continue;
         }
@@ -110,9 +131,7 @@ export const reservedBoxes: ComputedRef<ReservedBox[]> = computed(() => {
 
 /** Re-measures on the next frame. For callers that changed the layout themselves. */
 export function remeasureReserved(): void {
-    requestAnimationFrame(() => {
-        generation.value += 1;
-    });
+    requestAnimationFrame(bump);
 }
 
 /**
@@ -120,9 +139,6 @@ export function remeasureReserved(): void {
  * (dragging the sidebar, splitting a pane, opening the agent's column). Called once by the shell.
  */
 export function observeLayout(area: HTMLElement): () => void {
-    const bump = (): void => {
-        generation.value += 1;
-    };
     const observer = new ResizeObserver(bump);
     observer.observe(area);
     window.addEventListener("resize", bump);

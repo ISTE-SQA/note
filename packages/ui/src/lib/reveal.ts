@@ -296,3 +296,32 @@ export function flash(element: Element, options: FlashOptions = {}): void {
         }, ms)
     );
 }
+
+/**
+ * Polls `read` until it answers, for state that arrives after the call that needs it.
+ *
+ * **A reveal arrives with the view, not after it** (ADR 0087). Capture opens the application and
+ * hands it the thing that was clicked on the moment its instance registers — which is before the
+ * pane has been laid out, before the room list has loaded, and before the row the reader is being
+ * sent to exists. Every value a `reveal` reads on its first line is therefore a value that may not
+ * be there yet, and reading one once is how a view comes to answer "I cannot show that" about
+ * something it could have shown a frame later. The shell believes that answer and opens the target
+ * in a tab of its own, so the reader gets the bare message the capture rule exists to prevent.
+ *
+ * `undefined` means "not yet"; anything else — `false` included — is an answer, so a caller waiting
+ * on a boolean must map "not yet" to `undefined` itself.
+ *
+ * Bounded, and the bound is what keeps it honest: a pane that never gets a width and a message the
+ * mirror never fetched are both real, and the fallback tab is the right answer to them. What the
+ * wait removes is the case where the answer was only late.
+ */
+export async function settles<T>(read: () => T | undefined, within = 6000): Promise<T | undefined> {
+    const deadline = Date.now() + within;
+    for (;;) {
+        const value = read();
+        if (value !== undefined || Date.now() > deadline) {
+            return value;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+}

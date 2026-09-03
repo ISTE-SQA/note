@@ -22,7 +22,7 @@ import {
     type MessageInfo
 } from "../lib/config";
 import { readSiteUrl } from "../lib/config";
-import { restartAnimations, revealIn } from "@note/ui/lib/reveal";
+import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
@@ -665,18 +665,6 @@ async function jumpTo(containerId: string): Promise<void> {
 }
 
 onBeforeUnmount(() => clearTimeout(landingLight));
-
-/** Polls a condition on the next few frames, for state that arrives asynchronously. */
-async function settles<T>(read: () => T | undefined, within = 6000): Promise<T | undefined> {
-    const deadline = Date.now() + within;
-    for (;;) {
-        const value = read();
-        if (value !== undefined || Date.now() > deadline) {
-            return value;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 60));
-    }
-}
 
 /**
  * Showing a message somebody found somewhere else (ADR 0059, ADR 0060).

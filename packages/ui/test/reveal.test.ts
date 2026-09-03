@@ -1,4 +1,4 @@
-import { centreIn, flash, restartAnimations, revealIn } from "../src/lib/reveal.js";
+import { centreIn, flash, restartAnimations, revealIn, settles } from "../src/lib/reveal.js";
 import { describe, expect, it, vi } from "vitest";
 
 /**
@@ -338,5 +338,50 @@ describe("re-lighting a mark", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+/**
+ * The wait that stands between "not yet" and "cannot".
+ *
+ * This exists because a `reveal` is asked its question *before* the view it belongs to has been laid
+ * out (ADR 0087), and a view that answers from an unmeasured pane says "I cannot show that" about
+ * something it is a frame away from showing — whereupon the shell opens the bare container the
+ * capture rule exists to prevent. The cases below are the two halves of that: late is not the same as
+ * absent, and absent still has to end.
+ */
+describe("waiting for state that arrives with the view", () => {
+    it("answers as soon as the value is there", async () => {
+        let width = 0;
+        setTimeout(() => (width = 640), 120);
+
+        const measured = await settles(() => (width > 0 ? width : undefined), 5000);
+
+        expect(measured).toBe(640);
+    });
+
+    it("gives up, so a pane that never gets a width still falls back", async () => {
+        const started = Date.now();
+
+        const measured = await settles(() => undefined, 150);
+
+        expect(measured).toBeUndefined();
+        expect(Date.now() - started).toBeLessThan(1000);
+    });
+
+    /**
+     * `false` is an answer, not a "not yet" — only `undefined` means keep asking. A caller waiting on
+     * a boolean has to map its own "not yet" to `undefined`, and this is what says so out loud.
+     */
+    it("takes false for an answer", async () => {
+        let asked = 0;
+
+        const answer = await settles(() => {
+            asked += 1;
+            return false;
+        }, 5000);
+
+        expect(answer).toBe(false);
+        expect(asked).toBe(1);
     });
 });

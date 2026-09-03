@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-03: a mirrored message opens the chat client again, not itself.**
+
+Reported as an embedded chat message that opens the message in a tab of its own instead of taking you
+to it in the room — and true of a search hit, a reference badge and a pasted `/c/<id>` in exactly the
+same way, so nothing about the embed was wrong. Capture (ADR 0087) resolved correctly at every one of
+those doors: the client opened, was handed the message, and **answered that it could not show it**.
+The shell believes that answer and opens the target as itself, which is why two tabs appeared and the
+bare message was the one on top.
+
+`ChatView`'s `reveal` was reading `paneWidth` before the pane had been laid out. It is taken on mount
+and kept by a `ResizeObserver`, and a capture hands the view its target the moment the _instance_
+registers — measured at zero, every time the client was not already open. `canSplit` was therefore
+false, there was no conversation column to ask, and a room the view was one frame away from showing
+was declined. It now waits for the measurement (bounded at 2s, for the pane that never gets a width),
+and a pane that really is too narrow still declines — one frame later, which is what it always meant.
+
+The wait is `settles`, moved out of `Conversation.vue` into `@note/ui/lib/reveal` where the rest of
+the "answering a search hit" toolbox already lives: **a reveal arrives with the view, not after it**,
+so every value one reads on its first line is a value that may not be there yet, and this is the
+third fault of that shape (`docs/adr/0087`). `packages/ui/test/reveal.test.ts` covers it.
+
+Two things this leaves standing. **Mail has the same shape and does not have the bug** — checked in a
+browser, both ways: `MailAccount.reveal` awaits its first folder listing, and that round trip is long
+enough that the observer has always fired by the time `canSplit` is read. It is masked rather than
+absent, so a listing that ever answers from cache brings it back. And **nothing in the repo could have
+caught this**: the capture e2e tests drive `probe-nest`, whose reveal has no layout to wait for, and
+there is no component-mounting harness anywhere in the workspace. It was found by driving the real
+shell against the dev stack with Playwright, which is the only thing that reproduces it.
+
 **2026-09-03: a chat room being fetched says so, instead of saying it is empty.**
 
 Adding an account mirrors no messages, so the first opening of a room is the request that fetches it

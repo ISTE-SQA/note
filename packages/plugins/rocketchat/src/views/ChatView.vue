@@ -9,6 +9,7 @@ import { registerNavigator } from "../lib/navigators";
 import { sectionsOf, unreadIn, type GroupedRooms } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
+import { settles } from "@note/ui/lib/reveal";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
@@ -58,6 +59,15 @@ const MIN_ROOM = 260;
 const STEP = 24;
 
 /**
+ * How long a `reveal` waits for the pane to be measured before deciding it can show nothing.
+ *
+ * A frame or two is all it ever takes. This is the backstop for a pane that never gets a width at all
+ * — a window minimised while the mirror was still fetching — where the shell's own fallback is the
+ * right answer and waiting for one that is not coming is not.
+ */
+const MEASURED_WITHIN = 2000;
+
+/**
  * Showing a message the reader found somewhere else (ADR 0060).
  *
  * This is what `openCapture` on `rocketchat-server` buys: a hit on a mirrored message opens the
@@ -67,10 +77,21 @@ const STEP = 24;
  * The room has to be selected before there is a transcript to scroll, and selecting it mounts a
  * different `Conversation` — hence the `nextTick` and the `key` on that component. Its own registrar
  * stands down while it is mounted underneath us, so there is exactly one answer per context.
+ *
+ * **And it is asked before it has been laid out** (ADR 0087). Capture opens this client and hands it
+ * the message the moment the instance registers, which is a frame or two before the pane has a width
+ * — so `canSplit` was `false`, there was no conversation column to ask, and this answered "I cannot
+ * show that" about a room it was about to be perfectly able to show. The shell believed it and opened
+ * the message in a tab of its own, which is exactly the bare message with no room around it that the
+ * capture rule exists to prevent: reported as an embedded message opening itself instead of the chat,
+ * and true of a search hit and a `/c/<id>` link in the same way, whenever the client was not already
+ * open. Waiting for the measurement is the whole fix — a pane that really is too narrow still answers
+ * `false`, one frame later.
  */
 props.ctx.onDispose(
     registerNavigator(props.ctx, {
         async reveal(roomId, messageId): Promise<boolean> {
+            await settles(() => (paneWidth.value > 0 ? paneWidth.value : undefined), MEASURED_WITHIN);
             if (roomId && selected.value !== roomId) {
                 selected.value = roomId;
                 await nextTick();

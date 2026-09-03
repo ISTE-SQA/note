@@ -261,10 +261,18 @@ function parseInline(text: string): Inline[] {
             const targetPart = pipe === -1 ? body : body.slice(0, pipe);
             const labelPart = pipe === -1 ? "" : body.slice(pipe + 1);
             const hash = targetPart.indexOf("#");
-            const target = (hash === -1 ? targetPart : targetPart.slice(0, hash)).trim();
+            // A leading colon is MediaWiki for "link to this, rather than doing what naming it
+            // usually does": `[[:Category:Internal]]` is a link to the category's page where
+            // `[[Category:Internal]]` files this page under it, and `[[:File:X]]` is a link to the
+            // picture rather than the picture. It is syntax, so it belongs in neither the title that
+            // is looked up nor the words on screen — a category page full of `[[:Category:…]]`
+            // cross-references, which is what category pages are mostly made of, otherwise reads as
+            // ":Category:Software" and points at a page of that name, which no wiki has.
+            const unmarked = (title: string): string => title.replace(/^\s*:/, "").trim();
+            const target = unmarked(hash === -1 ? targetPart : targetPart.slice(0, hash));
             const section = hash === -1 ? undefined : targetPart.slice(hash + 1).trim();
             // `[[#Section|label]]` — a link within this page — has no target of its own.
-            const label = labelPart.trim() || targetPart.replace(/^#/, "").trim();
+            const label = labelPart.trim() || unmarked(targetPart.replace(/^#/, ""));
             const link: InternalLink = { kind: "link", target, label: parseInline(label) };
             if (section) {
                 link.section = section;

@@ -25,15 +25,28 @@ import { computed, h, nextTick, ref, watch, type VNode } from "vue";
  * - **Links**, because a link to `[[Export pipeline]]` is a URL on the wiki in the source (which is
  *   what makes it survive being copied into a document) and a container to open in here.
  */
-const props = defineProps<{
-    source: string;
-    /** The wiki's base URL, for telling this site's links from everybody else's. */
-    base: string;
-    /** Normalised wiki title → the container mirroring it. */
-    index: Map<string, string>;
-    open: (containerId: string) => void;
-    embed?: EmbedRenderer;
-}>();
+const props = withDefaults(
+    defineProps<{
+        source: string;
+        /** The wiki's base URL, for telling this site's links from everybody else's. */
+        base: string;
+        /** Normalised wiki title → the container mirroring it. */
+        index: Map<string, string>;
+        open: (containerId: string) => void;
+        embed?: EmbedRenderer;
+        /**
+         * Whether to draw the reading column, which is what a page is: 46rem, centred, padded.
+         *
+         * False for a category's description, which is a paragraph at the top of a listing and is
+         * already inside that listing's column — two columns nested inside each other read as an
+         * indent nobody asked for.
+         */
+        column?: boolean;
+    }>(),
+    // `embed` has no default because "nobody is mounting containers here" is the absence of a
+    // renderer, not a renderer that does nothing; the linter wants it said out loud.
+    { column: true, embed: undefined }
+);
 
 const blocks = computed<Block[]>(() => toAst(props.source).blocks);
 
@@ -169,7 +182,7 @@ function onClick(event: MouseEvent): void {
 </script>
 
 <template>
-    <div ref="root" class="mx-auto w-full max-w-[46rem] px-6 pt-5" @click="onClick">
+    <div ref="root" class="w-full" :class="column && 'mx-auto max-w-[46rem] px-6 pt-5'" @click="onClick">
         <Rendered />
     </div>
 </template>

@@ -30,7 +30,11 @@
  * - a redirect, which must resolve rather than mirror as a one-line page;
  * - templates and categories, which core emits and which must degrade quietly;
  * - `Category:` pages, including one filed inside another, so the mirror has a category graph — a
- *   diamond and a subcategory — rather than a flat list to turn into folders of links;
+ *   diamond and a subcategory — rather than a flat list to turn into folders of links, and with prose
+ *   on them, because a category is a page as well as a folder and the mirror reads both halves;
+ * - a category with **no** `Category:` page (`Undescribed`, which only `Glossary` files itself under),
+ *   because that is what most categories on a real wiki are and a category has to open as well
+ *   without prose as with it;
  * - a `[[File:…]]`, which must arrive as a file container embedded in the page rather than as a link.
  */
 import { spawn } from "node:child_process";
@@ -267,29 +271,53 @@ An escaped table pipe in prose: a | b, and an apostrophe's apostrophe.
 * [[Deployment runbook]]
 * [[Wiki]] — a redirect, which the mirror must follow rather than store.
 
-[[Category:Internal]]`,
+[[Category:Internal]]
+[[Category:Undescribed]]`,
 
     Wiki: `#REDIRECT [[Note (software)]]`,
 
     /**
-     * The `Category:` pages themselves.
+     * The `Category:` pages themselves, which are pages: **a category has content too.**
      *
      * A category exists on a wiki as soon as a page names it, so `Internal` and `Software` were
      * already categories before any of these were written — what a `Category:` page adds is the
      * description, and the ability to file the category itself somewhere. `Platform` is filed inside
      * `Software`, which gives the mirror a subcategory to link; `Note (software)` is in all three,
      * which gives it a page that cannot live in one folder.
+     *
+     * They are deliberately not one line each. The mirror translates a category's page with the same
+     * parser it uses for an article and the view renders it with the same renderer, so these have to
+     * exercise the same list the articles above do — headings, lists, a link that resolves to a
+     * mirrored page, one that does not, and a link to a sibling category — with the members drawn
+     * underneath. `Undescribed` is the control: a category nobody wrote a page for, which on a real
+     * wiki is most of them, and which has to open and read sensibly with nothing but its members.
      */
-    "Category:Internal": `Pages that describe how this team works, rather than what the software does.
+    "Category:Internal": `Pages that describe '''how this team works''', rather than what the software
+does. Not secret — this wiki is readable by everyone — just uninteresting outside the group.
 
-Not secret — this wiki is readable by everyone — just uninteresting outside the group.`,
+== What belongs here ==
 
-    "Category:Software": `Everything about the products themselves.
+* Runbooks, checklists and postmortems.
+* Anything whose audience is the team rather than a user.
+* Not [[:Category:Platform|the platform pages]], which describe the system itself.
 
-See also [[:Category:Platform]] for the parts that are infrastructure rather than product.`,
+== Where to start ==
+
+# [[Deployment runbook]] — read this one before a release.
+# [[Glossary]] — the words the rest of the wiki assumes.
+# [[Retired designs]] — not written yet, and linked anyway.`,
+
+    "Category:Software": `Everything about the products themselves: what they are for, what they
+promise, and what they refuse to do.
+
+The subcategories are the interesting part of this one. See [[:Category:Platform]] for the parts that
+are infrastructure rather than product, and [[Note (software)]] for the thing all of it is about.`,
 
     "Category:Platform": `The parts of the system nobody uses directly: storage, the render service,
-the export pipeline.
+the [[Export pipeline|export pipeline]].
+
+; Rule of thumb
+: If a person can open it, it is a product page and belongs in [[:Category:Software]] instead.
 
 [[Category:Software]]`
 };

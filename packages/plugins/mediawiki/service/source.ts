@@ -103,6 +103,26 @@ export interface WikiCategoryStub {
     size: number;
 }
 
+/**
+ * The `Category:` page a category has, when somebody wrote one.
+ *
+ * A category and its page are two different things on a wiki: the category exists because pages name
+ * it, and the page exists because somebody sat down and described it. Most categories never get one,
+ * which is why this is a separate lookup over the window {@link WikiCategoryStub} defines rather than
+ * a field on it — and why a category with no page here is the ordinary case, not a failure.
+ *
+ * Ids and a revision, no text. Same split as {@link WikiPageStub} and for the same reason: this is
+ * the *update check*, cheap enough to make every pass, and the description itself is fetched only for
+ * a category whose page is new or has been edited since.
+ */
+export interface WikiCategoryPageStub {
+    /** The name without its namespace, so it matches {@link WikiCategoryStub.name}. */
+    name: string;
+    pageId: number;
+    revisionId: number;
+    editedAt: string;
+}
+
 /** One thing filed under a category: a page, or a category of its own. */
 export interface WikiCategoryMember {
     pageId: number;
@@ -150,6 +170,18 @@ export interface WikiSource {
      * it is the set of pages that named it.
      */
     categoryMembers(name: string, limit: number): Promise<WikiCategoryMember[]>;
+    /**
+     * Which of these categories have a `Category:` page, and which revision each is at.
+     *
+     * The description half of a category (§7.8): the prose somebody wrote about what belongs in it,
+     * which the tree had no room for while a category was a folder and nothing else. Asked for the
+     * whole window in one batch of fifty titles, with no text — a category whose page has not been
+     * edited is never read, exactly as a page whose revision has not moved is not.
+     *
+     * A name that comes back is a category with a page; one that does not is a category that exists
+     * only because pages file themselves under it, which is most of them.
+     */
+    categoryPages(names: string[]): Promise<WikiCategoryPageStub[]>;
     /**
      * What the **wiki** finds, which is not the same question as what has been mirrored (ADR 0062).
      *

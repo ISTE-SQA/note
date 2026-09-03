@@ -2,6 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-03: a wiki category is a page too — it opens, and it has what the wiki says in it.**
+
+`mediawiki-category` was `structural`: a folder of links, no view, no content. But a category on a
+wiki is also a page somebody wrote — what belongs here, what the neighbouring categories are for,
+which member to read first — and the mirror was dropping all of it. It now reads the `Category:` page
+as well as the filing, the type is no longer `structural` (a **single click opens** a category, like a
+page, and the chevron still expands it), and `CategoryView.vue` draws the description with the members
+underneath it. Four things to know:
+
+- **The description lives in `config`, not in a `document@1`.** Declaring the CRDT layout would have
+  been the obvious move and is wrong here: the projection door answers a type declaring `document@1`
+  with that document _alone_ (`containers/text.ts`), and most categories on a wiki have no
+  `Category:` page at all — every one of them would have projected as the empty string, and the ones
+  with prose would have lost the member list. The service answers `container.toText` with both halves
+  instead: the description, then up to 200 member titles and how many more the wiki has.
+- **The update check is the description's revision.** One `titles=…&prop=revisions` batch per pass
+  covers the whole window with no text; a description is fetched only when its revision moves, the
+  same split `listPages`/`fetchPages` are. A category whose `Category:` page is deleted upstream
+  loses its description — the folder stays, because the filing is still real.
+- **`[[:Category:X]]` is a link, not filing.** The leading colon is MediaWiki's "point at this rather
+  than doing what naming it usually does", and the parser was keeping it: descriptions came out as
+  ":Category:Software" pointing at a page no wiki has. Stripped now, and `pageIndex` maps category
+  titles to the folders mirroring them, so those cross-references — which is most of what a category
+  page is made of — open the sibling category.
+- **`ContainerList` grew a `lead` slot**, and with it the arithmetic to go under content: the window
+  was `scrollTop / rowHeight`, which assumed the rows start at the top of the scroller. It measures
+  where the list actually begins now. Everything else in the listing — search, paging, the windowing —
+  is reused rather than restated, which is why the view is 250 lines.
+
+The dev wiki's `Category:` pages are real pages now (`node scripts/seed-wiki.mjs`), with headings,
+lists and cross-references, plus `Undescribed` — a category no page describes, which is what most
+categories on a real wiki are and which has to open just as well.
+
 **2026-09-02 (security review): three access-control fixes, and one thing left open.**
 
 A review against three invariants — invite-only registration, nothing without sign-in, only your own

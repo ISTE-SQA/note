@@ -269,7 +269,7 @@ mode, and not through any action here.`
         },
         {
             /**
-             * One category, as a folder of links to the pages filed under it.
+             * One category: what the wiki says it is for, and links to the pages filed under it.
              *
              * **Links, not the pages themselves.** A page belongs to as many categories as it names
              * and a container has one parent, so a category that *held* its members would have to
@@ -278,14 +278,24 @@ mode, and not through any action here.`
              * else, resolving its title, icon and content from what it points at. So a page is in the
              * tree once, under its site, and appears in every category that files it.
              *
-             * That is also why there is no view and no content here. A category *page* on a wiki has
-             * prose on it sometimes, but what it is for is the list underneath, and the list is the
-             * children: `structural`, like the site and the file drawer, and the shell draws it by
-             * expanding it.
-             *
              * Subcategories are links too, pointing at the sibling folder. A wiki's category graph is
              * a graph — it has diamonds, and occasionally cycles — which a tree cannot hold and a set
              * of links does not have to.
+             *
+             * **It is not `structural`, and that is the change this type has had.** It was: a
+             * category was a folder and nothing but, so a click expanded the row and the pane behind
+             * it was the platform's own listing. But a category on a wiki is also a *page* — somebody
+             * writes what belongs in it, what the neighbouring categories are for, and which of the
+             * members is the one to read first — and a mirror that kept the filing and dropped the
+             * prose was mirroring half of it. So the mirror reads the `Category:` page too, the view
+             * below draws that description with the members underneath it, and a single click opens
+             * the category the way a single click opens a page.
+             *
+             * The description lives in `config`, not in a `document@1` of its own, and
+             * `WikiCategoryConfig` in `service/mirror.ts` has the reason: the platform answers a type
+             * declaring `document@1` with that document *alone*, which would have made a category
+             * with no description page — most of them — project as nothing at all. The service
+             * answers `container.toText` with the description and the members together instead.
              */
             type: "mediawiki-category",
             derived: true,
@@ -297,7 +307,6 @@ mode, and not through any action here.`
             // name, and `link` is `creatableIn: ["*"]` (see `AclService.serviceMayReachInside`).
             contains: ["link"],
             offered: false,
-            structural: true,
             referencable: true,
             copyable: false
         }

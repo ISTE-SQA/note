@@ -2,6 +2,7 @@ import { assertAllowedHost, assertSameOrigin, escapeSnippet } from "@note/plugin
 import {
     MAX_SCAN,
     type WikiCategoryMember,
+    type WikiCategoryPageStub,
     type WikiCategoryStub,
     type WikiFileInfo,
     type WikiPageContent,
@@ -684,6 +685,51 @@ export class MediaWikiSource implements WikiSource {
             cont = response.continue;
         }
         return members.slice(0, limit);
+    }
+
+    /**
+     * The `Category:` pages that exist for these names, at the revision each is currently at.
+     *
+     * `titles=` with `prop=revisions` and **no `rvslots`**, which is the whole point: fifty categories
+     * per request, ids and timestamps only, and a category nobody ever wrote a page for comes back
+     * `missing` and is dropped. That is the same listing-then-fetch split `listPages` and
+     * `fetchPages` are, moved to the one namespace that used to be mirrored as folders alone.
+     *
+     * The name is recovered by stripping the namespace the wiki answered with rather than the one
+     * that was asked for: `Category:` is the canonical English name and a German wiki says
+     * `Kategorie:`, so matching on the prefix that was sent would drop every row on a localised wiki.
+     */
+    async categoryPages(names: string[]): Promise<WikiCategoryPageStub[]> {
+        if (names.length === 0) {
+            return [];
+        }
+        await this.ensureLogin();
+        const out: WikiCategoryPageStub[] = [];
+        for (let start = 0; start < names.length; start += 50) {
+            const batch = names.slice(start, start + 50);
+            const response = await this.call({
+                action: "query",
+                titles: batch.map((name) => `Category:${name}`).join("|"),
+                prop: "revisions",
+                rvprop: "ids|timestamp"
+            });
+            for (const page of pagesOf(response)) {
+                const revision = page.revisions?.[0];
+                if (page.missing !== undefined || page.pageid === undefined || !page.title) {
+                    continue;
+                }
+                if (revision?.revid === undefined) {
+                    continue;
+                }
+                out.push({
+                    name: page.title.replace(/^[^:]*:/, ""),
+                    pageId: page.pageid,
+                    revisionId: revision.revid,
+                    editedAt: revision.timestamp ?? ""
+                });
+            }
+        }
+        return out;
     }
 
     /**

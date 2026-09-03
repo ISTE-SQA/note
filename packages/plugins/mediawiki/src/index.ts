@@ -1,6 +1,7 @@
+import CategoryView from "./views/CategoryView.vue";
 import PageView from "./views/PageView.vue";
 import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
-import { readPage } from "./lib/config";
+import { readCategory, readPage } from "./lib/config";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import { toPlainText } from "@note/editor-model";
@@ -65,12 +66,8 @@ const media: ContainerTypeImpl = {
 };
 
 /**
- * The drawer holding the category folders, and one category folder. Structural, like the site: what
- * they are is the list of what is in them, which is the children, so neither has anything to draw.
- *
- * A category's text is its members' titles — the same projection the site and the file drawer give —
- * and for a category that is not a fallback but the point: "what is filed under Internal" is exactly
- * the list, and it is what the agent should get when it reads one.
+ * The drawer holding the category folders. Structural, like the site: what it is is the list of what
+ * is in it, which is the children, so it has nothing of its own to draw.
  */
 const categories: ContainerTypeImpl = {
     type: "mediawiki-categories",
@@ -80,11 +77,28 @@ const categories: ContainerTypeImpl = {
     }
 };
 
+/**
+ * One category, which is a page as well as a folder.
+ *
+ * It has a view because it has something to say: the `Category:` page's prose, which the mirror now
+ * reads, with the members underneath it. That is also why it is no longer `structural` — a single
+ * click opens it, the way a single click opens a page, instead of only expanding the row.
+ *
+ * `toText` is both halves for the same reason, and matches what the service answers `container.toText`
+ * with (`service/main.ts`): "what is filed under Internal" is the list, and "what belongs in Internal"
+ * is the description, and a reader given one without the other has half a category.
+ */
 const category: ContainerTypeImpl = {
     type: "mediawiki-category",
+    render(): Component {
+        return CategoryView;
+    },
     async toText(ctx): Promise<string> {
+        const info = readCategory(ctx.container.value);
         const children = await everyChild(ctx.containers, ctx.containerId);
-        return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
+        return [ctx.container.value.title, info.description, ...children.map((child) => `- ${child.title}`)]
+            .filter(Boolean)
+            .join("\n\n");
     }
 };
 

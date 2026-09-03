@@ -95,6 +95,28 @@ describe("links", () => {
         });
     });
 
+    it("reads a colon-prefixed link as a link to that page, colon and all removed", () => {
+        // `[[:Category:X]]` is how a wiki links *to* a category instead of filing itself under one,
+        // and it is most of what a category page is made of. The colon is syntax: no wiki has a page
+        // called ":Category:Software".
+        expect(first("see [[:Category:Software]] and [[:Category:Platform|the platform pages]]")).toMatchObject({
+            content: [
+                { kind: "text", text: "see " },
+                {
+                    kind: "link",
+                    target: "Category:Software",
+                    label: [{ kind: "text", text: "Category:Software" }]
+                },
+                { kind: "text", text: " and " },
+                {
+                    kind: "link",
+                    target: "Category:Platform",
+                    label: [{ kind: "text", text: "the platform pages" }]
+                }
+            ]
+        });
+    });
+
     it("reads external links, labelled, bare and inside brackets", () => {
         expect(first("[https://example.test/x A label]")).toMatchObject({
             content: [{ kind: "external", href: "https://example.test/x", label: "A label" }]
@@ -274,6 +296,20 @@ describe("page-level constructs", () => {
         const ast = parseWikitext("Text.\n\n[[Category:Software]]\n[[Category:Internal]]");
         expect(ast.categories).toEqual(["Software", "Internal"]);
         expect(ast.blocks).toEqual([{ kind: "paragraph", content: [{ kind: "text", text: "Text." }] }]);
+    });
+
+    it("files a page under `[[Category:X]]` and links it under `[[:Category:X]]`", () => {
+        const ast = parseWikitext("Text. See [[:Category:Platform]].\n\n[[Category:Software]]");
+        // One colon apart, and the difference is the whole of what a category means on a wiki: the
+        // second files this page, the first only points at the category's own page.
+        expect(ast.categories).toEqual(["Software"]);
+        expect(ast.blocks[0]).toMatchObject({
+            content: [
+                { kind: "text", text: "Text. See " },
+                { kind: "link", target: "Category:Platform" },
+                { kind: "text", text: "." }
+            ]
+        });
     });
 
     it("reads a redirect and nothing else", () => {

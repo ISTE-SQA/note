@@ -2,14 +2,16 @@ import { MediaWikiSource } from "./mediawiki.js";
 import { toMarkdown } from "./markdown.js";
 import {
     readSettings,
+    type WikiCategoryPageStub,
     type WikiCategoryStub,
     type WikiFileInfo,
+    type WikiPageContent,
     type WikiPageStub,
     type WikiSiteSettings,
     type WikiSource
 } from "./source.js";
 import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
-import { articleUrl } from "../src/lib/config.js";
+import { articleUrl, normaliseTitle } from "../src/lib/config.js";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
@@ -93,7 +95,49 @@ export interface WikiCategoryConfig {
      * in this drawer.
      */
     linked: number;
+    /**
+     * The `Category:` page's id, when the wiki has one at all.
+     *
+     * Absent for a category that exists only because pages file themselves under it, which is most
+     * of them: a category is filing first and a page second, and the page is optional.
+     */
+    pageId?: number;
+    /**
+     * The revision the stored {@link description} was read at; 0 when the wiki has no page for this
+     * category. The update check, exactly as `revisionId` is for a page.
+     */
+    revisionId?: number;
+    /** When the description page was last edited on the wiki. */
+    editedAt?: string;
+    /**
+     * What the `Category:` page says, as markdown.
+     *
+     * **Config rather than a `document@1` of its own**, which is the one decision in this file that
+     * needs its reason written down. A category's *text* is its description **and** what is filed
+     * under it — the second half is why anybody opens a category at all — and the platform's
+     * projection door answers a type declaring `document@1` with the document and nothing else
+     * (`text.ts`). Declaring one would therefore have made every category without a description
+     * project as the empty string, which is most of them, and taken the member list away from the
+     * agent for the ones that do have prose. The service answers `container.toText` with both halves
+     * instead, and this is where the first half is kept.
+     *
+     * Small on purpose, and capped at {@link maxDescription}: config travels with the container to
+     * every browser that can see the row, and a category page that is secretly an index of the whole
+     * wiki is not a thing to put in a tree listing.
+     */
+    description?: string;
+    /** `[[Category:X]]` on the description page: what this category is itself filed under. */
+    categories?: string[];
 }
+
+/**
+ * How much of a `Category:` page is kept here.
+ *
+ * A description is a paragraph or two — that is what the genre is — and the ones that are not are
+ * hand-written indexes of a whole wiki, which the tree below the folder already holds properly. The
+ * rest of it is one click away on the wiki, which is where it is written.
+ */
+const maxDescription = 8_000;
 
 /** What one page of a bulk fetch is: the container to fill, and the title to ask the wiki for. */
 interface Pending {
@@ -113,6 +157,17 @@ function numberAt(container: Container, key: string): number | undefined {
 function recordAt(config: Record<string, unknown>, key: string): Record<string, unknown> {
     const value = config[key];
     return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** `Category:Internal` → `Internal`, whatever the wiki calls namespace 14 in its own language. */
+function stripNamespace(title: string): string {
+    return title.replace(/^[^:]*:/, "");
+}
+
+/** A description, cut where it stops being one. The rest is on the wiki, one click away. */
+function cap(markdown: string): string {
+    const text = markdown.trim();
+    return text.length <= maxDescription ? text : `${text.slice(0, maxDescription).trimEnd()}\n\n…`;
 }
 
 /** The upstream title a page container stands for, which is not the row's title once it is renamed. */
@@ -509,7 +564,18 @@ export class WikiMirror {
             if (numberAt(folder, "size") === stub.size && (numberAt(folder, "linked") ?? -1) >= 0) {
                 continue;
             }
-            await this.linkMembers(folder, stub, source, settings, pages, folders);
+            // Back into the map, because the description pass below writes the same container's
+            // config: spreading the copy this pass started with would put `linked` back as it was.
+            folders.set(stub.name, await this.linkMembers(folder, stub, source, settings, pages, folders));
+        }
+
+        // The prose, after the links, for the reason the whole category pass comes after the pages:
+        // the cheap half is the one that must not be lost when the expensive half fails. A category
+        // has a description only if somebody wrote the `Category:` page, which most did not.
+        try {
+            await this.readDescriptions(folders, source, settings);
+        } catch (error) {
+            this.deps.logger.warn("could not read the wiki's category descriptions", error);
         }
 
         // A category that lost every member, or fell out of the window, keeps its folder. Deleting it
@@ -575,7 +641,7 @@ export class WikiMirror {
         settings: WikiSiteSettings,
         pages: Map<number, Container>,
         folders: Map<string, Container>
-    ): Promise<void> {
+    ): Promise<Container> {
         const members = await source.categoryMembers(stub.name, Math.max(settings.pages, 500));
 
         /** Container id to the title to label the link with. Deduplicated: a page is filed once. */
@@ -630,7 +696,7 @@ export class WikiMirror {
             await this.deps.client.deleteContainer(stray.id);
         }
 
-        await this.deps.client.updateContainer(folder.id, {
+        return this.deps.client.updateContainer(folder.id, {
             config: {
                 ...configOf(folder),
                 categoryName: stub.name,
@@ -638,6 +704,108 @@ export class WikiMirror {
                 linked: wanted.size
             }
         });
+    }
+
+    /**
+     * What the wiki's `Category:` pages say about the categories in the window.
+     *
+     * **A category has content, and until now the mirror threw it away.** A category is filing first
+     * — it exists the moment a page names it — but a wiki that is looked after also has a page per
+     * category saying what belongs in it and what the neighbouring ones are for, and that paragraph is
+     * exactly what somebody opening the folder wants to read. It is mirrored the same way everything
+     * else here is: the revision is checked for the whole window in one batch of ids, and the text is
+     * read only for a page that is new or has been edited since.
+     *
+     * A category whose page was **deleted** upstream loses its description rather than keeping the
+     * last one that was there. That is not the same rule as for a page container — a deleted page
+     * keeps its row (see {@link syncSite}) — because this is a field on a folder that goes on being a
+     * folder, and leaving text there would attribute prose to a wiki that no longer has it.
+     */
+    private async readDescriptions(
+        folders: Map<string, Container>,
+        source: WikiSource,
+        settings: WikiSiteSettings
+    ): Promise<void> {
+        if (folders.size === 0) {
+            return;
+        }
+        const described = new Map<string, WikiCategoryPageStub>();
+        for (const page of await source.categoryPages([...folders.keys()])) {
+            described.set(normaliseTitle(page.name), page);
+        }
+
+        /** The folders whose description is missing or behind, and the page each one has to read. */
+        const stale: { name: string; folder: Container; page: WikiCategoryPageStub }[] = [];
+        for (const [name, folder] of folders) {
+            const page = described.get(normaliseTitle(name));
+            if (!page) {
+                if ((numberAt(folder, "revisionId") ?? 0) > 0) {
+                    folders.set(name, await this.forgetDescription(folder));
+                }
+                continue;
+            }
+            if (numberAt(folder, "revisionId") !== page.revisionId) {
+                stale.push({ name, folder, page });
+            }
+        }
+        if (stale.length === 0) {
+            return;
+        }
+
+        const fetched = new Map<string, WikiPageContent>();
+        for (const page of await source.fetchPages(stale.map((entry) => `Category:${entry.page.name}`))) {
+            fetched.set(normaliseTitle(stripNamespace(page.title)), page);
+        }
+        for (const { name, folder, page } of stale) {
+            const content = fetched.get(normaliseTitle(page.name));
+            if (!content) {
+                // The wiki listed the page a moment ago and will not hand it over now — deleted
+                // between the two requests, most likely. Left for the next pass rather than guessed at.
+                continue;
+            }
+            const ast = parseWikitext(content.wikitext);
+            // A `Category:` page that is a redirect is a wiki with a filing accident: the category
+            // still holds whatever names it, and "Redirect to X" is not a description of it. The
+            // revision is still recorded, so this is read once rather than every pass.
+            const description = ast.redirectTo
+                ? ""
+                : cap(
+                      toMarkdown(ast, {
+                          pageUrl: (title) => articleUrl(settings.url, title),
+                          selfUrl: articleUrl(settings.url, content.title),
+                          // No `fileEmbed`: a picture on a category page is a decoration on an index,
+                          // and mirroring one would download bytes nobody asked for on every pass over
+                          // a wiki whose categories are illustrated.
+                          fileUrl: (name) => articleUrl(settings.url, `File:${name}`)
+                      })
+                  );
+            folders.set(
+                name,
+                await this.deps.client.updateContainer(folder.id, {
+                    config: {
+                        ...configOf(folder),
+                        pageId: content.pageId,
+                        revisionId: content.revisionId,
+                        editedAt: content.editedAt,
+                        description,
+                        // What the category is itself filed under, which the parser lifts out of the
+                        // prose exactly as it does for a page. The folder for it is a sibling in this
+                        // very drawer, so the view can offer it as somewhere to go.
+                        categories: ast.categories
+                    }
+                })
+            );
+        }
+    }
+
+    /** A category whose `Category:` page the wiki no longer has: the folder stays, the prose goes. */
+    private async forgetDescription(folder: Container): Promise<Container> {
+        const config = { ...configOf(folder) };
+        delete config.pageId;
+        delete config.description;
+        delete config.editedAt;
+        delete config.categories;
+        return this.deps.client.updateContainer(folder.id, { config: { ...config, revisionId: 0 } });
     }
 
     /**

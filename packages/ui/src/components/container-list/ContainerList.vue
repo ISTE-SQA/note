@@ -3,6 +3,7 @@ import { Button } from "@note/ui/button";
 import { Link2 } from "@lucide/vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import ListSearch from "./ListSearch.vue";
+import { visibleRange } from "./window.js";
 import type { Container } from "@note/protocol";
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
@@ -74,15 +75,21 @@ const listElement = useTemplateRef<HTMLElement>("listElement");
 const viewport = ref<HTMLElement | undefined>(undefined);
 const scrollTop = ref(0);
 const viewportHeight = ref(0);
+/** How far down the scrolled content the rows start, which is not zero — see `window.ts`. */
+const listTop = ref(0);
 
-const range = computed(() => {
-    if (!props.windowed) {
-        return { first: 0, last: props.items.length };
-    }
-    const first = Math.max(0, Math.floor(scrollTop.value / props.rowHeight) - OVERSCAN);
-    const fits = Math.ceil((viewportHeight.value || 800) / props.rowHeight) + OVERSCAN * 2;
-    return { first, last: Math.min(props.items.length, first + fits) };
-});
+const range = computed(() =>
+    props.windowed
+        ? visibleRange({
+              scrollTop: scrollTop.value,
+              listTop: listTop.value,
+              viewportHeight: viewportHeight.value,
+              rowHeight: props.rowHeight,
+              count: props.items.length,
+              overscan: OVERSCAN
+          })
+        : { first: 0, last: props.items.length }
+);
 
 const visible = computed(() =>
     props.items.slice(range.value.first, range.value.last).map((item, offset) => ({
@@ -119,6 +126,13 @@ function onScroll(): void {
     }
     scrollTop.value = element.scrollTop;
     viewportHeight.value = element.clientHeight;
+    const list = listElement.value;
+    if (list) {
+        // Measured rather than remembered: the lead above the rows is somebody else's content and can
+        // arrive, grow or reflow at any time. Two rects per scroll event, which is what the browser
+        // is already doing to deliver the event.
+        listTop.value = list.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+    }
     reachAhead();
 }
 
@@ -147,6 +161,11 @@ function watchViewport(): void {
     found.addEventListener("scroll", onScroll, { passive: true });
     observer = new ResizeObserver(onScroll);
     observer.observe(found);
+    // The box the rows sit in as well as the viewport: a lead that loads after the first paint — a
+    // description fetched from a wiki — changes where the rows start without changing the scroller.
+    if (listElement.value?.parentElement) {
+        observer.observe(listElement.value.parentElement);
+    }
     onScroll();
 }
 
@@ -188,6 +207,13 @@ onBeforeUnmount(() => {
 
         <ScrollArea class="min-h-0 flex-1">
             <div class="flex flex-col gap-3 p-4" :class="[windowed && 'px-6 py-5', column]">
+                <!--
+                    Whatever the caller wants read before the list: a wiki category's description, and
+                    nothing else so far. Inside the scroller, so it goes away as the rows are scrolled
+                    rather than standing over them — a description is read once and a list is used.
+                -->
+                <slot name="lead" />
+
                 <ul
                     v-if="status === 'loading'"
                     class="flex flex-col gap-0.5"

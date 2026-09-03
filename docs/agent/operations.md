@@ -619,14 +619,23 @@ over the mirror rather than more of it: the page stays under its site and appear
 categories. Subcategories are links to the sibling folder, which is how a wiki's category _graph_
 survives being put in a tree.
 
-- **Text:** the titles of what is filed under it — which for a category is not a fallback but the
-  point, since "what is in Internal" _is_ the list.
+A category is also a **page**: where somebody wrote the `Category:` page, the mirror reads it and
+keeps the markdown on the folder (`config.description`, `service/mirror.ts`). It is not a
+`document@1` on purpose — the platform answers a type declaring one with that document _alone_, and
+most categories on a wiki have no page at all, so the members would have gone missing from the
+answer. The service composes both halves instead.
+
+- **Text:** what the wiki says the category is for, then the titles of what is filed under it (up to
+  200, with a line saying how many more the wiki has). For a category the list is not a fallback but
+  the point, since "what is in Internal" _is_ the list; the description is the half that says what
+  _should_ be in it.
 - **Assistant may create:** no. The wiki decides what is filed where.
 
-| Operation        | Class | What it does                                                                                                                                                                                                                                 |
-| ---------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read_container` | 🟢    | The members that are mirrored here. Almost always fewer than the wiki has — the mirror keeps a window and a category spans the whole site — and the folder records both counts, so "the rest of this category is on the wiki" is answerable. |
-| `edit_container` | 🔴    | Membership is the wiki's. Filing a page here would be an upstream edit the mirror cannot make and the next pass would undo.                                                                                                                  |
+| Operation          | Class | What it does                                                                                                                                                                                                                                                      |
+| ------------------ | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_container`   | 🟢    | The description, and the members that are mirrored here. Almost always fewer than the wiki has — the mirror keeps a window and a category spans the whole site — and the folder records both counts, so "the rest of this category is on the wiki" is answerable. |
+| `refresh` (action) | 🔵    | The site's listing pass, reached from a category: what is filed where, and which `Category:` pages have been edited. Same operation as on the site — the service walks up to it.                                                                                  |
+| `edit_container`   | 🔴    | Membership and the description are the wiki's. Filing a page here would be an upstream edit the mirror cannot make and the next pass would undo.                                                                                                                  |
 
 ---
 

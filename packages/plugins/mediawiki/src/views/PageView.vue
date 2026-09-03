@@ -2,15 +2,7 @@
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "../components/WikiBody.vue";
-import {
-    editedLabel,
-    isMirrored,
-    normaliseTitle,
-    readCategoryIds,
-    readPage,
-    readRedirects,
-    wikiUrl
-} from "../lib/config";
+import { editedLabel, isMirrored, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
 import { documentText } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -43,28 +35,8 @@ const base = computed(() => {
     return typeof url === "string" ? url : "";
 });
 
-/**
- * A wiki title to the container mirroring it.
- *
- * Redirects are followed once — the mirror records where each one points instead of storing a page
- * whose entire content is the name of another page — so `[[Wiki]]` lands on `Note (software)` the way
- * it does on the wiki itself.
- */
-const index = computed(() => {
-    const map = new Map<string, string>();
-    for (const container of siblings.value) {
-        if (container.type === "mediawiki-page") {
-            map.set(normaliseTitle(readPage(container).wikiTitle), container.id);
-        }
-    }
-    for (const [from, to] of Object.entries(readRedirects(site.value))) {
-        const target = map.get(normaliseTitle(to));
-        if (target) {
-            map.set(normaliseTitle(from), target);
-        }
-    }
-    return map;
-});
+/** A wiki title to the container mirroring it, redirects included. Shared with the category view. */
+const index = computed(() => pageIndex(siblings.value, site.value));
 
 /**
  * The chips at the foot of the page, each with the folder mirroring it when there is one.

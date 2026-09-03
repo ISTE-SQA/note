@@ -8,6 +8,7 @@ import {
     readSearchInput,
     searchAction,
     serveRpc,
+    toTextAction,
     type Logger
 } from "@note/plugin-sdk-server";
 import { MediaWikiSource } from "./mediawiki.js";
@@ -55,6 +56,14 @@ const pollMs = Number(process.env.MEDIAWIKI_POLL_MS ?? 300_000);
  */
 const bulkPaceMs = Number(process.env.MEDIAWIKI_BULK_PACE_MS ?? 1000);
 
+/**
+ * How many members a category's text projection lists.
+ *
+ * A projection is read by the agent and by the index, and both are better served by two hundred
+ * titles and a line saying there are more than by four thousand titles. The tree holds all of them.
+ */
+const maxCategoryMembers = 200;
+
 if (!token) {
     logger.error(
         "MEDIAWIKI_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.mediawiki` " +
@@ -99,14 +108,23 @@ function mirrorOf(): WikiMirror {
     return (mirror ??= new WikiMirror({ client: service.client, logger }));
 }
 
-/** The site a container belongs to: itself, or its parent for a page or the `Media` folder. */
+/**
+ * The site a container belongs to: itself, or whatever is above it.
+ *
+ * A walk rather than "the parent", because a category is two levels down — site → `Categories` → the
+ * category — and it now has a view of its own with a "check for changes" button in it. Taking the
+ * parent answered that press with the drawer, which is not a site and threw. Bounded, because a
+ * parent chain is only ever trusted as far as it is short.
+ */
 async function siteOf(containerId: string): Promise<string> {
-    const container = await service.client.getContainer(containerId);
-    const siteId = container.type === "mediawiki-site" ? container.id : (container.parentId ?? "");
-    if (!siteId) {
+    let container = await service.client.getContainer(containerId);
+    for (let hops = 0; hops < 4 && container.type !== "mediawiki-site" && container.parentId; hops += 1) {
+        container = await service.client.getContainer(container.parentId);
+    }
+    if (container.type !== "mediawiki-site") {
         throw new Error("That container is not inside a wiki site");
     }
-    return siteId;
+    return container.id;
 }
 
 /**
@@ -241,6 +259,44 @@ const rpc = serveRpc({
             // Absent means the wiki no longer has it — deleted, or renamed since the search ran. The
             // platform turns that into "no longer available", which is what the reader needs told.
             return containerId ? { containerId } : {};
+        },
+
+        /**
+         * A category's text (ADR 0036): what the wiki says it is for, and what is filed under it.
+         *
+         * Both halves, which is the whole reason this handler exists. A category's description is
+         * mirrored into the folder's `config` rather than into a `document@1` (see
+         * `WikiCategoryConfig`), precisely so that the answer here can be composed: the platform
+         * would otherwise have answered a category with the document alone, and most categories on a
+         * wiki have no description page at all — "what is in Internal" would have become the empty
+         * string for the majority of them.
+         *
+         * The members are the children's titles, not their text. A link resolves its title from the
+         * page it points at, and that page is a container of its own with its own text: repeating it
+         * here would put every word of the wiki in the index once per category that files it.
+         */
+        [toTextAction]: async (envelope: PluginRpcEnvelope) => {
+            const container = await service.client.getContainer(envelope.containerId);
+            const config = (container.config as Record<string, unknown> | null) ?? {};
+            const description = typeof config.description === "string" ? config.description.trim() : "";
+            const size = typeof config.size === "number" ? config.size : 0;
+
+            const titles: string[] = [];
+            for await (const child of service.client.iterateChildren(container.id, { limit: 200 })) {
+                if (titles.length >= maxCategoryMembers) {
+                    break;
+                }
+                titles.push(`- ${child.title || "(untitled)"}`);
+            }
+
+            // Said plainly, because it is the truth about every folder in this drawer: the mirror
+            // keeps a window of the wiki and a category spans the whole of it.
+            const heading =
+                size > titles.length
+                    ? `Filed under this category (${titles.length} of ${size} here; the rest is on the wiki):`
+                    : `Filed under this category (${titles.length}):`;
+            const parts = [container.title, description, titles.length > 0 ? [heading, ...titles].join("\n") : ""];
+            return { text: parts.filter(Boolean).join("\n\n") };
         },
 
         /** Every page's text, and no files. Bounded by the site's `pages` window, paced, stoppable. */

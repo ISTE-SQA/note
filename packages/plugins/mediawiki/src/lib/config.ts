@@ -39,6 +39,41 @@ export function readPage(container: Container): PageInfo {
     };
 }
 
+/**
+ * What the mirror wrote onto a category folder.
+ *
+ * A category is two things at once and this is both of them: the *filing*, which is `size` against
+ * what is actually linked here, and the *page*, which is the description somebody wrote about what
+ * belongs in it. Most categories on a wiki have only the first — a category exists the moment a page
+ * names it — so an empty `description` is the ordinary case rather than a failed fetch.
+ */
+export interface CategoryInfo {
+    /** The name without its namespace: `Internal`, not `Category:Internal`. */
+    name: string;
+    /** What the wiki says it holds, pages, subcategories and files alike. */
+    size: number;
+    /** How many of those are here as links. Fewer, almost always: the mirror keeps a window. */
+    linked: number;
+    /** The `Category:` page as markdown, or empty where the wiki has no such page. */
+    description: string;
+    /** When that page was last edited on the wiki. */
+    editedAt: string;
+    /** What this category is itself filed under, from the `[[Category:X]]` on its page. */
+    categories: string[];
+}
+
+export function readCategory(container: Container): CategoryInfo {
+    const config = configOf(container);
+    return {
+        name: typeof config.categoryName === "string" ? config.categoryName : container.title,
+        size: typeof config.size === "number" ? config.size : 0,
+        linked: typeof config.linked === "number" ? Math.max(config.linked, 0) : 0,
+        description: typeof config.description === "string" ? config.description : "",
+        editedAt: typeof config.editedAt === "string" ? config.editedAt : "",
+        categories: Array.isArray(config.categories) ? config.categories.filter((name) => typeof name === "string") : []
+    };
+}
+
 /** `Wiki` → `Note (software)`, recorded by the mirror so links through a redirect still resolve. */
 export function readRedirects(site: Container | undefined): Record<string, string> {
     if (!site) {
@@ -46,6 +81,39 @@ export function readRedirects(site: Container | undefined): Record<string, strin
     }
     const value = configOf(site).redirects;
     return value && typeof value === "object" ? (value as Record<string, string>) : {};
+}
+
+/**
+ * A wiki title → the container mirroring it, for turning a link in the prose into somewhere to click.
+ *
+ * Redirects are followed once — the mirror records where each one points instead of storing a page
+ * whose entire content is the name of another page — so `[[Wiki]]` lands on `Note (software)` the way
+ * it does on the wiki itself.
+ *
+ * Shared by the page view and the category view because a category's description is wikitext with the
+ * same links in it, and two implementations of "which container is `[[Export pipeline]]`" is a link
+ * that silently resolves in one pane and not the other.
+ */
+export function pageIndex(pages: readonly Container[], site: Container | undefined): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const container of pages) {
+        if (container.type === "mediawiki-page") {
+            map.set(normaliseTitle(readPage(container).wikiTitle), container.id);
+        }
+    }
+    // `[[:Category:Platform]]` — a link *to* a category rather than filing under one — lands on the
+    // folder mirroring it. Category pages are largely made of these cross-references, and the site
+    // already carries the map because a page's chips need it.
+    for (const [name, containerId] of Object.entries(readCategoryIds(site))) {
+        map.set(normaliseTitle(`Category:${name}`), containerId);
+    }
+    for (const [from, to] of Object.entries(readRedirects(site))) {
+        const target = map.get(normaliseTitle(to));
+        if (target) {
+            map.set(normaliseTitle(from), target);
+        }
+    }
+    return map;
 }
 
 /**

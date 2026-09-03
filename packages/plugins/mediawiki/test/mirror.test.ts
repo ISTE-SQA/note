@@ -1,6 +1,7 @@
 import { WikiMirror } from "../service/mirror.js";
 import type {
     WikiCategoryMember,
+    WikiCategoryPageStub,
     WikiCategoryStub,
     WikiFileInfo,
     WikiPageContent,
@@ -121,6 +122,13 @@ interface FakeCategory {
     name: string;
     /** Page titles, and `Category:X` for a subcategory — exactly what `categorymembers` returns. */
     members: string[];
+    /**
+     * The `Category:` page describing it, for the categories somebody wrote one for.
+     *
+     * Absent on most of them, which is the truth about wikis: a category exists because pages name
+     * it, and the page about it is a separate thing somebody may or may not have written.
+     */
+    page?: { pageId: number; revisionId: number; wikitext: string };
 }
 
 /** A wiki that records what was asked of it, so the tests can assert on what was *not* fetched. */
@@ -131,6 +139,8 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
     const searched: string[] = [];
     /** Which categories were asked for their membership, so a test can prove one was *not*. */
     const memberCalls: string[] = [];
+    /** Every batch of names asked "does this category have a page, and at what revision?". */
+    const describeCalls: string[][] = [];
     let listCalls = 0;
     const source: WikiSource = {
         async listFiles(names: string[]): Promise<WikiFileInfo[]> {
@@ -160,7 +170,7 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
         },
         async fetchPages(titles: string[]): Promise<WikiPageContent[]> {
             fetched.push([...titles]);
-            return pages
+            const articles = pages
                 .filter((page) => titles.includes(page.title))
                 .map(({ title, pageId, revisionId, wikitext, editedAt }) => ({
                     title,
@@ -169,6 +179,22 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                     wikitext,
                     editedAt: editedAt ?? "2026-08-13T10:00:00Z"
                 }));
+            // A `Category:` page is a page like any other as far as the API is concerned: same
+            // request, same batch, and missing for the categories nobody described.
+            const described = categories.flatMap((category) =>
+                category.page && titles.includes(`Category:${category.name}`)
+                    ? [
+                          {
+                              title: `Category:${category.name}`,
+                              pageId: category.page.pageId,
+                              revisionId: category.page.revisionId,
+                              wikitext: category.page.wikitext,
+                              editedAt: "2026-08-13T10:00:00Z"
+                          }
+                      ]
+                    : []
+            );
+            return [...articles, ...described];
         },
         async listCategories(limit: number): Promise<WikiCategoryStub[]> {
             return categories
@@ -188,6 +214,21 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                     kind: subcategory ? ("subcat" as const) : ("page" as const)
                 };
             });
+        },
+        async categoryPages(names: string[]): Promise<WikiCategoryPageStub[]> {
+            describeCalls.push([...names]);
+            return categories.flatMap((category) =>
+                category.page && names.includes(category.name)
+                    ? [
+                          {
+                              name: category.name,
+                              pageId: category.page.pageId,
+                              revisionId: category.page.revisionId,
+                              editedAt: "2026-08-13T10:00:00Z"
+                          }
+                      ]
+                    : []
+            );
         },
         async search(query: string, limit: number): Promise<WikiSearchHit[]> {
             searched.push(query);
@@ -209,6 +250,7 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
         searched,
         downloaded,
         memberCalls,
+        describeCalls,
         get listCalls() {
             return listCalls;
         }
@@ -842,6 +884,101 @@ describe("the category folders", () => {
 
         const folders = foldersOf(platform);
         expect(linkedTitles(platform, folders.get("Internal")!.id)).toEqual(["Export pipeline", "Software"]);
+    });
+
+    it("mirrors what the `Category:` page says, as the folder's description", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(
+            articles,
+            [],
+            [
+                {
+                    name: "Internal",
+                    members: ["Export pipeline", "Glossary"],
+                    page: {
+                        pageId: 40,
+                        revisionId: 4,
+                        wikitext: "Pages about how this team works.\n\nSee [[Glossary]].\n\n[[Category:Software]]"
+                    }
+                },
+                // Nobody ever wrote a page for this one, which is the ordinary case on a wiki.
+                { name: "Software", members: ["Note (software)"] }
+            ]
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        const folders = foldersOf(platform);
+        // Markdown, like a page's text: the wikitext is translated once, by the mirror.
+        expect(folders.get("Internal")!.config).toMatchObject({
+            categoryName: "Internal",
+            revisionId: 4,
+            description: "Pages about how this team works.\n\nSee [Glossary](http://wiki.test/index.php/Glossary).",
+            // What the category is itself filed under, lifted out of the prose as it is for a page.
+            categories: ["Software"]
+        });
+        // A category with no page of its own is a folder and no more, and says so by having no
+        // description rather than by having an empty one nobody wrote.
+        expect(folders.get("Software")!.config).not.toHaveProperty("description");
+    });
+
+    it("does not read a category's description again when the wiki has not changed it", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const categories: FakeCategory[] = [
+            {
+                name: "Internal",
+                members: ["Export pipeline"],
+                page: { pageId: 40, revisionId: 4, wikitext: "How this team works." }
+            }
+        ];
+        const wiki = fakeWiki(articles, [], categories);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        expect(wiki.fetched).toEqual([["Category:Internal"]]);
+
+        // The second pass asks which revision each description is at — one request for the window —
+        // and reads none of them, exactly as the page listing does.
+        await mirror.syncSite(site.id);
+        expect(wiki.fetched).toEqual([["Category:Internal"]]);
+        expect(wiki.describeCalls).toEqual([["Internal"], ["Internal"]]);
+
+        // Edited on the wiki: the revision moves, and only then is the text read again.
+        categories[0]!.page = { pageId: 40, revisionId: 5, wikitext: "How this team works, revised." };
+        await mirror.syncSite(site.id);
+        expect(wiki.fetched).toEqual([["Category:Internal"], ["Category:Internal"]]);
+        expect(foldersOf(platform).get("Internal")!.config).toMatchObject({
+            revisionId: 5,
+            description: "How this team works, revised."
+        });
+    });
+
+    it("forgets a description when the wiki's `Category:` page is deleted", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const categories: FakeCategory[] = [
+            {
+                name: "Internal",
+                members: ["Export pipeline"],
+                page: { pageId: 40, revisionId: 4, wikitext: "How this team works." }
+            }
+        ];
+        const wiki = fakeWiki(articles, [], categories);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        delete categories[0]!.page;
+        await mirror.syncSite(site.id);
+
+        const folder = foldersOf(platform).get("Internal")!;
+        // The folder stays — the filing is still there, and deleting it would take an ACL and a URL
+        // with it — but prose the wiki no longer has must not be attributed to it.
+        expect(folder.config).not.toHaveProperty("description");
+        expect(folder.config).toMatchObject({ categoryName: "Internal", revisionId: 0 });
+        expect(linkedTitles(platform, folder.id)).toEqual(["Export pipeline"]);
     });
 
     it("does not ask what is in a category whose size has not moved", async () => {

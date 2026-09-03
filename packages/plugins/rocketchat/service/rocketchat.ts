@@ -99,6 +99,23 @@ function readStatus(status: string | undefined): ChatUser["status"] {
     return status === "online" || status === "away" || status === "busy" ? status : "offline";
 }
 
+/**
+ * One of RocketChat's media-type settings, as a list.
+ *
+ * Comma-separated on the wire and routinely spaced (`image/*, application/pdf`), empty for "no
+ * list" — which means *everything* for the whitelist and *nothing* for the blacklist, so the two
+ * empties mean opposite things and neither is decided here. Lower-cased because a MIME type is an
+ * identity and two spellings of one identity is a bug in every comparison downstream.
+ */
+function mediaTypes(value: unknown): string[] {
+    return typeof value === "string"
+        ? value
+              .split(",")
+              .map((entry) => entry.trim().toLowerCase())
+              .filter(Boolean)
+        : [];
+}
+
 export class RocketChatSource implements ChatSource {
     /**
      * Where a failure that is not worth failing over goes — one room in a search refusing, so far.
@@ -618,13 +635,32 @@ export class RocketChatSource implements ChatSource {
      * answer, because the alternative is hiding a gesture that would have worked, and the server
      * refuses for itself either way. It leaves no site address, which turns quoting off rather than
      * sending a link built on a guess.
+     *
+     * **The upload policy is here for the same reason and is not permissive.** `rooms.upload` refuses
+     * a type outside `FileUpload_MediaTypeWhiteList` or inside `FileUpload_MediaTypeBlackList` with a
+     * flat `400 error-invalid-file-type`, and the stock blacklist is `image/svg+xml` — so a diagram,
+     * whose best export is an SVG, was negotiated into a chat message and bounced. Guessing the raster
+     * types instead would be a hardcoded list that is wrong on any instance configured differently;
+     * these two settings are public, so the honest answer is to ask. A server that will not answer
+     * leaves both empty, and `readUploadPolicy` supplies RocketChat's own defaults rather than
+     * pretending everything is allowed.
      */
-    async serverSettings(): Promise<{ editing: { allowed: boolean; minutes: number }; siteUrl: string }> {
+    async serverSettings(): Promise<{
+        editing: { allowed: boolean; minutes: number };
+        siteUrl: string;
+        uploads: { allow: string[]; deny: string[] };
+    }> {
         // `_id=a,b`, **not** the mongo-shaped `query=` this endpoint also documents. The query form is
         // accepted and ignored — measured against a 7.x server, which answered it with the first fifty
         // settings in alphabetical order, none of them the ones asked for. That reads as "editing is
         // unrestricted", which is exactly the wrong way for a silent failure to fall.
-        const wanted = ["Message_AllowEditing", "Message_AllowEditing_BlockEditInMinutes", "Site_Url"];
+        const wanted = [
+            "Message_AllowEditing",
+            "Message_AllowEditing_BlockEditInMinutes",
+            "Site_Url",
+            "FileUpload_MediaTypeWhiteList",
+            "FileUpload_MediaTypeBlackList"
+        ];
         try {
             const answer = await this.call<{ settings?: { _id?: string; value?: unknown }[] }>(
                 `settings.public?_id=${wanted.map(encodeURIComponent).join(",")}`
@@ -638,10 +674,14 @@ export class RocketChatSource implements ChatSource {
                     allowed: allowed !== false,
                     minutes: typeof minutes === "number" && minutes > 0 ? minutes : 0
                 },
-                siteUrl: typeof site === "string" ? site.replace(/\/+$/, "") : ""
+                siteUrl: typeof site === "string" ? site.replace(/\/+$/, "") : "",
+                uploads: {
+                    allow: mediaTypes(read("FileUpload_MediaTypeWhiteList")),
+                    deny: mediaTypes(read("FileUpload_MediaTypeBlackList"))
+                }
             };
         } catch {
-            return { editing: { allowed: true, minutes: 0 }, siteUrl: "" };
+            return { editing: { allowed: true, minutes: 0 }, siteUrl: "", uploads: { allow: [], deny: [] } };
         }
     }
 

@@ -22,6 +22,11 @@ export interface OutboundConfig {
      */
     accepts: readonly string[];
     /**
+     * What the destination refuses despite `accepts` — RocketChat takes pictures and refuses
+     * `image/svg+xml`. The ⋯ menu must not offer a format the send would then decline to use.
+     */
+    rejects?: readonly string[];
+    /**
      * What one container can be turned into, best first — `ctx.exports.formatsFor`, passed in.
      *
      * Passed rather than imported because this package is the editor core: it is used by the shell,

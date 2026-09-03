@@ -8,7 +8,7 @@ import { openMenu, type MenuItem } from "./menu.js";
 import { askForImagePreview } from "../preview.js";
 import { decodeEmbed, encodeEmbed, type EmbedRef } from "@note/editor-model";
 import { outboundConfig, type OutboundConfig } from "./outbound-facet.js";
-import { mimeMatches, negotiateExport, type ExportOffer } from "@note/protocol";
+import { acceptableExport, negotiateExport, type ExportOffer } from "@note/protocol";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
 import { copyText } from "@note/ui/lib/clipboard";
 import { holdScrollPosition } from "./scroll-anchor.js";
@@ -836,7 +836,7 @@ async function formatItems(
     let offers: ExportOffer[];
     try {
         offers = (await outbound.formatsFor(ref.containerId)).filter((offer) =>
-            outbound.accepts.some((pattern) => mimeMatches(offer.mimeType, pattern))
+            acceptableExport(offer.mimeType, outbound.accepts, outbound.rejects)
         );
     } catch {
         // The type could not be asked — its plugin is not loaded, the container is gone. The rest of
@@ -849,7 +849,7 @@ async function formatItems(
         return [];
     }
 
-    const negotiated = negotiateExport(offers, outbound.accepts) ?? offers[0];
+    const negotiated = negotiateExport(offers, outbound.accepts, outbound.rejects) ?? offers[0];
     const effective = offers.find((offer) => offer.mimeType === ref.exportAs) ?? negotiated;
     return offers.map((offer) => ({
         section: "Send as",

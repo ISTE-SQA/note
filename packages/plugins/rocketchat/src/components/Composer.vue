@@ -2,6 +2,7 @@
 import { convert } from "../lib/outbound";
 import { embeddedIds, quoteLink, unembedQuotes } from "../lib/quote";
 import { createDraft, dropEmptyDraft, findDraft } from "../lib/draft";
+import { readUploadPolicy, type UploadPolicy } from "../lib/config";
 import {
     CONTENT,
     NoteEditor,
@@ -46,17 +47,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * is that the agent may draft and may never send, and it is kept by there being no send tool at all —
  * what the agent *can* do is create one of these drafts, which then turns up in this box.
  */
-/**
- * What a chat message carries. RocketChat previews an image inline and shows anything else as a
- * download card, so a picture is genuinely the better attachment here — this is the destination the
- * old hard-coded `png` was right for. A PDF is offered after it for the types that have no raster
- * worth looking at, and an `.ics` is not offered at all: no chat client does anything with one.
- *
- * Named once and used twice — by the send, and by the ⋯ menu on each card, which must offer exactly
- * the formats the send would pick between.
- */
-const ACCEPTS = ["image/*", "application/pdf"];
-
 const props = defineProps<{
     ctx: ContainerContext;
     /** The room container this posts into. */
@@ -83,6 +73,14 @@ const props = defineProps<{
      * one than a link that renders as a link.
      */
     siteUrl?: string;
+    /**
+     * What this server will take as an attachment, read off the server container (`readUploadPolicy`).
+     *
+     * Passed rather than looked up here for the same reason {@link siteUrl} is: this component is
+     * given a room, and the policy is the *server's*. Absent — a composer mounted before the mirror
+     * has asked — falls back to a stock RocketChat's own answer rather than to "anything".
+     */
+    uploads?: UploadPolicy;
 }>();
 
 const emit = defineEmits<{
@@ -485,7 +483,8 @@ async function send(typed?: string): Promise<void> {
             // picture is the record of what was sent, which belongs where the message is going. The
             // platform deduplicates by digest, so it exists once however many times it is sent.
             storeIn: props.roomId,
-            accepts: ACCEPTS,
+            accepts: policy.value.allow,
+            rejects: policy.value.deny,
             onProgress: (label) => (progress.value = `Preparing ${label}…`)
         });
 
@@ -599,7 +598,18 @@ async function sendCorrection(body: string): Promise<void> {
  * Handed to the editor rather than read by it, because the editor core has no platform handle — it is
  * used by the shell, by plugins and by the render service alike (`outbound-facet.ts`).
  */
-const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.exports.formatsFor(id) };
+/**
+ * The upload policy in force. The prop, or the same defaults `readUploadPolicy` supplies — so a
+ * composer mounted before the mirror has asked behaves like a stock RocketChat rather than like a
+ * server with no rules at all.
+ */
+const policy = computed<UploadPolicy>(() => props.uploads ?? readUploadPolicy(undefined));
+
+const outbound = computed(() => ({
+    accepts: policy.value.allow,
+    rejects: policy.value.deny,
+    formatsFor: (id: string) => props.ctx.exports.formatsFor(id)
+}));
 </script>
 
 <template>

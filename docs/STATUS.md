@@ -56,6 +56,26 @@ nowhere. Pre-existing, and silent: an empty display name is a legal display name
 a missing `ORGANIZER` line in an exported appointment. `adoptSession` is exported now, so the one
 route that authenticates without anybody signing in goes through the same door as a login.
 
+**RocketChat refused the first diagram sent to it**, and the accept list was the thing that was
+wrong. `image/svg+xml` is in a stock RocketChat's `FileUpload_MediaTypeBlackList` — an SVG is a
+document that can carry script — and the chat composer said `accepts: ["image/*", …]`, which matches
+SVG by construction. A diagram offers SVG first, so the negotiation was right and the destination was
+described wrongly; `rooms.upload` answered `400 error-invalid-file-type`.
+
+A wildcard cannot have a hole in it, so `negotiateExport` now takes a `rejects` list too, and a
+rejection beats a wildcard. Rather than hardcoding the raster types — a guess that is wrong on any
+instance configured differently — the composer **asks the server**: both media-type settings are
+public, and the mirror already stores `Message_AllowEditing` and `Site_Url` on the server container
+the same way. Verified end to end: the ⋯ menu on a diagram now offers SVG in a mail draft and only
+PDF/Picture in a chat composer, and the message arrived in the room as `SVG refusal probe.pdf`.
+
+Two conventions to keep apart if this is touched. RocketChat's **two empty lists mean opposite
+things** (empty whitelist allows everything, empty blacklist denies nothing) — and an empty whitelist
+is still not a reason to post an `.ics` into a room, so the server's list narrows the composer's
+intent and never widens it. And **the record of having asked is the array, not its contents**: an
+empty `deny` is a server that really has no blacklist, a missing one is a server nobody has asked, and
+only the second gets the stock default.
+
 Two things this leaves standing. There is still **no user-facing "Export" action** on a container,
 which `Note.md` §5.2 names — the two composers remain the only callers, and there is no workflow node
 and no agent operation. And **`npm run test:e2e` was not run**: a second session's dev stack was live

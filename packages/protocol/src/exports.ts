@@ -162,9 +162,39 @@ export type ExportJob = z.infer<typeof exportJobSchema>;
  *
  * `accepts` may contain wildcards (`image/*`, `*\/*`), which is what lets a consumer say "anything
  * this type has" without enumerating formats invented after it was written.
+ *
+ * ## Why there is a second list
+ *
+ * **A wildcard cannot have a hole in it, and every real upload endpoint has one.** RocketChat accepts
+ * pictures and refuses exactly one kind of picture: `image/svg+xml` is in its stock
+ * `FileUpload_MediaTypeBlackList`, because an SVG is a document that can carry script. So "images,
+ * except SVG" is not expressible in `accepts` at all — `image/*` matches SVG by construction, and
+ * enumerating the raster types instead means a hardcoded guess that goes stale and is wrong on any
+ * instance configured differently.
+ *
+ * It is not a special case for one server, either: allow-list plus deny-list is how RocketChat models
+ * it (`FileUpload_MediaTypeWhiteList` / `…BlackList`, both readable without admin rights), and it is
+ * the shape a mail gateway's attachment policy takes too. So the consumer says both, and a `rejects`
+ * entry beats an `accepts` one — a deny list that could be overridden by a wildcard would not be one.
  */
-export function negotiateExport(offers: readonly ExportOffer[], accepts: readonly string[]): ExportOffer | undefined {
-    return offers.find((offer) => accepts.some((pattern) => mimeMatches(offer.mimeType, pattern)));
+export function negotiateExport(
+    offers: readonly ExportOffer[],
+    accepts: readonly string[],
+    rejects: readonly string[] = []
+): ExportOffer | undefined {
+    return offers.find((offer) => acceptableExport(offer.mimeType, accepts, rejects));
+}
+
+/** Whether one MIME type survives both halves of a destination's policy. `rejects` wins. */
+export function acceptableExport(
+    mimeType: string,
+    accepts: readonly string[],
+    rejects: readonly string[] = []
+): boolean {
+    return (
+        accepts.some((pattern) => mimeMatches(mimeType, pattern)) &&
+        !rejects.some((pattern) => mimeMatches(mimeType, pattern))
+    );
 }
 
 /** `image/png` against `image/png`, `image/*` or `*\/*`. Case-insensitive, as MIME types are. */

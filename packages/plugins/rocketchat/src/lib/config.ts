@@ -212,6 +212,56 @@ export function readEditPolicy(server: Container | undefined): EditPolicy {
 }
 
 /**
+ * What this server will take as an attachment — the two halves of RocketChat's own upload policy,
+ * mirrored onto the server container because the browser cannot ask (D4).
+ *
+ * **The empties mean opposite things**, which is RocketChat's convention and not a quirk worth
+ * smoothing over: an empty *whitelist* means every type is allowed, an empty *blacklist* means none
+ * is refused. So `allow` falls back to the intent this composer has anyway — pictures, which a room
+ * previews inline, and PDFs, which it offers as a download — and `deny` falls back to the stock
+ * blacklist rather than to nothing.
+ *
+ * That fallback is the case this exists for. `image/svg+xml` is in a stock RocketChat's
+ * `FileUpload_MediaTypeBlackList`, `image/*` matches it, and a diagram's best export is an SVG — so a
+ * diagram dropped into a chat message negotiated to SVG and came back `400 error-invalid-file-type`.
+ * A server that has never been asked must not look more permissive than a real one.
+ */
+export interface UploadPolicy {
+    allow: string[];
+    deny: string[];
+}
+
+/** Pictures and documents: what a room draws inline, and what it offers as a download. */
+const DEFAULT_UPLOAD_ALLOW = ["image/*", "application/pdf"];
+/** RocketChat's own default. An SVG is a document that can carry script, and it says so by refusing. */
+const DEFAULT_UPLOAD_DENY = ["image/svg+xml"];
+
+export function readUploadPolicy(server: Container | undefined): UploadPolicy {
+    const raw = server ? config(server).uploads : undefined;
+    const value = (raw && typeof raw === "object" ? raw : undefined) as
+        | { allow?: unknown; deny?: unknown }
+        | undefined;
+    const allow = strings(value?.allow);
+    return {
+        // An empty whitelist upstream means "no restriction", which is not the same as "send anything
+        // at all": a room draws pictures and offers documents, and there is nothing it would do with
+        // an `.ics`. So the server's list narrows this composer's intent and never widens it.
+        allow: allow.length > 0 ? allow : DEFAULT_UPLOAD_ALLOW,
+        // **The record of having asked is the array, not its contents.** An empty `deny` is a server
+        // that really has no blacklist — an instance deliberately configured to take SVGs, which is a
+        // legal RocketChat — and defaulting that back to the stock list would be this plugin
+        // overriding the server's own answer with a guess. A missing or unreadable one is a server
+        // nobody has asked yet, and *that* gets the stock list, because a server nobody has asked must
+        // not look more permissive than a real one.
+        deny: Array.isArray(value?.deny) ? strings(value.deny) : DEFAULT_UPLOAD_DENY
+    };
+}
+
+function strings(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && !!entry) : [];
+}
+
+/**
  * The address this server calls itself by, as the mirror read it from `Site_Url`.
  *
  * Quoting needs it and nothing else does: a quote is a link to a message, and RocketChat only turns

@@ -147,6 +147,27 @@ fetched from `/api/auth/me` one line earlier went nowhere. It is `adoptSession` 
 route in the application that authenticates without anybody signing in goes through the same door as
 a login. It failed silently because an empty display name is a legal display name.
 
+**A wildcard cannot have a hole in it, and that is why there is a second list.** RocketChat took the
+first diagram sent to it and answered `400 error-invalid-file-type`: `image/svg+xml` is in its stock
+`FileUpload_MediaTypeBlackList`, because an SVG is a document that can carry script. The chat
+composer said `accepts: ["image/*", …]`, which matches SVG by construction, and a diagram offers SVG
+first — so the negotiation was correct and the destination was described wrongly.
+
+`negotiateExport` therefore takes `rejects` as well, and a rejection beats a wildcard. Enumerating the
+raster types instead would have been a hardcoded guess that is wrong on any instance configured
+differently, so the composer **asks the server**: `FileUpload_MediaTypeWhiteList` and `…BlackList` are
+public settings, the mirror already stores `Message_AllowEditing` and `Site_Url` on the server
+container the same way, and `readUploadPolicy` reads them back. An instance that has been configured
+to accept SVGs gets SVGs.
+
+Two conventions had to be kept apart there. **The two empty lists mean opposite things** upstream — an
+empty whitelist allows everything, an empty blacklist denies nothing — and an empty whitelist is
+still not a reason to post an `.ics` into a room, so the server's list narrows the composer's own
+intent and never widens it. And **the record of having asked is the array, not its contents**: an
+empty `deny` is a server that really has no blacklist, while a missing one is a server nobody has
+asked, and only the second gets the stock default. Collapsing those would have let this plugin
+override a server's own answer with a guess.
+
 The database column `export_job.format` is `mime_type`, folded into the baseline migration.
 
 **What this does not do.** There is still no user-facing "Export" action on a container, which

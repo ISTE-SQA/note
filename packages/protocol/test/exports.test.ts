@@ -1,4 +1,11 @@
-import { defaultExportOffers, exportFilename, mimeMatches, negotiateExport, type ExportOffer } from "../src/exports.js";
+import {
+    acceptableExport,
+    defaultExportOffers,
+    exportFilename,
+    mimeMatches,
+    negotiateExport,
+    type ExportOffer
+} from "../src/exports.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -63,6 +70,29 @@ describe("negotiateExport", () => {
         expect(negotiateExport(EVENT, ["text/html"])).toBeUndefined();
     });
 
+    it("skips an offer the destination refuses, even though a wildcard allowed it", () => {
+        // The real case: RocketChat takes pictures and refuses exactly one kind of picture, because
+        // an SVG is a document that can carry script. A diagram offers SVG first, `image/*` matches
+        // it, and `rooms.upload` answered `400 error-invalid-file-type` — a wildcard cannot have a
+        // hole in it, so the hole is a second list.
+        const diagram: ExportOffer[] = [
+            { mimeType: "image/svg+xml", via: "type", extension: "svg", label: "Vector drawing" },
+            ...defaultExportOffers
+        ];
+        expect(negotiateExport(diagram, ["image/*", "application/pdf"])?.mimeType).toBe("image/svg+xml");
+        expect(negotiateExport(diagram, ["image/*", "application/pdf"], ["image/svg+xml"])?.mimeType).toBe(
+            "application/pdf"
+        );
+    });
+
+    it("lets a rejection beat a wildcard, because a deny list that loses is not one", () => {
+        expect(negotiateExport(EVENT, ["*/*"], ["text/calendar"])?.mimeType).toBe("application/pdf");
+    });
+
+    it("answers undefined when the deny list removes everything", () => {
+        expect(negotiateExport(defaultExportOffers, ["*/*"], ["*/*"])).toBeUndefined();
+    });
+
     it("distinguishes a file's own PDF from a printout of it", () => {
         // Both are `application/pdf` and only the type can say which it means, which is the whole
         // reason `via` is declared rather than inferred from the MIME type.
@@ -91,5 +121,18 @@ describe("exportFilename", () => {
         expect(exportFilename("Probe.PDF", PDF_FILE[0]!)).toBe("Probe.PDF");
         // Only when it is the *whole* extension: a report about PDFs is still exported as one.
         expect(exportFilename("Notes on pdf", PDF_FILE[0]!)).toBe("Notes on pdf.pdf");
+    });
+});
+
+describe("acceptableExport", () => {
+    it("needs an accept and no reject", () => {
+        expect(acceptableExport("image/png", ["image/*"])).toBe(true);
+        expect(acceptableExport("image/png", ["image/*"], ["image/svg+xml"])).toBe(true);
+        expect(acceptableExport("image/svg+xml", ["image/*"], ["image/svg+xml"])).toBe(false);
+        expect(acceptableExport("text/calendar", ["image/*"])).toBe(false);
+    });
+
+    it("takes wildcards on either side", () => {
+        expect(acceptableExport("image/svg+xml", ["*/*"], ["image/*"])).toBe(false);
     });
 });

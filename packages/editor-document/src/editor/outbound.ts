@@ -1,6 +1,12 @@
 import { findEmbeds, stripWidths } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
-import { defaultExportOffers, exportFilename, negotiateExport, type ExportOffer } from "@note/protocol";
+import {
+    acceptableExport,
+    defaultExportOffers,
+    exportFilename,
+    negotiateExport,
+    type ExportOffer
+} from "@note/protocol";
 
 /**
  * What happens to an embedded container when the text it is in **leaves this product** (§7.6, §7.7).
@@ -92,6 +98,14 @@ export interface ExportOptions {
      * surprising new one.
      */
     accepts?: readonly string[];
+    /**
+     * What the far end **refuses**, even though `accepts` would have allowed it.
+     *
+     * A wildcard cannot have a hole in it, and every real upload endpoint has one: RocketChat takes
+     * pictures and refuses `image/svg+xml`, because an SVG is a document that can carry script. Left
+     * empty by a destination that has no such list — and by one that has not asked.
+     */
+    rejects?: readonly string[];
     /**
      * Also create a `file` container for each rendered picture, and report its id.
      *
@@ -185,6 +199,7 @@ async function offerFor(
     ctx: ContainerContext,
     containerId: string,
     accepts: readonly string[],
+    rejects: readonly string[],
     chosen: string | undefined
 ): Promise<ExportOffer> {
     let offers: readonly ExportOffer[] = defaultExportOffers;
@@ -197,7 +212,12 @@ async function offerFor(
         // The type could not be asked. A picture of it is still a truthful attachment.
     }
     if (chosen) {
-        const picked = offers.find((offer) => offer.mimeType === chosen);
+        // Still filtered: a format chosen while the destination allowed it, and refused since — or
+        // chosen on a card that was then dragged into a different composer — must not be sent to
+        // something that will answer 400. The negotiated answer is the honest fallback.
+        const picked = offers.find(
+            (offer) => offer.mimeType === chosen && acceptableExport(offer.mimeType, accepts, rejects)
+        );
         if (picked) {
             return picked;
         }
@@ -205,7 +225,7 @@ async function offerFor(
         // has stopped compiling. Falling through to the negotiated answer is right — the alternative
         // is a send that fails on a preference nobody remembers expressing.
     }
-    return negotiateExport(offers, accepts) ?? offers[0] ?? defaultExportOffers[1]!;
+    return negotiateExport(offers, accepts, rejects) ?? offers[0] ?? defaultExportOffers[1]!;
 }
 
 /**
@@ -218,6 +238,7 @@ async function offerFor(
  */
 export async function exportEmbeds(ctx: ContainerContext, markdown: string, options: ExportOptions): Promise<Outbound> {
     const accepts = options.accepts ?? ["image/png"];
+    const rejects = options.rejects ?? [];
     const labels = await labelEmbeds(ctx, markdown);
     const embeds = findEmbeds(markdown);
 
@@ -246,7 +267,7 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
         }
         const containerId = embed.ref.containerId;
         const title = labels.get(containerId)?.title ?? "Attachment";
-        const offer = await offerFor(ctx, containerId, accepts, embed.ref.exportAs);
+        const offer = await offerFor(ctx, containerId, accepts, rejects, embed.ref.exportAs);
         const filename = exportFilename(title, offer);
         options.onProgress?.(title);
 

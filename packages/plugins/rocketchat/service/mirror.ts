@@ -433,7 +433,7 @@ export class ChatMirror {
      * revision and wakes every browser watching this tree, and this runs on every pass.
      */
     private async syncSettings(source: ChatSource, serverId: string, self: string): Promise<void> {
-        let settings: { editing: { allowed: boolean; minutes: number }; siteUrl: string };
+        let settings: Awaited<ReturnType<ChatSource["serverSettings"]>>;
         try {
             settings = await source.serverSettings();
         } catch {
@@ -447,12 +447,23 @@ export class ChatMirror {
             current.allowed === settings.editing.allowed &&
             current.minutes === settings.editing.minutes &&
             config.siteUrl === settings.siteUrl &&
-            config.selfUsername === self;
+            config.selfUsername === self &&
+            // Compared as text, because these are two short lists and an element-wise walk of a value
+            // that is rewritten wholesale would be more code saying the same thing.
+            JSON.stringify(config.uploads) === JSON.stringify(settings.uploads);
         if (unchanged) {
             return;
         }
         await this.deps.client.updateContainer(serverId, {
-            config: { ...config, editing: settings.editing, siteUrl: settings.siteUrl, selfUsername: self }
+            config: {
+                ...config,
+                editing: settings.editing,
+                siteUrl: settings.siteUrl,
+                selfUsername: self,
+                // What this server will take as an attachment, so the composer negotiates an export
+                // it can actually upload rather than one `rooms.upload` answers 400 to.
+                uploads: settings.uploads
+            }
         });
     }
 

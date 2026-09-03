@@ -280,7 +280,7 @@ export interface ChatSource {
      */
     edit(roomId: string, messageId: string, markdown: string): Promise<void>;
     /**
-     * What the server says about itself, for the two things a client cannot behave correctly without.
+     * What the server says about itself, for the three things a client cannot behave correctly without.
      *
      * `editing` is whether this server allows a message to be rewritten and the number of minutes
      * after which it stops — `0` being "no limit", the server's own convention. It is asked so that a
@@ -291,8 +291,21 @@ export interface ChatSource {
      * quote is a link to a message, and the server only turns one into a quote when it is written
      * against exactly this host (`../src/quote.ts`). Empty when the server would not say, which turns
      * quoting off rather than guessing.
+     *
+     * `uploads` is what the server will take as an attachment, as its two lists: `allow` from
+     * `FileUpload_MediaTypeWhiteList` and `deny` from `…BlackList`. It is asked so that a composer can
+     * *negotiate* an export the server will accept — a diagram's best export is an SVG, and the stock
+     * blacklist refuses `image/svg+xml`, so without this a diagram dropped into a message came back
+     * `400 error-invalid-file-type`. **The two empties mean opposite things** (an empty allow list
+     * allows everything, an empty deny list denies nothing) and both are reported as empty when the
+     * server would not say; deciding what an unanswered server means is the reader's job, not this
+     * one's.
      */
-    serverSettings(): Promise<{ editing: { allowed: boolean; minutes: number }; siteUrl: string }>;
+    serverSettings(): Promise<{
+        editing: { allowed: boolean; minutes: number };
+        siteUrl: string;
+        uploads: { allow: string[]; deny: string[] };
+    }>;
     /**
      * Tells the server this account has read everything in a room — what opening it does in every
      * other client.

@@ -21,7 +21,7 @@ import {
     sameDay,
     type MessageInfo
 } from "../lib/config";
-import { readSiteUrl } from "../lib/config";
+import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
@@ -567,6 +567,8 @@ function canEdit(entry: Entry): boolean {
 
 /** The address the chat server calls itself by — what a quote has to be written against. */
 const siteUrl = computed(() => readSiteUrl(server.value));
+/** What this server will take as an attachment, so a composer negotiates an export it can upload. */
+const uploads = computed(() => readUploadPolicy(server.value));
 
 /**
  * Quoting: the message goes into the box below as an **embed of itself**.
@@ -1716,6 +1718,7 @@ defineExpose({
                     :room-id="roomId"
                     :correctable="correctable"
                     :site-url="siteUrl"
+                    :uploads="uploads"
                     @sent="stickToBottom(true)"
                     @edited="stickToBottom()"
                     @correcting="correctingId = $event"
@@ -1890,6 +1893,7 @@ defineExpose({
                         :room-id="roomId"
                         :thread-id="threadParent.info.messageId"
                         :site-url="siteUrl"
+                        :uploads="uploads"
                         placeholder="Reply in this thread…"
                         @correcting="correctingId = $event"
                     />

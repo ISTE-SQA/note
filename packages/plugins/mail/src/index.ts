@@ -7,10 +7,17 @@ import MailThread from "./views/MailThread.vue";
 import { readDraft } from "./lib/draft";
 import { readMessage, senderLabel } from "./lib/config";
 import { searchContacts, sendInvitation } from "./lib/contacts";
+import { findInMail, isPlaceInMail, markMail, showInMail } from "./lib/finder";
 import { messageOf, navigatorFor, showInThread, targetOf } from "./lib/navigators";
 import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { manifest } from "../manifest.js";
-import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type {
+    ContainerContext,
+    ContainerSearchHit,
+    ContainerTypeImpl,
+    NotePlugin,
+    SearchScope
+} from "@note/plugin-api";
 import { CONTENT } from "@note/editor-document";
 import type { Component } from "vue";
 import "./style.css";
@@ -44,6 +51,37 @@ async function bodyOf(ctx: ContainerContext, containerId: string): Promise<strin
  * reached it. The parts of these views that are lists rather than mail refuse the drop, and the pane
  * takes it back and opens what was dragged.
  */
+/**
+ * Finding the words **in a mail that is on screen**, which four of the five types can do (ADR 0113).
+ *
+ * Shared because it is the same answer wherever the reading pane is drawn — inside the account, inside
+ * a folder opened on its own, inside a conversation in a tab, inside one mail. What differs is which
+ * scope claims it, and that is `searchContext`'s.
+ *
+ * Called for the claimed scope and no other, so the four thousand mails under an account stay the
+ * index's question. Async only because the seam is: the body was rendered into the tree before
+ * anybody pressed `Ctrl+F`, and `lib/finder.ts` reads it out of there.
+ */
+const findsInDrawnMail = {
+    async *search(_ctx: ContainerContext, request): AsyncGenerator<ContainerSearchHit> {
+        for (const hit of findInMail(request.scope, request.query)) {
+            if (request.signal.aborted) {
+                return;
+            }
+            yield hit;
+        }
+    },
+    /** What stays lit while the query lives, which is the same walk over the same bodies. */
+    markHits(_ctx: ContainerContext, marks): void {
+        markMail(marks.hits, marks.active);
+    }
+} satisfies Pick<ContainerTypeImpl, "search" | "markHits">;
+
+/** One scope, this container, answered here: what a view that *is* one conversation or one mail says. */
+function findsInItself(ctx: ContainerContext): SearchScope[] {
+    return [{ containerId: ctx.containerId, label: ctx.container.value.title, answeredHere: true }];
+}
+
 const account: ContainerTypeImpl = {
     type: "mail-account",
     render(): Component {
@@ -74,6 +112,12 @@ const account: ContainerTypeImpl = {
         if (!navigator) {
             return false;
         }
+        // A place inside a mail this view has drawn (ADR 0113): scroll to the words rather than
+        // opening the mail that is already open. `false` falls through to the rest of this, which
+        // expands the message and lands on it — the right answer for a mail collapsed since the search.
+        if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
+            return true;
+        }
         // A hit from the mail server rather than from the index (ADR 0062). It has no container yet,
         // so showing it means fetching it first.
         if (isUpstream(hit.locator)) {
@@ -82,6 +126,7 @@ const account: ContainerTypeImpl = {
         const target = targetOf(hit);
         return target ? navigator.reveal(target) : false;
     },
+    ...findsInDrawnMail,
     /**
      * And what the mail *server* has, which the index cannot know about (ADR 0062).
      *
@@ -127,12 +172,16 @@ const folder: ContainerTypeImpl = {
         if (!navigator) {
             return false;
         }
+        if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
+            return true;
+        }
         if (isUpstream(hit.locator)) {
             return revealUpstream(ctx, hit.locator, navigator.reveal);
         }
         const target = targetOf(hit);
         return target ? navigator.reveal(target) : false;
     },
+    ...findsInDrawnMail,
     /** The same, narrowed to this mailbox: the service reads the folder's own `path` (ADR 0062). */
     searchUpstream,
     /** And the same question about where to look, one level in: the mail on screen, then this folder. */
@@ -170,9 +219,21 @@ const thread: ContainerTypeImpl = {
      * shows no sign of it. This expands that mail and scrolls to it.
      */
     reveal(ctx, hit): boolean {
+        if (isPlaceInMail(hit.locator) && showInMail(hit.locator)) {
+            return true;
+        }
         const message = messageOf(hit);
         return message !== undefined && showInThread(ctx.containerId, message);
     },
+    /**
+     * A conversation in a tab searches **itself**: the messages it has expanded.
+     *
+     * A thread opens with its last mail open and the rest as one line each, so this covers what is on
+     * screen and the index covers the rest — every message is a container of its own, and the folder
+     * above this one is where they turn up.
+     */
+    searchContext: findsInItself,
+    ...findsInDrawnMail,
     acceptsEmbeds: true
 };
 
@@ -190,6 +251,13 @@ const message: ContainerTypeImpl = {
     renderHit: MailHitRow,
     render(): Component {
         return MailBodyOnly;
+    },
+    /** One mail in a tab: `Ctrl+F` in it is a find bar over the body in front of the reader. */
+    searchContext: findsInItself,
+    ...findsInDrawnMail,
+    /** And clicking one of those is a scroll inside the mail, not a second copy of it in a new tab. */
+    reveal(_ctx, hit): boolean {
+        return isPlaceInMail(hit.locator) ? showInMail(hit.locator) : false;
     },
     async toText(ctx): Promise<string> {
         const info = readMessage(ctx.container.value);

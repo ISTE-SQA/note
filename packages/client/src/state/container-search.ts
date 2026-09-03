@@ -327,18 +327,28 @@ export function resolveScopes(viewKey: string, containerId: string): ResolvedSco
  * Claimed *after* the whole section is filtered rather than hit by hit, because within one section
  * several places share a container and each of them is a row worth having.
  *
+ * A section that found something inside what it was asked about **also claims that container**, which
+ * is `claim`. It is not always the same as the hits' own: a conversation's places are places in its
+ * *messages*, so without this the folder below it lists the conversation again, as one row saying it
+ * matched, under the five rows that say where.
+ *
  * A pure function of what has arrived, rather than a decision made when it arrives: the sections are
  * asked in parallel and answer in whatever order the network chooses, and the order of the list must
  * not depend on that.
  */
-export function visibleHits(received: readonly (readonly ContainerSearchHit[])[]): ContainerSearchHit[][] {
+export function visibleHits(
+    received: readonly { hits: readonly ContainerSearchHit[]; claim?: string }[]
+): ContainerSearchHit[][] {
     const takenHits = new Set<string>();
     const takenContainers = new Set<string>();
     return received.map((section) => {
-        const kept = section.filter((hit) => !takenHits.has(hit.id) && !takenContainers.has(hit.containerId));
+        const kept = section.hits.filter((hit) => !takenHits.has(hit.id) && !takenContainers.has(hit.containerId));
         for (const hit of kept) {
             takenHits.add(hit.id);
             takenContainers.add(hit.containerId);
+        }
+        if (kept.length > 0 && section.claim) {
+            takenContainers.add(section.claim);
         }
         return kept;
     });
@@ -376,7 +386,16 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     const open = ref(false);
 
     /** Every section's own answer, recomputed as any of them arrives. See {@link visibleHits}. */
-    const visible = computed(() => visibleHits(sections.value.map((section) => section.received.value)));
+    const visible = computed(() =>
+        visibleHits(
+            sections.value.map((section) => ({
+                hits: section.received.value,
+                // Only a scope the plugin answered: the index's rows *are* containers, and a section
+                // of them says nothing about the container it was asked about.
+                ...(section.scope.answeredHere ? { claim: section.scope.containerId } : {})
+            }))
+        )
+    );
     const hits = computed(() => visible.value.flat());
     const hasMore = computed(() => sections.value.some((section) => section.hasMore.value));
     const loadingMore = computed(() => sections.value.some((section) => section.loadingMore.value));

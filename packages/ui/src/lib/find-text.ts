@@ -113,7 +113,10 @@ export function readTextFlow(root: Element): TextFlow {
     /** Whether the last character emitted was a space, so a run of whitespace becomes one. */
     let spaced = true;
 
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    // The root's **own** document, not this one: a mail's original is drawn in a same-origin frame, and
+    // a walker built here would refuse a node that lives in there.
+    const owning = root.ownerDocument ?? document;
+    const walker = owning.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
         acceptNode(node: Node): number {
             if (node.nodeType === Node.ELEMENT_NODE) {
                 const element = node as Element;
@@ -220,7 +223,7 @@ export function rangeOfHit(flow: TextFlow, hit: TextHit): Range | undefined {
     if (!startNode || !endNode) {
         return undefined;
     }
-    const range = document.createRange();
+    const range = (startNode.ownerDocument ?? document).createRange();
     try {
         range.setStart(startNode, Math.min(flow.at[hit.start]!, startNode.data.length));
         range.setEnd(endNode, Math.min(flow.at[last]! + 1, endNode.data.length));

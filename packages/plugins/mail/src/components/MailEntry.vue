@@ -2,9 +2,11 @@
 import MailBody from "./MailBody.vue";
 import MailAvatar from "./MailAvatar.vue";
 import { senderLabel, whenLabel, type MessageInfo } from "../lib/config";
+import { registerBody } from "../lib/finder";
 import { startMailDrag } from "../lib/drag";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
+import { onBeforeUnmount, useTemplateRef } from "vue";
 
 /**
  * **One mail on the page** — the whole of how a message looks, wherever it is read.
@@ -42,6 +44,37 @@ function onHeaderClick(): void {
         emit("toggle");
     }
 }
+
+/**
+ * This mail's body, for the panel's own `Ctrl+F` (ADR 0113).
+ *
+ * The words are on the screen and the markdown they were rendered from is not, so what answers "where
+ * in this mail" is the tree — and only the instance drawing it has one. Registered here rather than in
+ * either view because this is the component that draws a body, and both of them draw it through this.
+ *
+ * `drawn()` answers nothing while the message is collapsed, which is the truth and is what makes a
+ * conversation's search cover the mails it has open and no others.
+ */
+const bodyEl = useTemplateRef<{ $el?: HTMLElement }>("bodyEl");
+
+onBeforeUnmount(
+    registerBody({
+        messageId: props.container.id,
+        // A conversation is what a message hangs off; a mail nobody replied to hangs off the folder
+        // (ADR 0090) and is its own scope, which the registry answers by keying on the message too.
+        ...(props.container.parentId ? { threadId: props.container.parentId } : {}),
+        label: () => `${senderLabel(props.info)} · ${whenLabel(props.info.date)}`,
+        drawn() {
+            const body = props.open ? bodyEl.value?.$el : undefined;
+            return body
+                ? {
+                      body,
+                      viewport: (body.closest("[data-slot=scroll-area-viewport]") as HTMLElement | null) ?? undefined
+                  }
+                : undefined;
+        }
+    })
+);
 </script>
 
 <template>
@@ -100,6 +133,6 @@ function onHeaderClick(): void {
             }}</span>
         </div>
 
-        <MailBody v-if="open" :ctx="ctx" :container="container" :info="info" />
+        <MailBody v-if="open" ref="bodyEl" :ctx="ctx" :container="container" :info="info" />
     </article>
 </template>

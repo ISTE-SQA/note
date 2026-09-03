@@ -12,7 +12,8 @@ import type {
     ContainerSearchHit,
     ContainerSearchRequest,
     ContainerTypeImpl,
-    NotePlugin
+    NotePlugin,
+    SearchScope
 } from "@note/plugin-api";
 import type { Component } from "vue";
 
@@ -71,6 +72,29 @@ const document: ContainerTypeImpl = {
      * search inside a document with the document — once. `lib/find.ts` has the reasoning about why
      * this matches the markdown **source** rather than the rendered text.
      */
+    /**
+     * **This document, and then what it embeds** (ADR 0113).
+     *
+     * Two scopes over the same container, and they are two genuinely different questions. The first is
+     * the source, answered here, which is every occurrence of the word in the page's own markdown. The
+     * second is the index over the subtree — and a page's subtree is the containers on it: the tables,
+     * the drawings, the sections (ADR 0084). A word typed into a cell was findable from the palette and
+     * from the folder above, and *not* from the page it is on, which is the one place somebody looking
+     * for it is standing. It is now the second section.
+     *
+     * The index's row for the page itself is dropped whenever the first section found anything, so the
+     * page does not appear under its own matches saying that it matched.
+     */
+    searchContext(ctx): SearchScope[] {
+        const page: SearchScope = { containerId: ctx.containerId, label: "This page", answeredHere: true };
+        // Only when there is something to ask about. Most documents embed nothing, and a second
+        // section for them is a request per keystroke that can only ever answer with this page again —
+        // and, offline in a browser, an error line under a find bar that is working perfectly well.
+        return ctx.container.value.hasChildren
+            ? [page, { containerId: ctx.containerId, label: "What it embeds" }]
+            : [page];
+    },
+
     search(ctx, request: ContainerSearchRequest): AsyncIterable<ContainerSearchHit> {
         return searchDocument(ctx, request, async () => {
             const handle = await ctx.document(ctx.containerId);

@@ -2,6 +2,48 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-03: an export is a MIME type the container type offers** (ADR 0114).
+
+The whole export path was one axis — `ExportFormat = "pdf" | "svg" | "png"`, `svg` refused
+unconditionally — with one producer behind it, the render service photographing a container's
+`toExportable`. Both consumers asked for the same thing, spelled at the call site: `format: "png"`.
+
+That is right for a page and a table and **wrong for everything that is already a file**, and three
+types had each grown a private channel to get round it. An event could write iCalendar, reachable only
+from the invite button; a citation could write BibTeX, to the **clipboard**; a file was exported as a
+_photograph of its viewer_, so embedding a PDF in a mail attached a PNG of page one. None was a bug in
+the pipeline — the pipeline had one answer and it was wrong here.
+
+Now `exportFormats(ctx)` answers per container, best first, and `toExportBytes` is the door for a
+format that is not a picture of anything. The caller says what the far end takes (`["*/*"]` for mail,
+`["image/*", "application/pdf"]` for chat) and `negotiateExport` takes the first offer that survives —
+so an event mailed anywhere goes as an appointment and the same event posted to a room goes as a
+picture, **with no special case in either plugin**. A person overrides it per embed from the card's ⋯
+menu, which writes `!embed[…]{export=text/calendar}` into the draft's own source, so the choice exists
+only on text that has not been sent.
+
+Verified end to end against the dev stack rather than in tests: a mail sent through GreenMail arrived
+carrying `Export probe standup.ics` (`text/calendar`, `METHOD:PUBLISH`) and `probe.pdf`
+(`application/pdf`, 606 bytes) — **byte-identical to the upload**, because the platform stores by
+digest, so the export job came back pointing at the blob the file already was. It also caught the one
+bug tests would not have: the attachment was first called `probe.pdf.pdf`, since a `file` container's
+title _is_ its file name.
+
+**A diagram had never been exportable, in any format.** Found while making SVG real (PLAN item 22,
+closed). Hylimo's `toExportable` returned the interactive view, which never sets `data-export-ready`,
+so every diagram export waited out the page's twenty-second timeout; and the export page is a block
+with no height, so `h-full` resolved against nothing, the canvas was zero pixels tall and sprotty's fit
+divided by it — `transform="scale(0.01) translate(100000,NaN)"`. It now has a `DiagramExport.vue`, is
+sized by its own aspect ratio the way an embed is, and reports readiness once the layout engine stops
+changing its mind. PNG, PDF and SVG all verified; the SVG opens standalone with its subsetted fonts.
+
+Two things this leaves standing. There is still **no user-facing "Export" action** on a container,
+which `Note.md` §5.2 names — the two composers remain the only callers, and there is no workflow node
+and no agent operation. And **`npm run test:e2e` was not run**: a second session's dev stack was live
+on 4242/8080, and the suite attaches to a running stack and deletes its `Tests` directory. Everything
+else in `check` is green. `e2e/files.spec.ts` was updated for the new request body but has not been
+executed.
+
 **2026-09-03: a mirrored message opens the chat client again, not itself.**
 
 Reported as an embedded chat message that opens the message in a tab of its own instead of taking you

@@ -64,7 +64,17 @@ export const iconPaths = {
         "M17.5 6C15.6 6 14 7.6 14 9.5S15.6 13 17.5 13h.5c0 2.2-1.3 3.6-3 4.2l.7 1.7c2.7-.9 5.3-3.5 5.3-7.9V9.5C21 7.6 19.4 6 17.5 6Z"
     ],
     "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
-    trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"]
+    trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"],
+    /**
+     * Lucide `file-output`: a sheet with an arrow leaving it. What an embed becomes when the message
+     * it is in is sent, which is the one thing the ⋯ menu's format group is about.
+     */
+    "file-output": [
+        "M14 2v4a2 2 0 0 0 2 2h4",
+        "M4 7V4a2 2 0 0 1 2-2h9l5 5v13a2 2 0 0 1-2 2h-3",
+        "M8 18h-6",
+        "m5 15-3 3 3 3"
+    ]
 } as const;
 
 export type IconName = keyof typeof iconPaths;

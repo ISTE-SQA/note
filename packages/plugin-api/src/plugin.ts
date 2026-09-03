@@ -1,4 +1,4 @@
-import type { CapabilityDeclaration, PermissionLevel, RenderMode } from "@note/protocol";
+import type { CapabilityDeclaration, ExportOffer, PermissionLevel, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 import type { ContainerContext, PluginContext } from "./context.js";
 import type { ContainerNavigation } from "./navigation.js";
@@ -12,6 +12,25 @@ import type { ContainerSearchProvider } from "./search.js";
  * There is no ambient global, no `window.note`, and no import of the shell's internals — the contract
  * is this file, and a plugin that compiles against it keeps working when the shell is rewritten.
  */
+/**
+ * The page's offer to a type that is making its own bytes: *I can draw you first, if that helps.*
+ *
+ * It exists because there are two ways to have a file that is not a photograph. A calendar event
+ * writes its iCalendar from its own fields and wants no DOM at all; a diagram's SVG is the picture
+ * the layout engine painted, and the only way to have it is to have painted it.
+ */
+export interface ExportView {
+    /**
+     * Mounts the type's {@link ContainerTypeImpl.toExportable} and resolves with the shadow root it
+     * went into, once it has reported itself ready — the same signal and the same timeout the render
+     * service waits on.
+     *
+     * Called at most once; a second call resolves with the same root. Rejects when the type has no
+     * exportable projection, or when that projection never reports itself ready.
+     */
+    mount(): Promise<ShadowRoot>;
+}
+
 export interface NotePlugin {
     /** Must equal the manifest's `id`; the loader refuses a mismatch. */
     id: string;
@@ -69,8 +88,6 @@ export interface PluginView {
      */
     acceptsEmbeds?: boolean;
 }
-
-export type ExportFormat = "pdf" | "svg" | "png" | "html" | "markdown";
 
 /** An entry in a slash-command list, a context menu, or the agent's tool catalogue. */
 export interface ContainerAction {
@@ -204,8 +221,59 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * copy of one that already runs without a browser.
      */
     toText?(ctx: ContainerContext): Promise<string>;
-    /** Static, printable projection used by the render service for PDF/SVG/PNG export. */
-    toExportable?(ctx: ContainerContext, format: ExportFormat): Promise<Component>;
+    /**
+     * **What this container can be turned into**, best first (§5.2, D13).
+     *
+     * A function rather than a constant, and per container rather than per type, because for half the
+     * interesting types the answer is not knowable in advance: a `file`'s best export is its own
+     * content type, which is whatever somebody uploaded; a diagram that does not compile has no
+     * vector form to offer today and will have one after the next keystroke.
+     *
+     * **The order is the preference.** `negotiateExport` walks this list and takes the first entry the
+     * far end accepts, so an event putting `text/calendar` first is the whole of "an event mailed
+     * anywhere goes as an appointment" — mail never learns what an event is, and RocketChat, which
+     * takes pictures and not calendars, falls through to the next offer without anything having been
+     * special-cased.
+     *
+     * Omitted means `renderedMimeTypes` — a PDF and a PNG of {@link toExportable} — which is the right
+     * answer for every type whose export genuinely is a picture of how it looks, and is why a document
+     * and a table implement nothing here.
+     *
+     * Each offer says who makes it. A `render` offer is the render service photographing or
+     * paginating {@link toExportable}, and may only name a format Chromium has — `application/pdf` or
+     * `image/png`. Anything else is a `type` offer and must be answered by {@link toExportBytes}. The
+     * export page refuses a type that breaks either rule, with the type and the format in the message.
+     */
+    exportFormats?(ctx: ContainerContext): Promise<ExportOffer[]>;
+    /**
+     * Static, printable projection the render service photographs or paginates. Its layout **is** the
+     * export's layout: a sheet of paper at a fixed width, with no editor, no chrome and no presence.
+     */
+    toExportable?(ctx: ContainerContext): Promise<Component>;
+    /**
+     * The bytes, for a format that is not a picture of anything (§5.2).
+     *
+     * An event *is* an iCalendar object, a diagram *is* an SVG, a file *is* its own bytes — and each
+     * of those was previously exported as a photograph of a view of itself, which is a plausible file
+     * that is not a copy of the thing. This is the door for the real answer.
+     *
+     * It runs **on the export page in the render service's browser**, not in the tab that asked, for
+     * exactly D13's reason: an export must work with nobody watching, so a workflow that mails a
+     * report and an agent that exports a diagram reach the same code a person's button does. A type
+     * whose bytes need its layout engine therefore still has one.
+     *
+     * Called only for a MIME type this container's own {@link exportFormats} offered. Throwing is a
+     * refusal and fails the job with the message — which is the honest answer for "this diagram has
+     * not compiled", and better than an empty file.
+     *
+     * `view` is for the third case, which is neither of the other two: a format whose bytes **are**
+     * what the browser drew. A HyLiMo diagram is laid out by a language server in a worker and painted
+     * as an inline `<svg>`, fonts and all; its SVG export is that element, serialised. `view.mount()`
+     * puts {@link toExportable} on the page and waits for it exactly as a render would, so there is
+     * one layout path rather than a second one that could disagree with the first — and a type that
+     * does not need a picture never calls it and never pays for one.
+     */
+    toExportBytes?(ctx: ContainerContext, mimeType: string, view: ExportView): Promise<Blob>;
     actions?: ContainerAction[];
     capabilities?: Capability[];
 }

@@ -79,12 +79,12 @@ async function newContainer(title: string): Promise<string> {
 }
 
 /** Queues an export as `user` and returns the job. */
-async function requestExport(containerId: string, token: string, format = "pdf") {
+async function requestExport(containerId: string, token: string, mimeType = "application/pdf") {
     return app.server.inject({
         method: "POST",
         url: `/api/containers/${containerId}/export`,
         headers: auth(token),
-        payload: { format }
+        payload: { mimeType }
     });
 }
 
@@ -109,7 +109,7 @@ async function collect(jobId: string) {
         headers: asRenderService()
     });
     expect(response.statusCode).toBe(200);
-    return response.json() as { jobId: string; containerId: string; format: string; url: string; token: string };
+    return response.json() as { jobId: string; containerId: string; mimeType: string; url: string; token: string };
 }
 
 beforeAll(async () => {
@@ -202,7 +202,7 @@ describe("POST /api/containers/:id/export", () => {
         expect(response.statusCode).toBe(202);
         const job = response.json();
         expect(job.containerId).toBe(containerId);
-        expect(job.format).toBe("pdf");
+        expect(job.mimeType).toBe("application/pdf");
         expect(job.status).toBe("queued");
         expect(job.blobId).toBeNull();
         expect(job.finishedAt).toBeNull();
@@ -224,7 +224,7 @@ describe("POST /api/containers/:id/export", () => {
         const response = await app.server.inject({
             method: "POST",
             url: `/api/containers/${containerId}/export`,
-            payload: { format: "pdf" }
+            payload: { mimeType: "application/pdf" }
         });
         expect(response.statusCode).toBe(401);
     });
@@ -278,16 +278,16 @@ describe("the render service's callbacks", () => {
 
     it("hands out the page to load, and moves the job to running", async () => {
         const containerId = await newContainer("Collected");
-        const job = (await requestExport(containerId, owner.token, "png")).json();
+        const job = (await requestExport(containerId, owner.token, "image/png")).json();
 
         const details = await collect(job.id);
         expect(details.containerId).toBe(containerId);
-        expect(details.format).toBe("png");
+        expect(details.mimeType).toBe("image/png");
 
         const url = new URL(details.url);
         expect(url.origin).toBe(new URL(config.PUBLIC_ORIGIN).origin);
         expect(url.pathname).toBe(`/export/${containerId}`);
-        expect(url.searchParams.get("format")).toBe("png");
+        expect(url.searchParams.get("type")).toBe("image/png");
         expect(url.searchParams.get("token")).toBe(details.token);
 
         const [row] = await db.select().from(exportJobs).where(eq(exportJobs.id, job.id));
@@ -326,7 +326,7 @@ describe("the render service's callbacks", () => {
 
     it("records a failure as prose the requester can read", async () => {
         const containerId = await newContainer("Failed");
-        const job = (await requestExport(containerId, owner.token, "svg")).json();
+        const job = (await requestExport(containerId, owner.token, "image/svg+xml")).json();
         await collect(job.id);
 
         const reported = await app.server.inject({

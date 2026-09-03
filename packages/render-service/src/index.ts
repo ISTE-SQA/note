@@ -42,7 +42,7 @@ async function main(): Promise<void> {
             // Fetching the details is also what moves the job to `running`, so a job whose renderer
             // died mid-render is distinguishable from one that was never picked up.
             const details = await platform.details(exportJobId);
-            log.info({ exportJobId, containerId: details.containerId, format: details.format }, "rendering");
+            log.info({ exportJobId, containerId: details.containerId, mimeType: details.mimeType }, "rendering");
 
             let bytes: Uint8Array;
             try {

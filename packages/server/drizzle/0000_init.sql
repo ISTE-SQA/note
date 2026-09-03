@@ -200,7 +200,7 @@ CREATE TABLE "export_job" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"container_id" uuid NOT NULL,
 	"requested_by" uuid,
-	"format" text NOT NULL,
+	"mime_type" text NOT NULL,
 	"status" "export_job_status" DEFAULT 'queued' NOT NULL,
 	"blob_id" uuid,
 	"error" text,

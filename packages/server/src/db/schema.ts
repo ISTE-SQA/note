@@ -567,7 +567,12 @@ export const exportJobs = pgTable(
          * an account does not delete the audit of what it exported.
          */
         requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
-        format: text("format").notNull(),
+        /**
+         * What was asked for, as a MIME type. A picture the render service makes, or a format the
+         * container type answers for itself — the platform does not distinguish, because only the
+         * type's own bundle knows which of the two any given MIME type is (§5.2).
+         */
+        mimeType: text("mime_type").notNull(),
         status: exportJobStatus("status").notNull().default("queued"),
         blobId: uuid("blob_id").references(() => blobs.id, { onDelete: "set null" }),
         /** Operator-facing failure text. Never a stack trace, and never anything the renderer read. */

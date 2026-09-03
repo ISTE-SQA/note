@@ -37,8 +37,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * plugin's (`editor/containers.ts`).
  *
  * **What a mail cannot carry is exported rather than dropped.** An embed is not text; on the way out
- * it is rendered to a picture by the platform (D13), attached, and replaced in the body by a link
- * back to the container. The picture is the record of what was sent; the link is where the work is.
+ * the platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
+ * the record of what was sent — and it is the container type's own best answer rather than a picture,
+ * because this composer accepts every MIME type: an event leaves as an appointment, a file as itself,
+ * a page as a print. The ⋯ menu on any card overrides that per embed, while it is still a draft.
  *
  * **Sending is a platform action.** The button calls this plugin's service through the platform,
  * which checks that this user may edit the account first. There is no path to it from the agent: §8's
@@ -46,6 +48,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * all — the agent can make one of these containers and fill it in, and that is the whole of what it
  * can do.
  */
+/**
+ * What a mail carries, and it is everything: an event leaves as an appointment, a file as itself, a
+ * page as a print. Named once and used twice — by the send, and by the ⋯ menu on each card, which
+ * must offer exactly the formats the send would actually pick between.
+ */
+const ACCEPTS = ["*/*"];
+
 const props = defineProps<{
     ctx: ContainerContext;
     /** The draft container. Its own view passes `ctx.container.value`; a thread passes its child. */
@@ -284,9 +293,9 @@ async function send(): Promise<void> {
         // upload a forwarded attachment twice (ADR 0010).
         const outbound = await exportEmbeds(props.ctx, markdown, {
             storeIn: props.draft.id,
-            format: "png",
+            accepts: ACCEPTS,
             asFiles: true,
-            onProgress: (label) => (progress.value = `Rendering ${label}…`)
+            onProgress: (label) => (progress.value = `Preparing ${label}…`)
         });
         progress.value = outbound.attachments.length > 0 ? "Sending with attachments…" : "Sending…";
 
@@ -340,6 +349,14 @@ async function discard(): Promise<void> {
         failure.value = error instanceof Error ? error.message : String(error);
     }
 }
+/**
+ * What the ⋯ menu on each embedded card offers, and it is the same two facts the send negotiates
+ * with: what this destination takes, and what that container can be.
+ *
+ * Handed to the editor rather than read by it, because the editor core has no platform handle — it is
+ * used by the shell, by plugins and by the render service alike (`outbound-facet.ts`).
+ */
+const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.exports.formatsFor(id) };
 </script>
 
 <template>
@@ -443,6 +460,7 @@ async function discard(): Promise<void> {
                     :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                     :embed="embed"
                     :commands="commands"
+                    :outbound="outbound"
                     :extensions="extensions"
                     :readonly="!canEdit"
                     :class="['note-composer', fill && 'note-composer-fill']"

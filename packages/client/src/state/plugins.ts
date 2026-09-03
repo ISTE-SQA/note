@@ -57,6 +57,7 @@ import type {
     SettingsApi,
     UiApi
 } from "@note/plugin-api";
+import { DEFAULT_EXPORT_MIME_TYPE, defaultExportOffers } from "@note/protocol";
 import type { Container, ContainerTypeManifest, PluginRuntime, RenderMode } from "@note/protocol";
 import {
     computed,
@@ -603,9 +604,46 @@ const EXPORT_POLL_MS = 1000;
 const EXPORT_TIMEOUT_MS = 120_000;
 
 const exportApi: ExportApi = {
+    /**
+     * What this container can become, asked of its own type (§5.2).
+     *
+     * Answered here rather than by the server, because the answer lives in a plugin's browser bundle
+     * and no server has ever run one. It is also why this is the only part of the export path that is
+     * not a job: a menu that has to wait on a queue to know what to put in itself is a menu that
+     * opens empty.
+     *
+     * A type that declares nothing offers a print and a picture; a container whose plugin is not
+     * installed offers nothing at all, which is the honest answer and stops a menu offering an export
+     * that would fail a minute later in another process.
+     */
+    async formatsFor(containerId) {
+        const container = await ensureContainer(containerId);
+        const registration = containerTypeFor(container.type);
+        if (!registration) {
+            return [];
+        }
+        if (!registration.impl.exportFormats) {
+            return [...defaultExportOffers];
+        }
+        // A detached root, because nothing is drawn: this asks the type a question about a container
+        // and the answer is a list. A context needs one, and handing it a root that is on the page
+        // would put a plugin's teleports somewhere a menu is about to be.
+        const context = createContainerContext({
+            pluginId: registration.pluginId,
+            containerId,
+            mode: "embed",
+            root: document.createElement("div").attachShadow({ mode: "open" })
+        });
+        try {
+            return await registration.impl.exportFormats(context.ctx);
+        } finally {
+            context.dispose();
+        }
+    },
+
     async render(containerId, options = {}) {
         const deadline = Date.now() + (options.timeoutMs ?? EXPORT_TIMEOUT_MS);
-        let job = await api.createExport(containerId, options.format ?? "pdf");
+        let job = await api.createExport(containerId, options.mimeType ?? DEFAULT_EXPORT_MIME_TYPE);
         while (job.status === "queued" || job.status === "running") {
             if (options.signal?.aborted) {
                 throw new Error("The export was cancelled");

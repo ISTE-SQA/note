@@ -27,7 +27,6 @@ import type {
     DesktopReleaseList,
     EmbedCheck,
     ErrorCode,
-    ExportFormat,
     ExportJob,
     ForkChatRequest,
     InstallPluginRequest,
@@ -64,9 +63,7 @@ import type {
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
 } from "@note/protocol";
-import { CONTENTS_LIMIT,
-    url
-} from "@note/protocol";
+import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, url } from "@note/protocol";
 import { ref, type Ref } from "vue";
 
 /**
@@ -609,10 +606,10 @@ export class ApiClient {
      * 202 and a job, not a file: the rendering happens in another process with a headless browser in
      * it, and the caller polls {@link getExport} until the job is `done` or `failed`.
      */
-    async createExport(id: string, format: ExportFormat = "pdf"): Promise<ExportJob> {
+    async createExport(id: string, mimeType: string = DEFAULT_EXPORT_MIME_TYPE): Promise<ExportJob> {
         return this.request<ExportJob>(url("containerExportCreate", { id }), {
             method: "POST",
-            body: { format } satisfies CreateExportRequest
+            body: { mimeType } satisfies CreateExportRequest
         });
     }
 

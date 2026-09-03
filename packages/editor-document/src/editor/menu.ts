@@ -20,6 +20,18 @@ export interface MenuItem {
     icon: IconName;
     /** Shown greyed rather than hidden, so the menu is the same shape every time it opens. */
     disabled?: boolean;
+    /**
+     * A heading above this item — "Send as" — rather than an item of its own.
+     *
+     * The menu is a flat list of buttons and this is what makes a group of mutually exclusive choices
+     * legible in one: without it, four formats sit under Remove looking like four more commands.
+     */
+    section?: string;
+    /**
+     * One of a set, and this is the one. Drawn with a tick in place of its icon, so the menu says
+     * what the current answer is rather than only offering to change it.
+     */
+    checked?: boolean;
     run(): void | Promise<void>;
 }
 
@@ -45,17 +57,35 @@ export function openMenu(parent: HTMLElement, x: number, y: number, items: MenuI
     menu.className = "cm-note-menu";
     menu.setAttribute("role", "menu");
 
+    let section: string | undefined;
     for (const item of items) {
+        if (item.section !== undefined && item.section !== section) {
+            section = item.section;
+            const heading = document.createElement("div");
+            heading.className = "cm-note-menu-section";
+            heading.textContent = section;
+            menu.appendChild(heading);
+        }
+
         const button = document.createElement("button");
         button.type = "button";
         button.className = "cm-note-menu-item";
-        button.setAttribute("role", "menuitem");
+        button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
+        if (item.checked !== undefined) {
+            button.setAttribute("aria-checked", String(item.checked));
+        }
         button.disabled = item.disabled === true;
 
         const icon = document.createElement("span");
         icon.className = "cm-note-menu-icon";
-        showIcon(icon, item.icon, "");
+        showIcon(icon, item.checked === true ? "check" : item.icon, "");
         icon.removeAttribute("aria-label");
+        // A tick means "this is the one"; an unticked sibling gets a blank of the same width rather
+        // than its own icon, because a column of different icons is a column nobody can scan for the
+        // tick that is the whole point of the group.
+        if (item.checked === false) {
+            icon.replaceChildren();
+        }
         const label = document.createElement("span");
         label.textContent = item.label;
         button.append(icon, label);

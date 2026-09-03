@@ -1,4 +1,4 @@
-import { apiErrorSchema, createExportRequestSchema, exportFormats, exportJobSchema, idSchema } from "@note/protocol";
+import { apiErrorSchema, createExportRequestSchema, exportJobSchema, idSchema, mimeTypeSchema } from "@note/protocol";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -12,7 +12,7 @@ const paramsSchema = z.object({ id: idSchema });
 const renderJobDetailsSchema = z.object({
     jobId: idSchema,
     containerId: idSchema,
-    format: z.enum(exportFormats),
+    mimeType: mimeTypeSchema,
     url: z.url(),
     token: z.string()
 });
@@ -48,7 +48,7 @@ export async function registerExportRoutes(app: FastifyInstance): Promise<void> 
             }
         },
         async (request, reply) => {
-            const job = await exports.create(request.principal!.userId, request.params.id, request.body.format);
+            const job = await exports.create(request.principal!.userId, request.params.id, request.body.mimeType);
             return reply.status(202).send(job);
         }
     );
@@ -80,9 +80,10 @@ async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
     /**
      * The rendered file arrives as `application/octet-stream` rather than base64 in JSON: a PDF is
      * megabytes, and base64 would cost a third more of them plus two more copies in memory on each
-     * side. Its type is not read from the request — the export service derives it from the format the
-     * job asked for, so the bytes are stored as what the platform requested rather than as what the
-     * renderer claims.
+     * side. Its type is not read from the request — the export service stores it as the MIME type the
+     * job asked for, so the bytes are what the platform requested rather than what the renderer
+     * claims. That rule survives a plugin-produced export unchanged: the container type declared the
+     * type by offering it, and the job recorded that offer.
      */
     app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => {
         done(null, body);

@@ -35,8 +35,28 @@ import { diagramConfig } from "../lib/theme.js";
  * is the diagram, not a screenshot of it.
  */
 
-const props = defineProps<{ ctx: ContainerContext }>();
+const props = withDefaults(
+    defineProps<{
+        ctx: ContainerContext;
+        /**
+         * Drawn for the render service rather than for a person (D13): no source pane, and the two
+         * `data-export-*` attributes it waits on. Set by `DiagramExport.vue` and by nothing else.
+         */
+        forExport?: boolean;
+    }>(),
+    { forExport: false }
+);
 
+/**
+ * Whether the diagram has been laid out, which for an export is the only interesting fact about it.
+ *
+ * `@natural` is the layout engine reporting the drawing's own extent, off the wire and on the same
+ * message that carries the model — so it fires exactly once the picture exists and never before.
+ * There is no other honest signal: a canvas that has been mounted is a box, and a box is what a
+ * screenshot of a diagram that never rendered also looks like.
+ */
+const drawn = ref(false);
+let settle: ReturnType<typeof setTimeout> | undefined;
 const server = shallowRef<HylimoLanguageServer>();
 const handle = shallowRef<DocumentHandle>();
 const failure = ref<string>();
@@ -49,7 +69,7 @@ const empty = ref(false);
  * nothing else — no drawer, and no button offering one.
  */
 const isEmbed = props.ctx.mode === "embed";
-const showSource = ref(props.ctx.mode === "full");
+const showSource = ref(props.ctx.mode === "full" && !props.forExport);
 const editorRef = useTemplateRef<InstanceType<typeof SourceEditor>>("editor");
 const splitter = useTemplateRef<HTMLDivElement>("splitter");
 
@@ -97,10 +117,34 @@ const sourceShare = props.ctx.view.ref("sourceShare", 42);
  */
 const natural = ref({ width: 16, height: 9 });
 const embedBox = computed(() =>
-    isEmbed
-        ? { aspectRatio: `${natural.value.width} / ${natural.value.height}`, minHeight: "9rem", maxHeight: "32rem" }
+    isEmbed || props.forExport
+        ? {
+              aspectRatio: `${natural.value.width} / ${natural.value.height}`,
+              minHeight: "9rem",
+              maxHeight: props.forExport ? "60rem" : "32rem"
+          }
         : undefined
 );
+
+/**
+ * The layout engine has reported an extent, and stopped changing its mind.
+ *
+ * **The box has to come first, and on the export page there was none.** A tab, a sidebar and an embed
+ * all hand this view a height; `.note-export-page` is a block in a document flow and hands it a page
+ * width and nothing else, so `h-full` resolved against nothing, the canvas was zero pixels tall, and
+ * sprotty's fit divided by it — every diagram exported as a drawing whose root carried
+ * `transform="scale(0.01) translate(100000,NaN)"`, which draws nothing at all. So an export is sized
+ * the way an embed is, by the diagram's own aspect ratio, for exactly the reason the embed is.
+ *
+ * That makes readiness two-stage rather than one, and the debounce is not a guess at a duration: the
+ * first render is fitted into the 16:9 placeholder, reports its real extent, changes the box, and is
+ * re-fitted. Reporting ready on the first extent would photograph the diagram mid-fit. A quiet
+ * `natural` is the engine saying the second fit is the last one.
+ */
+function settled(): void {
+    clearTimeout(settle);
+    settle = setTimeout(() => (drawn.value = true), 150);
+}
 
 onMounted(() => void open());
 
@@ -153,6 +197,13 @@ function configure(current: HylimoLanguageServer): void {
 }
 
 function editorConfig(): EditorConfig {
+    if (props.forExport) {
+        // None of the three is part of the diagram. The grid is the clearest: it is drawn *into the
+        // SVG*, so an exported drawing carried a field of editing dots behind the picture — visible in
+        // the file somebody attaches to a mail, and in the PDF. The toolbox and snapping are editing
+        // affordances for the same reason an export has no source pane.
+        return { toolboxEnabled: false, snappingEnabled: false, gridEnabled: false };
+    }
     const stored = props.ctx.settings.userValues.value;
     return {
         toolboxEnabled: (stored.toolboxEnabled as boolean | undefined) ?? defaultEditorConfig.toolboxEnabled,
@@ -305,6 +356,7 @@ onBeforeUnmount(() => {
     for (const dispose of disposers.splice(0)) {
         dispose();
     }
+    clearTimeout(settle);
     release?.();
     release = undefined;
 });
@@ -331,10 +383,37 @@ const offers = computed(() => (empty.value && editable.value ? starters : []));
  * text somewhere.
  */
 const starting = computed(() => offers.value.length > 0);
+
+/**
+ * Why this diagram will never be drawn, when that is already decided — the other half of the render
+ * service's contract, and what keeps a hopeless export a sentence rather than a timeout.
+ *
+ * A diagram whose program draws nothing has nothing to export, and no amount of waiting changes that.
+ * Reported only while exporting: on screen the same state is the card offering a shape to start from,
+ * which is an invitation rather than a failure.
+ */
+const exportRefusal = computed(() =>
+    props.forExport
+        ? (failure.value ?? (empty.value ? "This diagram is empty, so there is nothing to export." : undefined))
+        : undefined
+);
 </script>
 
 <template>
-    <div :class="isEmbed ? 'hylimo-embedded flex flex-col' : 'flex h-full min-h-0 flex-col'" data-testid="hylimo-view">
+    <!--
+        `data-export-ready` and `data-export-error` are the render service's contract (`ExportView.vue`),
+        and this view had neither — which meant every diagram export, in every format, waited out its
+        twenty-second timeout and failed with "never reported itself ready". A diagram that is being
+        exported is drawn by the same component as one being read, because laying it out is the
+        language server's job and a second projection would be a second engine; what an export needs on
+        top of that is only the signal, and the source pane out of the way.
+    -->
+    <div
+        :class="isEmbed ? 'hylimo-embedded flex flex-col' : 'flex h-full min-h-0 flex-col'"
+        data-testid="hylimo-view"
+        :data-export-ready="forExport ? String(drawn) : undefined"
+        :data-export-error="exportRefusal"
+    >
         <p v-if="failure" class="p-6 text-[0.9rem] text-muted-foreground">{{ failure }}</p>
         <div v-else-if="handle && server" class="flex min-h-0 flex-1" :style="embedBox">
             <!--
@@ -392,7 +471,10 @@ const starting = computed(() => offers.value.length > 0);
                     :undo="undo"
                     :redo="redo"
                     :focus-editor="focusEditor"
-                    @natural="natural = $event"
+                    @natural="
+                        natural = $event;
+                        settled();
+                    "
                 />
 
                 <!--

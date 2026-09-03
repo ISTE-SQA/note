@@ -5,7 +5,7 @@ import type {
     Container,
     ContainerPage,
     CreateContainerRequest,
-    ExportFormat,
+    ExportOffer,
     PermissionLevel,
     RenderMode,
     SortDirection,
@@ -262,14 +262,33 @@ export interface BlobApi {
  */
 export interface ExportApi {
     /**
-     * Renders `containerId` and resolves once the file is stored, with the blob to reach it by.
+     * What `containerId` can be turned into, best first (§5.2).
      *
-     * Rejects if the render fails or if `timeoutMs` passes first — the job carries on server-side in
+     * Asked of the container's own type, which is the only thing that knows — and asked *per
+     * container*, not per type, because the answer is not a constant: a file offers its own content
+     * type, and a diagram that has not compiled has no vector form to offer. A caller with an
+     * embedded container of a type it has never heard of gets a usable answer here without importing
+     * anything, which is the same shape {@link CapabilityRegistry} has and for the same reason.
+     *
+     * Every type can be printed, so the list is never empty for a type that is installed. It **is**
+     * empty for one that is not — a container whose plugin is missing cannot be exported, and saying
+     * so here is better than a job that fails a minute later in another process.
+     */
+    formatsFor(containerId: string): Promise<ExportOffer[]>;
+
+    /**
+     * Exports `containerId` and resolves once the file is stored, with the blob to reach it by.
+     *
+     * `mimeType` must be one of {@link formatsFor}'s offers; anything else fails the job with the
+     * type's own refusal. Omitted means the first offer — the type's own preference, which is the
+     * answer a caller with no opinion wants.
+     *
+     * Rejects if the export fails or if `timeoutMs` passes first — the job carries on server-side in
      * that case, which is a feature: the file is still produced and still referenced by the container.
      */
     render(
         containerId: string,
-        options?: { format?: ExportFormat; timeoutMs?: number; signal?: AbortSignal }
+        options?: { mimeType?: string; timeoutMs?: number; signal?: AbortSignal }
     ): Promise<{ blobId: string; contentType: string }>;
 }
 

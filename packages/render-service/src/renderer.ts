@@ -1,7 +1,7 @@
 import { chromium, type Browser } from "playwright";
 import type { Config } from "./config.js";
 import { safeUrl, type Logger } from "./logger.js";
-import type { RenderJobDetails } from "./platform.js";
+import { PDF, PNG, type RenderJobDetails } from "./platform.js";
 
 /**
  * The browser (D13, ADR 0006). One Chromium for the life of the process — launching one costs the
@@ -25,18 +25,6 @@ export class Renderer {
     ) {}
 
     async render(details: RenderJobDetails): Promise<Uint8Array> {
-        if (details.format === "svg") {
-            // Chromium cannot emit SVG: it rasterises (screenshot) or paginates (pdf), and there is
-            // no third option. Extracting an inline `<svg>` from the DOM was the alternative, and it
-            // is not viable here — every plugin renders inside a shadow root, so "the page's one
-            // svg" is not reachable by a document query and would need a shadow-piercing walk that
-            // guesses which element is the drawing. The format stays in the protocol for the diagram
-            // plugins of Milestone 7, which will produce their own SVG through a container-type
-            // method rather than through a browser; until one exists this is an honest refusal
-            // rather than a picture of a drawing pretending to be one.
-            throw new RenderRefusal("SVG export is not available yet: no installed container type can produce one.");
-        }
-
         const browser = await this.chromium();
         const context = await browser.newContext({
             viewport: { width: this.config.RENDER_VIEWPORT_WIDTH, height: 1600 },
@@ -91,7 +79,21 @@ export class Renderer {
                 throw new RenderRefusal(refusal);
             }
 
-            if (details.format === "png") {
+            // **The page may have made the file itself** (§5.2). An event is an iCalendar object and
+            // a diagram is an SVG; neither is a picture of a view, and photographing one produced a
+            // plausible file that was not a copy of the thing. When the container type answered for
+            // its own format, the bytes are already in the page and this service's whole job is to
+            // carry them — which is why a format nobody here has heard of needs no code here.
+            //
+            // Base64 rather than a `Uint8Array`: what crosses this boundary goes through Playwright's
+            // structured serialisation, and a megabyte as an array of numbers is a megabyte of
+            // JSON-encoded integers.
+            const produced = await page.evaluate(() => (window as { noteExportBytes?: string }).noteExportBytes);
+            if (produced !== undefined) {
+                return Buffer.from(produced, "base64");
+            }
+
+            if (details.mimeType === PNG) {
                 // The **content**, not the page it is laid out on. `fullPage` photographs the sheet
                 // of paper: a viewport-tall white rectangle with a paragraph at the top of it and a
                 // margin either side, which is what a chat message carrying an exported note actually
@@ -102,6 +104,15 @@ export class Renderer {
                     return await content.screenshot({ type: "png" });
                 }
                 return await page.screenshot({ type: "png", fullPage: true });
+            }
+
+            if (details.mimeType !== PDF) {
+                // The page said it was ready and produced nothing, for a type this service cannot
+                // make. Deterministic — the same container will answer the same way next time — so
+                // it is a refusal with the reason in it rather than two more attempts and a timeout.
+                throw new RenderRefusal(
+                    `Nothing can produce ${details.mimeType} for this container: its type offered the format and then rendered a page instead of the file.`
+                );
             }
 
             // `screen`, not `print`. What the export page shows *is* the exportable projection —

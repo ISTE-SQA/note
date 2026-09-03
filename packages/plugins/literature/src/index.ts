@@ -15,6 +15,7 @@ import {
     type ContainerTypeImpl,
     type NotePlugin
 } from "@note/plugin-api";
+import { TEXT_BIBTEX, defaultExportOffers, type ExportOffer } from "@note/protocol";
 import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
@@ -61,6 +62,30 @@ const literature: ContainerTypeImpl = {
         const record = sourceToText(source, container.title);
         const comment = source.commentId ? await proseText(ctx, source.commentId) : "";
         return comment.trim() ? `${record}\n\nComment:\n${comment.trim()}` : record;
+    },
+
+    /**
+     * **BibTeX first** (§5.2).
+     *
+     * A citation *is* a BibTeX entry to every reference manager and every LaTeX document there has
+     * ever been, and this plugin has been able to write one since it shipped — through
+     * `literature.copyBibtex`, a context-menu action that puts it **on the clipboard**. That is a
+     * perfectly good gesture and it was the only one: a citation dropped into a mail went out as a
+     * picture of a citation, which the recipient has to retype into the manager they were going to
+     * paste it into. One of the three side channels this contract exists to retire.
+     *
+     * `application/x-bibtex` rather than `text/plain`: it is the type every manager registers for, so
+     * a mail attachment offers to open in the right application instead of in a text editor.
+     */
+    async exportFormats(): Promise<ExportOffer[]> {
+        return [{ mimeType: TEXT_BIBTEX, via: "type", extension: "bib", label: "BibTeX" }, ...defaultExportOffers];
+    },
+
+    async toExportBytes(ctx): Promise<Blob> {
+        const container = ctx.container.value;
+        return new Blob([toBibtex(readSource(container.config, container.title), container.title)], {
+            type: TEXT_BIBTEX
+        });
     },
 
     async toExportable(): Promise<Component> {

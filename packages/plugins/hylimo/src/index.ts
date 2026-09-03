@@ -1,8 +1,10 @@
+import DiagramExport from "./views/DiagramExport.vue";
 import DiagramView from "./views/DiagramView.vue";
 import { readSource } from "./lib/source.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { IMAGE_SVG, defaultExportOffers, type ExportOffer } from "@note/protocol";
 import type { Component } from "vue";
 
 /**
@@ -60,14 +62,82 @@ const diagram: ContainerTypeImpl = {
     },
 
     /**
-     * A rendered diagram is what an export should contain, so the exportable is the view itself.
+     * A rendered diagram is what an export should contain, so the exportable is the view itself —
+     * wrapped, so that it closes the source pane and reports readiness (`DiagramExport.vue`).
      *
      * The render service mounts this in a real browser (D13), which is what it takes: laying a
      * diagram out is the language server's job and the language server runs in a worker. A static
      * projection would mean a second layout engine that could disagree with the first.
      */
     async toExportable(): Promise<Component> {
-        return DiagramView;
+        return DiagramExport;
+    },
+
+    /**
+     * **SVG, and then the two the render service makes** (§5.2).
+     *
+     * The SVG was refused for months, everywhere, by `render-service/src/renderer.ts` — Chromium
+     * rasterises or paginates and has no third mode, and digging an `<svg>` out of a page where every
+     * plugin draws inside a shadow root would have been a guess about which element is the drawing.
+     * That refusal was the right answer while nothing could produce one. This type can: the picture
+     * *is* an SVG, painted by the layout engine, and this plugin knows which element it is because it
+     * mounted it.
+     *
+     * First, because a diagram is a drawing and a drawing should leave as vectors wherever anything
+     * will take them. PDF second — Chromium keeps the vectors through `page.pdf`, so a printed diagram
+     * is still a diagram rather than a photograph of one — and the picture last, for the destinations
+     * that only preview images.
+     */
+    async exportFormats(): Promise<ExportOffer[]> {
+        return [
+            { mimeType: IMAGE_SVG, via: "type", extension: "svg", label: "Vector drawing (SVG)" },
+            ...defaultExportOffers
+        ];
+    },
+
+    /**
+     * The drawn diagram, serialised.
+     *
+     * `view.mount()` rather than a layout of our own, which is the same decision `toExportable` makes
+     * and for the same reason: laying a diagram out is the language server's job, it runs in a worker,
+     * and a second engine here could disagree with the one every reader sees. So the export page draws
+     * the diagram exactly as it would for a PNG, and this takes the element instead of photographing
+     * it.
+     *
+     * What comes out stands alone. The colours are already `#rrggbb` (`lib/theme.ts` normalises the
+     * shell's `oklch()` tokens through the browser's own parser for precisely this reason), and
+     * HyLiMo's own view puts the subsetted fonts in a `<style>` **inside** the SVG — which is the one
+     * place `@font-face` does not work in a shadow root (`lib/fonts.ts` is the workaround for that)
+     * and exactly the right place for a file somebody opens in Inkscape.
+     */
+    async toExportBytes(_ctx, _mimeType, view): Promise<Blob> {
+        const root = await view.mount();
+        // Scoped twice, and both halves earn their place. A bare `querySelector("svg")` finds the
+        // **first** `<svg>` in the root, which is a lucide chevron on one of the toolbox's buttons —
+        // a 271-byte file of a right-pointing arrow, exported as somebody's class diagram. `.hylimo`
+        // is the class HyLiMo's own view puts on the drawing, and `.hylimo-canvas` is the wrapper this
+        // plugin puts around it, so the pair says "the drawing, in the canvas" rather than "an svg".
+        const svg = root.querySelector<SVGSVGElement>(".hylimo-canvas svg.hylimo");
+        if (!svg) {
+            throw new Error("This diagram has not been drawn, so there is no SVG to export.");
+        }
+        const copy = svg.cloneNode(true) as SVGSVGElement;
+        // The namespaces are implicit on an element a browser parsed and absent from a serialised
+        // fragment of one, so a file without them is XML that no viewer recognises as a drawing.
+        copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        copy.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+        // On the page this element is sized by CSS and has neither `width`, `height` nor `viewBox`;
+        // in a file there is no CSS, and a drawing with no intrinsic size opens at whatever a viewer
+        // guesses. The box it was actually drawn at is the honest answer and matches what a PNG of
+        // the same diagram would contain, down to the fit the canvas applied.
+        const box = svg.getBoundingClientRect();
+        if (!copy.hasAttribute("viewBox") && box.width > 0 && box.height > 0) {
+            copy.setAttribute("width", String(Math.round(box.width)));
+            copy.setAttribute("height", String(Math.round(box.height)));
+            copy.setAttribute("viewBox", `0 0 ${Math.round(box.width)} ${Math.round(box.height)}`);
+        }
+        const markup = new XMLSerializer().serializeToString(copy);
+        return new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${markup}`], { type: IMAGE_SVG });
     }
 };
 

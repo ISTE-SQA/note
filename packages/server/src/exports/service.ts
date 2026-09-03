@@ -1,4 +1,4 @@
-import type { ExportFormat, ExportJob } from "@note/protocol";
+import { type ExportJob } from "@note/protocol";
 import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { signRenderToken } from "../auth/tokens.js";
@@ -30,7 +30,7 @@ export class ExportService {
         private readonly log: Logger
     ) {}
 
-    async create(userId: string, containerId: string, format: ExportFormat): Promise<ExportJob> {
+    async create(userId: string, containerId: string, mimeType: string): Promise<ExportJob> {
         // The whole of the access-control decision for this export, taken here and recorded by the
         // row's `requested_by`. Everything downstream — the render token, the browser session it
         // drives — descends from this one check (CLAUDE.md §4.2).
@@ -39,7 +39,7 @@ export class ExportService {
         const id = uuidv7();
         const [row] = await this.db
             .insert(exportJobs)
-            .values({ id, containerId, requestedBy: userId, format, status: "queued" })
+            .values({ id, containerId, requestedBy: userId, mimeType, status: "queued" })
             .returning();
         if (!row) {
             throw internal("Could not record the export request");
@@ -49,7 +49,7 @@ export class ExportService {
         // an API instance that quietly rendered would need a Chromium of its own (ADR 0006). A queue
         // nobody is listening to leaves the job `queued`, which is exactly what it is.
         await this.jobs.enqueue("export", { exportJobId: id });
-        this.log.info({ exportJobId: id, containerId, format }, "queued an export");
+        this.log.info({ exportJobId: id, containerId, mimeType }, "queued an export");
         return toDto(row);
     }
 
@@ -100,14 +100,14 @@ export class ExportService {
         });
 
         const url = new URL(`/export/${row.containerId}`, this.config.PUBLIC_ORIGIN);
-        url.searchParams.set("format", row.format);
+        url.searchParams.set("type", row.mimeType);
         url.searchParams.set("token", token);
 
         await this.mark(row.id, { status: "running" });
         return {
             jobId: row.id,
             containerId: row.containerId,
-            format: row.format as ExportFormat,
+            mimeType: row.mimeType,
             url: url.toString(),
             token
         };
@@ -128,7 +128,7 @@ export class ExportService {
             return toDto(row);
         }
 
-        const blob = await this.blobs.store(bytes, contentTypeFor(row.format as ExportFormat), {
+        const blob = await this.blobs.store(bytes, row.mimeType, {
             containerId: row.containerId,
             role: "export",
             uploadedBy: row.requestedBy,
@@ -181,33 +181,22 @@ export class ExportService {
 export interface RenderJobDetails {
     jobId: string;
     containerId: string;
-    format: ExportFormat;
-    /** The shell page to load, with the format and the render token already in its query string. */
+    /**
+     * What was asked for. The render service reads it only to decide between a screenshot and a
+     * paginated print; anything it does not recognise is the export page's to answer, and it hands
+     * the bytes back rather than photographing something (§5.2).
+     */
+    mimeType: string;
+    /** The shell page to load, with the type and the render token already in its query string. */
     url: string;
     token: string;
-}
-
-/**
- * The stored file's type is decided here, from the format the job asked for, rather than taken from
- * whatever the renderer says it produced — the same rule ADR 0005 applies to a download's headers,
- * and for the same reason: the platform states what it holds.
- */
-export function contentTypeFor(format: ExportFormat): string {
-    switch (format) {
-        case "pdf":
-            return "application/pdf";
-        case "png":
-            return "image/png";
-        case "svg":
-            return "image/svg+xml";
-    }
 }
 
 function toDto(row: ExportJobRow): ExportJob {
     return {
         id: row.id,
         containerId: row.containerId,
-        format: row.format as ExportFormat,
+        mimeType: row.mimeType,
         status: row.status,
         blobId: row.blobId,
         error: row.error,

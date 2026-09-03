@@ -3,9 +3,10 @@ import FileView from "./views/FileView.vue";
 import { readerFor, whenReader } from "./lib/readers";
 import "./style.css";
 import { manifest } from "../manifest";
-import { isPdf, readFileConfig } from "./lib/config";
+import { extensionOf, isPdf, readFileConfig } from "./lib/config";
 import { createFileContainer, fileFromArgs, parentFromArgs } from "./lib/upload";
 import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { defaultExportOffers, type ExportOffer } from "@note/protocol";
 import type { Component } from "vue";
 
 /**
@@ -123,9 +124,55 @@ const file: ContainerTypeImpl = {
     },
 
     /**
-     * Every format gets the same component: an image, or the PDF's first page. What the render service
-     * is about to emit is its business, and a plugin guessing at a page size it cannot see would only
-     * be wrong more expensively.
+     * **A file exports as itself, first.**
+     *
+     * It did not, and that was the clearest case in the product of an export being a plausible file
+     * that is not a copy of the thing: embedding a PDF in a mail attached a *photograph of its first
+     * page*, and a spreadsheet or a zip — which the viewer draws as a typed card with a download
+     * button on it — attached a picture of that card. Nothing in the pipeline was broken; the pipeline
+     * had one answer and it was the wrong one here (§5.2).
+     *
+     * The offer is a question about **this container** and not about the type, which is the reason
+     * `exportFormats` is a function: what a file's own content type is depends on what somebody
+     * uploaded, and until they have, there is nothing to offer but a picture of the empty drop zone.
+     *
+     * The print and the picture stay, second and third, because they are still what a destination that
+     * only takes images should get — and because the round trip is free: the platform stores blobs by
+     * digest, so a file exported as itself resolves to the blob it already was.
+     */
+    async exportFormats(ctx): Promise<ExportOffer[]> {
+        const config = readFileConfig(ctx.container.value);
+        if (!config) {
+            return [...defaultExportOffers];
+        }
+        const own: ExportOffer = {
+            mimeType: config.contentType,
+            via: "type",
+            extension: extensionOf(config.filename) ?? "bin",
+            label: "The original file"
+        };
+        // A picture already offers its own type as the first entry; listing `image/png` twice would
+        // put the same thing on the menu under two names, one of which is a re-encode of the other.
+        return [own, ...defaultExportOffers.filter((offer) => offer.mimeType !== config.contentType)];
+    },
+
+    /**
+     * The bytes that were uploaded, unchanged. The one format this type answers for itself, and the
+     * whole implementation, because the platform already holds the file.
+     */
+    async toExportBytes(ctx): Promise<Blob> {
+        const config = readFileConfig(ctx.container.value);
+        if (!config) {
+            throw new Error("There is no file here yet");
+        }
+        const bytes = await ctx.blobs.bytes(config.blobId, ctx.containerId);
+        return new Blob([bytes], { type: config.contentType });
+    },
+
+    /**
+     * Every rendered format gets the same component: an image, or the PDF's first page. What the
+     * render service is about to emit is its business, and a plugin guessing at a page size it cannot
+     * see would only be wrong more expensively.
      */
     async toExportable(): Promise<Component> {
         return FileExport;

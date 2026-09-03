@@ -52,6 +52,20 @@ export function readFileConfig(container: Container): FileConfig | undefined {
     };
 }
 
+/**
+ * The extension of a file name, without the dot, or undefined.
+ *
+ * Read off the name rather than derived from the content type, because the name is what somebody
+ * uploaded and the subtype is a guess that is wrong exactly where it matters:
+ * `application/vnd.openxmlformats-officedocument.wordprocessingml.document` is `docx`, and no rule
+ * gets from one to the other. Bounded and alphanumeric so that what comes out can be put on the end
+ * of a filename an attachment will carry.
+ */
+export function extensionOf(filename: string): string | undefined {
+    const match = /\.([a-z0-9]{1,12})$/i.exec(filename.trim());
+    return match ? match[1]!.toLowerCase() : undefined;
+}
+
 export function isImage(contentType: string): boolean {
     return contentType.startsWith("image/");
 }

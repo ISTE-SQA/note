@@ -187,7 +187,10 @@ test.describe("files, search and export", () => {
         // actual claim: an export runs to completion with nobody watching (Note.md D13).
         await authoring.close();
 
-        const queued = await api.post(`/api/containers/${document.id}/export`, { headers, data: { format: "pdf" } });
+        const queued = await api.post(`/api/containers/${document.id}/export`, {
+            headers,
+            data: { mimeType: "application/pdf" }
+        });
         expect(queued.status(), "an export request is accepted, not performed").toBe(202);
         const job = (await queued.json()) as { id: string; status: string };
         expect(job.status).toBe("queued");

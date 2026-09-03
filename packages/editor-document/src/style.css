@@ -788,8 +788,32 @@
     cursor: default;
 }
 
+/*
+ * A heading over a group of mutually exclusive choices — "Send as", above the formats an embed can
+ * leave a composer as.
+ *
+ * Indented to the label column rather than to the menu's edge, so the group reads as a column with a
+ * title over it: the items below have an icon slot before their text, and a heading flush with the
+ * padding would sit to the left of everything it names. Smaller and muted, because it is the one row
+ * in this menu that is not a thing you can press, and it has to look unpressable at a glance.
+ */
+.cm-note-menu-section {
+    padding: 0.4rem 0.5rem 0.2rem calc(0.5rem + 0.875rem + 0.5rem);
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-foreground, inherit);
+}
+
+/* Not above the first group: a menu that opens with a heading has a heading for nothing. */
+.cm-note-menu-section:not(:first-child) {
+    margin-top: 0.25rem;
+    border-top: 1px solid var(--border, currentColor);
+}
+
 .cm-note-menu-icon {
     display: flex;
+    width: 0.875rem;
+    flex: none;
     color: var(--muted-foreground, inherit);
 }
 

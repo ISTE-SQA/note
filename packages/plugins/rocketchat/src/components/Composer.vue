@@ -46,6 +46,17 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * is that the agent may draft and may never send, and it is kept by there being no send tool at all —
  * what the agent *can* do is create one of these drafts, which then turns up in this box.
  */
+/**
+ * What a chat message carries. RocketChat previews an image inline and shows anything else as a
+ * download card, so a picture is genuinely the better attachment here — this is the destination the
+ * old hard-coded `png` was right for. A PDF is offered after it for the types that have no raster
+ * worth looking at, and an `.ics` is not offered at all: no chat client does anything with one.
+ *
+ * Named once and used twice — by the send, and by the ⋯ menu on each card, which must offer exactly
+ * the formats the send would pick between.
+ */
+const ACCEPTS = ["image/*", "application/pdf"];
+
 const props = defineProps<{
     ctx: ContainerContext;
     /** The room container this posts into. */
@@ -474,8 +485,8 @@ async function send(typed?: string): Promise<void> {
             // picture is the record of what was sent, which belongs where the message is going. The
             // platform deduplicates by digest, so it exists once however many times it is sent.
             storeIn: props.roomId,
-            format: "png",
-            onProgress: (label) => (progress.value = `Rendering ${label}…`)
+            accepts: ACCEPTS,
+            onProgress: (label) => (progress.value = `Preparing ${label}…`)
         });
 
         progress.value = outbound.attachments.length > 0 ? "Sending with attachments…" : "";
@@ -581,6 +592,14 @@ async function sendCorrection(body: string): Promise<void> {
         sending.value = false;
     }
 }
+/**
+ * What the ⋯ menu on each embedded card offers, and it is the same two facts the send negotiates
+ * with: what this destination takes, and what that container can be.
+ *
+ * Handed to the editor rather than read by it, because the editor core has no platform handle — it is
+ * used by the shell, by plugins and by the render service alike (`outbound-facet.ts`).
+ */
+const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.exports.formatsFor(id) };
 </script>
 
 <template>
@@ -659,6 +678,7 @@ async function sendCorrection(body: string): Promise<void> {
                         :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                         :embed="embed"
                         :commands="commands"
+                        :outbound="outbound"
                         :extensions="extensions"
                         class="note-composer"
                         :placeholder="placeholder ?? 'Write a message…'"

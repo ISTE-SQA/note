@@ -2,6 +2,7 @@
 import { bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./collab";
 import { cardInRange, selectEmbed } from "./embed-select";
 import { editorSetup } from "./setup";
+import type { OutboundConfig } from "./outbound-facet";
 import type { SlashCommand } from "./slash";
 import type { EmbedRenderer } from "./widgets";
 import type { Extension } from "@codemirror/state";
@@ -39,6 +40,13 @@ const props = withDefaults(
         placeholder?: string;
         embed?: EmbedRenderer;
         commands?: SlashCommand[];
+        /**
+         * This editor is a **composer** — what is written here leaves the product, and each embed in
+         * it is exported on the way (§7.6). Set by the mail and chat composers; absent everywhere
+         * else, which is what keeps "send this one as…" off the ⋯ menu of a page that is not going
+         * anywhere.
+         */
+        outbound?: OutboundConfig;
         /** Host extensions — a drop handler, a keymap. Applied after everything this component adds. */
         extensions?: Extension[];
         /**
@@ -63,6 +71,7 @@ const props = withDefaults(
         placeholder: undefined,
         embed: undefined,
         commands: undefined,
+        outbound: undefined,
         extensions: undefined,
         textOf: undefined
     }
@@ -118,6 +127,7 @@ onMounted(() => {
             ...(props.placeholder ? { placeholder: props.placeholder } : {}),
             ...(props.embed ? { embed: props.embed } : {}),
             ...(props.commands ? { commands: props.commands } : {}),
+            ...(props.outbound ? { outbound: props.outbound } : {}),
             nativeHistory: !doc,
             extra: [...(doc ? collaborative(doc) : standalone()), ...(props.extensions ?? [])]
         })

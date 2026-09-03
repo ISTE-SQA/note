@@ -1,20 +1,40 @@
 import { findEmbeds, stripWidths } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
-import type { ExportFormat } from "@note/protocol";
+import { defaultExportOffers, exportFilename, negotiateExport, type ExportOffer } from "@note/protocol";
 
 /**
  * What happens to an embedded container when the text it is in **leaves this product** (§7.6, §7.7).
  *
  * A message is markdown, and an embed is not text at all: `!embed[<uuid>]` means "render this
- * container here", which nothing outside Note can do. Both integrations answer it the same way and
- * D13 is the reason — the container is **rendered to a picture** and attached. The picture is the
- * record of what was sent; by tomorrow it and the container will differ, which is exactly what a sent
- * message means.
+ * container here", which nothing outside Note can do. So the container is **exported** and attached.
+ * What comes out is the record of what was sent; by tomorrow it and the container will differ, which
+ * is exactly what a sent message means.
+ *
+ * ## Which file, and who decides
+ *
+ * It used to be a picture, always, in both integrations — `format: "png"` written at each call site.
+ * That is right for a page and a table and wrong for everything that *is* a file already: an event
+ * went out as a photograph of an event card instead of an appointment the recipient's calendar could
+ * open, a PDF went as a screenshot of its first page, and a diagram as a raster of a drawing that had
+ * a vector form the whole time.
+ *
+ * The rule now has two halves and neither is here. **The container type says what it can be**, best
+ * first (`ctx.exports.formatsFor`); **the caller says what the far end takes** ({@link ExportOptions.accepts}).
+ * `negotiateExport` walks the first list and takes the first entry the second accepts, so the
+ * behaviour falls out without either side knowing about the other: mail accepts anything and an event
+ * mailed anywhere goes as iCalendar; RocketChat accepts pictures and PDFs, so the same event goes
+ * there as a picture — not because a chat plugin was taught about calendars, but because that is the
+ * first offer that survived the filter.
+ *
+ * A **person** can override it per embed, and that is the third thing: `!embed[…]{export=text/calendar}`
+ * in the draft's own source, put there by the ⋯ menu on the card. It only exists on text that has not
+ * been sent, which is the correct lifetime and is a property of where it is stored rather than a rule
+ * anything has to enforce.
  *
  * **Nothing carries a link to this instance.** It used to: every embed became `[Title](https://…/c/…)`
  * beside its attachment. The recipient is somebody on a chat server or at a mail address — they have
  * no account here, and a URL into a product they have never heard of is noise in their message at
- * best. So an embed leaves as its picture and nothing else, and a *reference* — which is a link by
+ * best. So an embed leaves as its file and nothing else, and a *reference* — which is a link by
  * definition (ADR 0012), and never an attachment — leaves as the container's title in plain text, so
  * the sentence it was written into still reads.
  *
@@ -22,7 +42,7 @@ import type { ExportFormat } from "@note/protocol";
  * that came back are the same bytes, so they are the same blob, and the blob still knows which
  * container it was exported from (`BlobApi.exportedFrom`). The reader draws the container.
  *
- * The rendering is the platform's (`ctx.exports.render`), and so is the storage: the bytes come back
+ * The producing is the platform's (`ctx.exports.render`), and so is the storage: the bytes come back
  * as a blob and are uploaded again **against the container that is sending**, because a plugin
  * service may only reach containers of the types it declares (ADR 0010) and the chat service can no
  * more read a blob hanging off somebody's *document* than it can read the document. The person
@@ -60,10 +80,18 @@ export interface ExportOptions {
      */
     storeIn: string;
     /**
-     * `png` for chat, where every client previews a picture inline and none previews a document.
-     * A mail carrying a page of a report may prefer `pdf`.
+     * **What the far end will accept**, best first, with `image/*` and `*\/*` allowed.
+     *
+     * A statement about the destination and not about the containers: mail carries any attachment a
+     * mail server will, so it says `*\/*`; RocketChat previews pictures inline and shows a PDF as a
+     * download card and has no idea what an `.ics` is, so it says so. Neither has to know what types
+     * exist, and a type invented tomorrow is negotiated correctly by both.
+     *
+     * Omitted means `image/png`, which is what both callers hard-coded before any of this existed —
+     * so a caller that has not thought about it gets exactly the old behaviour rather than a
+     * surprising new one.
      */
-    format?: ExportFormat;
+    accepts?: readonly string[];
     /**
      * Also create a `file` container for each rendered picture, and report its id.
      *
@@ -142,10 +170,42 @@ export async function labelEmbeds(ctx: ContainerContext, markdown: string): Prom
     return new Map(entries);
 }
 
-/** A filename a mail server and a chat client will both accept. */
-function filenameFor(title: string, format: ExportFormat): string {
-    const stem = title.replace(/[/\\?%*:|"<>]/g, "-").slice(0, 80) || "Attachment";
-    return `${stem}.${format}`;
+/**
+ * What this container should leave as, given what the far end takes and what the person said.
+ *
+ * Three inputs and one answer. A **chosen** format wins outright and is not re-negotiated — somebody
+ * opened the menu on this card and picked; a composer that then quietly sent something else would be
+ * worse than not offering the choice. Otherwise the type's own order decides, filtered by `accepts`.
+ *
+ * A container whose plugin cannot be reached still gets an answer, because refusing to send a message
+ * over one embed the registry could not describe is the wrong trade — it falls back to a picture,
+ * which is what every embed was before any of this and is a file every destination takes.
+ */
+async function offerFor(
+    ctx: ContainerContext,
+    containerId: string,
+    accepts: readonly string[],
+    chosen: string | undefined
+): Promise<ExportOffer> {
+    let offers: readonly ExportOffer[] = defaultExportOffers;
+    try {
+        const answered = await ctx.exports.formatsFor(containerId);
+        if (answered.length > 0) {
+            offers = answered;
+        }
+    } catch {
+        // The type could not be asked. A picture of it is still a truthful attachment.
+    }
+    if (chosen) {
+        const picked = offers.find((offer) => offer.mimeType === chosen);
+        if (picked) {
+            return picked;
+        }
+        // Chosen once, and no longer on offer: a file replaced by one of another type, a diagram that
+        // has stopped compiling. Falling through to the negotiated answer is right — the alternative
+        // is a send that fails on a preference nobody remembers expressing.
+    }
+    return negotiateExport(offers, accepts) ?? offers[0] ?? defaultExportOffers[1]!;
 }
 
 /**
@@ -157,7 +217,7 @@ function filenameFor(title: string, format: ExportFormat): string {
  * that integration (RocketChat's dialect is not markdown; SMTP's is).
  */
 export async function exportEmbeds(ctx: ContainerContext, markdown: string, options: ExportOptions): Promise<Outbound> {
-    const format = options.format ?? "png";
+    const accepts = options.accepts ?? ["image/png"];
     const labels = await labelEmbeds(ctx, markdown);
     const embeds = findEmbeds(markdown);
 
@@ -186,10 +246,11 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
         }
         const containerId = embed.ref.containerId;
         const title = labels.get(containerId)?.title ?? "Attachment";
-        const filename = filenameFor(title, format);
+        const offer = await offerFor(ctx, containerId, accepts, embed.ref.exportAs);
+        const filename = exportFilename(title, offer);
         options.onProgress?.(title);
 
-        const rendered = await ctx.exports.render(containerId, { format });
+        const rendered = await ctx.exports.render(containerId, { mimeType: offer.mimeType });
         const bytes = await ctx.blobs.bytes(rendered.blobId, containerId);
         const file = new File([bytes], filename, { type: rendered.contentType });
 

@@ -16,7 +16,7 @@ import {
     refile,
     type Period
 } from "./lib/periods.js";
-import { findEventInText, looksLikeIcs, parseIcs, type ParsedEvent } from "./lib/ics.js";
+import { findEventInText, looksLikeIcs, parseIcs, writeIcs, type ParsedEvent } from "./lib/ics.js";
 import {
     compareEvents,
     eventConfig,
@@ -31,6 +31,7 @@ import {
 import "./style.css";
 import { applyResponseArgs, createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
 import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
+import { TEXT_CALENDAR, defaultExportOffers, type ExportOffer } from "@note/protocol";
 import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 
@@ -502,6 +503,57 @@ const event: ContainerTypeImpl = {
         const head = eventToText(entry.title, entry.fields, ctx.platform.locale);
         const notes = entry.fields.notesId ? await proseText(ctx, entry.fields.notesId) : "";
         return notes.trim() ? `${head}\n\n${notes.trim()}` : head;
+    },
+
+    /**
+     * **An event is an appointment, and only then a picture of one** (§5.2).
+     *
+     * iCalendar is what an event *is* to every other system in the world: a recipient's client opens
+     * it, offers to put it in their calendar, and threads the reply back to the organiser. A PNG of an
+     * event card is a picture somebody has to read and retype.
+     *
+     * The plugin could already write one — `writeIcs` has existed since invitations did — but it was
+     * reachable from exactly one button, through the `contacts.sendInvitation` capability, and the
+     * general export pipeline had never heard of it. So an event *invited* went as an appointment and
+     * the same event **embedded in a mail** went as a photograph. That gap is the whole reason the
+     * export contract is a list of MIME types now rather than a three-valued enum.
+     *
+     * The picture stays second, and is what a chat message gets: RocketChat accepts images and PDFs,
+     * so the negotiation falls through to it without anything here knowing that RocketChat exists.
+     */
+    async exportFormats(): Promise<ExportOffer[]> {
+        return [
+            { mimeType: TEXT_CALENDAR, via: "type", extension: "ics", label: "Appointment (iCalendar)" },
+            ...defaultExportOffers
+        ];
+    },
+
+    /**
+     * The event as iCalendar — a `PUBLISH`, not the `REQUEST` an invitation carries.
+     *
+     * The difference is the whole of what an export is *for*, and getting it wrong would be worse than
+     * having no export: a `REQUEST` asks the recipient's client to treat the sender as the organiser
+     * of a meeting they are now invited to, and to send a reply back. Attaching one to a mail that
+     * merely mentions an appointment would invite everybody who reads it to a meeting nobody called.
+     * `PUBLISH` says "here is an appointment", which is what somebody dropping an event into a message
+     * means.
+     *
+     * No attendees, for the same reason: the guest list of a meeting is not part of "here is when it
+     * is", and a copy of it in every message that mentions the meeting is a disclosure nobody asked
+     * for.
+     */
+    async toExportBytes(ctx): Promise<Blob> {
+        const entry = toEntry(ctx.container.value);
+        const notes = entry.fields.notesId ? await proseText(ctx, entry.fields.notesId) : "";
+        const ics = writeIcs({
+            uid: entry.fields.uid || ctx.containerId,
+            title: entry.title || "Untitled event",
+            fields: entry.fields,
+            ...(notes.trim() ? { description: notes.trim() } : {}),
+            method: "PUBLISH",
+            now: new Date()
+        });
+        return new Blob([ics], { type: TEXT_CALENDAR });
     },
 
     async toExportable(): Promise<Component> {

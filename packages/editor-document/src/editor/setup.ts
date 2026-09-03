@@ -32,6 +32,7 @@ import { markdownHighlight } from "./highlight.js";
 import { taskDrag } from "./task-drag.js";
 import { textDrag } from "./text-drag.js";
 import { toggleTask } from "./tasks.js";
+import { outboundConfig, type OutboundConfig } from "./outbound-facet.js";
 
 /**
  * The extension set that makes a CodeMirror view a Note document editor.
@@ -57,6 +58,13 @@ export interface EditorSetupOptions {
     embed?: EmbedRenderer;
     /** Appended to {@link defaultSlashCommands}. Host commands — "Embed a container", "Upload". */
     commands?: SlashCommand[];
+    /**
+     * **This editor is a composer** — what is written here is going out of the product, and each embed
+     * in it will be exported on the way (§7.6). Set by the mail and chat composers; absent everywhere
+     * else, which is what keeps "send this one as…" off the ⋯ menu of a page that is not going
+     * anywhere.
+     */
+    outbound?: OutboundConfig;
     /** The CRDT binding, the presence plugin, or anything else the host wants to layer on. */
     extra?: Extension[];
 }
@@ -124,6 +132,10 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         closeBrackets(),
         keymap.of([...defaultKeymap, indentWithTab])
     ];
+
+    if (options.outbound) {
+        extensions.push(outboundConfig.of(options.outbound));
+    }
 
     if (nativeHistory) {
         extensions.push(history(), keymap.of(historyKeymap));

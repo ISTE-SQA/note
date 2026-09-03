@@ -56,6 +56,7 @@ export {
     type Outbound,
     type OutboundAttachment
 } from "./editor/outbound.js";
+export { outboundConfig, type OutboundConfig } from "./editor/outbound-facet.js";
 export { editOnUp, sendOnEnter } from "./editor/submit.js";
 /**
  * The little menu the editor draws for itself, offered to plugins that draw their own surfaces.

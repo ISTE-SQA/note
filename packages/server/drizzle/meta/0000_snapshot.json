@@ -1818,8 +1818,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "format": {
-          "name": "format",
+        "mime_type": {
+          "name": "mime_type",
           "type": "text",
           "primaryKey": false,
           "notNull": true

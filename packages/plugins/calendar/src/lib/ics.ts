@@ -500,9 +500,14 @@ export function writeIcs(input: {
     attendees?: { name: string; address: string; partstat?: Partstat }[];
     /**
      * What this iCalendar is *doing* (RFC 5546). `REQUEST` unless said otherwise, which is what an
-     * invitation is; `REPLY` for an answer to somebody else's, `CANCEL` for calling one off.
+     * invitation is; `REPLY` for an answer to somebody else's, `CANCEL` for calling one off, and
+     * `PUBLISH` for an appointment that is being *shown* to somebody rather than asked of them — which
+     * is what an export is (§5.2). The distinction is not cosmetic: a `REQUEST` makes the sender the
+     * organiser of a meeting the reader is now invited to and expected to answer, so attaching one to
+     * a message that merely mentions an appointment would invite its readers to a meeting nobody
+     * called.
      */
-    method?: "REQUEST" | "REPLY" | "CANCEL";
+    method?: "REQUEST" | "REPLY" | "CANCEL" | "PUBLISH";
     /**
      * How many times this event has been sent (ADR 0071).
      *

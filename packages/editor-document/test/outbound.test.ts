@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { exportEmbeds } from "../src/editor/outbound";
 import type { ContainerContext } from "@note/plugin-api";
+import { defaultExportOffers, type ExportOffer } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -18,13 +19,13 @@ const TABLE = "019ffb2e-afd1-7187-83a9-4b06ab5f6911";
 const PAGE = "019ffb26-97c8-76b7-b059-acfe2f192816";
 
 interface Calls {
-    rendered: string[];
+    rendered: { containerId: string; mimeType: string | undefined }[];
     created: { type: string; parentId: string }[];
     uploaded: string[];
 }
 
 /** Just enough platform to answer what `exportEmbeds` asks, and to record what it asked. */
-function fakeCtx(): { ctx: ContainerContext; calls: Calls } {
+function fakeCtx(offers: Record<string, ExportOffer[]> = {}): { ctx: ContainerContext; calls: Calls } {
     const calls: Calls = { rendered: [], created: [], uploaded: [] };
     let made = 0;
     const ctx = {
@@ -38,9 +39,10 @@ function fakeCtx(): { ctx: ContainerContext; calls: Calls } {
             update: async () => undefined
         },
         exports: {
-            render: async (id: string) => {
-                calls.rendered.push(id);
-                return { blobId: `blob-${id}`, contentType: "image/png" };
+            formatsFor: async (id: string) => offers[id] ?? [...defaultExportOffers],
+            render: async (id: string, options?: { mimeType?: string }) => {
+                calls.rendered.push({ containerId: id, mimeType: options?.mimeType });
+                return { blobId: `blob-${id}`, contentType: options?.mimeType ?? "image/png" };
             }
         },
         blobs: {
@@ -70,7 +72,7 @@ describe("what leaves with a message", () => {
         const { ctx, calls } = fakeCtx();
         const outbound = await exportEmbeds(ctx, `the numbers:\n\n!embed[${TABLE}]{mode=embed}`, { storeIn: "room" });
         expect(outbound.text).toBe("the numbers:");
-        expect(calls.rendered).toEqual([TABLE]);
+        expect(calls.rendered.map((call) => call.containerId)).toEqual([TABLE]);
         expect(outbound.attachments).toEqual([
             {
                 containerId: "room",
@@ -87,7 +89,7 @@ describe("what leaves with a message", () => {
             storeIn: "room"
         });
         expect(outbound.text).toBe(`then Page ${PAGE}`);
-        expect(calls.rendered).toEqual([TABLE]);
+        expect(calls.rendered.map((call) => call.containerId)).toEqual([TABLE]);
     });
 
     it("ignores an embed inside a code fence, which is somebody showing the syntax", async () => {
@@ -144,5 +146,80 @@ describe("what leaves with a message", () => {
         ctx.containers.get = async (id: string) => ({ id, title: 'Q3: profit/loss "final"' }) as never;
         const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, { storeIn: "room" });
         expect(outbound.attachments[0]?.filename).toBe("Q3- profit-loss -final-.png");
+    });
+});
+
+/**
+ * Which file an embed leaves as (§5.2).
+ *
+ * The old answer was `png`, hard-coded at both call sites, and it was wrong for everything that is
+ * already a file: an event went as a photograph of an event card, a PDF as a screenshot of its first
+ * page. What replaced it is a negotiation with two halves and no special cases — the container type's
+ * order, filtered by what the destination takes — so these tests are about the *rule* rather than
+ * about calendars, and the one calendar-shaped fixture is here to show the rule producing the answer
+ * a calendar needs.
+ */
+describe("which format an embed leaves as", () => {
+    const EVENT: ExportOffer[] = [
+        { mimeType: "text/calendar", via: "type", extension: "ics", label: "Appointment (iCalendar)" },
+        ...defaultExportOffers
+    ];
+
+    it("takes the type's first choice when the destination accepts everything", async () => {
+        const { ctx, calls } = fakeCtx({ [TABLE]: EVENT });
+        const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, {
+            storeIn: "draft",
+            accepts: ["*/*"]
+        });
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "text/calendar" }]);
+        expect(outbound.attachments[0]?.filename).toBe(`Page ${TABLE}.ics`);
+    });
+
+    it("falls through to the next offer the destination will take", async () => {
+        // The chat case, and the whole point of the design: nothing here knows what an event is, and
+        // an event still arrives in a chat room as something the room can draw.
+        const { ctx, calls } = fakeCtx({ [TABLE]: EVENT });
+        const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, {
+            storeIn: "room",
+            accepts: ["image/*", "application/pdf"]
+        });
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "application/pdf" }]);
+        expect(outbound.attachments[0]?.filename).toBe(`Page ${TABLE}.pdf`);
+    });
+
+    it("honours a format chosen on the card over what would have been negotiated", async () => {
+        const { ctx, calls } = fakeCtx({ [TABLE]: EVENT });
+        await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed,export=image/png}`, {
+            storeIn: "draft",
+            accepts: ["*/*"]
+        });
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "image/png" }]);
+    });
+
+    it("negotiates instead when the chosen format is no longer offered", async () => {
+        // A file replaced by one of another type, a diagram that has stopped compiling. Sending the
+        // negotiated answer beats failing the send on a preference nobody remembers expressing.
+        const { ctx, calls } = fakeCtx({ [TABLE]: EVENT });
+        await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed,export=application/x-bibtex}`, {
+            storeIn: "draft",
+            accepts: ["*/*"]
+        });
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "text/calendar" }]);
+    });
+
+    it("sends a picture when the type cannot be asked at all", async () => {
+        // One embed whose plugin the registry could not describe must not stop a message being sent.
+        const { ctx, calls } = fakeCtx();
+        ctx.exports.formatsFor = async () => {
+            throw new Error("no such plugin");
+        };
+        await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, { storeIn: "room", accepts: ["image/*"] });
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "image/png" }]);
+    });
+
+    it("still sends a picture when the caller says nothing, as both callers once did", async () => {
+        const { ctx, calls } = fakeCtx({ [TABLE]: EVENT });
+        await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, { storeIn: "room" });
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "image/png" }]);
     });
 });

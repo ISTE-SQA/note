@@ -137,3 +137,50 @@ describe("findEmbeds", () => {
         expect(findEmbeds("")).toEqual([]);
     });
 });
+
+/**
+ * The format one embed leaves as, when the text it is in is sent (§5.2).
+ *
+ * It lives in the source for the same reason a width does (ADR 0001): it moves with the text under a
+ * CRDT splice, undoes in one operation, and copies by being copied. It also gets its own lifetime
+ * right for free — the only text that carries one is text that has not been sent.
+ */
+describe("a chosen export format", () => {
+    it("round-trips", () => {
+        expect(decodeEmbed(encodeEmbed({ containerId: ID, mode: "embed", exportAs: "text/calendar" }))).toEqual({
+            containerId: ID,
+            mode: "embed",
+            exportAs: "text/calendar"
+        });
+    });
+
+    it("is written only when one was chosen", () => {
+        // Not the negotiated default: a draft that names the format it was going to use anyway is a
+        // draft that can never benefit from a better default.
+        expect(encodeEmbed({ containerId: ID, mode: "embed" })).not.toContain("export");
+        expect(encodeEmbed({ containerId: ID, mode: "embed", exportAs: undefined })).not.toContain("export");
+    });
+
+    it("survives beside a width, in either order", () => {
+        const both = encodeEmbed({ containerId: ID, mode: "embed", width: 45, exportAs: "image/svg+xml" });
+        expect(decodeEmbed(both)).toEqual({ containerId: ID, mode: "embed", width: 45, exportAs: "image/svg+xml" });
+        expect(decodeEmbed(`!embed[${ID}]{export=image/svg+xml,mode=embed,width=45}`)).toEqual({
+            containerId: ID,
+            mode: "embed",
+            width: 45,
+            exportAs: "image/svg+xml"
+        });
+    });
+
+    it("ignores what is not a MIME type at all", () => {
+        // Shape only — what a type can actually produce is that type's business, and this is a parser.
+        // But an option list is comma-separated, so a value with a comma in it was never one value.
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,export=pdf}`)?.exportAs).toBeUndefined();
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,export=}`)?.exportAs).toBeUndefined();
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,export=<script>}`)?.exportAs).toBeUndefined();
+    });
+
+    it("normalises case, so two spellings are not two formats", () => {
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,export=Text/Calendar}`)?.exportAs).toBe("text/calendar");
+    });
+});

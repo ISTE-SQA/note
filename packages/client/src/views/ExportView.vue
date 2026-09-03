@@ -5,7 +5,14 @@ import { uiSheet } from "@/lib/ui-stylesheet";
 import { api } from "@/state/auth";
 import { ensureContainer } from "@/state/containers";
 import { containerTypeFor, createContainerContext, ensurePluginsLoaded, stylesheetsFor } from "@/state/plugins";
-import type { AuthResult, ExportFormat, User } from "@note/protocol";
+import {
+    DEFAULT_EXPORT_MIME_TYPE,
+    defaultExportOffers,
+    isRenderedMimeType,
+    renderedMimeTypes,
+    type AuthResult,
+    type User
+} from "@note/protocol";
 import { createApp, onBeforeUnmount, onMounted, ref, useTemplateRef, type App } from "vue";
 import { useRoute } from "vue-router";
 
@@ -24,6 +31,23 @@ import { useRoute } from "vue-router";
  * anything that screenshots it is photographing a race. `data-export-error` is the other half: a
  * failure that will never resolve is reported in one attribute rather than as a thirty-second
  * timeout with nothing in the log.
+ *
+ * ## Two kinds of export, one page
+ *
+ * A picture is only the right answer for a type whose export **is** how it looks. An event is an
+ * iCalendar object to every other system, a diagram is an SVG because that is what its layout engine
+ * emitted, and a file is its own bytes — photographing any of those produces a plausible file that is
+ * not a copy of the thing (§5.2).
+ *
+ * So this page does one of two things, and the container type decides which by what it offers. For a
+ * MIME type the render service can make, it mounts `toExportable` and holds still. For anything else
+ * it calls `toExportBytes` and puts the result on `window.noteExportBytes`, and the renderer carries
+ * those bytes instead of taking a photograph.
+ *
+ * **It happens here rather than in the tab that asked**, and that is D13 restated rather than a
+ * detail: an export must work with nobody watching, so a workflow that mails a report and an agent
+ * that exports a diagram reach the same code a person's button does — including a type whose bytes
+ * need its own layout engine, which has a browser here and would have none on a server.
  */
 
 /** How long the mounted projection has to signal readiness before this page gives up on it. */
@@ -110,7 +134,7 @@ async function whenProjectionReady(point: HTMLElement): Promise<void> {
 async function run(): Promise<void> {
     const containerId = String(route.params.id ?? "");
     const token = typeof route.query.token === "string" ? route.query.token : "";
-    const format = (typeof route.query.format === "string" ? route.query.format : "pdf") as ExportFormat;
+    const mimeType = typeof route.query.type === "string" ? route.query.type : DEFAULT_EXPORT_MIME_TYPE;
     if (!containerId || !token) {
         throw new Error("this page needs a container and a render token");
     }
@@ -126,12 +150,6 @@ async function run(): Promise<void> {
     if (!registration) {
         throw new Error(`no installed plugin provides the container type "${container.type}"`);
     }
-    if (!registration.impl.toExportable) {
-        // A container type that has not implemented §5's export projection. Reported rather than
-        // approximated with its ordinary view, which would put an editor in a PDF.
-        throw new Error(`the container type "${container.type}" cannot be exported`);
-    }
-
     const host = hostRef.value;
     if (!host) {
         throw new Error("the export page was torn down before it could mount anything");
@@ -155,18 +173,91 @@ async function run(): Promise<void> {
         root: shadow
     });
     disposeContext = context.dispose;
-    const view = await registration.impl.toExportable(context.ctx, format);
 
-    const app = createApp(view, { ctx: context.ctx });
-    app.config.errorHandler = (error, _instance, info) => {
-        logger.error(`the exportable view of ${containerId} failed`, info, error);
-        failure.value = describe(error);
+    // The type's own answer about **this container**, not about its type — a file offers whatever was
+    // uploaded, and a diagram that has not compiled offers no vector form today. Absent means a print
+    // and a picture, which is the right answer for everything whose export is how it looks, and is why
+    // a document and a table declare nothing.
+    const offers = (await registration.impl.exportFormats?.(context.ctx)) ?? defaultExportOffers;
+    const offer = offers.find((candidate) => candidate.mimeType === mimeType);
+    if (!offer) {
+        // Asked for something this container does not offer. The check lives here rather than on the
+        // route that queued the job because this is the first place in the system with the type's own
+        // bundle loaded — a server has never run one (§5.2).
+        throw new Error(
+            `"${container.type}" cannot be exported as ${mimeType}` +
+                (offers.length > 0 ? `; it offers ${offers.map((entry) => entry.mimeType).join(", ")}` : "")
+        );
+    }
+
+    /**
+     * Mounts the type's printable projection and waits for it — the same work for both kinds of
+     * export, which is why it is one function and not two nearly identical blocks. A type making its
+     * own bytes calls it through {@link ExportView} only if the picture is what it needs.
+     */
+    let mounted: Promise<ShadowRoot> | undefined;
+    const mount = (): Promise<ShadowRoot> => {
+        mounted ??= (async () => {
+            if (!registration.impl.toExportable) {
+                // A container type that has not implemented §5's export projection. Reported rather
+                // than approximated with its ordinary view, which would put an editor in a PDF.
+                throw new Error(`the container type "${container.type}" cannot be exported`);
+            }
+            const view = await registration.impl.toExportable(context.ctx);
+            const app = createApp(view, { ctx: context.ctx });
+            app.config.errorHandler = (error, _instance, info) => {
+                logger.error(`the exportable view of ${containerId} failed`, info, error);
+                failure.value = describe(error);
+            };
+            instance = app;
+            app.mount(point);
+            await whenProjectionReady(point);
+            return shadow;
+        })();
+        return mounted;
     };
-    instance = app;
-    app.mount(point);
 
-    await whenProjectionReady(point);
+    if (offer.via === "render" && !isRenderedMimeType(mimeType)) {
+        // The type offered a format it said the render service would make, and the render service has
+        // two: a screenshot and a print. Caught here, where the plugin's own name is in hand, rather
+        // than as a refusal from a process that only knows a job id.
+        throw new Error(
+            `"${container.type}" offers ${mimeType} as a rendered format; the render service only makes ${renderedMimeTypes.join(" and ")}`
+        );
+    }
+
+    if (offer.via === "type") {
+        if (!registration.impl.toExportBytes) {
+            throw new Error(`the container type "${container.type}" offers ${mimeType} and cannot produce it`);
+        }
+        // The bytes rather than a photograph of them. Nothing is mounted unless the type asks — so a
+        // 40 MB attachment is not a screenshot of its first page, and an appointment is an appointment.
+        const blob = await registration.impl.toExportBytes(context.ctx, mimeType, { mount });
+        (window as unknown as { noteExportBytes?: string }).noteExportBytes = await base64Of(blob);
+        ready.value = true;
+        return;
+    }
+
+    await mount();
     ready.value = true;
+}
+
+/**
+ * The blob as base64, which is what crosses into the render service.
+ *
+ * Chunked rather than `String.fromCharCode(...bytes)`: spreading a megabyte into an argument list
+ * overflows the call stack, and the size at which it starts to is a property of the engine rather
+ * than of anything a test would pick. `FileReader` would also work and would be async for no reason
+ * here — the bytes are already in memory.
+ */
+async function base64Of(blob: Blob): Promise<string> {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const chunk = 0x8000;
+    for (let at = 0; at < bytes.length; at += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(at, at + chunk));
+    }
+    return btoa(binary);
 }
 
 function describe(error: unknown): string {

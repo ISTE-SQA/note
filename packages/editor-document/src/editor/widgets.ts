@@ -6,7 +6,9 @@ import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
 import { openMenu, type MenuItem } from "./menu.js";
 import { askForImagePreview } from "../preview.js";
-import { decodeEmbed, type EmbedRef } from "@note/editor-model";
+import { decodeEmbed, encodeEmbed, type EmbedRef } from "@note/editor-model";
+import { outboundConfig, type OutboundConfig } from "./outbound-facet.js";
+import { mimeMatches, negotiateExport, type ExportOffer } from "@note/protocol";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
 import { copyText } from "@note/ui/lib/clipboard";
 import { holdScrollPosition } from "./scroll-anchor.js";
@@ -791,7 +793,79 @@ function lineOf(view: EditorView, element: HTMLElement): Line | null {
 }
 
 /**
- * The ⋯ button in the card's top-right corner, and the one thing on its menu.
+ * Rewrites this embed's line with a different `export=`, or with none.
+ *
+ * The same shape as `setEmbedWidth` and for the same reasons: the option lives in the source, so
+ * choosing a format is an ordinary edit that moves with the text, undoes in one step, syncs to every
+ * other window on the draft, and needs nothing else to be kept in step with it (ADR 0001).
+ */
+function setEmbedExportAs(view: EditorView, wrapper: HTMLElement, exportAs: string | undefined): void {
+    if (view.state.readOnly) {
+        return;
+    }
+    const line = lineOf(view, wrapper);
+    const ref = line ? decodeEmbed(line.text) : null;
+    if (!line || !ref) {
+        return;
+    }
+    const insert = encodeEmbed({ ...ref, exportAs });
+    if (insert !== line.text) {
+        view.dispatch({ changes: { from: line.from, to: line.to, insert }, userEvent: "input.export" });
+    }
+}
+
+/**
+ * "Send as …" — the formats this embed could leave as, in a composer.
+ *
+ * Only what the destination accepts is listed. A format mail would take and RocketChat would not is
+ * not a choice a person is making in a chat composer; it is a file the recipient would be sent and
+ * could not open, offered by a menu that knew better.
+ *
+ * The **negotiated** answer is what a ticked entry means when nobody has chosen: the menu shows the
+ * default as selected rather than showing nothing selected, because "no choice" and "the first one"
+ * look identical in the message that gets sent and should look identical here. Choosing that same
+ * entry again clears the override rather than writing it — a draft whose source names the format that
+ * was going to be used anyway is a draft that can never benefit from a better default.
+ */
+async function formatItems(
+    view: EditorView,
+    wrapper: HTMLElement,
+    outbound: OutboundConfig,
+    ref: EmbedRef
+): Promise<MenuItem[]> {
+    let offers: ExportOffer[];
+    try {
+        offers = (await outbound.formatsFor(ref.containerId)).filter((offer) =>
+            outbound.accepts.some((pattern) => mimeMatches(offer.mimeType, pattern))
+        );
+    } catch {
+        // The type could not be asked — its plugin is not loaded, the container is gone. The rest of
+        // the menu still works, which is the half that matters.
+        return [];
+    }
+    // One offer is not a choice, and a menu that says "Send as: PDF" with nothing else under it is a
+    // row of text pretending to be a control.
+    if (offers.length < 2) {
+        return [];
+    }
+
+    const negotiated = negotiateExport(offers, outbound.accepts) ?? offers[0];
+    const effective = offers.find((offer) => offer.mimeType === ref.exportAs) ?? negotiated;
+    return offers.map((offer) => ({
+        section: "Send as",
+        label: offer.label,
+        icon: "file-output",
+        checked: offer.mimeType === effective?.mimeType,
+        disabled: view.state.readOnly,
+        run: () => {
+            setEmbedExportAs(view, wrapper, offer.mimeType === negotiated?.mimeType ? undefined : offer.mimeType);
+            view.focus();
+        }
+    }));
+}
+
+/**
+ * The ⋯ button in the card's top-right corner, and what is on its menu.
  *
  * Removing an embed had no gesture that did not involve knowing it was a line of markdown: put the
  * caret somewhere beside it and press Backspace, and hope that was the right line. A control on the
@@ -821,11 +895,12 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
         }
         selectEmbed(view, line);
         const box = button.getBoundingClientRect();
+        const ref = decodeEmbed(line.text);
         // A width is set by dragging the edge, and a drag is not a gesture that can be undone by
         // dragging: getting back to "however wide this normally is" by hand is impossible, because
         // the default is not a number the person can see. So the menu says it in words.
         const items: MenuItem[] = [];
-        if (decodeEmbed(line.text)?.width !== undefined) {
+        if (ref?.width !== undefined) {
             items.push({
                 label: "Reset width",
                 icon: "move-horizontal",
@@ -850,7 +925,19 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
                 }
             }
         });
-        openMenu(view.dom, box.left, box.bottom + 4, items);
+
+        // The format group, in a composer and nowhere else. It is the one thing on this menu that
+        // needs an answer from the platform, so the menu is opened once, after it — a menu that
+        // appeared and then grew a section under the pointer would move the item somebody was
+        // reaching for.
+        const outbound = view.state.facet(outboundConfig);
+        if (!outbound || !ref) {
+            openMenu(view.dom, box.left, box.bottom + 4, items);
+            return;
+        }
+        void formatItems(view, wrapper, outbound, ref).then((formats) => {
+            openMenu(view.dom, box.left, box.bottom + 4, [...items, ...formats]);
+        });
     });
     return button;
 }

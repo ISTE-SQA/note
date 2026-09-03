@@ -1,6 +1,9 @@
 # Proposal — search where you are
 
-- **Status:** proposed
+- **Status:** built (2026-09-03) — [ADR 0113](../adr/0113-a-search-is-a-list-of-questions.md) records
+  what was decided, and three things below changed on the way in: `CSS.highlights` has no `<mark>`
+  fallback, a mail drawn as its original HTML is not searched in, and a document names a second scope
+  for the blocks on it (phase 5) while the palette deliberately still takes none.
 - **Date:** 2026-09-03
 - **Follows:** [ADR 0059](../adr/0059-search-is-a-question-a-container-answers.md) (the seam),
   [ADR 0062](../adr/0062-a-mirror-can-be-asked-what-it-has-not-fetched.md) (the upstream half),

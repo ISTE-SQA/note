@@ -10648,3 +10648,53 @@ Three things to know if you touch it:
   a link whose target the reader may not see still takes its place in the order, so its position is a
   weak statement about a title nobody granted them. No user can hold such a link today — it needs a
   share, and sharing has no UI — but it is the thing to revisit the day one ships.
+
+## 2026-09-03 — a search is a list of questions
+
+`Ctrl+F` inside a container asked one container about one query, and one fork
+(`fromPlugin() || fromPlatform()`) decided who answered it for the whole panel. That is right for a
+document and wrong for every mirror: inside a mail account the mail in the reading pane was one row
+among four thousand, inside a chat server the open room had no bearing on the order, and a wiki page's
+panel was good at the whole wiki and useless about the page. [ADR 0113](adr/0113-a-search-is-a-list-of-questions.md)
+has the reasoning; the proposal it came from is `docs/proposals/search-where-you-are.md`.
+
+**A type now says where to look.** `ContainerTypeImpl.searchContext` answers with an ordered list of
+`SearchScope`s — nearest first — and each becomes a section of one list with its own request, its own
+paging and its own upstream. `ContainerSearchRequest.scope` says which container a provider is being
+asked about. Mail names the open conversation, its folder and the account; RocketChat the open room and
+the server; a wiki page itself; a document itself and, when it has any, its blocks.
+
+Four things to know if you touch it:
+
+- **The default is the old behaviour, written as data.** A type that names no scopes gets one — this
+  container, claimed if it has a `search`, upstream if it has a `searchUpstream` and is not answering
+  itself — and one section is drawn unheaded with the scroller's own sentinel. That is why this landed
+  as a refactor: `packages/client/test/container-search.test.ts` passed unchanged before the new cases
+  were added to it.
+- **Nothing moved on the server.** Every scope is `GET /api/search?container=<id>`, which the API and
+  the offline PGlite store already answer, and `containers.searchUpstream` already took a container id.
+  What was one request per keystroke is now two or three, in parallel, aborted together, capped at four
+  scopes.
+- **Overlap is resolved by recomputing, not by remembering.** `visibleHits` is a pure function over
+  every section's raw answer: the nearer section keeps a hit, and a section that listed places inside
+  something also claims that container so the folder below cannot list it again as "this matched". The
+  sections answer in whatever order the network chooses and the order of the list must not depend on it.
+- **A view paints its own matches.** `markHits` is dispatched like `reveal`, called on every change of
+  the results or the cursor, and called with an empty list to clear — the only teardown there is.
+  `@note/ui/lib/find-text` is the walker (drawn text → offsets → `Range`), and the paint is the CSS
+  Custom Highlight API styled once in `@note/ui/base.css`, which is adopted into every plugin's root.
+
+Two limits worth keeping in mind rather than rediscovering:
+
+- **A mail shown as its original HTML has no in-body hits.** That body is a sandboxed frame, with a
+  document and a highlight registry of its own. The mail is still found by the folder's section, which
+  is the index.
+- **A browser without `CSS.highlights` gets the list and the scroll and no highlight.** The `<mark>`
+  fallback the proposal offered means inserting elements into a tree a renderer owns, which is how a
+  highlight survives into the next patch as a stray element.
+
+The Playwright suites were **not** run for this (the user asked to avoid them); `packages/client`,
+`packages/ui`, `packages/plugins/{mail,rocketchat,mediawiki,document}` suites, `npm run typecheck` and
+`lint` all pass. The panel's own e2e cases in `e2e/shell.spec.ts` search a directory and a document
+with no blocks, both of which are the single-scope default, so they should be unaffected — that is a
+reasoned expectation and not a run.

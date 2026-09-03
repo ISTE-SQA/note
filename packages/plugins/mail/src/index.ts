@@ -90,6 +90,16 @@ const account: ContainerTypeImpl = {
      * second half, appended, for the mail that was never copied here.
      */
     searchUpstream,
+    /**
+     * **The mail on screen first** (ADR 0113).
+     *
+     * An account is one container holding every folder, so `Ctrl+F` here used to rank the mail in the
+     * reading pane exactly as it ranked one from four thousand in a folder nobody has opened — and the
+     * five places inside its body were that one row. The view is what knows which mail that is.
+     */
+    searchContext(ctx) {
+        return navigatorFor(ctx)?.scopes?.();
+    },
     capabilities: [searchContacts, sendInvitation],
     acceptsEmbeds: true
 };
@@ -124,7 +134,11 @@ const folder: ContainerTypeImpl = {
         return target ? navigator.reveal(target) : false;
     },
     /** The same, narrowed to this mailbox: the service reads the folder's own `path` (ADR 0062). */
-    searchUpstream
+    searchUpstream,
+    /** And the same question about where to look, one level in: the mail on screen, then this folder. */
+    searchContext(ctx) {
+        return navigatorFor(ctx)?.scopes?.();
+    }
 };
 
 const thread: ContainerTypeImpl = {

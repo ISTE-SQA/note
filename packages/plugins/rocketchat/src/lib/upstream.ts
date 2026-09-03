@@ -145,8 +145,21 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
+    /**
+     * **The scope, not the view's container** (ADR 0113).
+     *
+     * The panel asks about the open room before it asks about the server, and the door takes a
+     * container id already — so this is one `chat.search` in one room, which is both the contextual
+     * answer and the deeper one: a room's search returns a whole page where the server's fans out
+     * over a dozen rooms and takes ten hits from each (`service/main.ts`).
+     *
+     * The type is inferred rather than fetched: the only scope this view names besides its own
+     * container is a room, and what the type decides is one breadcrumb comparison in {@link toHit}.
+     */
+    const searched = request.scope || ctx.containerId;
+    const searchedType = searched === ctx.containerId ? ctx.container.value.type : "rocketchat-channel";
     const [answer, mirrored] = await Promise.all([
-        ctx.containers.searchUpstream(ctx.containerId, request.query, {
+        ctx.containers.searchUpstream(searched, request.query, {
             limit: request.limit,
             signal: request.signal
         }),
@@ -158,7 +171,7 @@ export async function searchUpstream(
                 const id = ((hit.locator ?? {}) as { messageId?: unknown }).messageId;
                 return typeof id !== "string" || !mirrored.has(id);
             })
-            .map((hit) => toHit(hit, { id: ctx.containerId, type: ctx.container.value.type })),
+            .map((hit) => toHit(hit, { id: searched, type: searchedType })),
         truncated: answer.truncated,
         // What the panel heads this half of the list with. The system's name rather than the host:
         // the reader is inside this account already and needs to know these results are somewhere

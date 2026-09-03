@@ -1,4 +1,4 @@
-import type { ContainerContext } from "@note/plugin-api";
+import type { ContainerContext, SearchScope } from "@note/plugin-api";
 
 /**
  * The chat view mounted for one container context, so that a search hit can be shown *in the client*
@@ -32,6 +32,19 @@ export interface ChatNavigator {
      * of this existed and is still a reasonable answer.
      */
     reveal(roomId: string | undefined, messageId: string | undefined): Promise<boolean>;
+    /**
+     * Which containers a search in this view should ask about, nearest first (ADR 0113).
+     *
+     * Answered by the **view** rather than by the container type, for the same reason `reveal` is: the
+     * room on screen is this component's state, and so is the room's name — the type has a container
+     * id and would have to fetch a title to head a section with it.
+     *
+     * The room first and then the server, both with their upstream asked, because a room's upstream
+     * search is one request that returns the whole page while the server's fans out over a dozen
+     * rooms and takes ten hits from each (`service/main.ts`). Preferring the open room is therefore
+     * not only the right order, it is the deeper answer.
+     */
+    scopes?(): SearchScope[];
 }
 
 const navigators = new WeakMap<ContainerContext, ChatNavigator>();

@@ -146,8 +146,18 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
+    /**
+     * **The scope, not the view's container** (ADR 0113).
+     *
+     * The panel asks about the open folder before it asks about the account, and the door takes a
+     * container id already — the service reads the mailbox out of it (`service/main.ts`), so this is
+     * one IMAP `SEARCH` in one mailbox rather than a walk of every mailbox the account has. The same
+     * mail found by both is one row: an upstream hit's id is its mailbox and uid, and the panel keeps
+     * whichever section is nearer.
+     */
+    const searched = request.scope || ctx.containerId;
     const [answer, mirrored] = await Promise.all([
-        ctx.containers.searchUpstream(ctx.containerId, request.query, {
+        ctx.containers.searchUpstream(searched, request.query, {
             limit: request.limit,
             signal: request.signal
         }),
@@ -159,7 +169,7 @@ export async function searchUpstream(
                 const id = ((hit.locator ?? {}) as { messageId?: unknown }).messageId;
                 return typeof id !== "string" || !mirrored.has(id);
             })
-            .map((hit) => toHit(hit, ctx.containerId)),
+            .map((hit) => toHit(hit, searched)),
         truncated: answer.truncated,
         // What the notes about this server call it. The system's name rather than the host: the
         // reader is inside this account already and needs to know a result came from somewhere else,

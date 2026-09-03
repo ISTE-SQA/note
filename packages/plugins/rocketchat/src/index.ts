@@ -112,6 +112,16 @@ const server: ContainerTypeImpl = {
      * second half, appended, for the years of a room that were never paged back to.
      */
     searchUpstream,
+    /**
+     * **Prefer the room on screen** (ADR 0113).
+     *
+     * A server is one container holding every room, so `Ctrl+F` here used to rank a message in the
+     * conversation the reader is looking at exactly as it ranked one from a channel nobody has opened
+     * this year. The view is what knows which room that is, so the question goes there.
+     */
+    searchContext(ctx) {
+        return navigatorFor(ctx)?.scopes?.();
+    },
     capabilities: [searchContacts, sendInvitation],
     acceptsEmbeds: true
 };
@@ -132,6 +142,8 @@ const group: ContainerTypeImpl = {
     reveal: server.reveal,
     /** And the same upstream, narrowed: the service searches the rooms in *this* group (ADR 0062). */
     searchUpstream,
+    /** And the same question about where to look: it is the same view, with one section on the rail. */
+    searchContext: server.searchContext,
     acceptsEmbeds: true
 };
 

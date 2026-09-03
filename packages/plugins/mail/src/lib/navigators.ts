@@ -1,4 +1,4 @@
-import type { ContainerContext, RevealTarget } from "@note/plugin-api";
+import type { ContainerContext, RevealTarget, SearchScope } from "@note/plugin-api";
 
 /**
  * The mail client mounted for one container context, so that a search hit can be shown **in it**
@@ -42,6 +42,15 @@ export interface MailNavigator {
      * the hit's own container in a tab, which is what happened before any of this existed.
      */
     reveal(target: MailTarget): boolean | Promise<boolean>;
+    /**
+     * Which containers a search in this view should ask about, nearest first (ADR 0113).
+     *
+     * Answered by the **view** rather than by the container type, for the same reason `reveal` is: an
+     * account is one container holding every folder, so the type sees the same subtree whether a mail
+     * is open in the reading pane or nothing is. Only the client knows which — and it knows the
+     * subject and the mailbox's name, which is what the sections are headed with.
+     */
+    scopes?(): SearchScope[];
 }
 
 const navigators = new WeakMap<ContainerContext, MailNavigator>();

@@ -1,13 +1,15 @@
 /**
  * What a container type says when somebody presses `Ctrl+F` inside it (ADR 0059).
  *
- * Three questions, each with a platform default, which is the whole reason the panel works in every
+ * Five questions, each with a platform default, which is the whole reason the panel works in every
  * container before any plugin implements a thing:
  *
  * ```
- * find    ContainerTypeImpl.search      default: the platform index, scoped to this subtree
- * draw    ContainerTypeImpl.renderHit   default: the shell's own row — icon, title, path, snippet
- * go      ContainerTypeImpl.reveal      default: open the hit's container in a tab (ADR 0087)
+ * where   ContainerTypeImpl.searchContext  default: one scope — this container (ADR 0113)
+ * find    ContainerTypeImpl.search         default: the platform index, scoped to that container
+ * draw    ContainerTypeImpl.renderHit      default: the shell's own row — icon, title, path, snippet
+ * go      ContainerTypeImpl.reveal         default: open the hit's container in a tab (ADR 0087)
+ * mark    ContainerTypeImpl.markHits       default: nothing is highlighted in the view itself
  * ```
  *
  * ## The two shapes of hit
@@ -122,12 +124,65 @@ export interface HitLocation {
  */
 export type HitRowContext = ContainerContext | PluginContext;
 
+/**
+ * One of the containers a panel should ask about, and who answers for it (ADR 0113).
+ *
+ * `Ctrl+F` inside a mail account used to be one question about one container, ranked by relevance
+ * alone: the mail open in the reading pane was one row among four thousand, and the five occurrences
+ * inside its body were that one row. What the reader means is a list of questions — *this mail, then
+ * this folder, then everything* — so the type that knows what is on screen says so, and the panel asks
+ * each in turn and draws each as a section.
+ *
+ * Nested scopes are expected and are the ordinary case: a hit inside the first is inside the third as
+ * well, and the **nearer section keeps it**.
+ */
+export interface SearchScope {
+    /** The container to search. Usually inside the panel's own; it may be outside, and then it widens. */
+    containerId: string;
+    /**
+     * The section heading — "This mail", "#backlog", "Personal / INBOX".
+     *
+     * In the reader's words, and about *this* container rather than about the kind of thing it is:
+     * "Everything in Personal" says which account, where "the account" says only that a hierarchy
+     * exists. A single scope is not headed at all, so the label of a lone scope is never seen.
+     */
+    label: string;
+    /**
+     * This plugin's own {@link ContainerSearchProvider.search} answers this scope, and the index is
+     * not asked about it.
+     *
+     * **Declared rather than inferred**, because an empty iterator cannot mean both "I decline" and "I
+     * looked and there is nothing", and the panel has to tell those apart to know whether to fall back
+     * to the index. Say it for a container this view has *drawn* — the mail on screen, the page — where
+     * the plugin can point at the places and the index can only say the container matched, once.
+     */
+    answeredHere?: boolean;
+    /**
+     * Ask this scope's upstream too (ADR 0062), scoped to this container rather than to the panel's.
+     *
+     * What makes "the open room first, then the whole server" reach past the mirror as well as inside
+     * it: the door already takes a container id, and a mail service reads the mailbox out of it.
+     */
+    upstream?: boolean;
+}
+
 export interface ContainerSearchRequest {
     /**
      * What the person typed, exactly. Not trimmed — a trailing space is a word boundary, and a
      * provider that wants it gone can say so.
      */
     query: string;
+    /**
+     * **Which container is being asked about** — one of the {@link SearchScope}s this type named.
+     *
+     * A panel is a list of questions rather than one (ADR 0113), so a provider is called once per
+     * scope and has to know which: mail answers "the mail on screen" with the places inside its body
+     * and answers "the account" not at all, leaving that one to the index.
+     *
+     * Equal to `ctx.containerId` for a type that names no scopes, which is what every provider
+     * written before this saw and why they can ignore it.
+     */
+    scope: string;
     /**
      * Aborted when the query changes, when the panel closes and when the view goes away.
      *
@@ -166,6 +221,26 @@ export interface ContainerSearchRequest {
  * can carry the explanation, and mixed into the container type there.
  */
 export interface ContainerSearchProvider {
+    /**
+     * **Which containers a search in this view should ask about, nearest first** (ADR 0113).
+     *
+     * The one thing the shell cannot work out for itself. A mail account is one container holding
+     * every folder, and a chat server one holding every room, so the panel sees the same subtree
+     * whether the reader has a mail open in front of them or nothing — only the mounted instance knows
+     * which, and until this existed the only thing in the product that used that knowledge was a *row*,
+     * to shorten a breadcrumb.
+     *
+     * Answering with nothing (or not implementing this) is one scope: the panel's own container,
+     * answered by {@link search} if there is one and by the index otherwise, with no heading over it.
+     * That is what every type did before this and what most should keep doing.
+     *
+     * Called at the start of every run rather than watched. A reader who switches rooms mid-query gets
+     * the new order on the next keystroke, and a list that reshuffles under a still keyboard is worse
+     * than one that is a moment old.
+     *
+     * Keep it short — three is the useful depth, and the panel caps it. Each scope is a request.
+     */
+    searchContext?(ctx: ContainerContext): SearchScope[] | undefined;
     /**
      * Finds what matches inside this container.
      *
@@ -254,6 +329,35 @@ export interface ContainerSearchProvider {
      * hit is not shaped like that: a chat message is a face, a person and a time.
      */
     renderHit?: Component;
+
+    /**
+     * **Paints the matches that are inside what this view has drawn** (ADR 0113).
+     *
+     * Shaped after `reveal` (`navigation.ts`) deliberately, and dispatched the same way — to
+     * the instance mounted in the view, through the `viewKey` registry. `reveal` means *take me there*
+     * and happens on a click; this is the standing highlight while the query lives, and it is the
+     * plugin's for the reason `reveal` is: the shell does not know where in a rendered mail the words
+     * are, and must not reach into a tree somebody else's renderer owns to find out.
+     *
+     * Called whenever the results or the cursor change, with **every** hit this type contributed for
+     * this view and which one the keyboard is on, and called with an empty list to clear — which is
+     * the only teardown there is, so a highlight that outlives its query is this method not being
+     * called with nothing rather than a leak somewhere else.
+     *
+     * `@note/ui/lib/find-text` is the walker most implementations want; nothing obliges a type to use
+     * it, and a type whose matches are not text — a page of a PDF, a cell in a grid — will not.
+     */
+    markHits?(
+        ctx: ContainerContext,
+        marks: {
+            /** What was typed, in case a provider re-finds rather than remembering its own hits. */
+            query: string;
+            /** Every hit of this type's own making that is currently listed. Empty means clear. */
+            hits: readonly ContainerSearchHit[];
+            /** The id of the one under the keyboard, when there is one. */
+            active?: string;
+        }
+    ): void;
 
     /**
      * What the panel says when this provider found nothing — in place of "Nothing here matches".

@@ -6,7 +6,7 @@ import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { rowContextFor } from "@/components/search/rows";
 import { answeringOffline } from "@/lib/api";
 import { containerInstance } from "@/state/container-instances";
-import { closeContainerSearch, containerSearchPanel, searchPanelWidth } from "@/state/container-search";
+import { closeContainerSearch, containerSearchPanel, resolveScopes, searchPanelWidth } from "@/state/container-search";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
@@ -19,10 +19,14 @@ import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance
  * `Ctrl+F` inside a container: the panel beside it, and what is found inside (ADR 0059).
  *
  * The shell draws all of this — the box, the count, the paging, the keyboard — because none of it
- * differs by container type. The three things that do are the type's: which hits come back
- * (`search`), how a row is drawn (`renderHit`) and what clicking one does (`reveal`). Each has a
- * platform default, which is why the panel works in every container whether or not its plugin has
- * ever heard of it.
+ * differs by container type. What does is the type's: **where** to look (`searchContext`, ADR 0113),
+ * which hits come back (`search`), how a row is drawn (`renderHit`), what clicking one does
+ * (`reveal`) and what stays lit while the query lives (`markHits`). Each has a platform default,
+ * which is why the panel works in every container whether or not its plugin has ever heard of it.
+ *
+ * **A list of sections, one per scope.** A type that names none gets one, and one section is drawn
+ * with no heading and an infinite scroller — which is this panel exactly as it was before scopes
+ * existed, and is still what a document, a folder and a drawing see.
  */
 const props = defineProps<{ viewKey: string; containerId: string }>();
 
@@ -36,9 +40,47 @@ const term = computed({
 });
 
 const hits = computed(() => panel.value.hits.value);
+const sections = computed(() => panel.value.sections.value);
+
+/**
+ * A heading over each section, once there is more than one of them.
+ *
+ * A lone section is the container the panel is attached to, whose name is in the tab strip and whose
+ * pane the panel is bolted to — a heading there would be the panel repeating its own subject.
+ */
+const headed = computed(() => sections.value.length > 1);
+
+/**
+ * Where each section starts in the flattened list.
+ *
+ * The keyboard walks one list and `activate` indexes one list, because the reader sees one list —
+ * sections are headings over it, not four lists that each have a cursor.
+ */
+const offsets = computed(() => {
+    let at = 0;
+    return sections.value.map((section) => {
+        const start = at;
+        at += section.hits.value.length;
+        return start;
+    });
+});
+
+/**
+ * Which containers are being asked about, and who answers each (ADR 0113).
+ *
+ * Read here as well as in the runner because two things above the results depend on it before the
+ * first run has happened — whether the filters mean anything, and whether "this machine" is what is
+ * answering.
+ */
+const scopes = computed(() => resolveScopes(props.viewKey, props.containerId));
+
+/** Whether any section is the platform's, which is the same question as "is anything being indexed". */
+const asksTheIndex = computed(() => scopes.value.some((scope) => !scope.answeredHere));
 const status = computed(() => panel.value.status.value);
 const error = computed(() => panel.value.error.value);
 const hasMore = computed(() => panel.value.hasMore.value);
+/** Whether the *last* section has another page, which is the one the scroller's sentinel asks for. */
+const lastHasMore = computed(() => sections.value[sections.value.length - 1]?.hasMore.value === true);
 const loadingMore = computed(() => panel.value.loadingMore.value);
 /** Two things the upstream half of a search can say beyond its hits — see `container-search.ts`. */
 const upstreamTruncated = computed(() => panel.value.upstreamTruncated.value);
@@ -79,10 +121,11 @@ const instance = computed(() => containerInstance(props.viewKey));
  * matches" means something narrower than it does online and the reader has to know which they are
  * looking at.
  *
- * **Only when the platform is what would answer.** A type with its own `search` is reading something
- * this machine holds anyway — a document's text, a page of a PDF — and never involved the index.
+ * **Only when the platform is what would answer.** A type answering a scope itself is reading
+ * something this machine holds anyway — a document's text, a page of a PDF — and never involved the
+ * index; a panel whose scopes are all its own is not searching this machine's copy of anything.
  */
-const searchingThisMachine = computed(() => answeringOffline.value && instance.value?.impl.search === undefined);
+const searchingThisMachine = computed(() => answeringOffline.value && asksTheIndex.value);
 
 /**
  * What to say when there is nothing, which is not always "nothing matched".
@@ -105,10 +148,12 @@ const emptyMessage = computed(() => {
  * them: a filter that is ignored makes a result list look like a smaller answer rather than a
  * different question.
  *
- * Asked of the mounted instance rather than of `panel.source`, so the pills do not appear for one
- * frame before the first search says who answered.
+ * Asked of the scopes rather than of `panel.source`, so the pills do not appear for one frame before
+ * the first search says who answered. Offered as soon as **one** section is the index's: in a mail
+ * account the places inside the open mail ignore a type filter and the four thousand mails under it
+ * do not, and the answer for the panel is the second one.
  */
-const canFilter = computed(() => instance.value?.impl.search === undefined);
+const canFilter = computed(() => asksTheIndex.value);
 
 /**
  * The context this hit's own row should be drawn with, or nothing when the shell draws it.
@@ -323,34 +368,86 @@ function onKeydown(event: KeyboardEvent): void {
                     {{ error }}
                 </p>
 
-                <ul v-else class="flex flex-col gap-1" data-testid="container-search-results">
-                    <template v-for="(hit, index) in hits" :key="hit.id">
-                        <li>
-                            <button
-                                type="button"
-                                class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
-                                data-testid="container-search-hit"
-                                :data-active="index === panel.cursor.value"
-                                @click="activate(index)"
-                            >
-                                <!--
-                                    Drawn by whoever declared this hit's type, in a shadow root of its
-                                    own. `scope` is what makes a row say less here than it says in the
-                                    palette (ADR 0064): this panel is standing in a container, so
-                                    everything at or above that container is already known and is not
-                                    a row's to repeat.
-                                -->
-                                <PluginHitRow
-                                    v-if="rowContext(hit)"
-                                    :hit="hit"
-                                    :ctx="rowContext(hit)!"
-                                    :scope="containerId"
-                                />
-                                <SearchHitRow v-else :hit="hit" show-snippet :scope="containerId" />
-                            </button>
-                        </li>
-                    </template>
-                </ul>
+                <div v-else class="flex flex-col gap-2" data-testid="container-search-results">
+                    <!--
+                        One block per scope the type named (ADR 0113). A type that named none has one
+                        of these, unheaded, which is this list exactly as it was.
+                    -->
+                    <section
+                        v-for="(part, block) in sections"
+                        :key="`${part.scope.containerId}:${block}`"
+                        class="flex flex-col gap-1"
+                        data-testid="container-search-section"
+                        :data-scope="part.scope.containerId"
+                    >
+                        <p
+                            v-if="headed && part.scope.label"
+                            class="px-2 pt-1 text-xs font-medium text-muted-foreground"
+                            data-testid="container-search-section-label"
+                        >
+                            {{ part.scope.label }}
+                        </p>
+
+                        <ul class="flex flex-col gap-1">
+                            <template v-for="(hit, index) in part.hits.value" :key="hit.id">
+                                <li>
+                                    <button
+                                        type="button"
+                                        class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
+                                        data-testid="container-search-hit"
+                                        :data-active="offsets[block]! + index === panel.cursor.value"
+                                        @click="activate(offsets[block]! + index)"
+                                    >
+                                        <!--
+                                            Drawn by whoever declared this hit's type, in a shadow root
+                                            of its own. `scope` is what makes a row say less here than
+                                            it says in the palette (ADR 0064) — and it is **this
+                                            section's** container rather than the panel's, so a row
+                                            under "#backlog" does not repeat the room it is filed
+                                            under while a row under the server still names it.
+                                        -->
+                                        <PluginHitRow
+                                            v-if="rowContext(hit)"
+                                            :hit="hit"
+                                            :ctx="rowContext(hit)!"
+                                            :scope="part.scope.containerId"
+                                        />
+                                        <SearchHitRow v-else :hit="hit" show-snippet :scope="part.scope.containerId" />
+                                    </button>
+                                </li>
+                            </template>
+                        </ul>
+
+                        <!--
+                            One scope failing is that scope's to report: the mail server going away
+                            must not take the folder's results off the screen with it.
+                        -->
+                        <p
+                            v-if="part.error.value"
+                            class="px-2 text-xs text-destructive"
+                            data-testid="container-search-section-error"
+                        >
+                            {{ part.error.value }}
+                        </p>
+
+                        <!--
+                            Every section but the last asks for its next page by being asked. The
+                            scroller's sentinel belongs to the last one — it sits at the bottom of the
+                            list, and filling a section further up would push what the reader is
+                            looking at down the screen.
+                        -->
+                        <button
+                            v-if="part.hasMore.value && block < sections.length - 1"
+                            type="button"
+                            class="mx-2 flex items-center justify-center gap-2 rounded-md border border-border py-1 text-xs text-muted-foreground hover:bg-accent/50"
+                            data-testid="container-search-section-more"
+                            @click="part.loadMore()"
+                        >
+                            <Loader2 v-if="part.loadingMore.value" class="size-3 animate-spin" />
+                            More in {{ part.scope.label || "this container" }}
+                        </button>
+                    </section>
+                </div>
 
                 <!--
                     What the server this mirrors could not be asked, or could not finish saying
@@ -387,9 +484,12 @@ function onKeydown(event: KeyboardEvent): void {
                     been copied in.
                 </p>
 
-                <!-- The next page, asked for by arriving at it. `StartPage` explains the sentinel. -->
+                <!--
+                    The next page of the **last** section, asked for by arriving at it. `StartPage`
+                    explains the sentinel; what is different here is which section it belongs to.
+                -->
                 <div
-                    v-if="hasMore"
+                    v-if="lastHasMore"
                     ref="sentinel"
                     class="flex justify-center py-3 text-xs text-muted-foreground"
                     data-testid="container-search-more"

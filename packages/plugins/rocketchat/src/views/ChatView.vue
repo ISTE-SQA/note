@@ -10,7 +10,7 @@ import { sectionsOf, unreadIn, type GroupedRooms } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { settles } from "@note/ui/lib/reveal";
-import type { ContainerContext } from "@note/plugin-api";
+import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
@@ -103,6 +103,32 @@ props.ctx.onDispose(
                 return roomId !== undefined && showing.value === roomId;
             }
             return (await conversation.value?.revealMessage(messageId)) ?? false;
+        },
+        /**
+         * The room on screen, then the whole server (ADR 0113).
+         *
+         * A chat server is one container holding every room, so the panel sees the same subtree
+         * whether `#backlog` is open beside it or nothing at all. This is the only place that knows
+         * which — and it knows the room's **name** too, which is what the section is headed with.
+         *
+         * No `#` in the label: a direct message is a `rocketchat-channel` like any other and its title
+         * is a person's name, so a glyph typed in front of it would read "#Anna Meier" (`lib/hits.ts`
+         * says the same about a row's breadcrumb).
+         */
+        scopes(): SearchScope[] {
+            const server: SearchScope = {
+                containerId: props.ctx.containerId,
+                label: props.ctx.container.value.title,
+                upstream: true
+            };
+            const room = selected.value
+                ? groups.value.flatMap((group) => group.rooms).find((entry) => entry.id === selected.value)
+                : undefined;
+            // Only when it is actually on screen: in a pane too narrow to split, the rail is all there
+            // is and no room is being read.
+            return room && showing.value === room.id
+                ? [{ containerId: room.id, label: room.title, upstream: true }, server]
+                : [server];
         }
     })
 );

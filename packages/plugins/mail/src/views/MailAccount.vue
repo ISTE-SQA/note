@@ -6,7 +6,7 @@ import { railEntries, type RailEntry } from "../lib/folders";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { startMailDrag } from "../lib/drag";
 import { everyChild } from "@note/plugin-api";
-import type { ContainerContext } from "@note/plugin-api";
+import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
@@ -196,9 +196,40 @@ async function reveal(target: MailTarget): Promise<boolean> {
     return true;
 }
 
+/**
+ * The mail on screen, then its folder, then the account (ADR 0113).
+ *
+ * The order is the reader's own: what is open in the reading pane is what "search here as well" means,
+ * and the account — four thousand mails deep — is what everything else means. Both the folder and the
+ * account are asked upstream, because an IMAP `SEARCH` in one mailbox is one round trip that returns a
+ * whole page where the account's walks every mailbox it has (`service/main.ts`), so the open folder is
+ * the deeper answer as well as the nearer one; the same mail coming back from both is one row, because
+ * an upstream hit's id is its mailbox and uid and the panel keeps the nearer of two.
+ *
+ * The row is claimed — this plugin finds the words inside the mail it has drawn, which the index
+ * cannot: there is one row per container in it, so the most it can say about a mail is that it matched.
+ */
+function scopes(): SearchScope[] {
+    const account: SearchScope = {
+        containerId: props.ctx.containerId,
+        label: props.ctx.container.value.title,
+        upstream: true
+    };
+    // `showing`, not `selected`: in a pane too narrow to split there is no list and no reading pane,
+    // and the rail is the whole of what is on screen.
+    const folder = showing.value ? folders.value.find((entry) => entry.id === showing.value) : undefined;
+    if (!folder) {
+        return [account];
+    }
+    const open = props.ctx.view.ref<string | undefined>(`${folder.id}:selected`, undefined).value;
+    const subject = props.ctx.view.ref(`${folder.id}:selectedSubject`, "").value;
+    const rest: SearchScope[] = [{ containerId: folder.id, label: folder.title, upstream: true }, account];
+    return open ? [{ containerId: open, label: subject || "This conversation", answeredHere: true }, ...rest] : rest;
+}
+
 onMounted(() => {
     listed = load();
-    props.ctx.onDispose(registerNavigator(props.ctx, { reveal }));
+    props.ctx.onDispose(registerNavigator(props.ctx, { reveal, scopes }));
 
     // A folder appearing, being renamed or being removed is a change on the account itself. What
     // happens *inside* a folder is the list's business, and reloading the rail for it would redraw

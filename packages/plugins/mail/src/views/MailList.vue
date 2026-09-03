@@ -9,7 +9,7 @@ import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
 import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
-import type { ContainerContext } from "@note/plugin-api";
+import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -773,7 +773,34 @@ onMounted(() => {
     // Only when this list *is* the folder's view, and torn down with the component for the same
     // reason everything else here is: see `revealHere`, and the note on `stop` below.
     if (!props.folderId) {
-        onBeforeUnmount(registerNavigator(props.ctx, { reveal: revealHere }));
+        onBeforeUnmount(
+            registerNavigator(props.ctx, {
+                reveal: revealHere,
+                /**
+                 * The mail on screen, then this folder (ADR 0113).
+                 *
+                 * The same two questions the account view asks, one level in and with no account above
+                 * them: a folder opened from the tree is a pane whose subject *is* the mailbox.
+                 */
+                scopes(): SearchScope[] {
+                    const folder: SearchScope = {
+                        containerId: props.ctx.containerId,
+                        label: props.ctx.container.value.title,
+                        upstream: true
+                    };
+                    return selected.value
+                        ? [
+                              {
+                                  containerId: selected.value,
+                                  label: selectedSubject.value || "This conversation",
+                                  answeredHere: true
+                              },
+                              folder
+                          ]
+                        : [folder];
+                }
+            })
+        );
     }
 
     /**

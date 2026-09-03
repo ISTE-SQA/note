@@ -19,6 +19,7 @@ import { rememberInstanceSettings } from "@/state/instance";
 import type { ContainerContext, ContainerSearchHit, ContainerTypeImpl } from "@note/plugin-api";
 import type { SearchHit, SearchQuery } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
 
 /**
  * The state behind `Ctrl+F` (ADR 0059): which of the two sources answers, what belongs to one view,
@@ -418,5 +419,256 @@ describe("retaining", () => {
 
         retainContainerSearches(new Set());
         expect(peekContainerSearchPanel(`tab:1/${beta}`)).toBeUndefined();
+    });
+});
+
+/**
+ * A search is a list of questions (ADR 0113).
+ *
+ * What is worth asserting here is everything the shell does *around* the scopes a type names: that a
+ * type which names none is asked exactly what it was asked before, that each scope becomes its own
+ * request and its own pager, and that two overlapping scopes do not put the same thing on screen
+ * twice. Which scopes a mail account names is the mail plugin's suite.
+ */
+describe("the scopes a search asks about", () => {
+    const gamma = "01912f00-0000-7000-8000-0000000000c3";
+
+    it("asks about the panel's own container when the type names none", async () => {
+        const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        expect(search).toHaveBeenCalledTimes(1);
+        expect(panel.sections.value).toHaveLength(1);
+        // Unheaded: a lone section is the container the panel is bolted to, whose name is in the tab
+        // strip already.
+        expect(panel.sections.value[0]!.scope.label).toBe("");
+        expect((search.mock.calls[0]![0] as SearchQuery).container).toBe(alpha);
+    });
+
+    it("asks each named scope separately, in the order it was given", async () => {
+        const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "This mail" },
+                { containerId: alpha, label: "Personal" }
+            ]
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        expect(search.mock.calls.map((call) => (call[0] as SearchQuery).container)).toEqual([beta, alpha]);
+        expect(panel.sections.value.map((section) => section.scope.label)).toEqual(["This mail", "Personal"]);
+    });
+
+    it("keeps a hit in the nearest section that has it, and only there", async () => {
+        // Nested scopes overlap by construction — the mail is in the folder is in the account — so the
+        // same container comes back in two answers and the reader must see one row.
+        vi.spyOn(api, "search").mockImplementation(async (query: SearchQuery) => ({
+            hits:
+                query.container === beta
+                    ? [indexHit(gamma, "Shared")]
+                    : [indexHit(gamma, "Shared"), indexHit(alpha, "Only in the account")],
+            hasMore: false
+        }));
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "This folder" },
+                { containerId: alpha, label: "Personal" }
+            ]
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        expect(panel.sections.value[0]!.hits.value.map((hit) => hit.containerId)).toEqual([gamma]);
+        expect(panel.sections.value[1]!.hits.value.map((hit) => hit.containerId)).toEqual([alpha]);
+        // And the flattened list the keyboard walks is what the sections show, in their order.
+        expect(panel.hits.value.map((hit) => hit.containerId)).toEqual([gamma, alpha]);
+    });
+
+    it("lets the plugin answer the scope it claimed and the index answer the rest", async () => {
+        const search = vi
+            .spyOn(api, "search")
+            .mockResolvedValue({ hits: [indexHit(gamma, "Elsewhere")], hasMore: false });
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "This mail", answeredHere: true },
+                { containerId: alpha, label: "Personal" }
+            ],
+            async *search(_ctx, request): AsyncGenerator<ContainerSearchHit> {
+                // The scope is what tells a provider which of its own questions it is being asked.
+                yield { id: `${request.scope}#0`, containerId: beta, type: "probe", title: "", locator: { at: 0 } };
+                yield { id: `${request.scope}#7`, containerId: beta, type: "probe", title: "", locator: { at: 7 } };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        expect(panel.sections.value[0]!.source.value).toBe("plugin");
+        expect(panel.sections.value[0]!.hits.value.map((hit) => hit.id)).toEqual([`${beta}#0`, `${beta}#7`]);
+        // The index was asked once, about the *other* scope only.
+        expect(search).toHaveBeenCalledTimes(1);
+        expect((search.mock.calls[0]![0] as SearchQuery).container).toBe(alpha);
+        expect(panel.sections.value[1]!.source.value).toBe("platform");
+    });
+
+    it("drops the container's own row from a later section once its places are listed", async () => {
+        // Five places inside the open mail, and then the index saying "this mail matched" — which is
+        // the same answer, less usefully, a few rows further down.
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [indexHit(beta, "The mail")], hasMore: false });
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "This mail", answeredHere: true },
+                { containerId: alpha, label: "Personal" }
+            ],
+            async *search(): AsyncGenerator<ContainerSearchHit> {
+                yield { id: "place-1", containerId: beta, type: "probe", title: "", locator: { at: 0 } };
+                yield { id: "place-2", containerId: beta, type: "probe", title: "", locator: { at: 9 } };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        expect(panel.sections.value[0]!.hits.value).toHaveLength(2);
+        expect(panel.sections.value[1]!.hits.value).toEqual([]);
+    });
+
+    it("pages each section on its own offset", async () => {
+        const search = vi.spyOn(api, "search").mockImplementation(async (query: SearchQuery) => ({
+            hits: [indexHit(`${query.container}`.slice(0, 36), "a row")],
+            hasMore: true
+        }));
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "This folder" },
+                { containerId: alpha, label: "Personal" }
+            ]
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+        search.mockClear();
+
+        // The scroller's sentinel belongs to the last section: filling one above it would push what
+        // the reader is looking at down the screen.
+        await panel.loadMore();
+        expect(search).toHaveBeenCalledTimes(1);
+        const next = search.mock.calls[0]![0] as SearchQuery;
+        expect(next.container).toBe(alpha);
+        expect(next.offset).toBe(1);
+
+        // And an earlier section still has a page of its own to ask for.
+        search.mockClear();
+        await panel.sections.value[0]!.loadMore();
+        expect((search.mock.calls[0]![0] as SearchQuery).container).toBe(beta);
+    });
+
+    it("asks the upstream about the scope that declared it, not about the panel's container", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        rememberInstanceSettings({ upstreamSearch: true, updatedAt: null });
+        const asked: string[] = [];
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "#backlog", upstream: true },
+                { containerId: alpha, label: "Rocket.Chat" }
+            ],
+            async searchUpstream(_ctx, request): Promise<{ hits: ContainerSearchHit[]; source?: string }> {
+                asked.push(request.scope);
+                return { hits: [{ id: "u1", containerId: beta, type: "probe", title: "said upstream" }] };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "deployment";
+        await panel.runNow();
+
+        // The door takes a container id already, and the room is what "prefer the open chat" means
+        // upstream as well as locally.
+        expect(asked).toEqual([beta]);
+        expect(panel.sections.value[0]!.hits.value.map((hit) => hit.id)).toEqual(["u1"]);
+    });
+
+    it("keeps the other sections when one of them fails", async () => {
+        vi.spyOn(api, "search").mockImplementation(async (query: SearchQuery) => {
+            if (query.container === beta) {
+                throw new Error("that scope is gone");
+            }
+            return { hits: [indexHit(gamma, "still here")], hasMore: false };
+        });
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "This folder" },
+                { containerId: alpha, label: "Personal" }
+            ]
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        expect(panel.sections.value[0]!.error.value).toBeDefined();
+        expect(panel.sections.value[1]!.hits.value).toHaveLength(1);
+        // The panel says it has nothing only when nothing is what it has.
+        expect(panel.error.value).toBeUndefined();
+        expect(panel.status.value).toBe("ready");
+    });
+
+    it("ignores a type that throws while saying where to look", async () => {
+        const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        mountInstance("tab:1", alpha, {
+            searchContext: () => {
+                throw new Error("nope");
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        // A working panel, scoped to the container it is attached to — `Ctrl+F` does not go down with
+        // a plugin that cannot answer a question about itself.
+        expect((search.mock.calls[0]![0] as SearchQuery).container).toBe(alpha);
+        expect(panel.sections.value).toHaveLength(1);
+    });
+
+    it("marks what the plugin found, and unmarks it when the panel closes", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        const marks: { hits: number; active?: string }[] = [];
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [{ containerId: alpha, label: "This page", answeredHere: true }],
+            async *search(): AsyncGenerator<ContainerSearchHit> {
+                yield { id: "p1", containerId: alpha, type: "probe", title: "", locator: { at: 0 } };
+            },
+            markHits(_ctx, request): void {
+                marks.push({ hits: request.hits.length, active: request.active });
+            }
+        });
+        const panel = openContainerSearch("tab:1", alpha);
+
+        panel.term.value = "zibble";
+        await panel.runNow();
+        await nextTick();
+        expect(marks.at(-1)).toEqual({ hits: 1, active: undefined });
+
+        panel.cursor.value = 0;
+        await nextTick();
+        expect(marks.at(-1)).toEqual({ hits: 1, active: "p1" });
+
+        // Closing keeps the term and the results — a find bar you come back to — but a page still lit
+        // up behind a panel that is not there reads as the search having changed the view.
+        closeContainerSearch("tab:1");
+        await nextTick();
+        expect(marks.at(-1)).toEqual({ hits: 0, active: undefined });
     });
 });

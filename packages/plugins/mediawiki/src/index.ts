@@ -1,12 +1,13 @@
 import CategoryView from "./views/CategoryView.vue";
 import PageView from "./views/PageView.vue";
+import { findInPage, isPlaceInPage, markPage, showInPage } from "./lib/finder";
 import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { readCategory, readPage } from "./lib/config";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import { toPlainText } from "@note/editor-model";
 import { everyChild } from "@note/plugin-api";
-import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type { ContainerContext, ContainerSearchHit, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -141,12 +142,53 @@ const page: ContainerTypeImpl = {
      */
     searchUpstream,
     /**
-     * Clicking one of those, which means fetching the page before there is anything to open.
+     * **This page, and then the wiki** (ADR 0113).
      *
-     * Only upstream hits are answered here: a hit from the index names a container that already
-     * exists, and `false` sends the shell down the path it has always taken — open it.
+     * One scope, which is the page itself, claimed and upstream at once — and that combination is the
+     * whole of what `Ctrl+F` in a page should mean. The index cannot answer the first half at all: it
+     * holds one row per container, so the most it can say about a page is that it matched, once, while
+     * the reader is looking at the words. The wiki answers the second half, live, and covers every
+     * other page including the ones that were never mirrored — which is why this type needs no scope
+     * for the site above it.
+     */
+    searchContext(ctx) {
+        return [
+            {
+                containerId: ctx.containerId,
+                label: ctx.container.value.title,
+                answeredHere: true,
+                upstream: true
+            }
+        ];
+    },
+    /**
+     * Where in the page, out of the page that is drawn (`lib/finder.ts`).
+     *
+     * Async only because the seam is: there is no network here and no document to open — the text was
+     * rendered into the tree before anybody pressed `Ctrl+F`.
+     */
+    async *search(ctx, request): AsyncGenerator<ContainerSearchHit> {
+        for (const hit of findInPage(ctx, request.query)) {
+            if (request.signal.aborted) {
+                return;
+            }
+            yield hit;
+        }
+    },
+    /** And what stays lit while the query lives, which is the same walk over the same tree. */
+    markHits(ctx, marks): void {
+        markPage(ctx, marks.hits, marks.active);
+    },
+    /**
+     * Clicking a row: a place in this page, or a page on the wiki that has to be fetched first.
+     *
+     * A hit from the index names a container that already exists, and `false` sends the shell down the
+     * path it has always taken — open it.
      */
     async reveal(ctx, hit): Promise<boolean> {
+        if (isPlaceInPage(hit.locator)) {
+            return showInPage(ctx, hit.locator);
+        }
         return isUpstream(hit.locator) ? revealUpstream(ctx, hit.locator) : false;
     }
 };

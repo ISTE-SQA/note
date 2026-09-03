@@ -308,6 +308,34 @@
 }
 
 /**
+ * The same words **where they actually are** — a container's own `Ctrl+F`, painted in the view it is
+ * searching (ADR 0113, `@note/ui/lib/find-text`).
+ *
+ * The Custom Highlight API rather than a wrapper element, because these trees belong to a renderer: a
+ * `<mark>` inserted into rendered markdown survives into the next patch as a stray element, or takes a
+ * paragraph with it when it is removed. Nothing is added to the DOM here at all — the range is painted
+ * over whatever is under it.
+ *
+ * Here, beside the snippet's mark, for exactly the reason that one is here: this sheet is adopted into
+ * every plugin's shadow root, and a highlight is styled from the tree its text is in. A plugin that
+ * restated these would be a second opinion about the colour of a match, which is how the same word
+ * ends up two colours in two panes.
+ *
+ * The pair reads as *found* and *the one you are on*. Only a handful of properties are honoured on a
+ * highlight — colour, background, text-decoration, text-shadow — so the difference between them is
+ * strength rather than a ring or a radius.
+ */
+::highlight(note-find) {
+    background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+    color: var(--foreground);
+}
+
+::highlight(note-find-active) {
+    background-color: color-mix(in oklab, var(--primary) 55%, transparent);
+    color: var(--foreground);
+}
+
+/**
  * **A thing you can press says so under the pointer**, in the shell *and* in every plugin.
  *
  * Tailwind 4 dropped preflight's `cursor: pointer` on `button`, so shadcn's `Button` carries no

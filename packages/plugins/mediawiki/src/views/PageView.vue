@@ -3,10 +3,11 @@ import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "../components/WikiBody.vue";
 import { editedLabel, isMirrored, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
+import { registerFinder } from "../lib/finder";
 import { documentText } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * One wiki page (§7.8): what the mirror translated, rendered by the platform's own renderer.
@@ -138,9 +139,35 @@ async function fetchIfMissing(): Promise<void> {
     }
 }
 
+/**
+ * The drawn page, for the panel's own `Ctrl+F` (ADR 0113).
+ *
+ * The words are on the screen and the markdown they were rendered from is not, so what answers "where
+ * in this page" is the tree — and only this instance has it. Registered the way the mail and chat
+ * clients register a navigator: the container type holds the seam, the view holds the element.
+ */
+const bodyEl = useTemplateRef<HTMLElement>("bodyEl");
+
 onMounted(() => {
     void load().then(fetchIfMissing);
     void loadNeighbours();
+
+    props.ctx.onDispose(
+        registerFinder(props.ctx, {
+            drawn() {
+                const body = bodyEl.value;
+                return body
+                    ? {
+                          body,
+                          // The page's own scroller, found the way every other reveal in this repo
+                          // finds one: `ScrollArea` puts the moving element behind this slot.
+                          viewport:
+                              (body.closest("[data-slot=scroll-area-viewport]") as HTMLElement | null) ?? undefined
+                      }
+                    : undefined;
+            }
+        })
+    );
 });
 
 /** The four one-line states the page can be in instead of a page. */
@@ -212,7 +239,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         <p v-else-if="fetching" :class="note">Fetching this page from the wiki…</p>
         <p v-else-if="!source.trim()" :class="note">This page is empty on the wiki.</p>
         <ScrollArea v-else class="min-h-0 flex-1">
-            <div class="pb-12">
+            <div ref="bodyEl" class="pb-12">
                 <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
                 <!-- Under the page and lined up with it: the same `note-measured` column the body
                      is drawn in, because a rule that stops short of the text above it reads as a

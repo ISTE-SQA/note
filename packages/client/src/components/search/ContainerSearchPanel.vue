@@ -240,6 +240,10 @@ function move(delta: number): void {
 function activate(index = panel.value.cursor.value): void {
     const hit = hits.value[index] ?? hits.value[0];
     if (hit) {
+        // The one you clicked becomes the one you are on, which is what makes a click and an arrow
+        // key mean the same thing — and what tells a type painting its own matches (`markHits`,
+        // ADR 0113) which of them is now current.
+        panel.value.cursor.value = hits.value[index] ? index : 0;
         void openSearchHit(hit, { viewKey: props.viewKey, query: term.value });
     }
 }

@@ -42,6 +42,8 @@ const props = defineProps<{
      * that search everything. What the hit's {@link HitLocation} is worked out relative to.
      */
     scope?: string;
+    /** Whether the type answered this section itself, so its rows are places inside it (ADR 0113). */
+    claimed?: boolean;
 }>();
 
 const host = useTemplateRef<HTMLElement>("host");
@@ -54,7 +56,7 @@ const host = useTemplateRef<HTMLElement>("host");
  * breadcrumb out of `hit.path` on its own would name the searched container on every one of twenty
  * rows, and would name wherever this instance happens to file its RocketChat account besides.
  */
-const location = computed(() => hitLocation(props.hit, props.scope));
+const location = computed(() => hitLocation(props.hit, props.scope, props.claimed));
 // Read inside the plugin application's own render below rather than pushed into it: reactivity is not
 // scoped to an application, so a row re-renders with a new location without being remounted for it.
 

@@ -327,10 +327,10 @@ export function resolveScopes(viewKey: string, containerId: string): ResolvedSco
  * Claimed *after* the whole section is filtered rather than hit by hit, because within one section
  * several places share a container and each of them is a row worth having.
  *
- * A section that found something inside what it was asked about **also claims that container**, which
- * is `claim`. It is not always the same as the hits' own: a conversation's places are places in its
- * *messages*, so without this the folder below it lists the conversation again, as one row saying it
- * matched, under the five rows that say where.
+ * A section that found something inside what it was asked about **also claims that container** for the
+ * sections below it, which is `claim`. It is not always the same as its hits' own ids: a conversation's
+ * places are places in its *messages*, so without this the folder below lists the conversation again,
+ * as one row saying it matched, under the five rows that say where.
  *
  * A pure function of what has arrived, rather than a decision made when it arrives: the sections are
  * asked in parallel and answer in whatever order the network chooses, and the order of the list must
@@ -527,8 +527,22 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         if (mine !== ticket) {
             return;
         }
+        // Counted before the filter below, because it is the server's own offset: `container` answers
+        // with the subtree **and its root**, and a page of twenty that arrives as nineteen rows is
+        // still twenty rows the next page must skip.
         section.taken += response.hits.length;
-        section.received.value = [...section.received.value, ...response.hits.map(fromIndex)];
+        /**
+         * **The container this section is about is not a result in it.**
+         *
+         * The subtree filter includes the root, so a room whose own name matched came back inside its
+         * own section: a heading reading "Rollback plan for 4.2" over a row reading "Rollback plan for
+         * 4.2", which is the panel answering a question with the question. Only the index's half needs
+         * this — a provider answering for a scope yields *places* in it, which is the whole point of
+         * that section, and an upstream hit names the searched container because the thing it found
+         * has no container here at all.
+         */
+        const rows = response.hits.filter((hit) => hit.containerId !== section.scope.containerId).map(fromIndex);
+        section.received.value = [...section.received.value, ...rows];
         section.hasMore.value = response.hasMore;
     }
 

@@ -10679,6 +10679,11 @@ Four things to know if you touch it:
   every section's raw answer: the nearer section keeps a hit, and a section that listed places inside
   something also claims that container so the folder below cannot list it again as "this matched". The
   sections answer in whatever order the network chooses and the order of the list must not depend on it.
+- **A section never lists the container it is about, and its rows know they are inside it.** The
+  subtree filter includes the root, so a room whose name matched turned up inside its own section; the
+  index half drops that row (`fromPlatform`), while a provider's _places_ in the scope stay. And a row
+  drawn for a claimed section is told so, which is what stops a mail's row printing the subject —
+  which lives on the conversation above it, so what it printed was "(no subject)".
 - **A view paints its own matches.** `markHits` is dispatched like `reveal`, called on every change of
   the results or the cursor, and called with an empty list to clear — the only teardown there is.
   `@note/ui/lib/find-text` is the walker (drawn text → offsets → `Range`), and the paint is the CSS

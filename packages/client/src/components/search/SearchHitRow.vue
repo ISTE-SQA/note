@@ -47,6 +47,8 @@ const props = defineProps<{
      * place inside it, which is a row with no location at all.
      */
     scope?: string;
+    /** Whether the type answered this section itself, so its rows are places inside it (ADR 0113). */
+    claimed?: boolean;
 }>();
 
 onMounted(ensureIcons);
@@ -76,7 +78,7 @@ const subject = computed(() =>
 // the container-type catalogue knows and the search index has no business duplicating.
 const icon = computed(() => resolveIcon(subject.value.icon ?? describeContainerType(subject.value.type)?.icon));
 
-const location = computed(() => hitLocation(subject.value, props.scope));
+const location = computed(() => hitLocation(subject.value, props.scope, props.claimed));
 
 /**
  * What the row calls this, which is a name for a container elsewhere and a *position* for a hit inside

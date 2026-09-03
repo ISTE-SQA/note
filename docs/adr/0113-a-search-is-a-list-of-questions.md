@@ -73,6 +73,18 @@ ask about. **No protocol change, no server change, no cache key change** — wha
 now two or three, run in parallel and aborted together, with the list capped at four scopes because
 each one is a request.
 
+**A section never lists the container it is about.** `?container=<id>` answers with the subtree _and
+its root_, so a room whose own name matched came back inside its own section: a heading reading
+"Rollback plan for 4.2" over a row reading "Rollback plan for 4.2", which is the panel answering a
+question with the question. The index's half drops that row; a provider's places inside the scope are
+the point of the section and stay, and an upstream hit names the searched container because the thing
+it found has no container here at all.
+
+**A row is told whether its section was claimed**, which is what makes `HitLocation.here` true for a
+hit that names something _inside_ the scope rather than the scope itself. A conversation's matches are
+matches in its messages, so without it every row printed the mail's subject — and a mail's subject
+lives on the conversation above it, so what it actually printed was "(no subject)", five times.
+
 **Overlap is expected and the nearer section keeps the hit.** The mail is in the folder is in the
 account. Two claims: a hit's own id, and its container — and a section that found places _inside_
 something also claims that container, so the folder below cannot list the conversation again as one

@@ -326,13 +326,19 @@
  * strength rather than a ring or a radius.
  */
 ::highlight(note-find) {
-    background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 28%, transparent);
     color: var(--foreground);
 }
 
+/*
+ * The current one is the **solid** colour with the text that goes on it, rather than more of the
+ * translucent wash. A stronger wash was tried first and is what a mix over an unknown background
+ * cannot promise: the word that mattered most sat in a code span, on top of that span's own grey, and
+ * came out dark text on a dark box.
+ */
 ::highlight(note-find-active) {
-    background-color: color-mix(in oklab, var(--primary) 55%, transparent);
-    color: var(--foreground);
+    background-color: var(--primary);
+    color: var(--primary-foreground);
 }
 
 /**

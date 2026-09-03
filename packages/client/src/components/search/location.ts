@@ -40,14 +40,23 @@ const KEEP_RATHER_THAN_ELIDE = KEEP + 1;
  */
 export function hitLocation(
     hit: { containerId: string; path?: readonly { id: string; title: string; type: string }[] },
-    scope?: string
+    scope?: string,
+    /**
+     * Whether the **type itself** answered this scope (`answeredHere`, ADR 0113).
+     *
+     * Such a section is places inside what the reader is looking at, whatever container each place
+     * names: a conversation's matches are matches in its *messages*, so the hits carry the message's
+     * id and are still "here". Without this the row draws a breadcrumb, or a subject, for the thing
+     * whose name is already the section's heading.
+     */
+    claimed?: boolean
 ): HitLocation {
     /**
      * A hit **on the container being searched** is a place inside it, and its ancestry is the panel's
      * own — every row would repeat the breadcrumb of the thing the reader is looking at. The row draws
      * the provider's own name for the position instead, or nothing.
      */
-    if (scope !== undefined && hit.containerId === scope) {
+    if (scope !== undefined && (hit.containerId === scope || claimed === true)) {
         return { entries: [], text: "", here: true };
     }
 

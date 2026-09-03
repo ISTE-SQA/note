@@ -432,6 +432,7 @@ describe("retaining", () => {
  */
 describe("the scopes a search asks about", () => {
     const gamma = "01912f00-0000-7000-8000-0000000000c3";
+    const delta = "01912f00-0000-7000-8000-0000000000d4";
 
     it("asks about the panel's own container when the type names none", async () => {
         const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
@@ -472,7 +473,7 @@ describe("the scopes a search asks about", () => {
             hits:
                 query.container === beta
                     ? [indexHit(gamma, "Shared")]
-                    : [indexHit(gamma, "Shared"), indexHit(alpha, "Only in the account")],
+                    : [indexHit(gamma, "Shared"), indexHit(delta, "Only in the account")],
             hasMore: false
         }));
         mountInstance("tab:1", alpha, {
@@ -487,9 +488,9 @@ describe("the scopes a search asks about", () => {
         await panel.runNow();
 
         expect(panel.sections.value[0]!.hits.value.map((hit) => hit.containerId)).toEqual([gamma]);
-        expect(panel.sections.value[1]!.hits.value.map((hit) => hit.containerId)).toEqual([alpha]);
+        expect(panel.sections.value[1]!.hits.value.map((hit) => hit.containerId)).toEqual([delta]);
         // And the flattened list the keyboard walks is what the sections show, in their order.
-        expect(panel.hits.value.map((hit) => hit.containerId)).toEqual([gamma, alpha]);
+        expect(panel.hits.value.map((hit) => hit.containerId)).toEqual([gamma, delta]);
     });
 
     it("lets the plugin answer the scope it claimed and the index answer the rest", async () => {
@@ -670,5 +671,52 @@ describe("the scopes a search asks about", () => {
         closeContainerSearch("tab:1");
         await nextTick();
         expect(marks.at(-1)).toEqual({ hits: 0, active: undefined });
+    });
+});
+
+describe("what a section does not say", () => {
+    const gamma = "01912f00-0000-7000-8000-0000000000c9";
+
+    it("never lists the container the section is about", async () => {
+        // `?container=<id>` answers with the subtree **and its root**, so a room whose own name matched
+        // came back inside its own section: a heading reading "#backlog" over a row reading "#backlog",
+        // which is the panel answering a question with the question.
+        vi.spyOn(api, "search").mockImplementation(async (query: SearchQuery) => ({
+            hits:
+                query.container === beta
+                    ? [indexHit(beta, "The room itself"), indexHit(gamma, "Something said in it")]
+                    : [],
+            hasMore: false
+        }));
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [
+                { containerId: beta, label: "#backlog" },
+                { containerId: alpha, label: "Rocket.Chat" }
+            ]
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "rollback";
+        await panel.runNow();
+
+        expect(panel.sections.value[0]!.hits.value.map((hit) => hit.containerId)).toEqual([gamma]);
+    });
+
+    it("keeps a place inside that container, which is the whole point of the section", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        mountInstance("tab:1", alpha, {
+            searchContext: () => [{ containerId: alpha, label: "This page", answeredHere: true }],
+            async *search(): AsyncGenerator<ContainerSearchHit> {
+                // Names the scope *and* points at a place in it — a find-in-view hit, not a row saying
+                // the container matched.
+                yield { id: "at-42", containerId: alpha, type: "probe", title: "", locator: { at: 42 } };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "deployment";
+        await panel.runNow();
+
+        expect(panel.hits.value.map((hit) => hit.id)).toEqual(["at-42"]);
     });
 });

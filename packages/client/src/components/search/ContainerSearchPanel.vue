@@ -377,32 +377,41 @@ function onKeydown(event: KeyboardEvent): void {
                         One block per scope the type named (ADR 0113). A type that named none has one
                         of these, unheaded, which is this list exactly as it was.
                     -->
-                    <section
-                        v-for="(part, block) in sections"
-                        :key="`${part.scope.containerId}:${block}`"
-                        class="flex flex-col gap-1"
-                        data-testid="container-search-section"
-                        :data-scope="part.scope.containerId"
-                    >
-                        <p
-                            v-if="headed && part.scope.label"
-                            class="px-2 pt-1 text-xs font-medium text-muted-foreground"
-                            data-testid="container-search-section-label"
+                    <!--
+                        A `template` around the loop because the condition reads the item: Vue
+                        evaluates `v-if` before `v-for` on one element, so the two cannot share it.
+                    -->
+                    <template v-for="(part, block) in sections" :key="`${part.scope.containerId}:${block}`">
+                        <!--
+                            An empty section is not drawn — a heading over nothing says a place was
+                            searched and answers with a gap. Every section empty is the panel's own
+                            "nothing matches", below.
+                        -->
+                        <section
+                            v-if="part.hits.value.length > 0 || part.error.value"
+                            class="flex flex-col gap-1"
+                            data-testid="container-search-section"
+                            :data-scope="part.scope.containerId"
                         >
-                            {{ part.scope.label }}
-                        </p>
+                            <p
+                                v-if="headed && part.scope.label"
+                                class="px-2 pt-1 text-xs font-medium text-muted-foreground"
+                                data-testid="container-search-section-label"
+                            >
+                                {{ part.scope.label }}
+                            </p>
 
-                        <ul class="flex flex-col gap-1">
-                            <template v-for="(hit, index) in part.hits.value" :key="hit.id">
-                                <li>
-                                    <button
-                                        type="button"
-                                        class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
-                                        data-testid="container-search-hit"
-                                        :data-active="offsets[block]! + index === panel.cursor.value"
-                                        @click="activate(offsets[block]! + index)"
-                                    >
-                                        <!--
+                            <ul class="flex flex-col gap-1">
+                                <template v-for="(hit, index) in part.hits.value" :key="hit.id">
+                                    <li>
+                                        <button
+                                            type="button"
+                                            class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
+                                            data-testid="container-search-hit"
+                                            :data-active="offsets[block]! + index === panel.cursor.value"
+                                            @click="activate(offsets[block]! + index)"
+                                        >
+                                            <!--
                                             Drawn by whoever declared this hit's type, in a shadow root
                                             of its own. `scope` is what makes a row say less here than
                                             it says in the palette (ADR 0064) — and it is **this
@@ -410,47 +419,55 @@ function onKeydown(event: KeyboardEvent): void {
                                             under "#backlog" does not repeat the room it is filed
                                             under while a row under the server still names it.
                                         -->
-                                        <PluginHitRow
-                                            v-if="rowContext(hit)"
-                                            :hit="hit"
-                                            :ctx="rowContext(hit)!"
-                                            :scope="part.scope.containerId"
-                                        />
-                                        <SearchHitRow v-else :hit="hit" show-snippet :scope="part.scope.containerId" />
-                                    </button>
-                                </li>
-                            </template>
-                        </ul>
+                                            <PluginHitRow
+                                                v-if="rowContext(hit)"
+                                                :hit="hit"
+                                                :ctx="rowContext(hit)!"
+                                                :scope="part.scope.containerId"
+                                                :claimed="part.scope.answeredHere"
+                                            />
+                                            <SearchHitRow
+                                                v-else
+                                                :hit="hit"
+                                                show-snippet
+                                                :scope="part.scope.containerId"
+                                                :claimed="part.scope.answeredHere"
+                                            />
+                                        </button>
+                                    </li>
+                                </template>
+                            </ul>
 
-                        <!--
+                            <!--
                             One scope failing is that scope's to report: the mail server going away
                             must not take the folder's results off the screen with it.
                         -->
-                        <p
-                            v-if="part.error.value"
-                            class="px-2 text-xs text-destructive"
-                            data-testid="container-search-section-error"
-                        >
-                            {{ part.error.value }}
-                        </p>
+                            <p
+                                v-if="part.error.value"
+                                class="px-2 text-xs text-destructive"
+                                data-testid="container-search-section-error"
+                            >
+                                {{ part.error.value }}
+                            </p>
 
-                        <!--
+                            <!--
                             Every section but the last asks for its next page by being asked. The
                             scroller's sentinel belongs to the last one — it sits at the bottom of the
                             list, and filling a section further up would push what the reader is
                             looking at down the screen.
                         -->
-                        <button
-                            v-if="part.hasMore.value && block < sections.length - 1"
-                            type="button"
-                            class="mx-2 flex items-center justify-center gap-2 rounded-md border border-border py-1 text-xs text-muted-foreground hover:bg-accent/50"
-                            data-testid="container-search-section-more"
-                            @click="part.loadMore()"
-                        >
-                            <Loader2 v-if="part.loadingMore.value" class="size-3 animate-spin" />
-                            More in {{ part.scope.label || "this container" }}
-                        </button>
-                    </section>
+                            <button
+                                v-if="part.hasMore.value && block < sections.length - 1"
+                                type="button"
+                                class="mx-2 flex items-center justify-center gap-2 rounded-md border border-border py-1 text-xs text-muted-foreground hover:bg-accent/50"
+                                data-testid="container-search-section-more"
+                                @click="part.loadMore()"
+                            >
+                                <Loader2 v-if="part.loadingMore.value" class="size-3 animate-spin" />
+                                More in {{ part.scope.label || "this container" }}
+                            </button>
+                        </section>
+                    </template>
                 </div>
 
                 <!--

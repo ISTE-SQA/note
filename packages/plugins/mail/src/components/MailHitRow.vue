@@ -121,12 +121,18 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
             -->
             <span class="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere]">
                 <!-- Not bold: the sender above it is what the eye lands on, and two weights in three
-                     lines is a row with no shape. -->
-                <span class="text-foreground">{{ hit.title || "(no subject)" }}</span>
+                     lines is a row with no shape.
+
+                     **Nothing for a place inside the mail on screen** (ADR 0064, ADR 0113): those rows
+                     are several matches in one message, so a subject repeated down the section is the
+                     panel's own heading typed again — and a mail's subject lives on the conversation
+                     above it, so what it actually printed was "(no subject)", five times. -->
+                <span v-if="!location.here" class="text-foreground">{{ hit.title || "(no subject)" }}</span>
                 <MarkedText
                     v-if="hit.snippet"
                     :text="hit.snippet"
-                    class="mail-hit-quote text-[0.75rem] text-muted-foreground"
+                    class="text-[0.75rem] text-muted-foreground"
+                    :class="location.here ? '' : 'mail-hit-quote'"
                 />
             </span>
         </span>
@@ -135,7 +141,8 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
 
 <!--
     The gap between the subject and the quote, drawn rather than typed so that a mail with no snippet
-    does not end in a dangling dash. A rule because it is content in a pseudo-element, which is the one
+    does not end in a dangling dash — and left off entirely where there is no subject in front of it,
+    which is every row of a find inside the mail on screen (ADR 0113). A rule because it is content in a pseudo-element, which is the one
     thing a class list cannot carry — and scoped, because `MarkedText` is a child of this template and a
     parent's scope id lands on a child component's root element.
 -->

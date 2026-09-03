@@ -108,6 +108,20 @@ const refreshing = ref(false);
 /** A page of history is on its way; the reader is told, and a second request is not made. */
 const paging = ref(false);
 const reachedStart = ref(false);
+/**
+ * The room whose **first** read is in flight — the id, not a flag.
+ *
+ * Adding an account mirrors no messages, so the first opening of a room is a request to RocketChat
+ * and takes as long as somebody else's server takes; measured against the dev container with a
+ * forty-message channel, seven seconds. For all of them this pane used to say *"Nothing has been
+ * said in here yet"*, which is not an empty state but a wrong answer — the room was full, and the
+ * reader was told it was empty until it suddenly was not.
+ *
+ * An id rather than a boolean because the rail draws one room after another through this one
+ * component: a fetch for `#backlog` that is still in flight when `#random` is clicked must not
+ * describe `#random`, and must not clear a flag `#random` has since set for itself.
+ */
+const fetchingRoom = ref<string>();
 /** How many of the mirrored messages are drawn, counted from the newest. */
 const shown = ref(PAGE);
 
@@ -270,6 +284,21 @@ const transcript = computed<Entry[]>(() => {
         day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
     }));
 });
+
+/**
+ * Waiting on RocketChat with **nothing yet to show for it** — the state this pane has to say out loud.
+ *
+ * Two ways in, and they run into each other: the first read of a room nothing has been mirrored for,
+ * and a page of history asked for by `fillTheView` because what came back does not fill the pane.
+ * Both are a request over somebody else's network, both leave the transcript empty while they are
+ * out, and neither of them is "nothing has been said in here".
+ *
+ * Empty is the condition, not merely the symptom. The first fetch keeps running after the first
+ * messages land — the mirror writes them as they arrive and the change wakes this view — and from
+ * that moment the honest line about the rest of it is the one the top of the transcript already has,
+ * "Loading earlier messages…". Which is what it is.
+ */
+const fetching = computed(() => transcript.value.length === 0 && (fetchingRoom.value === roomId.value || paging.value));
 
 const threadParent = computed(() => messages.value.find((entry) => entry.container.id === threadOf.value));
 
@@ -1207,17 +1236,27 @@ onMounted(() => {
  * first and the fetch lands underneath it.
  */
 async function opened(): Promise<void> {
+    const opening = roomId.value;
     await load();
     await stickToBottom(true);
     if (room.value && !readRoom(room.value).lastSync) {
+        // Said out loud for as long as it lasts — the fetch *and* the read-back that follows it, since
+        // between the two the transcript is still empty and the reader is still waiting.
+        fetchingRoom.value = opening;
         try {
             await pull();
+            await load({ keepShown: true });
+            await stickToBottom(true);
         } catch (error) {
             failure.value = error instanceof Error ? error.message : String(error);
             return;
+        } finally {
+            // Only if it is still ours: a room left while its first page was in flight has already
+            // handed this over to the room that replaced it.
+            if (fetchingRoom.value === opening) {
+                fetchingRoom.value = undefined;
+            }
         }
-        await load({ keepShown: true });
-        await stickToBottom(true);
     }
     await fillTheView();
 }
@@ -1602,6 +1641,14 @@ defineExpose({
                     <div ref="reel" class="px-4 pt-3 pb-4">
                         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
                         <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
+                        <!-- Said plainly, and before the empty state rather than instead of it: a room
+                             being read for the first time has nothing on screen for as long as
+                             RocketChat takes, and "nothing has been said in here" is a claim about the
+                             room rather than about us. The wiki says the same thing in the same words
+                             when a page is being fetched, because it is the same moment. -->
+                        <p v-else-if="fetching" class="mt-[0.4rem] px-4 text-muted-foreground">
+                            Fetching this conversation from RocketChat…
+                        </p>
                         <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
                             Nothing has been said in here yet.
                         </p>

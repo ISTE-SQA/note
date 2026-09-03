@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-03: a chat room being fetched says so, instead of saying it is empty.**
+
+Adding an account mirrors no messages, so the first opening of a room is the request that fetches it
+— and until it came back the transcript said _"Nothing has been said in here yet"_. Measured against
+the dev container on a forty-message channel: seven seconds of that, on a room that was full. It is
+not an empty state; it is a wrong answer about the only thing the pane is there to show.
+
+`Conversation.vue` now says "Fetching this conversation from RocketChat…" for as long as it is
+waiting with nothing to show — the first read, and the page `fillTheView` asks for when what came
+back does not fill the pane — in the same words and the same place `PageView` says it for a wiki page
+that has not been read yet. The moment the first messages land it stops claiming it, because the
+transcript's own note ("Loading earlier messages…") is the honest one from there on. The state is the
+room's id rather than a flag: the rail draws one room after another through this component, and a
+fetch for `#backlog` still in flight when `#random` is clicked must not describe `#random`.
+
 **2026-09-03: a wiki category is a page too — it opens, and it has what the wiki says in it.**
 
 `mediawiki-category` was `structural`: a folder of links, no view, no content. But a category on a

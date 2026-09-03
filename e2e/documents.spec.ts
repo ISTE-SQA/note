@@ -979,6 +979,23 @@ test.describe("the document editor", () => {
         await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(1);
         await expect(shown(page).locator(".cm-cursor:visible")).toHaveCount(0);
 
+        /**
+         * **The ring belongs to the editor that has the focus** (reported 2026-09-04, of a chat
+         * composer holding one quoted message: "something weird happens regarding the border").
+         *
+         * The state above is right and is also sticky: with nowhere to park the caret, the card stays
+         * selected — and the ring used to be released only when *another editor* claimed the focus
+         * (`onlySelectionOnThePage`). Clicking a tab, the sidebar or the page around the box claims
+         * nothing, so a box nobody was in went on drawing a blue ring round its only card for the rest
+         * of the session, which reads as a border rather than as a selection.
+         */
+        await page.getByTestId("layout-tab").first().click();
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(0);
+
+        // And it comes back with the focus: the card is still what Backspace and a keystroke act on.
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height + 40);
+        await expect(shown(page).locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(1);
+
         // Enter is how a page like this gets somewhere to write.
         await page.keyboard.press("Enter");
         await page.keyboard.type("after the card");

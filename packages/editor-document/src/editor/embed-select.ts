@@ -675,7 +675,10 @@ const showSelected = ViewPlugin.fromClass(
             // no selection and no change. Without this the state was right and the ring stayed on
             // screen, which is the same bug from one layer further in.
             const claimed = update.startState.field(selectedEmbedField) !== update.state.field(selectedEmbedField);
-            if (claimed || update.selectionSet || update.docChanged || update.viewportChanged) {
+            // And on focus, because the ring is a statement about *this* editor's selection and
+            // {@link covered} now says so. `focusChanged` is the only update a blur produces: the
+            // state is untouched, the widgets are untouched, and without this the class stays on.
+            if (claimed || update.focusChanged || update.selectionSet || update.docChanged || update.viewportChanged) {
                 this.mark();
             }
         }
@@ -715,9 +718,36 @@ function covered(state: EditorState, element: HTMLElement, view: EditorView): bo
         return false;
     }
     if (selectedEmbed(state)?.from === line.from) {
-        return true;
+        return focusIsInside(view);
     }
     return state.selection.ranges.some((range) => !range.empty && range.from <= line.from && range.to >= line.to);
+}
+
+/**
+ * Whether the focus is in **this editor** — the condition on the ring above, and the whole of a report
+ * from 2026-09-04: a chat composer holding one embedded message and nothing else, sitting there with a
+ * blue ring round the card while the caret was somewhere else entirely.
+ *
+ * The card really was selected, and that is not the same thing as it being worth drawing. A composer
+ * that holds a card and no line to type on has nowhere to park the caret (see {@link cardUnder}), so
+ * the field is set the moment anything resolves a position onto that line — and it is released only
+ * when *another editor* claims the focus ({@link onlySelectionOnThePage}). Clicking on the sidebar, a
+ * tab, or the page around the box claims nothing, so the ring stayed up for the rest of the session.
+ *
+ * Asked of the marking rather than of the field, deliberately: what the ring says is "the selection is
+ * here", and an editor nobody is in has no selection to show — but Backspace and a keystroke still act
+ * on the card the moment the focus comes back, which is what the field is for and what a `blur` that
+ * cleared it would have thrown away. The ⋯ button on the card and a container mounted inside it are
+ * both *in* the editor, so using either keeps the ring.
+ *
+ * `getRootNode().activeElement` rather than `document.activeElement`: this editor is usually inside a
+ * plugin's shadow root, and from in there `document.activeElement` is the outermost host — an ancestor
+ * of the editor, never a descendant, so the question would answer "no" for an editor being typed in.
+ */
+function focusIsInside(view: EditorView): boolean {
+    const root = view.dom.getRootNode() as Document | ShadowRoot;
+    const active = root.activeElement;
+    return active !== null && view.dom.contains(active);
 }
 
 /**

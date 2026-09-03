@@ -183,9 +183,17 @@ const threadDragging = ref(false);
 /** The whole view's width, so the panel cannot be dragged over the transcript it belongs to. */
 const viewWidth = ref(0);
 
-/** Neither column may be squeezed away: the panel keeps a readable measure, the transcript keeps more. */
-const MIN_THREAD = 320;
-const MIN_TRANSCRIPT = 380;
+/**
+ * Neither column may be squeezed away: the panel keeps a readable measure, the transcript keeps more.
+ *
+ * Lower than they were, for the same reason `ChatView`'s split threshold is: a conversation is now
+ * drawn beside a rail in panes half the width that used to be required, and a pair of floors summing
+ * to 700 meant the panel could not be opened in one at all. What is left is the narrowest each column
+ * can be and still be the thing it is — a reply that is more than a column of single words, and a
+ * transcript that keeps a short message on one line.
+ */
+const MIN_THREAD = 260;
+const MIN_TRANSCRIPT = 300;
 const THREAD_STEP = 24;
 
 /** The room this is showing — the one handed down, or the container this view belongs to. */
@@ -429,10 +437,22 @@ function clampThread(px: number): number {
     return Math.max(MIN_THREAD, Math.min(px, available - MIN_TRANSCRIPT));
 }
 
+/**
+ * The width the panel is actually drawn at, which is not always the width the reader left it at.
+ *
+ * `threadWidth` is remembered across every room and every pane, so a panel widened on a monitor is
+ * still 600px wide when the same view is a narrow column — and a `flexBasis` of 600 in a 400px view
+ * is a panel with no transcript beside it. Clamping at render as well as on drag keeps the transcript
+ * its minimum without forgetting the width: widen the view and the panel returns to where it was left.
+ */
+const threadPx = computed(() => clampThread(threadWidth.value));
+
 function startThreadResize(event: PointerEvent): void {
     const handle = event.currentTarget as HTMLElement;
     const startX = event.clientX;
-    const startWidth = threadWidth.value;
+    // The width on screen rather than the remembered one, so a clamped panel does not jump on the
+    // first pixel of the drag.
+    const startWidth = threadPx.value;
     handle.setPointerCapture(event.pointerId);
     threadDragging.value = true;
 
@@ -453,7 +473,7 @@ function startThreadResize(event: PointerEvent): void {
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
 function nudgeThread(by: number): void {
-    threadWidth.value = clampThread(threadWidth.value + by);
+    threadWidth.value = clampThread(threadPx.value + by);
 }
 
 /**
@@ -1724,7 +1744,7 @@ defineExpose({
                 :data-dragging="threadDragging || undefined"
                 role="separator"
                 aria-orientation="vertical"
-                :aria-valuenow="Math.round(threadWidth)"
+                :aria-valuenow="Math.round(threadPx)"
                 aria-label="Resize the thread panel"
                 tabindex="0"
                 @pointerdown="startThreadResize"
@@ -1744,7 +1764,7 @@ defineExpose({
             <aside
                 v-if="panelShowing"
                 class="relative flex min-h-0 flex-none flex-col"
-                :style="{ flexBasis: `${threadWidth}px` }"
+                :style="{ flexBasis: `${threadPx}px` }"
                 :aria-label="threadParent ? 'Thread' : 'Threads and discussions'"
                 data-testid="chat-side-panel"
                 @dragover="overDrop"

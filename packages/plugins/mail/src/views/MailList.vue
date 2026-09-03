@@ -543,7 +543,12 @@ async function refresh(): Promise<void> {
  * its own: this list does not import `MailThread` for the reading pane, and would render a thread from
  * another plugin just as well if mail ever had one.
  */
-const SPLIT_AT = 900;
+/**
+ * Lowered from 900, which asked for a maximised window before a folder would ever show its reading
+ * pane. The floor is now what the two columns actually need — `MIN_LIST` plus `MIN_READER` — so every
+ * pane that can hold both splits, and `listPx` can always honour the promise.
+ */
+const SPLIT_AT = 576;
 
 const paneEl = ref<HTMLElement>();
 
@@ -562,6 +567,13 @@ const paneWidth = ref(0);
 const readerEl = ref<HTMLElement>();
 
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
+
+/**
+ * The width the list is actually drawn at. The remembered 384 (or whatever it was dragged to on a wide
+ * monitor) would leave a 576px pane under 200px of reader, so the clamp that guards the drag guards
+ * the render too — without forgetting the width, which comes back when the pane widens again.
+ */
+const listPx = computed(() => clampWidth(listWidth.value));
 const reading = computed(() => (canSplit.value ? selected.value : undefined));
 /** The row being read, for the reader's header — which is the only caption that conversation gets. */
 const readingRow = computed(() => rows.value.find((row) => row.container.id === reading.value));
@@ -746,7 +758,7 @@ function startResize(event: PointerEvent): void {
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
 function nudge(by: number): void {
-    listWidth.value = clampWidth(listWidth.value + by);
+    listWidth.value = clampWidth(listPx.value + by);
 }
 
 const checkedLabel = computed(() =>
@@ -869,7 +881,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         -->
         <ScrollArea
             class="mail-list min-w-0 flex-1"
-            :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
+            :style="reading ? { flex: `0 0 ${listPx}px` } : undefined"
             @scroll.capture="onScroll"
         >
             <div class="flex flex-col gap-3 px-5 pt-4 pb-8 text-[0.875rem] text-foreground" :class="reading && 'pr-3'">
@@ -981,7 +993,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             :data-dragging="dragging || undefined"
             role="separator"
             aria-orientation="vertical"
-            :aria-valuenow="Math.round(listWidth)"
+            :aria-valuenow="Math.round(listPx)"
             aria-label="Resize the message list"
             tabindex="0"
             @pointerdown="startResize"

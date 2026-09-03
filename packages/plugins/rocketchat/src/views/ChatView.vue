@@ -43,10 +43,18 @@ const collapsed = props.ctx.view.ref<string[]>("collapsed", []);
 const paneEl = ref<HTMLElement>();
 const paneWidth = ref(0);
 
-/** Below this the pane holds one column, and a room opens in a tab of its own instead. */
-const SPLIT_AT = 820;
-const MIN_RAIL = 200;
-const MIN_ROOM = 380;
+/**
+ * Below this the pane holds one column, and a room opens in a tab of its own instead.
+ *
+ * Halved from the 820 it was, which was a threshold set from a maximised window: a pane that is half
+ * a laptop screen never reached it, so the split this view is *for* was something only a wide monitor
+ * ever saw. The floor is now exactly what the two columns need — a rail narrow enough to still read as
+ * a list of names, and a transcript that keeps a message on a line — so anything wider than the sum
+ * splits, and the arithmetic below can always honour it.
+ */
+const SPLIT_AT = 420;
+const MIN_RAIL = 160;
+const MIN_ROOM = 260;
 const STEP = 24;
 
 /**
@@ -102,6 +110,17 @@ const serverId = computed(() => (isSection.value ? (props.ctx.container.value.pa
 /** A reader with `view` on somebody else's account may not make rooms in it. */
 const canCreate = computed(() => props.ctx.permission.value !== "view" && serverId.value.length > 0);
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
+
+/**
+ * The width the rail is actually drawn at, which is not always the width the reader left it at.
+ *
+ * `railWidth` is remembered across panes (`ctx.view`), and a rail dragged to 400 on a wide monitor
+ * would otherwise be drawn at 400 in a 420px pane and leave the transcript twenty pixels. The clamp
+ * that guards the *drag* has to guard the *render* too, or the split degrades into a rail with a
+ * sliver beside it precisely on the small screens this threshold was lowered for. Remembered width is
+ * unchanged: widen the pane again and the rail comes back to where it was left.
+ */
+const railPx = computed(() => clampWidth(railWidth.value));
 const showing = computed(() => (canSplit.value ? selected.value : undefined));
 const anyRooms = computed(() => groups.value.some((group) => group.rooms.length > 0));
 
@@ -224,7 +243,10 @@ function clampWidth(px: number): number {
 function startResize(event: PointerEvent): void {
     const handle = event.currentTarget as HTMLElement;
     const startX = event.clientX;
-    const startWidth = railWidth.value;
+    // The width on screen, not the one in the view: they differ whenever a rail remembered from a
+    // wider pane has been clamped, and starting from the remembered one makes the first pixel of the
+    // drag a jump.
+    const startWidth = railPx.value;
     handle.setPointerCapture(event.pointerId);
     dragging.value = true;
 
@@ -245,7 +267,7 @@ function startResize(event: PointerEvent): void {
 
 /** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
 function nudge(by: number): void {
-    railWidth.value = clampWidth(railWidth.value + by);
+    railWidth.value = clampWidth(railPx.value + by);
 }
 
 onMounted(() => {
@@ -328,10 +350,7 @@ async function onDrop(event: DragEvent): Promise<void> {
              pane takes a container dropped anywhere on it, and "anywhere" has to include the part of
              a short list that is not rooms. The search bar stays `sticky` — the viewport is the
              scroll container, so it pins against the same edge it always did. -->
-        <ScrollArea
-            class="scroll-area-fill min-w-0 flex-1"
-            :style="canSplit ? { flex: `0 0 ${railWidth}px` } : undefined"
-        >
+        <ScrollArea class="scroll-area-fill min-w-0 flex-1" :style="canSplit ? { flex: `0 0 ${railPx}px` } : undefined">
             <nav class="flex flex-1 flex-col pb-3" aria-label="Rooms">
                 <header
                     class="sticky top-0 z-1 flex flex-none items-center gap-2 border-b border-border bg-background px-3 [block-size:var(--chat-head)]"
@@ -510,7 +529,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             :data-dragging="dragging || undefined"
             role="separator"
             aria-orientation="vertical"
-            :aria-valuenow="Math.round(railWidth)"
+            :aria-valuenow="Math.round(railPx)"
             aria-label="Resize the room list"
             tabindex="0"
             @pointerdown="startResize"

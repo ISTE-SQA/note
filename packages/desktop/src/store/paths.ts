@@ -19,6 +19,14 @@
  * correctly, and one that is smaller is followed by the cursor that was stored with it. What must
  * **not** be dropped is `after`, which is not a preference — it names which page this is.
  *
+ * `sort` and `dir` stay in the key, and they are the counter-example that makes the rule legible:
+ * they are not a preference about *how much* of an answer to hand back, they change what the answer
+ * **is**, so a listing kept in tree order cannot stand in for one asked for newest-first. The client
+ * leaves both off entirely for the default order (`api.ts`, `directory/lib/children.ts`), which is
+ * why every level the walk has ever stored is still a hit for the listing somebody normally opens.
+ * A reordered listing offline is a miss, and shows the same "could not be loaded" a search does —
+ * both are questions this copy was never asked.
+ *
  * Applied on the way in and on the way out, so the walk, the offline writer and the reader all agree.
  * Anything that is not a children listing is left exactly as it came.
  */

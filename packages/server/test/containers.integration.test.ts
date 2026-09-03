@@ -300,6 +300,165 @@ describe("the tree", () => {
         expect(second.nextCursor).toBeNull();
     });
 
+    it("orders a listing by name, edited or created, and pages each of them on its own cursor", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Sorted",
+            icon: null,
+            config: null
+        });
+
+        // Created in an order that is none of the three being asked for, so a listing that quietly
+        // ignored `sort` and answered in tree order would fail every assertion below rather than
+        // passing two of them by luck.
+        const charlie = await service.create(owner.id, {
+            type: "directory",
+            parentId: folder.id,
+            title: "Charlie",
+            icon: null,
+            config: null
+        });
+        await service.create(owner.id, {
+            type: "directory",
+            parentId: folder.id,
+            title: "Alpha",
+            icon: null,
+            config: null
+        });
+        const bravo = await service.create(owner.id, {
+            type: "directory",
+            parentId: folder.id,
+            title: "Bravo",
+            icon: null,
+            config: null
+        });
+
+        // Touched in a third order, so `updated` is distinguishable from both of the others.
+        await service.update(owner.id, bravo.id, { title: "Bravo" });
+        await service.update(owner.id, charlie.id, { title: "Charlie" });
+
+        const names = async (options: Parameters<typeof service.children>[2]) =>
+            (await service.children(owner.id, folder.id, options)).items.map((item) => item.title);
+
+        expect(await names({ limit: 100, includeDeleted: false, sort: "title" })).toEqual([
+            "Alpha",
+            "Bravo",
+            "Charlie"
+        ]);
+        expect(await names({ limit: 100, includeDeleted: false, sort: "title", dir: "desc" })).toEqual([
+            "Charlie",
+            "Bravo",
+            "Alpha"
+        ]);
+        expect(await names({ limit: 100, includeDeleted: false, sort: "created" })).toEqual([
+            "Charlie",
+            "Alpha",
+            "Bravo"
+        ]);
+        expect(await names({ limit: 100, includeDeleted: false, sort: "created", dir: "desc" })).toEqual([
+            "Bravo",
+            "Alpha",
+            "Charlie"
+        ]);
+        expect(await names({ limit: 100, includeDeleted: false, sort: "updated", dir: "desc" })).toEqual([
+            "Charlie",
+            "Bravo",
+            "Alpha"
+        ]);
+
+        // Nothing said means what it always meant: the order somebody dragged the rows into.
+        expect(await names({ limit: 100, includeDeleted: false })).toEqual(["Charlie", "Alpha", "Bravo"]);
+
+        // The cursor is still an id, and it has to mean "after this row **in this order**". Taken from
+        // a page of the sorted listing and handed back with the same sort, it must continue where that
+        // page stopped rather than where the tree's own order would have.
+        const firstByName = await service.children(owner.id, folder.id, {
+            limit: 2,
+            includeDeleted: false,
+            sort: "title"
+        });
+        expect(firstByName.items.map((item) => item.title)).toEqual(["Alpha", "Bravo"]);
+        expect(firstByName.nextCursor).not.toBeNull();
+
+        const restByName = await service.children(owner.id, folder.id, {
+            limit: 2,
+            includeDeleted: false,
+            sort: "title",
+            after: firstByName.nextCursor ?? undefined
+        });
+        expect(restByName.items.map((item) => item.title)).toEqual(["Charlie"]);
+        expect(restByName.nextCursor).toBeNull();
+
+        // Descending pages the same way round, which is the half a `>` comparison gets wrong.
+        const firstNewest = await service.children(owner.id, folder.id, {
+            limit: 2,
+            includeDeleted: false,
+            sort: "created",
+            dir: "desc"
+        });
+        expect(firstNewest.items.map((item) => item.title)).toEqual(["Bravo", "Alpha"]);
+        const restNewest = await service.children(owner.id, folder.id, {
+            limit: 2,
+            includeDeleted: false,
+            sort: "created",
+            dir: "desc",
+            after: firstNewest.nextCursor ?? undefined
+        });
+        expect(restNewest.items.map((item) => item.title)).toEqual(["Charlie"]);
+    });
+
+    it("sorts a link by the title it shows rather than the empty one it holds", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const targets = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Targets for sorting",
+            icon: null,
+            config: null
+        });
+        const shelf = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Shelf of links",
+            icon: null,
+            config: null
+        });
+
+        // A wiki category is nothing but links, so ordering by the stored title would put every row in
+        // one undifferentiated block — the same fault the title *filter* exists to avoid.
+        for (const title of ["Zebra", "Marmot", "Aardvark"]) {
+            const target = await service.create(owner.id, {
+                type: "directory",
+                parentId: targets.id,
+                title,
+                icon: null,
+                config: null
+            });
+            await service.create(owner.id, {
+                type: "link",
+                parentId: shelf.id,
+                title: "",
+                icon: null,
+                config: null,
+                linkTo: target.id
+            });
+        }
+
+        const page = await service.children(owner.id, shelf.id, {
+            limit: 100,
+            includeDeleted: false,
+            sort: "title"
+        });
+        // The rows are links and hold no title of their own; the order is the targets' — which is what
+        // the listing draws, because the client resolves a link to what it points at.
+        const shown = await Promise.all(
+            page.items.map(async (item) => (await service.get(owner.id, item.linkTo!)).title)
+        );
+        expect(shown).toEqual(["Aardvark", "Marmot", "Zebra"]);
+    });
+
     it("reports whether a container has children, for the sidebar's expander", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const parent = await service.create(owner.id, {

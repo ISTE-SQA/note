@@ -257,7 +257,7 @@ export class ContainerService {
             // The cursor's *own* value under this order, so that a page boundary means the same thing
             // the ORDER BY does. Resolved in TypeScript rather than as a correlated subquery because
             // the row is already in hand — only a link's displayed title needs a second lookup.
-            const at = await this.sortValue(cursor, sort);
+            const at = await this.cursorValue(cursor, sort);
             conditions.push(
                 ascending
                     ? sql`(${order}, ${containers.id}) > (${at}, ${cursor.id})`
@@ -748,22 +748,23 @@ export class ContainerService {
 
     /** The keyset cursor, which must be a child of the page being listed. See {@link children}. */
     /**
-     * What the cursor row sorts as, in the units the ORDER BY compares.
+     * Where the cursor row sits in this order, as a term the keyset comparison can hold.
      *
-     * A `Date` rather than a string for the two timestamps: the driver binds it as a timestamp, and a
-     * bare ISO string would make Postgres compare `timestamptz` against `text` and refuse the row
-     * constructor outright.
+     * SQL rather than a bare value, and the two timestamps carry a `::timestamptz` of their own. A
+     * row constructor gives the driver no column to infer a parameter's type from, so a `Date` handed
+     * to it went out as an untyped bind and the connection refused it — `ERR_INVALID_ARG_TYPE`, at
+     * the socket, with a query that reads perfectly. The cast is what says which of the two it is.
      */
-    private async sortValue(row: ContainerRow, sort: ChildrenSort): Promise<string | Date> {
+    private async cursorValue(row: ContainerRow, sort: ChildrenSort): Promise<SQL> {
         switch (sort) {
             case "title":
-                return this.shownTitle(row);
+                return sql`${await this.shownTitle(row)}`;
             case "updated":
-                return row.updatedAt;
+                return sql`${row.updatedAt.toISOString()}::timestamptz`;
             case "created":
-                return row.createdAt;
+                return sql`${row.createdAt.toISOString()}::timestamptz`;
             case "tree":
-                return row.sortKey;
+                return sql`${row.sortKey}`;
         }
     }
 

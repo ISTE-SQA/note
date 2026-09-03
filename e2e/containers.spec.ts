@@ -441,9 +441,10 @@ test.describe("the container tree", () => {
         await expect(listing.locator("[data-container-id]")).toHaveCount(1);
         await expect(listing).toContainText(wanted);
         await expect(listing).not.toContainText(other);
-        // The count is the whole answer rather than "what has been fetched so far", so it is safe to
-        // assert. It is held back entirely while pages are still arriving.
-        await expect(listing.locator("[data-slot=list-search-count]")).toHaveText("1 match");
+        // The count is above the rows rather than under the field, and it is there for exactly as long
+        // as there is something in the box — see `held` in `ContainerList`. It never blanks between
+        // keystrokes, which is what stops the list stepping up and down as somebody types.
+        await expect(listing.locator("[data-slot=container-list-count]")).toHaveText("1 match");
     });
 
     /**

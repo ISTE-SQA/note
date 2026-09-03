@@ -10606,3 +10606,45 @@ The dev wiki now has three real `Category:` pages (`Internal`, `Software`, `Plat
 subcategory of `Software`) — `node scripts/seed-wiki.mjs`, which is idempotent again: `importImages
 --overwrite` fails on byte-identical bytes, so every run after the first used to throw before writing
 a single page.
+
+## 2026-09-03 — one height for every top bar, and a listing you can sort
+
+**`--note-head` (3.25rem) is now the height of every pane's top bar**, declared on `:root` in the
+shell's `index.css` and inherited into plugin shadow roots like every other token. Five bars used to
+disagree — the container search panel 49px, a listing 68px, the chat rail 52, mail's list 56 and
+mail's reader 44 — which reads as a wobble in the line between two columns rather than as five
+decisions. RocketChat's `--chat-head` now reads the shared token, so its three columns keep agreeing
+with each other _and_ with everything beside them.
+
+Two consequences worth knowing:
+
+- **The listing's match count moved out from under the search field.** `ListSearch` stacked it there
+  on a reserved line, which is what made a listing the one bar in the product that could not fit; it
+  is now a strip above the rows (`[data-slot=container-list-count]`, which is what the e2e assertion
+  names). The field keeps the line where it is placed by a caller of its own — the wiki category —
+  through `showCount`.
+- **The strip is present for exactly as long as there is text in the box, and never blanks.** `held`
+  in `ContainerList` says why: a count that comes and goes moves the list a row's height twice per
+  keystroke. It also tracks _which query the rows answer_ rather than `busy`, because the old rows
+  stay on screen through the debounce and a count computed from them is confidently wrong.
+
+**A listing can be ordered** — tree order (the default, and the only one somebody authored), name,
+edited or created, ascending or descending, from a control right of the search field that collapses
+away while there is a query. Server-side, because paging is: `sort`/`dir` on
+`GET /api/containers/:id/children`, with the keyset comparison moved from `(sortKey, id)` to
+`(the sorted value, id)`. Rows now show when they were last edited instead of their raw type.
+
+Three things to know if you touch it:
+
+- **The default order sends no parameters at all.** That is deliberate and load-bearing for the
+  desktop copy, which keys what it holds by the URL a client asked for: the ordinary listing asks the
+  same URL the backfill stored. A _reordered_ listing offline is a miss and shows "could not be
+  loaded", exactly as a search of a folder already does.
+- **The cursor's own value needs a cast.** A row constructor gives the driver no column to infer a
+  parameter's type from, so a `Date` handed to it goes out untyped and the connection refuses it at
+  the socket with a query that reads perfectly. `cursorValue` writes `::timestamptz`.
+- **Sorting by name reads through a link**, as the title _filter_ already does, because a wiki
+  category is nothing but links. Unlike the filter, that cannot be undone after the ACL has answered:
+  a link whose target the reader may not see still takes its place in the order, so its position is a
+  weak statement about a title nobody granted them. No user can hold such a link today — it needs a
+  share, and sharing has no UI — but it is the thing to revisit the day one ships.

@@ -55,6 +55,24 @@ function adopt(result: AuthResult): void {
 }
 
 /**
+ * Adopts a session the shell's own sign-in did not produce — the **render token** the export page is
+ * loaded with (D13, ADR 0006), which is the one route in the application that authenticates without
+ * anybody signing in.
+ *
+ * It exists because `api.setSession` is only half of adopting a session: it stores the token, and the
+ * *user* lives in this module. `ExportView` called that half directly, so every plugin rendering into
+ * an export saw `ctx.platform.user` as three empty strings — with no error anywhere, because an empty
+ * display name is a legal display name. It surfaced as an exported appointment with no `ORGANIZER`
+ * line, which is a missing property in a file nobody was looking at.
+ *
+ * Narrow on purpose: it takes the same `AuthResult` a login returns, so there is one way to be signed
+ * in and this is not a second one.
+ */
+export function adoptSession(result: AuthResult): void {
+    adopt(result);
+}
+
+/**
  * Called once before the first navigation. Attempts to trade the refresh cookie for a session; a
  * failure here is the ordinary signed-out case, not an error worth surfacing.
  */

@@ -538,19 +538,33 @@ const event: ContainerTypeImpl = {
      * `PUBLISH` says "here is an appointment", which is what somebody dropping an event into a message
      * means.
      *
-     * No attendees, for the same reason: the guest list of a meeting is not part of "here is when it
-     * is", and a copy of it in every message that mentions the meeting is a disclosure nobody asked
-     * for.
+     * **No `ATTENDEE`, and an `ORGANIZER`** — the two are not the same call, and running them together
+     * got one of them wrong. The guest list is not part of "here is when it is", and a copy of it in
+     * every message that mentions the meeting is a disclosure nobody asked for; RFC 5546 agrees and
+     * forbids `ATTENDEE` in a `PUBLISH` outright. It *requires* `ORGANIZER`, though, and rightly —
+     * who is running an appointment is part of the appointment. For a meeting somebody else called
+     * that is `fields.organizer`, read from their invitation; for one of ours it is this user, which
+     * is the same pair `invitationFor` sends and the same disclosure inviting anybody already makes.
+     *
+     * **`SEQUENCE` is the event's, not zero.** It is the number every other client uses to tell an
+     * update from a duplicate (ADR 0071), so a meeting that has been re-sent twice is at 2 — and an
+     * export that said 0 was announcing a *revision older than the one the recipient already holds*
+     * under the same `UID`. Best case their client ignores it; worst case it overwrites the meeting
+     * they were invited to with a published copy that has no `ATTENDEE` line and therefore no them.
      */
     async toExportBytes(ctx): Promise<Blob> {
         const entry = toEntry(ctx.container.value);
         const notes = entry.fields.notesId ? await proseText(ctx, entry.fields.notesId) : "";
+        const user = ctx.platform.user;
+        const organizer = entry.fields.organizer ?? { name: user.displayName, address: user.email };
         const ics = writeIcs({
             uid: entry.fields.uid || ctx.containerId,
             title: entry.title || "Untitled event",
             fields: entry.fields,
             ...(notes.trim() ? { description: notes.trim() } : {}),
+            ...(organizer.address ? { organizer } : {}),
             method: "PUBLISH",
+            sequence: entry.fields.sequence,
             now: new Date()
         });
         return new Blob([ics], { type: TEXT_CALENDAR });

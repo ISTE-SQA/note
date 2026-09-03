@@ -114,6 +114,39 @@ format, waited out the page's twenty-second timeout. And the export page is a bl
 sized by its own aspect ratio, the way an embed is and for the same reason, and reports readiness once
 the layout engine has stopped changing its mind.
 
+**An export is not an invitation, and the difference is four properties.** The same writer produces
+both over the same `UID` space, so `toExportBytes` was reviewed against `invitationFor` line by line
+and two of the four were wrong on the first attempt — neither visible in a green build, because the
+file is well-formed and plausible either way:
+
+- **`METHOD:PUBLISH`, never `REQUEST`.** A `REQUEST` makes the sender the organiser of a meeting the
+  reader is now invited to and expected to answer; attaching one to a message that merely _mentions_
+  an appointment would invite its readers to a meeting nobody called. `applyResponse` hard-guards on
+  `REPLY`/`CANCEL`, so a published copy is inert on the response path, and `MailBody`'s `isResponse`
+  leaves it as an ordinary "Add to calendar" offer with no RSVP.
+- **No `ATTENDEE`**, which RFC 5546 also forbids in a `PUBLISH`: the guest list is not part of "here is
+  when it is".
+- **`ORGANIZER` kept**, which the first attempt dropped by running it together with the guest list.
+  They are different questions — RFC 5546 _requires_ one for a `PUBLISH`, and who is running an
+  appointment is part of the appointment. `fields.organizer` for a meeting somebody else called, this
+  user for one of ours; the same pair `invitationFor` sends.
+- **`SEQUENCE` is the event's**, not zero. It is the number every other client uses to tell an update
+  from a duplicate (ADR 0071), so an export that said 0 announced a revision _older_ than the one the
+  recipient already holds under that `UID` from the invitation they accepted — at best ignored, at
+  worst overwriting the meeting they are in with a copy that has no `ATTENDEE` line and therefore no
+  them.
+
+Exporting a meeting somebody else called therefore re-publishes it under **their** `UID` and **their**
+`ORGANIZER`, so a reply still reaches them. `packages/plugins/calendar/test/invitations.test.ts` pins
+all four.
+
+**`ctx.platform.user` was empty for every plugin during an export**, found by an appointment coming out
+with no `ORGANIZER` line. `ExportView` called `api.setSession`, which stores the access token and
+nothing else — the _user_ lives in `state/auth.ts`, whose `adopt()` was module-private, so the account
+fetched from `/api/auth/me` one line earlier went nowhere. It is `adoptSession` now, and the only
+route in the application that authenticates without anybody signing in goes through the same door as
+a login. It failed silently because an empty display name is a legal display name.
+
 The database column `export_job.format` is `mime_type`, folded into the baseline migration.
 
 **What this does not do.** There is still no user-facing "Export" action on a container, which

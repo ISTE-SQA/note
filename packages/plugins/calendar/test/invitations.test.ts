@@ -140,3 +140,106 @@ describe("typing somebody who is not in any book", () => {
         expect(typedContact("")).toBeUndefined();
     });
 });
+
+/**
+ * **An export is not an invitation** (ADR 0114, §5.2).
+ *
+ * The same writer produces both, over the same `UID` space, and the difference between them is the
+ * whole of whether a recipient is being *told* about an appointment or *asked* to one. These pin the
+ * four properties that separate them, because every one of them was got wrong on the first attempt
+ * and none of them is visible in a green build — the file is well-formed and plausible either way.
+ */
+describe("what an export writes, as opposed to an invitation", () => {
+    const invited: EventFields = {
+        ...timed,
+        uid: "their-uid-9",
+        organizer: { name: "Dana", address: "dana@example.test" },
+        sequence: 3
+    };
+
+    it("publishes rather than requesting, so nobody is invited to a meeting nobody called", () => {
+        const ics = writeIcs({ uid: "event-1", title: "Sprint planning", fields: timed, method: "PUBLISH", now });
+        expect(ics).toContain("METHOD:PUBLISH");
+        expect(ics).not.toContain("METHOD:REQUEST");
+    });
+
+    it("carries no ATTENDEE, and asks nobody to RSVP", () => {
+        // RFC 5546 forbids ATTENDEE in a PUBLISH, and the guest list of a meeting is not part of
+        // "here is when it is" — a copy of it in every message mentioning the meeting is a
+        // disclosure nobody asked for.
+        const ics = writeIcs({
+            uid: "event-1",
+            title: "Sprint planning",
+            fields: timed,
+            method: "PUBLISH",
+            organizer: { name: "Alice", address: "alice@note.test" },
+            now
+        });
+        expect(ics).not.toContain("ATTENDEE");
+        expect(ics).not.toContain("RSVP=TRUE");
+    });
+
+    it("keeps the ORGANIZER, which is a different question from the guest list", () => {
+        const ics = writeIcs({
+            uid: "event-1",
+            title: "Sprint planning",
+            fields: timed,
+            method: "PUBLISH",
+            organizer: { name: "Alice", address: "alice@note.test" },
+            now
+        });
+        expect(ics).toContain('ORGANIZER;CN="Alice":mailto:alice@note.test');
+    });
+
+    it("states the event's own SEQUENCE, not zero", () => {
+        // A published copy at sequence 0 announces a revision *older* than the one a recipient
+        // already holds under that UID — from the invitation they accepted. A client that honours
+        // sequence ignores it; one that does not replaces the meeting they are in with a copy that
+        // has no ATTENDEE line and therefore no them.
+        const ics = writeIcs({
+            uid: "their-uid-9",
+            title: "Sprint planning",
+            fields: invited,
+            method: "PUBLISH",
+            sequence: invited.sequence,
+            now
+        });
+        expect(ics).toContain("SEQUENCE:3");
+    });
+
+    it("round-trips its method, so a reader can tell the two apart", () => {
+        const published = parseIcs(
+            writeIcs({ uid: "event-1", title: "Sprint planning", fields: timed, method: "PUBLISH", now })
+        )[0];
+        expect(published?.method).toBe("PUBLISH");
+        const requested = parseIcs(writeIcs({ uid: "event-1", title: "Sprint planning", fields: timed, now }))[0];
+        expect(requested?.method).toBe("REQUEST");
+    });
+
+    it("re-publishes a forwarded meeting under the organizer and UID it already has", () => {
+        // Exporting an appointment somebody else called must not make us its organiser: a reply to it
+        // has to reach Dana, and it is matched by her UID (ADR 0071).
+        const ics = writeIcs({
+            uid: invited.uid,
+            title: "Sprint planning",
+            fields: invited,
+            method: "PUBLISH",
+            organizer: invited.organizer!,
+            sequence: invited.sequence,
+            now
+        });
+        expect(ics).toContain("UID:their-uid-9");
+        expect(ics).toContain('ORGANIZER;CN="Dana":mailto:dana@example.test');
+    });
+
+    it("still says CANCELLED when the meeting is off", () => {
+        const ics = writeIcs({
+            uid: "event-1",
+            title: "Sprint planning",
+            fields: { ...timed, status: "CANCELLED" },
+            method: "PUBLISH",
+            now
+        });
+        expect(ics).toContain("STATUS:CANCELLED");
+    });
+});

@@ -37,6 +37,25 @@ divided by it — `transform="scale(0.01) translate(100000,NaN)"`. It now has a 
 sized by its own aspect ratio the way an embed is, and reports readiness once the layout engine stops
 changing its mind. PNG, PDF and SVG all verified; the SVG opens standalone with its subsetted fonts.
 
+**An export is not an invitation, and two of the four properties that say so were wrong.** The same
+`writeIcs` produces both over the same `UID` space, so `toExportBytes` was reviewed against
+`invitationFor` line by line. `METHOD:PUBLISH` and the absent `ATTENDEE` were right; the first attempt
+also dropped `ORGANIZER` — which RFC 5546 _requires_ for a `PUBLISH`, and which is a different
+question from the guest list — and wrote `SEQUENCE:0` for an event whose real revision was 3, which
+announces a copy _older_ than the invitation the recipient already accepted under that UID. At best
+their client ignores it; at worst it replaces the meeting they are in with one that has no `ATTENDEE`
+line and therefore no them. Both fixed, and pinned in `invitations.test.ts`. Nothing on the
+invitation path changed: REQUEST, CANCEL, REPLY and the default are byte-identical to before
+(checked by running the writer at both commits), and `applyResponse` hard-guards on REPLY/CANCEL so a
+published copy is inert there.
+
+**`ctx.platform.user` was empty for every plugin during an export.** `ExportView` called
+`api.setSession`, which stores the access token and nothing else — the user lives in `state/auth.ts`,
+whose `adopt()` was module-private — so the account fetched from `/api/auth/me` one line earlier went
+nowhere. Pre-existing, and silent: an empty display name is a legal display name. It surfaced only as
+a missing `ORGANIZER` line in an exported appointment. `adoptSession` is exported now, so the one
+route that authenticates without anybody signing in goes through the same door as a login.
+
 Two things this leaves standing. There is still **no user-facing "Export" action** on a container,
 which `Note.md` §5.2 names — the two composers remain the only callers, and there is no workflow node
 and no agent operation. And **`npm run test:e2e` was not run**: a second session's dev stack was live

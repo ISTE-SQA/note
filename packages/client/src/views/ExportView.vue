@@ -2,7 +2,7 @@
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { uiSheet } from "@/lib/ui-stylesheet";
-import { api } from "@/state/auth";
+import { adoptSession } from "@/state/auth";
 import { ensureContainer } from "@/state/containers";
 import { containerTypeFor, createContainerContext, ensurePluginsLoaded, stylesheetsFor } from "@/state/plugins";
 import {
@@ -100,7 +100,10 @@ async function adoptRenderToken(token: string): Promise<void> {
     }
     const user = (await response.json()) as User;
     const result: AuthResult = { accessToken: token, expiresIn: secondsUntilExpiry(token), user };
-    api.setSession(result);
+    // `adoptSession`, not `api.setSession`: the latter stores the token and nothing else, so the user
+    // fetched on the line above went nowhere and every plugin drawing into an export saw
+    // `ctx.platform.user` as three empty strings.
+    adoptSession(result);
 }
 
 /** The `exp` claim, as seconds from now. The signature is the server's business; this is arithmetic. */

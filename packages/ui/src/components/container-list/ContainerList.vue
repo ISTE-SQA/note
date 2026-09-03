@@ -2,9 +2,11 @@
 import { Button } from "@note/ui/button";
 import { Link2 } from "@lucide/vue";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { RelativeTime } from "@note/ui/time";
 import ListSearch from "./ListSearch.vue";
+import ListSort from "./ListSort.vue";
 import { visibleRange } from "./window.js";
-import type { Container } from "@note/protocol";
+import type { ChildrenSort, Container, SortDirection } from "@note/protocol";
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -55,6 +57,15 @@ const props = withDefaults(
          * the caller's either way, and it is the *server* that answers it.
          */
         searchable?: boolean;
+        /**
+         * Whether to offer the sort control beside the search field.
+         *
+         * Off for a caller whose rows are not a level of the tree in the server's order, and therefore
+         * cannot be reordered by asking for them differently. On means the caller has bound
+         * `v-model:sort` and `v-model:direction` to something that refetches — `usePagedChildren`
+         * does; a caller that binds neither gets a control that changes a value nobody reads.
+         */
+        sortable?: boolean;
         /** Fixed, because the window is arithmetic rather than measurement. Matches the row below. */
         rowHeight?: number;
     }>(),
@@ -66,6 +77,7 @@ const props = withDefaults(
         emptyHint: "This container holds other containers. Add one from the sidebar.",
         searchPlaceholder: "Search this list",
         searchable: true,
+        sortable: true,
         rowHeight: 38
     }
 );
@@ -78,6 +90,11 @@ const emit = defineEmits<{
 }>();
 
 const query = defineModel<string>("query", { default: "" });
+const sort = defineModel<ChildrenSort>("sort", { default: "tree" });
+const direction = defineModel<SortDirection>("direction", { default: "asc" });
+
+/** Searching hides the sort, and `paging.ts` is what makes that true of the rows and not only of the bar. */
+const searching = computed(() => query.value !== "");
 
 const OVERSCAN = 6;
 /** How near the end the window has to come before the next page is asked for. */
@@ -119,17 +136,73 @@ const listHeight = computed(() => props.items.length * props.rowHeight);
  * label marooned nine hundred pixels from the name it belongs to. The search box takes the same cap
  * so that it lines up with the rows underneath rather than floating over them.
  *
+ * **It is the document's column, `note-measured` (`@note/ui/base.css`)** — the same width and the
+ * same centring, not a cap of this component's own. It was `max-w-4xl`, left against the pane's
+ * padding, which is a second opinion about how wide content is and drifted the moment the document
+ * measure moved: a wiki page opened at one width, and its category — the same content, one row of the
+ * tree away — sat narrower and off to one side. Nothing here decides that any more.
+ *
  * An embed is inside somebody else's column and is already as narrow as that column.
  */
-const column = computed(() => (props.windowed ? "max-w-4xl" : ""));
+const column = computed(() => (props.windowed ? "note-measured" : ""));
 
 /**
- * A count only once it is the whole answer.
+ * What the line above the rows says about a search, which is **never nothing while there is a query**.
  *
- * While there are pages left, `items.length` is how far the paging has got and not how many rows
- * match — printing it would be the same silent half-truth as a listing that stops at two hundred.
+ * The rule this exists for: a count that comes and goes is a strip that appears and disappears, and
+ * the list under it moves a row's height on every keystroke — the search box says "12 matches", you
+ * type one more letter, the line blanks while the request is in flight, the rows jump up, the answer
+ * lands and they jump back down. Twice per keystroke, under the thing you are reading.
+ *
+ * So there are exactly two states. With no query there is no line at all, because there is nothing to
+ * count — a folder's row count is not what somebody opened it to learn. With a query there is always
+ * a line, and while an answer is in flight it keeps **the words it already had** rather than blanking:
+ * a slightly stale count that is about to be replaced moves nothing, and a blank one moves everything.
+ *
+ * `+` where the paging has not finished, for the reason above — that is a floor and says so, which is
+ * what the panel beside this one (`ContainerSearchPanel`) has always done with the same number.
  */
-const matches = computed(() => (props.hasMore ? undefined : props.items.length));
+const held = ref("Searching…");
+
+/**
+ * Which query the rows in hand are the answer to, which is **not** the one in the box.
+ *
+ * `busy` alone is not enough to tell them apart, and getting that wrong is worse than showing
+ * nothing: typing a letter leaves the old rows on screen (`paging.ts` keeps them on purpose) and does
+ * not set `busy` until the debounce fires, so for two hundred milliseconds the listing holds thirty
+ * rows for the *previous* search and a count computed from them would confidently say "30 matches"
+ * about a word nobody has searched for yet. So the count only moves when a load has finished, and
+ * what it finished answering is recorded here.
+ */
+const answered = ref<string | undefined>(undefined);
+
+watch(
+    () => props.busy,
+    (now, before) => {
+        if (before === true && now === false) {
+            answered.value = query.value;
+        }
+    }
+);
+
+watch(
+    [() => props.items.length, () => props.hasMore, answered, query],
+    () => {
+        if (query.value === "") {
+            // Reset rather than keep: the next search opens on "Searching…" instead of flashing the
+            // previous one's answer for a frame.
+            held.value = "Searching…";
+            return;
+        }
+        if (answered.value !== query.value) {
+            // Still computing. Keep the words that are already there — see the note above.
+            return;
+        }
+        const count = props.items.length;
+        held.value = count === 1 && !props.hasMore ? "1 match" : `${count}${props.hasMore ? "+" : ""} matches`;
+    },
+    { immediate: true }
+);
 
 function onScroll(): void {
     const element = viewport.value;
@@ -206,19 +279,82 @@ onBeforeUnmount(() => {
             of a box with a height, so it is on screen because of the layout and not because of a
             scroll position it has to keep up with. `sticky` earns its keep in an embed, where the
             scroller is the document around this and the box can be taller than the screen.
+
+            **`--note-head` is how tall it is**, and that is not this component's number. Every top bar
+            in the product is that height — the chat rail's, the conversation's, mail's list and its
+            reader, the container search panel — because a listing opens *beside* those and the line
+            under all of them is read as one line. The shell's `index.css` declares the token and it
+            reaches this component inside a plugin's shadow root the way every other token does. It is
+            also why the match count is no longer stacked under the field: a second line made this the
+            one bar in the product that did not fit.
         -->
         <div
             v-if="searchable && (status === 'ready' || query !== '')"
-            class="sticky top-0 z-10 shrink-0 border-b border-border bg-background px-4 py-2"
-            :class="windowed && 'px-6'"
+            class="sticky top-0 z-10 shrink-0 border-b border-border bg-background [block-size:var(--note-head,3.25rem)]"
+            :class="!windowed && 'px-4'"
+            data-slot="container-list-head"
         >
-            <div :class="column">
-                <ListSearch v-model="query" :placeholder="searchPlaceholder" :matches="matches" :busy="busy" />
+            <div class="flex h-full items-center gap-1" :class="column">
+                <ListSearch
+                    v-model="query"
+                    class="min-w-0 flex-1"
+                    :placeholder="searchPlaceholder"
+                    :show-count="false"
+                />
+                <!--
+                    The sort, and **not while there is a query**.
+
+                    A search is an answer to what was typed; an ordering imposed on top of it replaces
+                    the one thing about the row order that had anything to do with the question.
+                    `paging.ts` is what stops sending it, and this is the half that says so.
+
+                    Collapsed rather than hidden. `grid-cols-[0fr]` takes the control's width away over
+                    the same 200ms as the fade, so the field grows into the space instead of the
+                    control vanishing and the field snapping wider a frame later — and it comes back
+                    the same way when the box is cleared. `overflow-hidden` on the inner box is what
+                    makes a zero-width column clip rather than overflow, and `pointer-events-none`
+                    keeps something invisible from being clickable on the way out.
+                -->
+                <div
+                    v-if="sortable"
+                    class="grid transition-[grid-template-columns,opacity] duration-200 ease-out"
+                    :class="searching ? 'pointer-events-none grid-cols-[0fr] opacity-0' : 'grid-cols-[1fr] opacity-100'"
+                    :aria-hidden="searching"
+                >
+                    <div class="overflow-hidden">
+                        <ListSort v-model:sort="sort" v-model:direction="direction" />
+                    </div>
+                </div>
             </div>
         </div>
 
+        <!--
+            How many matched — above the rows rather than under the field, which is the other place it
+            never moves anything. Present for exactly as long as there is something in the box, and
+            never blank in between: `held` is where that rule is written down.
+        -->
+        <div
+            v-if="searchable && searching"
+            class="sticky top-[var(--note-head,3.25rem)] z-10 shrink-0 bg-background pt-2 pb-1"
+            :class="!windowed && 'px-4'"
+            data-slot="container-list-count"
+        >
+            <p class="text-xs/[1rem] tabular-nums text-muted-foreground" :class="column" aria-live="polite">
+                {{ held }}
+            </p>
+        </div>
+
         <ScrollArea class="min-h-0 flex-1">
-            <div class="flex flex-col gap-3 p-4" :class="[windowed && 'px-6 py-5', column]">
+            <!--
+                **No horizontal padding where the column is measured**, and this is the difference
+                between lining up with a document and nearly lining up with one. Boxes here are
+                `border-box`, so padding on the measured element is taken *out* of the measure: the
+                rows would sit 3rem narrower than the document beside them and, once the column is
+                centred rather than left-aligned, 1.5rem off the search box above them as well. The
+                gutter a narrow pane needs comes from `note-measured` itself. An embed is not measured
+                and keeps the inset it always had.
+            -->
+            <div class="flex flex-col gap-3" :class="[windowed ? 'py-5' : 'p-4', column]">
                 <!--
                     Whatever the caller wants read before the list: a wiki category's description, and
                     nothing else so far. Inside the scroller, so it goes away as the rows are scrolled
@@ -313,8 +449,25 @@ onBeforeUnmount(() => {
                                 data-slot="container-list-link-badge"
                             />
                             <span class="flex-1" />
+                            <!--
+                                **When, not what.** The column used to be the raw type name, which is
+                                the one thing every row in a folder of documents has in common — and
+                                the icon to its left has already said it, in a shape you do not have to
+                                read. What a listing is actually asked is which of these is the recent
+                                one, so that is what the column answers, with the exact moment on hover
+                                (`RelativeTime`).
+
+                                It shows **the field the listing is sorted by** where that is one of
+                                the two dates: a column of "3 d" beside rows ordered by creation is a
+                                number that does not explain the order it is in. Sorted by name or by
+                                the tree's own order it falls back to when the row was last edited,
+                                which is the freshness question people ask of a folder.
+                            -->
                             <slot name="meta" :item="entry.item">
-                                <span class="shrink-0 text-xs text-muted-foreground">{{ entry.item.type }}</span>
+                                <RelativeTime
+                                    :value="sort === 'created' ? entry.item.createdAt : entry.item.updatedAt"
+                                    class="shrink-0 text-xs tabular-nums text-muted-foreground"
+                                />
                             </slot>
                         </button>
                     </li>

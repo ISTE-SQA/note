@@ -240,7 +240,13 @@ function onKeydown(event: KeyboardEvent): void {
         :data-source="panel.source.value"
         @keydown="onKeydown"
     >
-        <div class="flex shrink-0 items-center gap-2 border-b border-border px-2 py-2">
+        <!--
+            The bar is `--note-head` tall, which is the height of every other pane's top bar in the
+            product — the chat rail's, mail's, a listing's. This panel is opened *beside* one of
+            those, so the two bars are read as one strip and a three-pixel difference between them
+            reads as a misalignment rather than as two decisions.
+        -->
+        <div class="flex shrink-0 items-center gap-2 border-b border-border px-2 [block-size:var(--note-head,3.25rem)]">
             <!--
                 A field that looks like a field.
 
@@ -282,7 +288,7 @@ function onKeydown(event: KeyboardEvent): void {
             index is walking; they are not offered where the container answers its own search, because
             it is handed neither.
         -->
-        <div v-if="canFilter" class="shrink-0 px-2 pb-1">
+        <div v-if="canFilter" class="shrink-0 px-2 pt-2 pb-1.5">
             <SearchFilters
                 v-model:types="panel.filters.types"
                 v-model:from="panel.filters.from"
@@ -291,7 +297,7 @@ function onKeydown(event: KeyboardEvent): void {
             />
         </div>
 
-        <div v-if="summary || searchingThisMachine" class="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs">
+        <div v-if="summary || searchingThisMachine" class="flex shrink-0 items-center gap-2 px-2 py-1.5 text-xs">
             <p v-if="summary" class="text-muted-foreground" data-testid="container-search-summary">{{ summary }}</p>
             <!--
                 Said where the results are rather than in a banner elsewhere, exactly as the palette

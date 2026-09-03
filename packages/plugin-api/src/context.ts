@@ -1,12 +1,14 @@
 import type {
     Blob as BlobRecord,
     BlobSafety,
+    ChildrenSort,
     Container,
     ContainerPage,
     CreateContainerRequest,
     ExportFormat,
     PermissionLevel,
     RenderMode,
+    SortDirection,
     UpstreamHit
 } from "@note/protocol";
 import type { LoroDoc } from "loro-crdt";
@@ -59,8 +61,15 @@ export interface ContainerApi {
      * `query` narrows the level to the titles that contain it, **on the server**, so it means the same
      * thing whether the caller has taken one page or all of them. A listing that filtered the page in
      * hand would search only as far as somebody had scrolled, and say nothing about the rest.
+     *
+     * `sort` and `dir` are the same bargain in the other direction: an order applied to the page in
+     * hand would put the whole folder in the order of its first five hundred rows. Omitted means the
+     * tree's own order, ascending, which is what a level was before either existed.
      */
-    children(id: string, options?: { after?: string; limit?: number; query?: string }): Promise<ContainerPage>;
+    children(
+        id: string,
+        options?: { after?: string; limit?: number; query?: string; sort?: ChildrenSort; dir?: SortDirection }
+    ): Promise<ContainerPage>;
     /**
      * The markdown a container holds, read once — as opposed to {@link PluginContext.document}, which
      * opens it live over the socket.

@@ -892,8 +892,18 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     of the list. `-mx-5 px-5` takes it back out to the full width of the scroller so
                     the rows do not show through beside it, and the background is opaque for the same
                     reason.
+
+                    `--note-head` is the height every top bar in the product is (the shell's
+                    `index.css` says why), and this one is `-mt-4` up over the scroller's own top
+                    padding so that it starts at the very top of the pane rather than sixteen pixels
+                    down — which is what makes it the *same* bar as the reader's beside it and the
+                    chat rail's in the next pane. The border is the line those two already drew: the
+                    strip used to stop at the reader's edge and continue as nothing, which reads as a
+                    line that broke rather than as a column that has no rule.
                 -->
-                <header class="sticky -top-4 z-10 -mx-5 -mt-4 flex items-center gap-2 bg-background px-5 pt-4 pb-2">
+                <header
+                    class="sticky top-0 z-10 -mx-5 -mt-4 flex items-center gap-2 border-b border-border bg-background px-5 [block-size:var(--note-head,3.25rem)]"
+                >
                     <Input
                         v-model="filter"
                         class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
@@ -1011,7 +1021,9 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 One strip: what is being read, and the two things you can do to it. The embed below is
                 mounted with `chrome: "none"` precisely so that this is the only caption on screen.
             -->
-            <header class="flex items-center gap-2 border-b border-border py-[0.35rem] pr-2 pl-3">
+            <header
+                class="flex items-center gap-2 border-b border-border pr-2 pl-3 [block-size:var(--note-head,3.25rem)]"
+            >
                 <span class="min-w-0 flex-1 truncate font-semibold" :data-tip="readingSubject">{{
                     readingSubject
                 }}</span>

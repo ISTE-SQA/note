@@ -104,11 +104,18 @@
 /*
  * The measure: how wide a line of this document is allowed to get before it stops being readable.
  *
- * It is declared once, here, for both surfaces — the editor's `.cm-content` and the rendered
- * `.note-markdown` — because a document has to look the same whether it is being written, read in a
- * pane, opened as a single section, or embedded in something else. They were unconstrained before, so
- * a maximised window drew prose the full width of the screen in one and a card's width in another,
- * and the same paragraph reflowed differently depending on how you had arrived at it.
+ * Both surfaces use it — the editor's `.cm-content` and the rendered `.note-markdown` — because a
+ * document has to look the same whether it is being written, read in a pane, opened as a single
+ * section, or embedded in something else. They were unconstrained before, so a maximised window drew
+ * prose the full width of the screen in one and a card's width in another, and the same paragraph
+ * reflowed differently depending on how you had arrived at it.
+ *
+ * **`--note-measure` is declared in `@note/ui/base.css`, not here**, and so is the `.note-measured`
+ * column that goes with it. It stopped being a document's private number the day the wiki's page and
+ * the container listing had to line up with a document: this stylesheet reaches neither of them — the
+ * shell loads it in a chunk that arrives with the first document opened, and a plugin has it only if
+ * it renders markdown — while `base.css` reaches both trees by construction. A document *reads* the
+ * measure, like everything else that has a column.
  *
  * Centring is `margin-inline: auto` on the *content*, not padding on the scroller. CodeMirror
  * virtualises against `.cm-scroller`, so narrowing that would take the scrollbar in with it and leave
@@ -117,7 +124,6 @@
  */
 .cm-note-host,
 .note-markdown {
-    --note-measure: 84rem;
     /*
      * The same idea for the things *in* a document that are not text.
      *

@@ -1,14 +1,16 @@
 import { appendAfter, between } from "@note/container-model";
 import type {
+    ChildrenSort,
     Container,
     ContainerPage,
     CopyContainerRequest,
     CreateContainerRequest,
     MoveContainerRequest,
     PermissionLevel,
+    SortDirection,
     UpdateContainerRequest
 } from "@note/protocol";
-import { and, asc, count, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
@@ -47,12 +49,45 @@ const linkType = "link";
  * `%` and `_` are escaped, because a search box is a text field and somebody typing `100%` means the
  * three characters rather than "anything at all".
  */
-function titleMatches(query: string): SQL {
-    const pattern = `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+function displayedTitle(): SQL {
     return sql`(case
         when ${containers.linkTargetId} is null then ${containers.title}
         else coalesce((select target.title from ${containers} as target where target.id = ${containers.linkTargetId}), '')
-    end) ilike ${pattern} escape '\\'`;
+    end)`;
+}
+
+function titleMatches(query: string): SQL {
+    const pattern = `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+    return sql`${displayedTitle()} ilike ${pattern} escape '\\'`;
+}
+
+/**
+ * The expression a listing is ordered by, per {@link ChildrenSort}.
+ *
+ * `tree` is the fractional index, which is what every listing was ordered by before there was a
+ * choice — and it is the only one of the four that is a *decision somebody made* rather than a fact
+ * about the row.
+ *
+ * **`title` reads through a link, exactly as the filter above does**, because a wiki category is
+ * nothing but links and ordering four hundred of them by the empty string they each store is not an
+ * ordering. Note what that costs, because it is not nothing and the filter does not pay it: a link
+ * whose *target* this reader may not see still takes its place in the order, so its position is a
+ * weak statement about a title nobody granted them. `matchedWithinReach` can undo the filter's
+ * version of this by dropping the row after the ACL has answered; an ordering has no such move —
+ * the row is legitimately in the listing, and only its index leaks. It is worth knowing about the
+ * day a sharing UI ships; today no user can hold a link to something they cannot read.
+ */
+function sortExpression(sort: ChildrenSort): SQL {
+    switch (sort) {
+        case "title":
+            return displayedTitle();
+        case "updated":
+            return sql`${containers.updatedAt}`;
+        case "created":
+            return sql`${containers.createdAt}`;
+        case "tree":
+            return sql`${containers.sortKey}`;
+    }
 }
 
 export interface ContainerChangeEvent {
@@ -190,25 +225,44 @@ export class ContainerService {
     async children(
         actor: Actor,
         parentId: string,
-        options: { after?: string | undefined; limit: number; includeDeleted: boolean; query?: string | undefined }
+        options: {
+            after?: string | undefined;
+            limit: number;
+            includeDeleted: boolean;
+            query?: string | undefined;
+            sort?: ChildrenSort | undefined;
+            dir?: SortDirection | undefined;
+        }
     ): Promise<ContainerPage> {
         const parentPermission = await this.acl.requireActor(actor, parentId, "view");
 
-        // Keyset pagination on (sortKey, id): stable while other people are inserting siblings, which
-        // an offset would not be.
+        // Keyset pagination on (the sorted value, id): stable while other people are inserting
+        // siblings, which an offset would not be. The default value is the fractional index, which is
+        // what this was before a listing could be reordered.
         //
         // The cursor has to be a child of the parent being listed. A bare lookup answered "no such
         // container" for an id that does not exist and succeeded for one that does — anywhere on the
         // instance, with no permission involved — which made this the one place a container id could
         // be told apart from a made-up one. That is precisely the distinction `require` throws 404 to
         // erase. A cursor from somewhere else is a malformed cursor, and says so.
+        const sort = options.sort ?? "tree";
+        const ascending = (options.dir ?? "asc") === "asc";
+        const order = sortExpression(sort);
         const cursor = options.after ? await this.cursorRow(parentId, options.after) : undefined;
         const conditions = [eq(containers.parentId, parentId)];
         if (!options.includeDeleted) {
             conditions.push(isNull(containers.deletedAt));
         }
         if (cursor) {
-            conditions.push(sql`(${containers.sortKey}, ${containers.id}) > (${cursor.sortKey}, ${cursor.id})`);
+            // The cursor's *own* value under this order, so that a page boundary means the same thing
+            // the ORDER BY does. Resolved in TypeScript rather than as a correlated subquery because
+            // the row is already in hand — only a link's displayed title needs a second lookup.
+            const at = await this.sortValue(cursor, sort);
+            conditions.push(
+                ascending
+                    ? sql`(${order}, ${containers.id}) > (${at}, ${cursor.id})`
+                    : sql`(${order}, ${containers.id}) < (${at}, ${cursor.id})`
+            );
         }
         if (options.query) {
             conditions.push(titleMatches(options.query));
@@ -218,7 +272,10 @@ export class ContainerService {
             .select()
             .from(containers)
             .where(and(...conditions))
-            .orderBy(asc(containers.sortKey), asc(containers.id))
+            // The tie-break is the id, in the same direction, because that is the second half of the
+            // keyset comparison above: two containers created in the same millisecond, or two rows
+            // called the same thing, must page in the order the cursor assumes they are in.
+            .orderBy(ascending ? asc(order) : desc(order), ascending ? asc(containers.id) : desc(containers.id))
             .limit(options.limit + 1);
 
         const page = rows.slice(0, options.limit);
@@ -690,6 +747,39 @@ export class ContainerService {
     }
 
     /** The keyset cursor, which must be a child of the page being listed. See {@link children}. */
+    /**
+     * What the cursor row sorts as, in the units the ORDER BY compares.
+     *
+     * A `Date` rather than a string for the two timestamps: the driver binds it as a timestamp, and a
+     * bare ISO string would make Postgres compare `timestamptz` against `text` and refuse the row
+     * constructor outright.
+     */
+    private async sortValue(row: ContainerRow, sort: ChildrenSort): Promise<string | Date> {
+        switch (sort) {
+            case "title":
+                return this.shownTitle(row);
+            case "updated":
+                return row.updatedAt;
+            case "created":
+                return row.createdAt;
+            case "tree":
+                return row.sortKey;
+        }
+    }
+
+    /** A row's title as a listing shows it: a link's is its target's (§2.3). See {@link displayedTitle}. */
+    private async shownTitle(row: ContainerRow): Promise<string> {
+        if (row.linkTargetId === null) {
+            return row.title;
+        }
+        const [target] = await this.db
+            .select({ title: containers.title })
+            .from(containers)
+            .where(eq(containers.id, row.linkTargetId))
+            .limit(1);
+        return target?.title ?? "";
+    }
+
     private async cursorRow(parentId: string, cursorId: string): Promise<ContainerRow> {
         const [row] = await this.db
             .select()

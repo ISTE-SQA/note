@@ -214,9 +214,12 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         <ScrollArea v-else class="min-h-0 flex-1">
             <div class="pb-12">
                 <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
+                <!-- Under the page and lined up with it: the same `note-measured` column the body
+                     is drawn in, because a rule that stops short of the text above it reads as a
+                     rule belonging to something else. -->
                 <p
                     v-if="chips.length > 0"
-                    class="mx-auto mt-8 flex w-full max-w-[46rem] flex-wrap gap-[0.35rem] border-t border-border px-6 pt-3"
+                    class="note-measured mt-8 flex flex-wrap gap-[0.35rem] border-t border-border pt-3"
                 >
                     <template v-for="chip in chips" :key="chip.name">
                         <!-- A button rather than a styled span when there is somewhere to go, so it is

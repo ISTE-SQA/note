@@ -17,6 +17,13 @@ import { ref } from "vue";
  * count beside the field takes its width out of the field, and a line that appears when an answer
  * arrives pushes the rows down a moment after they were drawn.
  *
+ * That line is `showCount`, and {@link ContainerList} turns it off: in a pane the field is one item
+ * in a top bar of a fixed height, shoulder to shoulder with the sort control and with the chat rail's
+ * bar in the next pane, and a second line stacked under it made that bar sixteen pixels taller than
+ * every other bar in the product. The count is still drawn — above the rows instead of under the
+ * field, which is the other place it never moves anything. A caller that puts this field somewhere of
+ * its own (a wiki category's heading) keeps the line, because there it is the only place there is.
+ *
  * **It reports rather than filters.** Narrowing a listing is a question for whatever is paging it —
  * which for every caller here means the server, because the rows in hand are one page of a level and
  * a filter applied to them would quietly search only as far as somebody had scrolled.
@@ -30,8 +37,10 @@ const props = withDefaults(
         matches?: number | undefined;
         /** A page is in flight. The count is held back rather than shown wrong. */
         busy?: boolean;
+        /** Whether to reserve the line under the field for the count. See the note above. */
+        showCount?: boolean;
     }>(),
-    { placeholder: "Search this list", matches: undefined, busy: false }
+    { placeholder: "Search this list", matches: undefined, busy: false, showCount: true }
 );
 
 const field = ref<HTMLInputElement | undefined>(undefined);
@@ -107,6 +116,7 @@ function onKeydown(event: KeyboardEvent): void {
             the rows in hand and wrong for the search is worse than no count: it reads as the answer.
         -->
         <p
+            v-if="props.showCount"
             class="h-4 px-0.5 text-xs/[1rem] tabular-nums text-muted-foreground"
             aria-live="polite"
             data-slot="list-search-count"

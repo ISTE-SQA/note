@@ -362,3 +362,35 @@
         outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
     }
 }
+
+/**
+ * **The measure: how wide a column of content is allowed to get**, in the shell and in every plugin.
+ *
+ * It began as a document's, declared in `@note/editor-document`'s stylesheet for the editor and the
+ * rendered markdown — the two surfaces a document is read on. It is here now because it is not only a
+ * document's any more: the wiki's page draws its own column (`plugins/mediawiki`), a listing caps its
+ * rows at one (`container-list`), and neither of those carries the document stylesheet. The shell has
+ * it in a lazy chunk that loads with the first document opened, and the directory plugin has it not at
+ * all, so a class defined over there is a class that is silently absent here — which in this rule
+ * means `max-width: none` and a listing running the full width of the window.
+ *
+ * `base.css` is the sheet imported by the shell's `index.css` *and* by `@note/ui/styles.css`, so it is
+ * the one place a rule reaches both trees. That is what it is for; `.note-resizer` above is the same
+ * bargain.
+ *
+ * **The gutter is part of the deal.** `min(measure, 100% - 3rem)`: in a pane narrower than the measure
+ * the column would otherwise run edge to edge, which reads as text that has fallen out of its box, and
+ * a document reserves exactly this much for its block handles. The two give way at the same width.
+ *
+ * A caller adds its own padding above and below; this states the width and the centring and no more.
+ */
+:root,
+:host {
+    --note-measure: 84rem;
+}
+
+.note-measured {
+    width: 100%;
+    max-width: min(var(--note-measure), 100% - 3rem);
+    margin-inline: auto;
+}

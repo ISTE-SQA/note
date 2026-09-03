@@ -95,7 +95,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 after: request.query.after,
                 limit: request.query.limit,
                 includeDeleted: request.query.includeDeleted,
-                query: request.query.query
+                query: request.query.query,
+                sort: request.query.sort,
+                dir: request.query.dir
             })
     );
 

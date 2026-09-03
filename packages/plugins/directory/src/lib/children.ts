@@ -1,6 +1,6 @@
 import type { ChildPage } from "@note/ui/container-list";
 import type { ContainerContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
+import type { ChildrenSort, Container, SortDirection } from "@note/protocol";
 
 /** One request per page. The server's maximum: the cost of a listing is round trips, not rows. */
 export const pageSize = 500;
@@ -37,12 +37,21 @@ export async function loadChildren(ctx: ContainerContext): Promise<Container[]> 
  */
 export async function loadChildPage(
     ctx: ContainerContext,
-    options: { after?: string | undefined; query?: string | undefined } = {}
+    options: {
+        after?: string | undefined;
+        query?: string | undefined;
+        sort?: ChildrenSort | undefined;
+        dir?: SortDirection | undefined;
+    } = {}
 ): Promise<ChildPage> {
     const page = await ctx.containers.children(ctx.containerId, {
         limit: pageSize,
         ...(options.after ? { after: options.after } : {}),
-        ...(options.query ? { query: options.query } : {})
+        ...(options.query ? { query: options.query } : {}),
+        // Left off for the tree's own order, so the ordinary listing asks the same URL it always has —
+        // which is what the desktop copy has a row for (`store/paths.ts`).
+        ...(options.sort && options.sort !== "tree" ? { sort: options.sort } : {}),
+        ...(options.dir && options.dir !== "asc" ? { dir: options.dir } : {})
     });
     return { items: page.items, next: page.nextCursor ?? undefined };
 }

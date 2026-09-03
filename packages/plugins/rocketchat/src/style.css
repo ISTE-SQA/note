@@ -35,9 +35,16 @@
  * which is worse than being obviously different, because the eye reads it as a wobble in the line
  * between them rather than as a decision. They sit side by side, so they are one strip. A custom
  * property because three components in three files have to agree on the number.
+ *
+ * **The number is no longer this plugin's.** It is `--note-head`, declared on `:root` by the shell
+ * and inherited across the shadow boundary like every other token, because a chat pane sits beside a
+ * mail pane and a directory listing and the line under all of their bars is one line. The local name
+ * stays: the three components below are entitled to talk about *their* strip, and this is the one
+ * place that has to know the two are the same measurement. The fallback is what this plugin used to
+ * say, for a root that somehow has no shell above it.
  */
 :is(.chat-pane, .chat-conversation, .chat-single) {
-    --chat-head: 3.25rem;
+    --chat-head: var(--note-head, 3.25rem);
 }
 
 /*

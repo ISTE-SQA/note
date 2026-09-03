@@ -253,6 +253,23 @@ const queryBoolean = z
     .union([z.boolean(), z.enum(["true", "false", "1", "0", ""])])
     .transform((value) => value === true || value === "true" || value === "1");
 
+/**
+ * How a level of children may be ordered (ADR-less: a listing control, not a new concept).
+ *
+ * `tree` is the order the tree itself is in — the fractional index somebody dragged the rows into —
+ * and is the default because it is the only one a person *authored*. The other three are questions
+ * asked of a folder rather than statements about it: what is it called, when did it last change,
+ * when did it appear.
+ *
+ * Deliberately a closed set rather than a column name. A client naming a column is a client choosing
+ * an index, and the two timestamps are the only ones a listing has any business ordering by.
+ */
+export const childrenSorts = ["tree", "title", "updated", "created"] as const;
+export type ChildrenSort = (typeof childrenSorts)[number];
+
+export const sortDirections = ["asc", "desc"] as const;
+export type SortDirection = (typeof sortDirections)[number];
+
 export const childrenQuerySchema = z.object({
     /** Sidebar paging: children after this id, in tree order. */
     after: idSchema.optional(),
@@ -273,7 +290,20 @@ export const childrenQuerySchema = z.object({
      * where "best match" lives, and a folder in tree order that suddenly reordered itself as you
      * typed would be a different component wearing this one's clothes.
      */
-    query: z.string().trim().min(1).max(200).optional()
+    query: z.string().trim().min(1).max(200).optional(),
+    /**
+     * Which order to page the level in, and which way round. See {@link childrenSorts}.
+     *
+     * Keyset paging follows: the cursor is still the id of the last row of the previous page, and the
+     * comparison is on `(the sorted value, id)` rather than on `(sortKey, id)`. That keeps the one
+     * property the cursor exists for — a page boundary that survives somebody else inserting a
+     * sibling — for every order rather than only for the default.
+     *
+     * A caller that leaves both off gets exactly the bytes it got before this existed, which is what
+     * keeps the desktop copy's cache keys (`store/paths.ts`) unchanged for the default listing.
+     */
+    sort: z.enum(childrenSorts).default("tree"),
+    dir: z.enum(sortDirections).default("asc")
 });
 
 export const containerPageSchema = z.object({

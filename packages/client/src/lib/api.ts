@@ -10,6 +10,7 @@ import type {
     Chat,
     ChatSummary,
     ChatTranscript,
+    ChildrenSort,
     Container,
     ContainerAction,
     ContainerMirrorRequest,
@@ -52,6 +53,7 @@ import type {
     SearchResponse,
     SessionSummary,
     SetActiveNodeRequest,
+    SortDirection,
     TotpEnrolment,
     UpdateChatRequest,
     UpdateContainerRequest,
@@ -516,10 +518,20 @@ export class ApiClient {
      */
     async listChildren(
         id: string,
-        options: { after?: string; limit?: number; query?: string } = {}
+        options: { after?: string; limit?: number; query?: string; sort?: ChildrenSort; dir?: SortDirection } = {}
     ): Promise<ContainerPage> {
         return this.request<ContainerPage>(
-            url("containerChildren", { id }, { after: options.after, limit: options.limit, query: options.query })
+            url("containerChildren", { id }, {
+                after: options.after,
+                limit: options.limit,
+                query: options.query,
+                // Left off entirely for the default order rather than sent as `tree`/`asc`, because
+                // the desktop copy keys what it holds by the URL a client asked for (`store/paths.ts`)
+                // — an extra pair of parameters on the ordinary listing would be a cache miss for
+                // every folder the backfill has ever walked.
+                sort: options.sort === "tree" ? undefined : options.sort,
+                dir: options.dir === "asc" ? undefined : options.dir
+            })
         );
     }
 

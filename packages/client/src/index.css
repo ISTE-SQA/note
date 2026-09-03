@@ -149,6 +149,26 @@
     --cm-note-function: oklch(0.48 0.17 265);
     --cm-note-variable: oklch(0.45 0.09 320);
     --cm-note-invalid: var(--destructive);
+
+    /*
+     * The height of a pane's **top bar**, wherever one is drawn.
+     *
+     * Five of them exist and they sit beside each other: the container search panel's field
+     * (`ContainerSearchPanel`), the listing's (`@note/ui/container-list`), the chat rail's and the
+     * conversation's (`ChatView`, `Conversation`), and mail's list and reader (`MailList`). Left to
+     * their own padding they came out at 49, 68, 52, 56 and 44 pixels — which is worse than being
+     * obviously different, because the eye reads a four-pixel step as a wobble in the line between
+     * two columns rather than as a decision.
+     *
+     * A token rather than a utility class because two of the five are inside plugin shadow roots and
+     * a class cannot cross that boundary — an inherited custom property can, which is the route every
+     * other token here takes (§2.4.1). RocketChat's `--chat-head` now reads this, so its three
+     * columns keep agreeing with each other *and* with the rest of the product.
+     *
+     * `3.25rem` because that is what fits a `h-8` field or a `size-8` icon button with the gutter a
+     * bar needs above and below it, and it is the number the chat plugin had already arrived at.
+     */
+    --note-head: 3.25rem;
 }
 
 .dark {

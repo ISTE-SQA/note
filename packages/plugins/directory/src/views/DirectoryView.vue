@@ -31,7 +31,7 @@ const props = defineProps<{ ctx: ContainerContext }>();
 
 const windowed = computed(() => props.ctx.mode === "full");
 
-const { items, status, query, busy, hasMore, loadMore, loadRest, reload, dispose } = usePagedChildren(
+const { items, status, query, sort, direction, busy, hasMore, loadMore, loadRest, reload, dispose } = usePagedChildren(
     (options) => loadChildPage(props.ctx, options),
     {
         onError: (error) => props.ctx.log.warn("could not list the directory's children", { error: String(error) }),
@@ -109,6 +109,8 @@ function open(child: Container): void {
     >
         <ContainerList
             v-model:query="query"
+            v-model:sort="sort"
+            v-model:direction="direction"
             :class="windowed && 'h-full'"
             :items="items"
             :status="status"

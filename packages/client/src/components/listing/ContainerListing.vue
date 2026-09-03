@@ -35,13 +35,15 @@ const props = defineProps<{ containerId: string }>();
 const container = computed(() => containersById.get(props.containerId));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
 
-const { items, status, query, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
+const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
         api
             .listChildren(props.containerId, {
                 limit: 500,
                 ...(options.after ? { after: options.after } : {}),
-                ...(options.query ? { query: options.query } : {})
+                ...(options.query ? { query: options.query } : {}),
+                ...(options.sort ? { sort: options.sort } : {}),
+                ...(options.dir ? { dir: options.dir } : {})
             })
             .then((page) => ({ items: page.items, next: page.nextCursor ?? undefined })),
     {
@@ -95,6 +97,8 @@ function open(child: Container): void {
     <section class="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="container-listing">
         <ContainerList
             v-model:query="query"
+            v-model:sort="sort"
+            v-model:direction="direction"
             class="h-full"
             :items="items"
             :status="status"

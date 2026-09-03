@@ -35,7 +35,8 @@ const props = withDefaults(
         open: (containerId: string) => void;
         embed?: EmbedRenderer;
         /**
-         * Whether to draw the reading column, which is what a page is: 46rem, centred, padded.
+         * Whether to draw the reading column, which is what a page is: the document's own measure
+         * (`.note-measured`, `@note/editor-document`), centred, with room above it.
          *
          * False for a category's description, which is a paragraph at the top of a listing and is
          * already inside that listing's column — two columns nested inside each other read as an
@@ -182,7 +183,14 @@ function onClick(event: MouseEvent): void {
 </script>
 
 <template>
-    <div ref="root" class="w-full" :class="column && 'mx-auto max-w-[46rem] px-6 pt-5'" @click="onClick">
+    <!--
+        The column is `note-measured`, not a width of this plugin's own. A wiki page is set with a
+        document's type and spacing (see above), so it is read at a document's width too — and when
+        that measure moved this page moved with it, instead of sitting at the old one next to a
+        document at the new one. The class brings the gutter a narrow pane needs with it; the top
+        padding is this page's, because the header above it is.
+    -->
+    <div ref="root" class="w-full" :class="column && 'note-measured pt-5'" @click="onClick">
         <Rendered />
     </div>
 </template>

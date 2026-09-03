@@ -1,4 +1,4 @@
-import type { Container } from "@note/protocol";
+import type { ChildrenSort, Container, SortDirection } from "@note/protocol";
 import { computed, ref, shallowReactive, watch, type ComputedRef, type Ref } from "vue";
 
 /** One page of a level, as the caller's own door to the platform answers it. */
@@ -17,6 +17,12 @@ export interface PagedChildren {
     status: Ref<"loading" | "ready" | "failed">;
     /** The search box's text. Writing it reloads the level from the server, debounced. */
     query: Ref<string>;
+    /**
+     * Which order the level is asked for in, and which way round. Writing either reloads at once —
+     * unlike {@link query} there is nothing to debounce, because it is a click rather than typing.
+     */
+    sort: Ref<ChildrenSort>;
+    direction: Ref<SortDirection>;
     /** A page is in flight. */
     busy: Ref<boolean>;
     hasMore: Ref<boolean>;
@@ -44,7 +50,12 @@ export interface PagedChildren {
  * like a right one.
  */
 export function usePagedChildren(
-    fetchPage: (options: { after?: string | undefined; query?: string | undefined }) => Promise<ChildPage>,
+    fetchPage: (options: {
+        after?: string | undefined;
+        query?: string | undefined;
+        sort?: ChildrenSort | undefined;
+        dir?: SortDirection | undefined;
+    }) => Promise<ChildPage>,
     options: {
         debounceMs?: number;
         onError?: (error: unknown) => void;
@@ -69,6 +80,8 @@ export function usePagedChildren(
     const targets = shallowReactive(new Map<string, Container>());
     const status = ref<"loading" | "ready" | "failed">("loading");
     const query = ref("");
+    const sort = ref<ChildrenSort>("tree");
+    const direction = ref<SortDirection>("asc");
     const busy = ref(false);
     const cursor = ref<string | undefined>(undefined);
     const hasMore = ref(false);
@@ -119,12 +132,36 @@ export function usePagedChildren(
         })
     );
 
+    /**
+     * What to ask for, which is not simply "the query and the sort".
+     *
+     * **A search is not sorted.** While there is a query the level comes back in the server's own
+     * order, and the listing hides its sort control to say so (`ContainerList`): the rows are an
+     * answer to a question rather than a folder somebody is browsing, and re-alphabetising an answer
+     * throws away the only ordering that had anything to do with what was typed. The chosen sort is
+     * not forgotten — it is waiting for the box to be cleared.
+     */
+    function ask(after: string | undefined): {
+        after?: string | undefined;
+        query?: string | undefined;
+        sort?: ChildrenSort | undefined;
+        dir?: SortDirection | undefined;
+    } {
+        const searching = query.value !== "";
+        return {
+            after,
+            query: query.value || undefined,
+            sort: searching ? undefined : sort.value,
+            dir: searching ? undefined : direction.value
+        };
+    }
+
     async function take(pages: number, mine: number): Promise<void> {
         const collected: Container[] = [];
         let after: string | undefined;
         let taken = 0;
         for (; taken < pages; taken += 1) {
-            const page = await fetchPage({ after, query: query.value || undefined });
+            const page = await fetchPage(ask(after));
             if (mine !== generation || disposed) {
                 return;
             }
@@ -167,7 +204,7 @@ export function usePagedChildren(
         const mine = generation;
         busy.value = true;
         try {
-            const page = await fetchPage({ after: cursor.value, query: query.value || undefined });
+            const page = await fetchPage(ask(cursor.value));
             if (mine !== generation || disposed) {
                 return;
             }
@@ -215,12 +252,27 @@ export function usePagedChildren(
         }, debounceMs);
     });
 
+    /**
+     * A different order is a different first page, so the paging starts again.
+     *
+     * Undebounced, and `pagesTaken` deliberately kept: somebody who has scrolled through four pages
+     * of a folder and then reverses the order is asking to see the *other* end of the same list, and
+     * handing them one page of it would look like a listing that had shrunk. `load` re-takes as many
+     * pages as were on screen, which is what a reload after a change event already does.
+     */
+    watch([sort, direction], () => {
+        clearTimeout(debounce);
+        void load(Math.max(1, pagesTaken));
+    });
+
     void load(1);
 
     return {
         items,
         status,
         query,
+        sort,
+        direction,
         busy,
         hasMore,
         loadMore,

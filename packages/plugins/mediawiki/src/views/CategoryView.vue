@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
-import { ContainerList, usePagedChildren } from "@note/ui/container-list";
+import { ContainerList, ListSearch, usePagedChildren } from "@note/ui/container-list";
 import WikiBody from "../components/WikiBody.vue";
 import { editedLabel, pageIndex, readCategory, readCategoryIds, wikiUrl } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
@@ -54,12 +54,18 @@ const chips = computed(() =>
     info.value.categories.map((name) => ({ name, containerId: readCategoryIds(site.value)[name] }))
 );
 
-/** How much of the category is actually here — which is not all of it, and says so. */
+/**
+ * How much of the category is actually here, which is not all of it.
+ *
+ * It belongs to the *list*, not to the header above the prose: the mirror keeps a window of the wiki
+ * and a category spans the whole of it, so "4 here, 12 on the wiki" is a caption on what follows
+ * rather than a fact about the category page.
+ */
 const held = computed(() => {
     const here = Math.max(info.value.linked, 0);
-    return info.value.size > here
-        ? `${here} here · ${info.value.size} on the wiki`
-        : `${here} ${here === 1 ? "page" : "pages"}`;
+    // "Members", not "pages": a subcategory is filed under a category too, and the wiki counts it.
+    const members = `${here} ${here === 1 ? "member" : "members"}`;
+    return info.value.size > here ? `${here} of ${info.value.size} members · the rest is on the wiki` : members;
 });
 
 const { items, status, query, busy, hasMore, loadMore, loadRest, reload, dispose } = usePagedChildren(
@@ -77,6 +83,14 @@ const { items, status, query, busy, hasMore, loadMore, loadRest, reload, dispose
         resolveLinks: (ids) => props.ctx.containers.many(ids)
     }
 );
+
+/**
+ * The count beside the search box, once it is the whole answer.
+ *
+ * Held back while pages are still arriving, for the reason the listing holds it back: `items.length`
+ * is how far the paging has got, and printing it mid-flight is a half-truth that reads as a total.
+ */
+const matches = computed(() => (hasMore.value ? undefined : items.value.length));
 
 // An embed has no window to fill — it is as tall as its content inside somebody else's document — so
 // it takes the whole category rather than the first page of it. The same rule the directory follows.
@@ -181,7 +195,8 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 <p
                     class="mt-[0.15rem] flex flex-wrap gap-3 text-xs/[1.65] text-muted-foreground [&_a]:underline [&_a]:underline-offset-2"
                 >
-                    <span class="tabular-nums">{{ held }}</span>
+                    <!-- Nothing about the membership here: the counts caption the list itself, and
+                         saying them twice on one screen made neither of them mean anything. -->
                     <span v-if="info.editedAt">Described on the wiki {{ editedLabel(info.editedAt) }}</span>
                     <!-- The one link that deliberately leaves: the category is written on the wiki. -->
                     <a v-if="externalUrl" :href="externalUrl" target="_blank" rel="noreferrer noopener">
@@ -224,7 +239,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             :windowed="windowed"
             :has-more="hasMore"
             :busy="busy"
-            search-placeholder="Search this category"
+            :searchable="false"
             empty-title="Nothing filed here is mirrored"
             empty-hint="The mirror keeps a window of the wiki, and none of this category's pages are in it. The category itself is on the wiki."
             @open="open($event.id)"
@@ -260,6 +275,31 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                         >
                     </template>
                 </p>
+
+                <!--
+                    Where the page stops and the list starts, said with a rule and a heading rather
+                    than left for the reader to work out from a change of type size. The search box is
+                    part of *this* — it searches the members, not the prose — which is why it is here
+                    and not pinned above the description, where it read as a search of the page.
+                -->
+                <div class="mt-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-t border-border pt-4">
+                    <div class="min-w-0">
+                        <h2 class="text-sm/[1.4] font-semibold">In this category</h2>
+                        <p class="mt-0.5 text-xs/[1.65] tabular-nums text-muted-foreground">{{ held }}</p>
+                    </div>
+                    <!--
+                        The listing's own field, placed by this view instead of drawn by it: same
+                        component, same `query`, same server-side answer — see `searchable` above.
+                        Narrow, because it belongs to the heading beside it rather than to the pane.
+                    -->
+                    <ListSearch
+                        v-model="query"
+                        class="w-full sm:w-64"
+                        placeholder="Search this category"
+                        :matches="matches"
+                        :busy="busy"
+                    />
+                </div>
             </template>
 
             <!--

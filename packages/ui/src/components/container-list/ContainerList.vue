@@ -44,6 +44,17 @@ const props = withDefaults(
         emptyTitle?: string;
         emptyHint?: string;
         searchPlaceholder?: string;
+        /**
+         * Whether this draws the search field itself, above the rows and outside the scroller.
+         *
+         * False for a caller that wants it somewhere else and has somewhere else to put it: a wiki
+         * category is a page of prose with a list under it, and a search box pinned above the prose
+         * reads as a search of the page rather than of the list. Such a caller draws `ListSearch` —
+         * this same component, exported beside this one — inside its own `lead`, bound to the same
+         * `query` model. What is turned off here is the placement, never the searching: the query is
+         * the caller's either way, and it is the *server* that answers it.
+         */
+        searchable?: boolean;
         /** Fixed, because the window is arithmetic rather than measurement. Matches the row below. */
         rowHeight?: number;
     }>(),
@@ -54,6 +65,7 @@ const props = withDefaults(
         emptyTitle: "Nothing in here yet",
         emptyHint: "This container holds other containers. Add one from the sidebar.",
         searchPlaceholder: "Search this list",
+        searchable: true,
         rowHeight: 38
     }
 );
@@ -196,7 +208,7 @@ onBeforeUnmount(() => {
             scroller is the document around this and the box can be taller than the screen.
         -->
         <div
-            v-if="status === 'ready' || query !== ''"
+            v-if="searchable && (status === 'ready' || query !== '')"
             class="sticky top-0 z-10 shrink-0 border-b border-border bg-background px-4 py-2"
             :class="windowed && 'px-6'"
         >

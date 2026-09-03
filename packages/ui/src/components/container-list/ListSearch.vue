@@ -12,6 +12,11 @@ import { ref } from "vue";
  * four search fields drifting apart on placeholder wording, clear-button behaviour and whether the
  * count is shown.
  *
+ * **Nothing here changes size.** The field is the width it is given and the count sits under it on a
+ * line that is always there, because both of the alternatives move something a person is using: a
+ * count beside the field takes its width out of the field, and a line that appears when an answer
+ * arrives pushes the rows down a moment after they were drawn.
+ *
  * **It reports rather than filters.** Narrowing a listing is a question for whatever is paging it —
  * which for every caller here means the server, because the rows in hand are one page of a level and
  * a filter applied to them would quietly search only as far as somebody had scrolled.
@@ -56,8 +61,8 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-    <div class="flex items-center gap-2" data-slot="list-search">
-        <div class="relative flex-1">
+    <div class="flex flex-col gap-1" data-slot="list-search">
+        <div class="relative">
             <Search
                 class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden="true"
@@ -90,16 +95,25 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
 
         <!--
-            Held back while a page is in flight, because a count that is right for the rows in hand and
-            wrong for the search is worse than no count: it reads as the answer.
+            Under the field, and **always drawn**, empty or not.
+            
+            Beside it, the count was a flex sibling: it appeared when an answer arrived and took its
+            width out of the field, so the box somebody was typing in narrowed under the caret and
+            widened again when they cleared it. Under it, the only thing that could move is the list
+            below — so the line is reserved rather than conditional, and what changes is the words in
+            it. `h-4` is the line box the text will occupy.
+
+            The words are still held back while a page is in flight, because a count that is right for
+            the rows in hand and wrong for the search is worse than no count: it reads as the answer.
         -->
         <p
-            v-if="model !== '' && props.matches !== undefined && !props.busy"
-            class="shrink-0 text-xs tabular-nums text-muted-foreground"
+            class="h-4 px-0.5 text-xs/[1rem] tabular-nums text-muted-foreground"
             aria-live="polite"
             data-slot="list-search-count"
         >
-            {{ props.matches }} {{ props.matches === 1 ? "match" : "matches" }}
+            <template v-if="model !== '' && props.matches !== undefined && !props.busy">
+                {{ props.matches }} {{ props.matches === 1 ? "match" : "matches" }}
+            </template>
         </p>
     </div>
 </template>

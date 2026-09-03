@@ -10691,9 +10691,14 @@ Four things to know if you touch it:
 
 Two limits worth keeping in mind rather than rediscovering:
 
-- **A mail shown as its original HTML has no in-body hits.** That body is a sandboxed frame, with a
-  document and a highlight registry of its own. The mail is still found by the folder's section, which
-  is the index.
+- **A mail shown as its original HTML _is_ searched** — this said the opposite for a day, and the
+  frame was never the obstacle: it carries `allow-same-origin` (the host measures the document to size
+  it), so the page around it reads and paints it. What it cost: a message hands over a **list** of
+  trees (its original, then the page around it) and a place carries which one; ranges are grouped by
+  document before the registry is asked, since there is one registry per document; the
+  `::highlight()` rule is restated in `renderableDocument`. The bug that hid behind all three was
+  `elementOfHit` narrowing with `instanceof HTMLElement`, which is false for every element in another
+  realm — so clicking a hit in a frame opened a tab instead of scrolling to the words.
 - **A browser without `CSS.highlights` gets the list and the scroll and no highlight.** The `<mark>`
   fallback the proposal offered means inserting elements into a tree a renderer owns, which is how a
   highlight survives into the next patch as a stray element.
@@ -10703,3 +10708,13 @@ The Playwright suites were **not** run for this (the user asked to avoid them); 
 `lint` all pass. The panel's own e2e cases in `e2e/shell.spec.ts` search a directory and a document
 with no blocks, both of which are the single-scope default, so they should be unaffected — that is a
 reasoned expectation and not a run.
+
+**Open, and unverified either way: the wiki page's in-page section came up empty on 2026-09-03.**
+`Ctrl+F` on the Deployment runbook for a word that is plainly on it ("replica") answered "Nothing here
+matches" in a browser driven against the dev stack, with no section headings at all. Nothing in that
+day's change touches `mediawiki`'s `search` — it is `readTextFlow` + `findInFlow` over the drawn page,
+both untouched — and the user reported the wiki working the day before, so the likeliest explanations
+are a stale or mid-flight plugin bundle in that particular run, or the page's finder not being
+registered for a page opened as a tab. Reproduce before changing anything: open
+`/c/01a06207-d1b9-7b8e-9d78-c6be614b4e68`, `Ctrl+F`, type `replica`, and check whether
+`registerFinder` has run for that view.

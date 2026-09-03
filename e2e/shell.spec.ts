@@ -51,6 +51,27 @@ function tab(page: Page, title: string) {
     return page.getByTestId("layout-tab").filter({ hasText: title });
 }
 
+/**
+ * An appointment's own row in the palette, out of the rows its name appears in.
+ *
+ * **Two of them are honest.** A calendar's text projection *is* its entries (ADR 0036,
+ * `packages/plugins/calendar/service/main.ts`) — that is what makes "what is on my calendar next
+ * week" answerable — and one projection door feeds both the agent and the index, so the nonsense word
+ * a fixture invents is in two containers' index rows: the event, and the calendar holding it. Neither
+ * is wrong and the count is not stable either way, since the calendar's row is rewritten by the
+ * sweep rather than by the write that created the entry.
+ *
+ * So these tests name the row they are about instead of counting: the one with a **date block** on
+ * it, which is the row the calendar plugin draws (`renderHit` is declared on the event, ADR 0064) and
+ * the shell's own row for the calendar never has.
+ */
+function entryHit(page: Page, entry: string) {
+    return page
+        .getByTestId("search-hit")
+        .filter({ hasText: entry })
+        .filter({ has: page.getByTestId("calendar-hit-when") });
+}
+
 /** Creates a container inside the suite's fixture directory, which is faster than the menu. */
 async function seed(type: string, title: string): Promise<{ id: string }> {
     return { id: await createContainer(admin, fixtureParent, type, title) };
@@ -1619,7 +1640,7 @@ test.describe("the shell", () => {
          */
         await page.keyboard.press("Control+k");
         await page.getByTestId("search-palette-input").fill(entry);
-        const found = page.getByTestId("search-hit").filter({ hasText: entry });
+        const found = entryHit(page, entry);
         await expect(found).toHaveCount(1, { timeout: 15_000 });
         // The date block, which is the row's answer before anybody reads a word of it. Not the folders
         // between: `2026 / August` is where this plugin files an entry, not where it is.
@@ -1723,7 +1744,7 @@ test.describe("the shell", () => {
         await signIn(page);
         await page.keyboard.press("Control+k");
         await page.getByTestId("search-palette-input").fill(entry);
-        const found = page.getByTestId("search-hit").filter({ hasText: entry });
+        const found = entryHit(page, entry);
         await expect(found).toHaveCount(1, { timeout: 15_000 });
         await found.click();
 

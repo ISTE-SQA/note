@@ -949,6 +949,16 @@ test.describe("the document editor", () => {
         await createDocument(page, `Only a card ${stamp}`);
         await expect(row(page, only)).toBeVisible();
 
+        /**
+         * **The editor, not the view.** Every other drag in this file types into the page first, which
+         * proves the editor is there; this one cannot, because an empty page is the whole point. And
+         * `document-view` is not that proof: it is the outer element and is drawn at once, while
+         * `NoteEditor` — which carries `containerDrop`, the extension that *takes* a drop — waits for
+         * the document's handle. A drop that lands in that gap is let go of by the page and taken by
+         * nobody, and the card simply never appears (one run in five, 2026-09-03).
+         */
+        await expect(content(page).locator("> .cm-line")).toHaveCount(1, { timeout: 15_000 });
+
         // Into the **empty** page, which leaves the card as the whole document.
         const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
         await dragRowToPoint(page, only, view.x + view.width / 2, view.y + view.height / 2);

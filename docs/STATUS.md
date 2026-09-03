@@ -10717,4 +10717,72 @@ both untouched — and the user reported the wiki working the day before, so the
 are a stale or mid-flight plugin bundle in that particular run, or the page's finder not being
 registered for a page opened as a tab. Reproduce before changing anything: open
 `/c/01a06207-d1b9-7b8e-9d78-c6be614b4e68`, `Ctrl+F`, type `replica`, and check whether
-`registerFinder` has run for that view.
+`registerFinder` has run for that view. **Closed the same day: the page finds its words, and that
+container id does not exist in this instance** — see the section below.
+
+## 2026-09-03 (later) — the end-to-end suite, and the calendar token that was hiding two of its assertions
+
+**Seventeen full runs; the last five clean ones are 139 of 139.** Three tests failed over the day,
+each for a different reason and none of them a timeout to raise. What follows is what each turned out
+to be, because two of them say something about the product rather than about the suite.
+
+**A calendar with no service token had been holding two assertions up.** The platform's sealed copy of
+`dev.note.calendar`'s token was gone while `.env` still carried a plausible-looking one — the failure
+[[note-plugin-services]] describes: the service boots, holds 4317, and every platform→service call
+answers `That plugin has no service token`, eighteen of them from the boot sweep. So a calendar was
+indexed as its title and nothing else. Reissued (`npm run plugin:token dev.note.calendar`, into `.env`,
+restart) — and `shell.spec.ts`'s two calendar tests went red, because **they had been passing on the
+broken projection**. With the service answering, a calendar's text _is_ its entries (ADR 0036: one
+projection door for the agent and the index), so the nonsense word a fixture invents is in two
+containers' index rows — the appointment, and the calendar holding it. Both are honest, and which of
+them lands first is not stable either, since the calendar's row is rewritten by the indexer's sweep
+rather than by the write that created the entry. The tests counted rows; they now **name the row they
+are about**: `entryHit()` takes the one with a date block on it, which is the row the calendar plugin
+draws (`renderHit` is declared on the event, ADR 0064) and the shell's own row never has.
+
+**A card dropped into a page that had no editor yet.** `documents.spec.ts` "selects the card when the
+page holds nothing else" is the one drag in that file which cannot type into the page first — an empty
+page is the whole point of it — and `document-view` is not proof that a drop can land: it is the outer
+element and is drawn at once, while `NoteEditor`, which carries `containerDrop` (the extension that
+_takes_ the drop), waits for the document's handle. A drop in that gap is let go of by the page and
+taken by nobody, so the card simply never appears. It waits for the editor's first line now. Every
+other drag in the file was already covered by the `type(page, "Intro")` in front of it.
+
+**A redo that had not reached the server before the reload asked for it.** `workflows.spec.ts` "takes
+back a wire and a step" asserted `data-edge-count="1"` — this window's picture of the graph — and then
+reloaded, which asks the API. It now polls `/api/containers/:id/text` for the `, after ` clause a wire
+is written as (`packages/container-model/src/workflow-text.ts`) before reloading, which is the wait the
+run test forty lines above it already does.
+
+**Left open, and worth the next person's evidence rather than their guess:** `shell.spec.ts` "captures
+a plugin's open" failed once in twelve runs at the `expandRow(page, testsRoot)` _after_
+`resetWorkspaces`, with the `Tests` treeitem not in the DOM at all. The arithmetic says the row **was
+there and then went**: the test failed at 13.4s where it takes ~4s to pass, ten of those seconds are
+the assertion's own timeout, so `revealRow` returned immediately — which it only does when it has
+found the row. Ruled out since: rate limits (no 429 in the server log for the whole day), paging and
+virtualisation (a worker account's top level is one or two rows — measured, not assumed), and the tree
+failing to load (that costs a 15s wait the arithmetic has no room for). Fifty amplified cleared-layout
+reloads on an idle stack reproduced nothing. What remains is something calling `forget()` on a
+top-level row in the ten seconds after such a reload — a `deleted` frame, or a `refresh()` that
+answered 403/404. `trace: retain-on-failure` is on; the next occurrence has the answer in it, and
+`test-results/` is wiped by the next run, so copy it out before running anything else.
+
+**Two things about running the suite at all**, neither of which is in `CLAUDE.md`:
+
+- **The agent specs skip against a development stack.** `playwright.config.ts` starts its own server
+  with `LLM_PROVIDER=mock`, but `reuseExistingServer` means a run attached to `npm run dev` keeps
+  whatever provider that stack has, and `agent.spec.ts` asks and skips — quietly, as `10 skipped` in a
+  run that otherwise reads as a pass. Set `LLM_PROVIDER=mock` in `.env` and restart the stack to run
+  them (they pass: that is where 129 becomes 139). Restored to `litellm` afterwards.
+- **Never drive a worker account in a browser while the suite is running.** Each run's `globalSetup`
+  deletes everything at every worker account's top level, so from a probe's point of view the sidebar
+  empties itself a few seconds after a reload — which is exactly the failure above, and is not it. It
+  cost a false reproduction (2 in 20, then 0 in 30 on an idle stack) and probably one unrelated
+  failure in the run that was going on at the time.
+
+**And the wiki question from this morning is closed: it works.** `Ctrl+F` on the Deployment runbook
+finds "replica" in the page, paints it, and finds both occurrences of "snapshot"; clicking a row
+scrolls to the words, makes that one the current match and opens no tab. The page id in the entry
+above (`01a06207-…`) is not a container in this instance — `GET` answers "No such container" — which is
+the likeliest thing to have gone wrong in a browser run that reported no sections at all. The runbook
+is `019ffada-1274-7913-9596-2935988f7551`.

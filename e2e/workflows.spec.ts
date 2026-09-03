@@ -540,7 +540,7 @@ test.describe("the workflow canvas", () => {
         await resetLayout(admin);
         const parent = await testsRootId(admin);
         const title = `Undo ${Date.now()}`;
-        await createContainer(admin, parent, "workflow", title);
+        const workflowId = await createContainer(admin, parent, "workflow", title);
 
         await signIn(page);
         await open(page, title);
@@ -573,7 +573,29 @@ test.describe("the workflow canvas", () => {
         await page.keyboard.press("Control+y");
         await expect(view).toHaveAttribute("data-edge-count", "1");
 
-        // And it is the document that changed, not the picture of it.
+        /**
+         * And it is the document that changed, not the picture of it — so the document has to have
+         * **reached the server** before the reload asks it for one.
+         *
+         * `data-edge-count` is this window's own graph, and a redo a few milliseconds old may still
+         * be in the socket: the reload then asks the API for a workflow whose wire it has not been
+         * told about yet, and the answer is an honest `data-edge-count="0"` (one run in twelve,
+         * 2026-09-03). Waited for through the projection door the way the run test above does, since
+         * a wire is written into the text as an "after" clause
+         * (`packages/container-model/src/workflow-text.ts`).
+         */
+        await expect
+            .poll(
+                async () => {
+                    const response = await admin.api.get(`/api/containers/${workflowId}/text`, {
+                        headers: { authorization: `Bearer ${admin.token}` }
+                    });
+                    return ((await response.json()) as { text: string }).text;
+                },
+                { timeout: 10000 }
+            )
+            .toMatch(/, after /i);
+
         await page.reload();
         await expect(page.getByTestId("workflow-view")).toHaveAttribute("data-edge-count", "1");
         await expect(page.getByTestId("workflow-view")).toHaveAttribute("data-node-count", "2");

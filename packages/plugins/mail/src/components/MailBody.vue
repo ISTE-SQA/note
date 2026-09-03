@@ -13,7 +13,7 @@ import { text, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { CONTENT, EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * One message's body and its attachments.
@@ -37,6 +37,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
  * safe, and mail is not the place to have a second opinion about either.
  */
 const props = defineProps<{ ctx: ContainerContext; container: Container; info: MessageInfo }>();
+
+/**
+ * The sender's own document, when this mail has one, so `Ctrl+F` can look inside it.
+ *
+ * Passed straight through: the frame belongs to `MailHtmlView.vue` and the search belongs to
+ * `MailEntry.vue`, and this is the component between them.
+ */
+const htmlEl = useTemplateRef<{ body(): HTMLElement | undefined }>("htmlEl");
+defineExpose({ frameBody: (): HTMLElement | undefined => htmlEl.value?.body() });
 
 const body = ref("");
 const children = shallowRef<Container[]>([]);
@@ -257,7 +266,14 @@ watch(
             refused them one console error at a time.
         -->
         <p v-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
-        <MailHtmlView v-else-if="html" :ctx="ctx" :source="html" :container-id="container.id" :attachments="children" />
+        <MailHtmlView
+            v-else-if="html"
+            ref="htmlEl"
+            :ctx="ctx"
+            :source="html"
+            :container-id="container.id"
+            :attachments="children"
+        />
         <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
         <MarkdownView v-else :source="body" :embed="embed" />
 

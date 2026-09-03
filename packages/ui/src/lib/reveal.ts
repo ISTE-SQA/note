@@ -73,12 +73,48 @@ export interface RevealOptions {
 }
 
 /**
+ * What being taken somewhere needs of the target: where it is, in the coordinates of the page the
+ * scroller is on.
+ *
+ * An element, all but always. A mail's original is drawn in a frame of its own (`MailHtmlView.vue`),
+ * and a node in there reports a box relative to *that* document — so what mail hands over is a box
+ * rather than an element (ADR 0113), which is the whole of what this ever asked for.
+ */
+export interface RevealBox {
+    getBoundingClientRect(): DOMRect;
+}
+
+/**
+ * `element`'s box in the page the reader is scrolling, however many frames down it is.
+ *
+ * A same-origin frame's document has an origin of its own, sitting at the frame's own box, so a rect
+ * measured inside one is short by exactly that — which is a mail's original hit landing near the top
+ * of the pane whatever it says.
+ */
+export function boxOnScreen(element: Element): RevealBox {
+    return {
+        getBoundingClientRect(): DOMRect {
+            let rect = element.getBoundingClientRect();
+            let frame = element.ownerDocument?.defaultView?.frameElement;
+            while (frame) {
+                const outer = frame.getBoundingClientRect();
+                rect = new DOMRect(rect.x + outer.x, rect.y + outer.y, rect.width, rect.height);
+                // Nested frames are not a thing a mail does, but the arithmetic is the same one twice
+                // and stopping after one would be a guess rather than a rule.
+                frame = frame.ownerDocument?.defaultView?.frameElement;
+            }
+            return rect;
+        }
+    };
+}
+
+/**
  * Puts `element` where {@link RevealAlign} says, moving **only** `viewport`.
  *
  * Returns whether it had to move anything, which is what the settling loop watches: a correction that
  * changes nothing is the signal that the layout above the target has stopped growing.
  */
-export function centreIn(viewport: HTMLElement, element: HTMLElement, align: RevealAlign = "center"): boolean {
+export function centreIn(viewport: HTMLElement, element: RevealBox, align: RevealAlign = "center"): boolean {
     const target = element.getBoundingClientRect();
     const frame = viewport.getBoundingClientRect();
 
@@ -150,7 +186,7 @@ function nextFrame(): Promise<void> {
  */
 export async function revealIn(
     viewport: HTMLElement,
-    find: () => HTMLElement | null | undefined,
+    find: () => RevealBox | null | undefined,
     options: RevealOptions = {}
 ): Promise<boolean> {
     const { align = "center", within = 10_000, quiet = 400, atLeast = 1500 } = options;

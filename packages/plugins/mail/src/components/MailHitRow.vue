@@ -20,6 +20,10 @@ import { computed, shallowRef, watch } from "vue";
  * The face and the initials are the list's own, so a result and the row it will land on look like the
  * same mail. The container is fetched — the index has no idea what a sender is — and until it arrives
  * the row draws the subject and the snippet, which is what the hit already carries.
+ *
+ * **None of that is true of a row for the mail you are already reading.** A place inside it is not a
+ * mail to be identified; it is a position in one that is open, whose sender and date are on screen
+ * above the panel. Those rows are the words and nothing else — see the template.
  */
 const props = defineProps<{
     hit: ContainerSearchHit;
@@ -81,7 +85,22 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
 </script>
 
 <template>
-    <div class="flex min-w-0 items-start gap-2" data-testid="mail-hit">
+    <!--
+        A place **inside the mail on screen** (ADR 0113): the face, the sender, the mailbox and the date
+        are all in the pane behind the panel, and drawing them again — five times, once per match in the
+        same message — is the panel answering a question nobody asked (ADR 0064). What is left is the
+        words that matched, and, in a conversation with more than one message open, which of them this
+        is; `findInMail` puts that in the title and leaves it empty when there is only one.
+    -->
+    <div v-if="location.here" class="flex min-w-0 flex-col gap-[0.05rem]" data-testid="mail-hit">
+        <span v-if="hit.title" class="truncate text-[0.75rem] text-muted-foreground">{{ hit.title }}</span>
+        <MarkedText
+            v-if="hit.snippet"
+            :text="hit.snippet"
+            class="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere]"
+        />
+    </div>
+    <div v-else class="flex min-w-0 items-start gap-2" data-testid="mail-hit">
         <MailAvatar :info="info ?? null" />
         <!--
             **The body takes the rest of the row**, which is the whole of what makes the line below it
@@ -121,18 +140,12 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
             -->
             <span class="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere]">
                 <!-- Not bold: the sender above it is what the eye lands on, and two weights in three
-                     lines is a row with no shape.
-
-                     **Nothing for a place inside the mail on screen** (ADR 0064, ADR 0113): those rows
-                     are several matches in one message, so a subject repeated down the section is the
-                     panel's own heading typed again — and a mail's subject lives on the conversation
-                     above it, so what it actually printed was "(no subject)", five times. -->
-                <span v-if="!location.here" class="text-foreground">{{ hit.title || "(no subject)" }}</span>
+                     lines is a row with no shape. -->
+                <span class="text-foreground">{{ hit.title || "(no subject)" }}</span>
                 <MarkedText
                     v-if="hit.snippet"
                     :text="hit.snippet"
-                    class="text-[0.75rem] text-muted-foreground"
-                    :class="location.here ? '' : 'mail-hit-quote'"
+                    class="mail-hit-quote text-[0.75rem] text-muted-foreground"
                 />
             </span>
         </span>
@@ -141,8 +154,7 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
 
 <!--
     The gap between the subject and the quote, drawn rather than typed so that a mail with no snippet
-    does not end in a dangling dash — and left off entirely where there is no subject in front of it,
-    which is every row of a find inside the mail on screen (ADR 0113). A rule because it is content in a pseudo-element, which is the one
+    does not end in a dangling dash. A rule because it is content in a pseudo-element, which is the one
     thing a class list cannot carry — and scoped, because `MarkedText` is a child of this template and a
     parent's scope id lands on a child component's root element.
 -->

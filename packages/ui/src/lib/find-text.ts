@@ -235,11 +235,17 @@ export function rangeOfHit(flow: TextFlow, hit: TextHit): Range | undefined {
     return range;
 }
 
-/** The element to scroll to for a hit: the one holding the text, since a text node has no box. */
-export function elementOfHit(flow: TextFlow, hit: TextHit): HTMLElement | undefined {
-    const node = flow.nodes[flow.owner[hit.start]!];
-    const parent = node?.parentElement;
-    return parent instanceof HTMLElement ? parent : undefined;
+/**
+ * The element to scroll to for a hit: the one holding the text, since a text node has no box.
+ *
+ * Not narrowed with `instanceof HTMLElement`, which is the shape this had and is a bug wherever it
+ * matters most: a mail's original is drawn in a frame, and an element in there is an instance of
+ * *that* window's constructor and of nothing in this one — so the one case with a document of its own
+ * was the one case that answered "no element here" about an element. `parentElement` is an element by
+ * definition; whether there is one is the whole question.
+ */
+export function elementOfHit(flow: TextFlow, hit: TextHit): Element | undefined {
+    return flow.nodes[flow.owner[hit.start]!]?.parentElement ?? undefined;
 }
 
 /**
@@ -266,35 +272,65 @@ interface HighlightRegistry {
     delete(name: string): void;
 }
 
-/** `CSS.highlights`, where the browser has it. Undefined is not an error — it is no highlight. */
-function registry(): HighlightRegistry | undefined {
-    const api = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS;
-    return api?.highlights;
+/** What a document's own window offers: a highlight registry, and the constructor to fill it with. */
+interface HighlightWindow {
+    CSS?: { highlights?: HighlightRegistry };
+    Highlight?: new (...ranges: Range[]) => unknown;
 }
 
+/**
+ * Every document painted into since this module loaded, so one that empties is cleared.
+ *
+ * **The registry is per document, and a mail's original is a document of its own.** It is drawn in a
+ * same-origin frame (`MailHtmlView.vue`), which is what lets the panel read it at all — and a `Range`
+ * over nodes in there is meaningless to the registry of the page around it, so the ranges are grouped
+ * by the document they live in and each one's own window is asked to paint them.
+ */
+const documents = new Set<Document>();
+
 function repaint(): void {
-    const highlights = registry();
-    const Ctor = (globalThis as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-    if (!highlights || !Ctor) {
-        return;
-    }
-    const all: Range[] = [];
-    const active: Range[] = [];
-    for (const entry of painted.values()) {
-        all.push(...entry.all);
-        if (entry.active) {
-            active.push(entry.active);
+    const byDocument = new Map<Document, { all: Range[]; active: Range[] }>();
+    for (const [root, entry] of [...painted]) {
+        const owning = root.ownerDocument;
+        // A root nobody is looking at any more: a message collapsed, or a frame that reloaded when
+        // its pictures were approved. Its ranges cannot be painted and nothing is left to clear them.
+        if (!root.isConnected || !owning?.defaultView) {
+            painted.delete(root);
+            continue;
         }
+        documents.add(owning);
+        const into = byDocument.get(owning) ?? { all: [], active: [] };
+        into.all.push(...entry.all);
+        if (entry.active) {
+            into.active.push(entry.active);
+        }
+        byDocument.set(owning, into);
     }
-    if (all.length === 0) {
-        highlights.delete(findHighlight);
-    } else {
-        highlights.set(findHighlight, new Ctor(...all));
-    }
-    if (active.length === 0) {
-        highlights.delete(activeFindHighlight);
-    } else {
-        highlights.set(activeFindHighlight, new Ctor(...active));
+
+    for (const owning of [...documents]) {
+        const view = owning.defaultView as HighlightWindow | null;
+        if (!view) {
+            // The frame that held it is gone; so is anything it was painting.
+            documents.delete(owning);
+            continue;
+        }
+        const highlights = view.CSS?.highlights;
+        const Ctor = view.Highlight;
+        // Undefined is not an error — it is a browser with no Custom Highlight API, and no highlight.
+        if (!highlights || !Ctor) {
+            continue;
+        }
+        const entry = byDocument.get(owning);
+        if (!entry || entry.all.length === 0) {
+            highlights.delete(findHighlight);
+        } else {
+            highlights.set(findHighlight, new Ctor(...entry.all));
+        }
+        if (!entry || entry.active.length === 0) {
+            highlights.delete(activeFindHighlight);
+        } else {
+            highlights.set(activeFindHighlight, new Ctor(...entry.active));
+        }
     }
 }
 

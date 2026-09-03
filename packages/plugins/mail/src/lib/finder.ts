@@ -8,7 +8,7 @@ import {
     readTextFlow,
     type TextHit
 } from "@note/ui/lib/find-text";
-import { revealIn } from "@note/ui/lib/reveal";
+import { boxOnScreen, revealIn } from "@note/ui/lib/reveal";
 import { snippetAround } from "@note/ui/lib/snippet";
 
 /**
@@ -25,10 +25,11 @@ import { snippetAround } from "@note/ui/lib/snippet";
  * shape `registerThread` uses in `navigators.ts`, and for the same reason: the container type holds
  * the seam and the view holds the element.
  *
- * **A message drawn as its original HTML is not searched.** That body is a sandboxed frame — a
- * document of its own with its own highlight registry — and the honest consequence is that a mail
- * shown as the sender sent it has no in-body hits. Nothing is lost by it: that mail is still a
- * container with an index row, so it is still found by the folder's section, one below.
+ * **A message drawn as its original HTML is searched in its frame.** That body is a document of its
+ * own — which is why a message hands over a *list* of roots rather than one element, and why the
+ * highlight is painted through that document's own registry (`@note/ui/lib/find-text`). It is reachable
+ * at all because the frame is same-origin: it carries no `allow-scripts`, so nothing in there can use
+ * the origin, and `MailHtmlView.vue` already reads its document to measure the mail's height.
  */
 
 /** One message's body, as it is on screen. */
@@ -45,8 +46,27 @@ export interface MailBodyFinder {
     threadId?: string;
     /** Who sent it and when, for a row in a conversation of several. */
     label(): string;
-    /** The rendered body and the scroller around it, or nothing while it is collapsed or loading. */
-    drawn(): { body: HTMLElement; viewport: HTMLElement | undefined } | undefined;
+    /**
+     * What this message has on screen, or nothing while it is collapsed or loading.
+     *
+     * `roots` is a list because a mail drawn as its original is **two** trees: the sender's document,
+     * inside the frame, and the message's own page around it — the attachment strip, an invitation
+     * drawn as the event it is. They are searched in that order, which is the order they are read in.
+     */
+    drawn():
+        | {
+              /** The roots to read, in reading order. */
+              roots: HTMLElement[];
+              /**
+               * This message's place in the reader's own page, which is what orders one message
+               * against another. Not `roots[0]`: that one may be inside a frame, and a node in another
+               * document cannot be compared with one out here.
+               */
+              where: HTMLElement;
+              /** The scroller to move when a hit in here is clicked. */
+              viewport: HTMLElement | undefined;
+          }
+        | undefined;
 }
 
 /**
@@ -76,107 +96,132 @@ export function registerBody(finder: MailBodyFinder): () => void {
  */
 export interface PlaceInMail {
     message: string;
+    /** Which of the message's drawn roots, since an offset only means anything inside one of them. */
+    part: number;
     at: number;
     to: number;
 }
 
 export function isPlaceInMail(locator: unknown): locator is PlaceInMail {
     const place = locator as PlaceInMail | undefined;
-    return typeof place?.message === "string" && typeof place?.at === "number" && typeof place?.to === "number";
+    return (
+        typeof place?.message === "string" &&
+        typeof place?.part === "number" &&
+        typeof place?.at === "number" &&
+        typeof place?.to === "number"
+    );
 }
 
-/** Every body on screen, whatever it belongs to. */
-function everyDrawn(): MailBodyFinder[] {
-    const found: MailBodyFinder[] = [];
+/** One tree a message has on screen, with the message it belongs to and where the reader would scroll. */
+interface DrawnRoot {
+    finder: MailBodyFinder;
+    /** Its index in the message's own list, which is what a place carries. */
+    part: number;
+    root: HTMLElement;
+    viewport: HTMLElement | undefined;
+}
+
+function rootsOf(finder: MailBodyFinder): DrawnRoot[] {
+    const drawn = finder.drawn();
+    if (!drawn) {
+        return [];
+    }
+    return drawn.roots.map((root, part) => ({ finder, part, root, viewport: drawn.viewport }));
+}
+
+/** Every tree on screen, whatever it belongs to. */
+function everyDrawn(): DrawnRoot[] {
+    const found: DrawnRoot[] = [];
     for (const set of bodies.values()) {
         for (const finder of set) {
-            if (finder.drawn()) {
-                found.push(finder);
-            }
+            found.push(...rootsOf(finder));
         }
     }
     return found;
 }
 
-/** The bodies belonging to one scope, in the order they are drawn in. */
-function drawnFor(scope: string): MailBodyFinder[] {
-    const found: MailBodyFinder[] = [];
+/** What one scope has drawn, in the order it is read in. */
+function drawnFor(scope: string): DrawnRoot[] {
+    const messages: MailBodyFinder[] = [];
     for (const set of bodies.values()) {
         for (const finder of set) {
             if ((finder.messageId === scope || finder.threadId === scope) && finder.drawn()) {
-                found.push(finder);
+                messages.push(finder);
             }
         }
     }
     // Reading order, which for a conversation is the order the messages are in on the screen — and is
     // not the order a `Map` hands its keys back in.
-    return found.sort((left, right) => {
-        const one = left.drawn()?.body;
-        const other = right.drawn()?.body;
+    messages.sort((left, right) => {
+        const one = left.drawn()?.where;
+        const other = right.drawn()?.where;
         if (!one || !other || one === other) {
             return 0;
         }
         return one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
     });
+    return messages.flatMap(rootsOf);
 }
 
 /**
  * Every occurrence of `query` in what this scope has drawn.
  *
- * `named` is whether a hit says which message it is in: a conversation of several needs it — "Anna
- * Meier, 14:03" is the only thing telling one row from another — and one mail on its own does not,
- * because its name is in the pane behind the panel (ADR 0064).
+ * A hit says which message it is in only when the answer covers more than one — "Anna Meier, 14:03" is
+ * the only thing telling one row of a conversation from another, and a single mail's name is in the
+ * pane behind the panel already (ADR 0064).
  */
 export function findInMail(scope: string, query: string): ContainerSearchHit[] {
-    const finders = drawnFor(scope);
-    const named = finders.length > 1;
     const hits: ContainerSearchHit[] = [];
-    for (const finder of finders) {
-        const drawn = finder.drawn();
-        if (!drawn) {
-            continue;
-        }
-        const flow = readTextFlow(drawn.body);
+    const messages = new Set<string>();
+    for (const drawn of drawnFor(scope)) {
+        const flow = readTextFlow(drawn.root);
         for (const hit of findInFlow(flow, query)) {
+            messages.add(drawn.finder.messageId);
             hits.push({
-                id: `${finder.messageId}#${hit.start}`,
+                id: `${drawn.finder.messageId}#${drawn.part}:${hit.start}`,
                 // The **message**, not the scope: clicking this opens the mail these words are in, and
                 // a conversation's places are places in the mails under it.
-                containerId: finder.messageId,
+                containerId: drawn.finder.messageId,
                 type: "mail-message",
-                title: named ? finder.label() : "",
+                title: drawn.finder.label(),
                 // The row is drawn by this plugin (`MailHitRow`), which reads the message's own
                 // container for the face and the sender — so there is nothing useful to say here.
                 icon: null,
                 snippet: snippetAround(flow.text, hit.start, hit.end),
-                locator: { message: finder.messageId, at: hit.start, to: hit.end } satisfies PlaceInMail
+                locator: {
+                    message: drawn.finder.messageId,
+                    part: drawn.part,
+                    at: hit.start,
+                    to: hit.end
+                } satisfies PlaceInMail
             });
         }
     }
-    return hits;
+    return messages.size > 1 ? hits : hits.map((hit) => ({ ...hit, title: "" }));
 }
 
 /**
- * Paints what the panel is listing, message by message, and clears the bodies it is not listing.
+ * Paints what the panel is listing, tree by tree, and clears the ones it is not listing.
  *
- * Over **every** drawn body rather than over the hits, because clearing is the other half of the job:
+ * Over **every** drawn root rather than over the hits, because clearing is the other half of the job:
  * a mail that had three matches and now has none has to be told so, and the hits it no longer has are
  * not in the list to be iterated.
  */
 export function markMail(hits: readonly ContainerSearchHit[], active?: string): void {
-    for (const finder of everyDrawn()) {
-        const drawn = finder.drawn();
-        if (!drawn) {
-            continue;
-        }
-        const mine = hits.filter((hit) => isPlaceInMail(hit.locator) && hit.locator.message === finder.messageId);
+    for (const drawn of everyDrawn()) {
+        const mine = hits.filter(
+            (hit) =>
+                isPlaceInMail(hit.locator) &&
+                hit.locator.message === drawn.finder.messageId &&
+                hit.locator.part === drawn.part
+        );
         if (mine.length === 0) {
-            clearHits(drawn.body);
+            clearHits(drawn.root);
             continue;
         }
         // Read again rather than remembered: a mail's pictures and embedded containers land after the
         // first render, and a map kept from the search would light up the wrong words rather than none.
-        const flow = readTextFlow(drawn.body);
+        const flow = readTextFlow(drawn.root);
         const ranges: Range[] = [];
         let current: Range | undefined;
         for (const hit of mine) {
@@ -190,7 +235,7 @@ export function markMail(hits: readonly ContainerSearchHit[], active?: string): 
                 current = range;
             }
         }
-        paintHits(drawn.body, ranges, current);
+        paintHits(drawn.root, ranges, current);
     }
 }
 
@@ -201,11 +246,11 @@ export function markMail(hits: readonly ContainerSearchHit[], active?: string): 
  */
 export function showInMail(place: PlaceInMail): boolean {
     for (const finder of bodies.get(place.message) ?? []) {
-        const drawn = finder.drawn();
+        const drawn = rootsOf(finder)[place.part];
         if (!drawn) {
             continue;
         }
-        const flow = readTextFlow(drawn.body);
+        const flow = readTextFlow(drawn.root);
         const element = elementOfHit(flow, { start: place.at, end: place.to } satisfies TextHit);
         if (!element) {
             continue;
@@ -213,8 +258,11 @@ export function showInMail(place: PlaceInMail): boolean {
         if (drawn.viewport) {
             // Captured rather than looked up per frame: `revealIn` asks on every one of them while the
             // layout settles, and re-walking a mail sixty times a second to answer would cost more
-            // than the scroll it is steering.
-            void revealIn(drawn.viewport, () => (element.isConnected ? element : null), { align: "center" });
+            // than the scroll it is steering. As a box rather than as the element, because inside a
+            // mail's own frame the two are not the same thing (`boxOnScreen`).
+            void revealIn(drawn.viewport, () => (element.isConnected ? boxOnScreen(element) : null), {
+                align: "center"
+            });
         }
         return true;
     }

@@ -197,9 +197,37 @@ export function inlineReferences(html: string): string[] {
  */
 export function renderableDocument(
     body: string,
-    theme: { foreground: string; background: string; dark: boolean; border?: string }
+    theme: {
+        foreground: string;
+        background: string;
+        dark: boolean;
+        border?: string;
+        /** The reader's accent, for the `Ctrl+F` marks. Optional: a document with none simply has none. */
+        primary?: string;
+        primaryForeground?: string;
+    }
 ): string {
     const thumb = theme.border || (theme.dark ? "#454545" : "#d4d4d4");
+    /**
+     * The find marks, restated in here.
+     *
+     * A highlight is styled by the document the words are in, and this document is nobody's shadow
+     * root — so `base.css` does not reach it however the frame is styled from outside. The *ranges*
+     * come from the page around it (`@note/ui/lib/find-text`), which can reach this document because
+     * the frame is same-origin; only the rule has to live here. No accent, no marks: a reader whose
+     * theme could not be read gets the list and the scroll, which is the part that matters.
+     */
+    const marks = theme.primary
+        ? `
+  ::highlight(note-find) {
+    background-color: color-mix(in oklab, ${theme.primary} 28%, transparent);
+    color: ${theme.foreground};
+  }
+  ::highlight(note-find-active) {
+    background-color: ${theme.primary};
+    color: ${theme.primaryForeground || theme.background};
+  }`
+        : "";
     return `<!doctype html>
 <html>
 <head>
@@ -277,7 +305,7 @@ export function renderableDocument(
     border-radius: 3px;
     opacity: 0.4;
   }
-  a { color: inherit; }
+  a { color: inherit; }${marks}
   blockquote {
     margin: 0.5rem 0;
     padding-left: 0.75rem;

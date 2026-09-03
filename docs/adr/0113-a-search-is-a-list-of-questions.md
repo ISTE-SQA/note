@@ -135,9 +135,13 @@ hit's id is its mailbox and uid, or its message id.
   in `<mark>`; that means inserting elements into a tree a renderer owns and is how a highlight
   survives into the next patch as a stray element. Such a browser gets the list and the scroll, which
   is the part that cannot be done any other way.
-- **A mail drawn as its original HTML is not searched in.** That body is a sandboxed frame — a
-  document of its own, with a highlight registry of its own. The mail is still a container with an
-  index row, so the folder's section still finds it.
+- **A mail drawn as its original HTML _is_ searched in**, which this section said it was not, for one
+  day. The frame carries `allow-same-origin` — `MailHtmlView.vue` explains why, and why it is not a
+  hole without `allow-scripts` — so the page around it can read that document, and the only real
+  consequences are that a message hands over a **list** of trees rather than one, that ranges are
+  grouped by the document they live in before the registry is asked to paint them, and that the
+  `::highlight()` rule is restated inside the frame's own stylesheet, since a highlight is styled by
+  the document the words are in.
 - **The global palette does not take scopes.** `Mod+K` from inside a room could prefer that room; it
   is a question about the whole instance and the change would be a different decision from this one.
 - **A section is a heading over a ranked list, not a complete set.** Paging is per section, so a

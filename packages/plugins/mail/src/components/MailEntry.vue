@@ -55,7 +55,7 @@ function onHeaderClick(): void {
  * `drawn()` answers nothing while the message is collapsed, which is the truth and is what makes a
  * conversation's search cover the mails it has open and no others.
  */
-const bodyEl = useTemplateRef<{ $el?: HTMLElement }>("bodyEl");
+const bodyEl = useTemplateRef<{ $el?: HTMLElement; frameBody?: () => HTMLElement | undefined }>("bodyEl");
 
 onBeforeUnmount(
     registerBody({
@@ -66,12 +66,19 @@ onBeforeUnmount(
         label: () => `${senderLabel(props.info)} · ${whenLabel(props.info.date)}`,
         drawn() {
             const body = props.open ? bodyEl.value?.$el : undefined;
-            return body
-                ? {
-                      body,
-                      viewport: (body.closest("[data-slot=scroll-area-viewport]") as HTMLElement | null) ?? undefined
-                  }
-                : undefined;
+            if (!body) {
+                return undefined;
+            }
+            // The sender's document first, then the page around it: that is the order they are read
+            // in, and a mail written as plain text has only the second.
+            const frame = bodyEl.value?.frameBody?.();
+            return {
+                roots: frame ? [frame, body] : [body],
+                where: body,
+                // From `body` and never from the frame: `closest` stops at the document it started in,
+                // and the scroller this mail sits in is out here.
+                viewport: (body.closest("[data-slot=scroll-area-viewport]") as HTMLElement | null) ?? undefined
+            };
         }
     })
 );

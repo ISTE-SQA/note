@@ -86,7 +86,14 @@ const UNMEASURABLE_HEIGHT = 384;
  * A mail that sets its own colours overrides these; one that sets none stops being a white rectangle
  * in a dark window.
  */
-function themeColours(): { foreground: string; background: string; border: string; dark: boolean } {
+function themeColours(): {
+    foreground: string;
+    background: string;
+    border: string;
+    primary: string;
+    primaryForeground: string;
+    dark: boolean;
+} {
     const host = props.ctx.root.host;
     const styles = getComputedStyle(host);
     const value = (token: string, fallback: string): string => styles.getPropertyValue(token).trim() || fallback;
@@ -94,9 +101,25 @@ function themeColours(): { foreground: string; background: string; border: strin
         foreground: value("--foreground", dark.value ? "#e7e7e7" : "#111111"),
         background: value("--background", dark.value ? "#101010" : "#ffffff"),
         border: value("--border", dark.value ? "#454545" : "#d4d4d4"),
+        // Only for the find marks, and only the accent: a mail is not styled in the reader's colours,
+        // it is styled in the sender's.
+        primary: value("--primary", ""),
+        primaryForeground: value("--primary-foreground", ""),
         dark: dark.value
     };
 }
+
+/**
+ * The sender's document, for the reader's `Ctrl+F` (ADR 0113).
+ *
+ * Handed up rather than searched here: what the panel asks is "where in this message", and a message
+ * is this frame *and* the page around it — the attachment strip, an invitation drawn as an event. Only
+ * `MailEntry.vue` has both. Reading it is the same access `measure()` already needs, and the frame
+ * carries no `allow-scripts`, so nothing in here can use the origin it is given.
+ */
+defineExpose({
+    body: (): HTMLElement | undefined => frame.value?.contentDocument?.body ?? undefined
+});
 
 function draw(): void {
     const element = frame.value;

@@ -23,17 +23,39 @@ afterEach(() => {
     document.body.replaceChildren();
 });
 
-/** One drawn message body, in document order after whatever came before it. */
-function draw(messageId: string, html: string, options: { threadId?: string; open?: boolean } = {}): HTMLElement {
+/**
+ * One drawn message, in document order after whatever came before it.
+ *
+ * `original` is the sender's own HTML, which is drawn in a frame of its own — a second root for the
+ * same message, ahead of the page around it. A plain `<div>` stands in for it here: what the code
+ * under test cares about is that a message can have more than one tree, not which document each is in.
+ */
+function draw(
+    messageId: string,
+    html: string,
+    options: { threadId?: string; open?: boolean; original?: string } = {}
+): HTMLElement {
     const body = document.createElement("div");
     body.innerHTML = html;
     document.body.append(body);
+    const frame = document.createElement("div");
+    if (options.original !== undefined) {
+        frame.innerHTML = options.original;
+        document.body.append(frame);
+    }
     releases.push(
         registerBody({
             messageId,
             ...(options.threadId ? { threadId: options.threadId } : {}),
             label: () => `sender of ${messageId.slice(-2)}`,
-            drawn: () => (options.open === false ? undefined : { body, viewport: undefined })
+            drawn: () =>
+                options.open === false
+                    ? undefined
+                    : {
+                          roots: options.original !== undefined ? [frame, body] : [body],
+                          where: body,
+                          viewport: undefined
+                      }
         })
     );
     return body;
@@ -75,6 +97,22 @@ describe("finding words in the mail on screen", () => {
     it("quotes the match, with the mark the shell renders", () => {
         draw(first, "<p>please restart the deployment pipeline today</p>");
         expect(findInMail(first, "pipeline")[0]!.snippet).toContain("<mark>pipeline</mark>");
+    });
+
+    it("searches the mail as the sender wrote it, and the page around it", () => {
+        // The original is a document of its own — same-origin, so the panel reaches it — and the page
+        // around it holds what the message has that the sender did not write: its attachments, an
+        // invitation drawn as the event it is.
+        draw(first, "<p>invoice.pdf</p>", { original: "<p>the deployment ran</p>" });
+
+        const hits = findInMail(first, "deployment");
+        expect(hits).toHaveLength(1);
+        expect((hits[0]!.locator as { part: number }).part).toBe(0);
+
+        // One message, so no row says which message it is in — however many trees it was drawn as.
+        const both = findInMail(first, "deployment").concat(findInMail(first, "invoice"));
+        expect(both.map((hit) => hit.title)).toEqual(["", ""]);
+        expect((findInMail(first, "invoice")[0]!.locator as { part: number }).part).toBe(1);
     });
 
     it("clears a body it is no longer listing, and survives having nothing to clear", () => {

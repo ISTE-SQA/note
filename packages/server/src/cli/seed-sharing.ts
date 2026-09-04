@@ -1,17 +1,18 @@
-import { sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { hashPassword } from "../auth/passwords.js";
 import { loadConfig } from "../config.js";
 import { createDatabase } from "../db/index.js";
-import { identities, users } from "../db/schema.js";
+import { containers as containerRows, identities, users } from "../db/schema.js";
 import { buildApp } from "../http/app.js";
 import type { ContainerService } from "../containers/service.js";
 import type { SharingService } from "../containers/sharing.js";
 import type { ContentWriter } from "../containers/content.js";
+import type { App } from "../http/app.js";
 
 /**
- * Test data for sharing (ADR 0116): a second person, who shares a folder with you and has one of
- * yours shared with them.
+ * Test data for sharing (ADR 0116): a second person, who shares two folders with you, has one of
+ * yours shared with them, and mirrors the same wiki you do.
  *
  * Sharing is the one feature nobody can try alone. Every other thing in the product can be looked at
  * on a development instance with one account; a share needs two, in both directions, with something
@@ -25,6 +26,9 @@ import type { ContentWriter } from "../containers/content.js";
  * **Idempotent, and it makes nothing it cannot find.** Everything is looked up by title first, so
  * running it twice leaves one of each rather than two — which matters because the thing it seeds is
  * a sidebar, and a sidebar with four folders called "Shared by Robin" tests nothing.
+ *
+ * The wiki is the half that is only ever wrong in production, and the reason it is here rather than
+ * in a comment: a shared subtree that a **plugin service** keeps filling in. See {@link ensureSameWiki}.
  *
  * It goes through `ContainerService` and `SharingService` rather than writing rows, deliberately: the
  * containment tree is a CRDT with SQL mirrored from it (ADR 0040), so an `insert` here would make
@@ -99,15 +103,117 @@ async function main(): Promise<void> {
         );
         await addGrant(sharing, you.id, yours.id, partner.id, "edit");
 
+        // --- the wiki you both mirror ---------------------------------------------------------------
+        const wiki = await ensureSameWiki(app, db, containers, you.id, partner.id, theirRoot.id);
+        if (wiki) {
+            await addGrant(sharing, partner.id, wiki.id, you.id, "view");
+        }
+
         console.log(`Signed in as ${target}, you now have:`);
         console.log(`  · “Robin's plans” shared with you at edit, and “Robin's reading list” at view`);
         console.log(`  · “Shared with Robin” in your own tree, shared out at edit`);
+        if (wiki) {
+            console.log(`  · “${wiki.title}” — the same wiki, mirrored under their account and shared at view`);
+        } else {
+            console.log("  · no wiki: this account mirrors none, so there was nothing to point them at");
+        }
         console.log("");
         console.log(`The other account is ${partnerEmail} / ${partnerPassword}`);
     } finally {
         await app.close();
         await close();
     }
+}
+
+/**
+ * The wiki this account already mirrors, mirrored under the other account too and shared back.
+ *
+ * A shared *folder* is the easy half of ADR 0116 and the seeded pair above covers it. This is the
+ * other half, and the one that is only ever wrong in production: a subtree that a **plugin service**
+ * fills in, inside somebody else's tree. The mediawiki service reaches containers by their declared
+ * type and not by who owns them (`AclService.resolveService`), so it mirrors Robin's site exactly as
+ * it mirrors yours — and every page it makes belongs to Robin, because ownership follows the tree,
+ * while you read all of it through one grant on the site at the top.
+ *
+ * It is the same wiki on purpose. Two mirrors of one source, side by side under two accounts, is what
+ * makes the shared copy legible as a *copy* rather than as a folder that happens to have pages in it.
+ *
+ * Only the site's settings are copied — its address, how it signs in, how wide a window it keeps —
+ * plus its credentials, which are re-sealed into the new container by the same split that stores them
+ * when somebody fills the dialog in. The mirror's own bookkeeping (what it has seen, when it last
+ * looked) is left behind: that is this container's memory of its own passes, not part of the wiki.
+ *
+ * Nothing happens if this account mirrors no wiki. A development instance without the plugin is the
+ * ordinary case, and a seed command that fails there is a seed command nobody runs.
+ */
+async function ensureSameWiki(
+    app: App,
+    db: ReturnType<typeof createDatabase>["db"],
+    containers: ContainerService,
+    yourId: string,
+    partnerId: string,
+    theirRoot: string
+): Promise<{ id: string; title: string } | undefined> {
+    const [source] = await db
+        .select({ id: containerRows.id, title: containerRows.title, config: containerRows.config })
+        .from(containerRows)
+        .where(
+            and(
+                eq(containerRows.type, SITE),
+                eq(containerRows.ownerId, yourId),
+                isNull(containerRows.deletedAt),
+                isNull(containerRows.linkTargetId)
+            )
+        )
+        .orderBy(asc(containerRows.createdAt))
+        .limit(1);
+    if (!source) {
+        return undefined;
+    }
+
+    const descriptor = await app.server.containerTypes.describeType(SITE);
+    const settings = siteSettings(source.config);
+    const secrets = await app.server.secrets.values(source.id, descriptor.pluginId);
+
+    const page = await containers.children(partnerId, theirRoot, { limit: 500, includeDeleted: false });
+    const existing = page.items.find((item) => item.title === source.title && item.type === SITE);
+    if (existing) {
+        // Kept in step rather than left as it was found: an address edited on your own site after an
+        // earlier run would otherwise leave the shared copy quietly mirroring a wiki that has moved.
+        // Merged, not replaced — everything the mirror has written about its own passes stays.
+        const current = (existing.config ?? {}) as Record<string, unknown>;
+        const stale = Object.entries(settings).some(([key, value]) => current[key] !== value);
+        if (stale) {
+            await containers.update(partnerId, existing.id, { config: { ...current, ...settings, ...secrets } });
+        }
+        return { id: existing.id, title: existing.title };
+    }
+
+    const made = await containers.create(partnerId, {
+        type: SITE,
+        parentId: theirRoot,
+        title: source.title,
+        icon: null,
+        // The credentials go in with the settings and are taken straight back out by `splitSecrets`,
+        // which is the only way anything writes a container's secrets.
+        config: { ...settings, ...secrets },
+        linkTo: null
+    });
+    return { id: made.id, title: made.title };
+}
+
+const SITE = "mediawiki-site";
+
+/** What a site *is*, as against what its mirror has learnt since. */
+function siteSettings(config: unknown): Record<string, unknown> {
+    const source = (config ?? {}) as Record<string, unknown>;
+    const settings: Record<string, unknown> = {};
+    for (const key of ["url", "auth", "username", "namespace", "pages", "categories"]) {
+        if (key in source) {
+            settings[key] = source[key];
+        }
+    }
+    return settings;
 }
 
 /**

@@ -252,6 +252,44 @@ mode, and not through any action here.`
             // Copying a mirrored page would make a second one that no longer tracks the wiki. Reading
             // it and pasting from it is what §7.8 asks for, and that is the renderer's job, not a copy.
             copyable: false,
+            /**
+             * The two the page view already calls — declared, and declared at `view`.
+             *
+             * They were neither, and that was a bug with one symptom: a wiki **shared** with somebody
+             * (ADR 0116) said "This requires edit permission" on every page. An action a manifest does
+             * not name is checked at `edit` by the platform, which is the right default and the wrong
+             * answer here, because the ordinary state of a mirrored wiki is a row with no text in it
+             * (see the skill above) and opening one is what fetches it. The owner never noticed: they
+             * hold `admin` over their own tree.
+             *
+             * `view` is what these cost, and — since the RPC body's `permission` stopped defaulting to
+             * `edit` over the top of every declaration — saying so is what makes it true. Nothing is
+             * loosened by it. Both are pulls, in the
+             * direction §7.8's mirror runs — one page, or the page list — and neither can put anything
+             * on the wiki or anything of the caller's into the tree: what arrives is what the wiki
+             * says, translated, in a container whose content is by definition the wiki's. A reader who
+             * may see the page may fill it in; a reader who may not, still may not.
+             */
+            actions: [
+                {
+                    id: "refresh",
+                    /** The site's listing pass, asked for from a page in it. Bounded. */
+                    risk: "write",
+                    name: "Check for changes now",
+                    icon: "refresh-cw",
+                    description: "Re-read this wiki's page list. The server does this on its own every five minutes.",
+                    permission: "view"
+                },
+                {
+                    id: "page",
+                    /** One page's text. What opening an unfetched page does by itself. */
+                    risk: "write",
+                    name: "Fetch this page's text",
+                    icon: "download",
+                    description: "Reads this one page from the wiki. Opening a page that has none does this anyway.",
+                    permission: "view"
+                }
+            ],
             crdt: { schema: "document@1" }
         },
         {

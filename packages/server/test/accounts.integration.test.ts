@@ -833,6 +833,34 @@ describe("calling a plugin service", () => {
         expect(undeclared.statusCode).toBe(403);
         neverForwarded("somethingElse");
 
+        // A call that says nothing about what it costs is charged the declaration, not `edit`. This
+        // is the shape of every frontend call in the repo — no plugin passes `permission` — and while
+        // the field defaulted to `edit` in the schema, that default quietly outranked every `view` a
+        // manifest declared. A wiki shared read-only could not fetch the page somebody opened.
+        lastCall = undefined;
+        callsByAction.clear();
+        const silent = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "folder.refresh" }
+        });
+        expect(silent.statusCode).toBe(200);
+        expect(forwarded("folder.refresh")?.body).toMatchObject({ action: "folder.refresh" });
+
+        // Saying nothing about an action nobody declared is still `edit`, which is the half of that
+        // default worth keeping.
+        lastCall = undefined;
+        callsByAction.clear();
+        const silentUndeclared = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "somethingElse" }
+        });
+        expect(silentUndeclared.statusCode).toBe(403);
+        neverForwarded("somethingElse");
+
         // And a caller may still ask for a *stricter* check than the manifest declares.
         const stricter = await app.server.inject({
             method: "POST",

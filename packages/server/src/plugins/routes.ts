@@ -240,10 +240,16 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             // permission: "view"}` and have the platform authorise it, then forward the call over the
             // plugin's own service token. An action the manifest does not declare gets `edit`, so a
             // plugin that adds one without saying what it costs does not get the cheapest answer.
+            //
+            // A request that says nothing gets the declaration, and that is a fix rather than a
+            // detail: the field used to *default* to `edit` in the schema, which meant the answer was
+            // `edit` for every call any plugin frontend has ever made — none of them passes it — and
+            // no declaration of `view` had any effect outside the agent and the context menu. What it
+            // cost is in the field's own comment.
             const declared = descriptor.actions.find((action) => action.id === request.body.action)?.permission;
             const required = declared ?? "edit";
             const asked = request.body.permission;
-            const level = permissionAtLeast(asked, required) ? asked : required;
+            const level = asked && permissionAtLeast(asked, required) ? asked : required;
             await app.aclService.require(userId, request.body.containerId, level);
             const result = await registry.callBackend(request.params.id, {
                 ...request.body,

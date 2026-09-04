@@ -231,6 +231,13 @@ export class SharingService {
      * address and nothing else ({@link UserSummary}), disabled accounts are left out, and `ids`
      * resolves what is already written down — the subjects of existing grants — whether or not they
      * match the search.
+     *
+     * **Ranked, not alphabetical.** A substring search over an instance with real history matches far
+     * more than a page — every address containing an `r` is a match for `r` — so the order decides
+     * what is found and what may as well not exist. Sorted by name, a search for "Robin" put twenty
+     * accounts called `acct-1786904480144-owner@…` above Robin, which reads as the directory not
+     * working. The person whose name or address *starts* with what was typed comes first, whoever
+     * matches at a word boundary after that, and everything that merely contains it last.
      */
     async directory(options: { q?: string; ids?: readonly string[]; limit: number }): Promise<UserSummary[]> {
         const query = options.q?.trim();
@@ -251,9 +258,45 @@ export class SharingService {
             .select({ id: users.id, displayName: users.displayName, email: users.email })
             .from(users)
             .where(where ? and(isNull(users.disabledAt), where) : isNull(users.disabledAt))
-            .orderBy(sql`lower(${users.displayName})`)
+            .orderBy(this.relevance(query, ids), sql`lower(${users.displayName})`, users.email)
             .limit(options.limit + ids.length);
         return rows;
+    }
+
+    /**
+     * How well a row answers what was typed: 0 best, 4 worst.
+     *
+     * In SQL rather than in JavaScript because it has to run *before* the limit — ranking the page the
+     * database happened to return is ranking the wrong twenty-five rows, which is the bug this exists
+     * to fix.
+     *
+     * The word-boundary tier is a list of `like`s rather than a regular expression on purpose: every
+     * separator an address or a name is built from is spelled out, and the term goes in as a bound
+     * parameter with `like`'s own wildcards escaped. A `similar to` would be shorter and would turn a
+     * bracket typed into the search box into a failed query.
+     */
+    private relevance(query: string | undefined, ids: readonly string[]) {
+        const term = query?.toLowerCase() ?? "";
+        if (term.length === 0) {
+            return sql`0`;
+        }
+        const starts = escapeLike(term) + "%";
+        const boundary = sql.join(
+            [" ", ".", "_", "@", "+", "-"].flatMap((separator) => {
+                const pattern = `%${escapeLike(separator + term)}%`;
+                return [sql`lower(${users.displayName}) like ${pattern}`, sql`lower(${users.email}) like ${pattern}`];
+            }),
+            sql` or `
+        );
+        // An id the caller already named is not a search result at all — it is the dialog asking what
+        // somebody it is already showing is called — so it is never crowded out by one.
+        const named = ids.length > 0 ? sql`when ${inArray(users.id, [...ids])} then 0 ` : sql``;
+        return sql`case
+            ${named}when lower(${users.email}) = ${term} or lower(${users.displayName}) = ${term} then 1
+            when lower(${users.displayName}) like ${starts} or lower(${users.email}) like ${starts} then 2
+            when ${boundary} then 3
+            else 4
+        end`;
     }
 
     /** The container, if this account owns it. The one check every write in this file starts with. */

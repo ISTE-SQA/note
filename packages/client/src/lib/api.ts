@@ -100,7 +100,10 @@ export interface PluginRpcRequestInput {
     containerId: string;
     action: string;
     payload?: unknown;
-    /** The permission the platform should require on that container. Defaults to `edit`. */
+    /**
+     * A stricter check than the action's own. Omitted — the ordinary case — means the platform
+     * charges what the manifest declares the action costs, and `edit` for one no manifest declares.
+     */
     permission?: PermissionLevel;
 }
 

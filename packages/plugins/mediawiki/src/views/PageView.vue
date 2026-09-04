@@ -103,6 +103,8 @@ async function loadNeighbours(): Promise<void> {
 async function refresh(): Promise<void> {
     refreshing.value = true;
     try {
+        // No `permission` here on purpose: what this costs is the manifest's to say (`view`, for both
+        // of this type's actions), and the platform reads it from there.
         await props.ctx.rpc({ containerId: props.ctx.containerId, action: "refresh" });
         await Promise.all([load(), loadNeighbours()]);
     } catch (error) {

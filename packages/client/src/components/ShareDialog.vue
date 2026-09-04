@@ -131,6 +131,17 @@ function add(person: UserSummary): void {
     matches.value = [];
 }
 
+/**
+ * The address, when it says something the name does not.
+ *
+ * An account whose display name *is* its address — every account made by a script, which on a
+ * development instance is most of them — was drawn as that address twice on one row, once in the
+ * text colour and once in the muted one, which reads as a rendering fault.
+ */
+function addressOf(person: UserSummary): string {
+    return person.displayName.trim().toLowerCase() === person.email.trim().toLowerCase() ? "" : person.email;
+}
+
 function remove(userId: string): void {
     draft.value = draft.value.filter((entry) => entry.user.id !== userId);
 }
@@ -224,9 +235,19 @@ async function leave(): Promise<void> {
                         The results are a list under the box rather than a popover: the dialog is
                         already a layer, and a menu over a dialog over a sidebar is where a click
                         lands on the wrong one of the three.
+
+                        The bound is on the *viewport*, not on this box: a `max-h` on a ScrollArea
+                        leaves its `height: 100%` viewport with nothing definite to resolve against,
+                        so it takes its content's height and scrolls nothing — and here, where nothing
+                        above it clips, twenty-five matches were drawn straight down over the dialog
+                        and out of the bottom of it.
                     -->
-                    <div v-if="query.trim().length > 0" class="rounded-md border" data-testid="share-matches">
-                        <ScrollArea class="max-h-40">
+                    <div
+                        v-if="query.trim().length > 0"
+                        class="overflow-hidden rounded-md border"
+                        data-testid="share-matches"
+                    >
+                        <ScrollArea class="[&>[data-slot=scroll-area-viewport]]:max-h-56">
                             <button
                                 v-for="person in offerable"
                                 :key="person.id"
@@ -237,8 +258,11 @@ async function leave(): Promise<void> {
                             >
                                 <Plus class="size-4 shrink-0 text-muted-foreground" />
                                 <span class="truncate">{{ person.displayName }}</span>
-                                <span class="ml-auto truncate pl-2 text-xs text-muted-foreground">
-                                    {{ person.email }}
+                                <span
+                                    v-if="addressOf(person)"
+                                    class="ml-auto truncate pl-2 text-xs text-muted-foreground"
+                                >
+                                    {{ addressOf(person) }}
                                 </span>
                             </button>
                             <p
@@ -256,7 +280,9 @@ async function leave(): Promise<void> {
                 <div class="flex flex-col gap-1" data-testid="share-people">
                     <div class="flex h-10 items-center gap-2 px-1 text-sm">
                         <span class="truncate">{{ sharing.owner.displayName }}</span>
-                        <span class="truncate text-xs text-muted-foreground">{{ sharing.owner.email }}</span>
+                        <span v-if="addressOf(sharing.owner)" class="truncate text-xs text-muted-foreground">
+                            {{ addressOf(sharing.owner) }}
+                        </span>
                         <span class="ml-auto shrink-0 text-xs text-muted-foreground">Owner</span>
                     </div>
 
@@ -267,9 +293,12 @@ async function leave(): Promise<void> {
                         :data-user-id="entry.user.id"
                     >
                         <span class="truncate">{{ entry.user.displayName }}</span>
-                        <span class="hidden truncate text-xs text-muted-foreground sm:inline">{{
-                            entry.user.email
-                        }}</span>
+                        <span
+                            v-if="addressOf(entry.user)"
+                            class="hidden truncate text-xs text-muted-foreground sm:inline"
+                        >
+                            {{ addressOf(entry.user) }}
+                        </span>
                         <div class="ml-auto flex shrink-0 items-center gap-1">
                             <Select
                                 v-if="sharing.mayManage"

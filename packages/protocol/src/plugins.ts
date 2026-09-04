@@ -752,11 +752,21 @@ export const pluginRpcRequestSchema = z.object({
         .regex(/^[a-z][a-zA-Z0-9.]*$/, "Actions look like `send` or `folder.refresh`"),
     payload: z.unknown().optional(),
     /**
-     * The permission the action needs on that container. Declared by the caller and **checked by the
-     * platform**, which sounds backwards until you notice the caller is the plugin's own frontend
-     * asking for a stricter check than the default — a plugin cannot lower it below `view`.
+     * A **stricter** check than the action's own, when the caller wants one. Omitted is the ordinary
+     * case and means "what the manifest says this action costs" — `edit` for an action no manifest
+     * declares, which is the safe answer for something nobody has classified.
+     *
+     * It is only ever a floor raised, never lowered: the platform takes the stricter of this and the
+     * declaration, so a frontend cannot buy a cheap check for an expensive action.
+     *
+     * **It used to default to `edit`**, and that default silently outranked every declaration in every
+     * manifest, because no plugin frontend in the repo passes this field. The symptom was a mirror
+     * shared read-only (ADR 0116): the wiki page view calls its service to fetch the page somebody has
+     * just opened, that call arrived asking for `edit`, and the reader — who may read the page, and
+     * whose fetch only ever copies the wiki into it — was refused. `refresh` on a shared chat channel
+     * was the same bug waiting to be found.
      */
-    permission: z.enum(permissionLevels).default("edit")
+    permission: z.enum(permissionLevels).optional()
 });
 
 export type PluginRpcRequest = z.infer<typeof pluginRpcRequestSchema>;

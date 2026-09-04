@@ -11043,3 +11043,45 @@ scrolls to the words, makes that one the current match and opens no tab. The pag
 above (`01a06207-…`) is not a container in this instance — `GET` answers "No such container" — which is
 the likeliest thing to have gone wrong in a browser run that reported no sections at all. The runbook
 is `019ffada-1274-7913-9596-2935988f7551`.
+
+## 2026-09-04, later — sharing, part two: the picker, the wiki, and what an action costs
+
+Three things the first sharing pass left broken, all found by looking at it rather than by a test.
+
+**The share picker listed the instance alphabetically.** `SharingService.directory` matched a
+substring and ordered by display name, so on an instance with real history — every `acct-…`,
+`blob-…` and `atest-…` account a test run has ever left behind — typing `r` put twenty of them above
+Robin, and typing a name did no better. It ranks now, in SQL and therefore **before the limit**:
+exact, then a prefix of the name or the address, then a match at a word boundary (a list of `like`s
+over ` . _ @ + -`, not a `similar to`, so a bracket typed into the box cannot fail the query), then
+the rest. Ids named by the caller sort first of all and are never crowded out.
+
+**And it drew the results outside the dialog.** `max-h-40` on a `ScrollArea` is the
+known trap: the viewport is `height: 100%`, a percentage against an indefinite box resolves
+to `auto`, so it was as tall as its twenty-five rows and nothing above it clipped. The bound belongs
+on the viewport (`[&>[data-slot=scroll-area-viewport]]:max-h-56`). Measured after: viewport 224px,
+`scrollHeight` 864, entirely inside a 572px dialog. The row also stopped drawing the address twice
+for accounts whose display name _is_ their address, which is most of a development instance's.
+
+**`npm run seed:sharing` now mirrors the same wiki under Robin's account and shares it back.** It
+copies the site's settings and credentials from whichever `mediawiki-site` the target owns — never
+the mirror's own bookkeeping — and if the target mirrors none, it says so and skips. It is the case
+worth having as a fixture: a shared subtree that a **plugin service** fills in. The service reaches
+containers by declared type rather than by owner, so it mirrored Robin's site within seconds, and
+every page it made belongs to Robin while the reader sees all of it through one grant at the top.
+
+**Which found the real bug: a plugin RPC cost `edit` whatever its manifest said.** `permission` in
+`pluginRpcRequestSchema` defaulted to `"edit"`, and the route takes the **stricter** of the body and
+the declaration — so since no plugin frontend in the repo passes the field, every declaration of
+`view` was dead outside the context menu and the agent. Opening a wiki page fetches it (ADR 0023), so
+a wiki shared read-only said "This requires edit permission" on every page in it. The field is now
+optional and omitted means _what the manifest says_; `edit` remains the answer for an action nobody
+declared. `mediawiki-page` declares its two — `refresh` and `page`, both `view`, both pulls that can
+only ever copy the wiki into a container whose content is by definition the wiki's.
+
+The same latent bug was sitting under `rocketchat-channel.refresh` and every other `view` action a
+view calls, and is fixed by the same line. Guarded now in `accounts.integration.test.ts`: a call that
+says nothing is charged the declaration, and one for an undeclared action still costs `edit`.
+
+Gate: typecheck, eslint, prettier clean; 577 server, 1454 packages, 536 client+desktop; 138 e2e
+(10 skipped, the agent specs); 23 offline.

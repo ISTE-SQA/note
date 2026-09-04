@@ -145,6 +145,8 @@ describe("the first-party manifests", () => {
             "mail:contacts.sendInvitation": "never",
             "mail:mail-account.importHistory": "confirm",
             "mail:mail-account.stopImport": "write",
+            "mediawiki:mediawiki-page.page": "write",
+            "mediawiki:mediawiki-page.refresh": "write",
             "mediawiki:mediawiki-site.fetchAllPages": "confirm",
             "mediawiki:mediawiki-site.fetchEverything": "confirm",
             "mediawiki:mediawiki-site.refresh": "write",

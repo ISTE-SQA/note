@@ -2,6 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-05, later: inheritance no longer breaks, and `container.inherit_acl` is gone.**
+
+The flag stopped a permission walk climbing past a container — the private pocket inside a shared
+folder. **Nothing could set it.** `PUT /acl` took an `inherit` field, `SharingService.setInherit`
+enforced that only the owner could send it, and no caller in `packages/client` ever did; the sharing
+dialog read inherited grants and offered no control over them. Nothing said when it _was_ set either:
+a folder's dialog promises "everything inside this is shared too", and a break made that false with no
+marker on the parent and none on the row. On the development instance, 92,593 containers and not one
+with it set. ADR 0118 has the reasoning; what a share means now is the whole subtree, and something
+that should not be shared is not put in a shared folder.
+
+What went with it: the `where chain.inherit_acl` stop condition in every recursive walk,
+`AclService.setInherit`/`onInheritChanged`, `SharingService.setInherit`, `TreeService.resplit`, the
+`inherit` field of both ACL DTOs, and `AclService.aclRootOf` — whose replacement, `TreeService.rootOf`,
+is not a walk at all but a read of `container.root_id`. The `admin` requirement in
+`assertMayReparent` went too: with one root per account and no break, every move that passes the
+cross-tree refusal (ADR 0116) is a move inside one set of grants, so there was nothing left for it to
+protect. The column was dropped by folding the migration into `drizzle/0000_init.sql`, and the folded
+baseline was proved against the live database through `information_schema` — 297 columns, 89 indexes,
+79 constraints, identical.
+
+Two tests were deleted rather than rewritten, because their subject was the break: the listing that
+omitted an unreadable child, and the search that stopped at a sealed document. Neither case can be
+constructed any more — which also settles the last line of the audit entry below: an `edit` grantee
+can no longer trash a subfolder they have never seen, because there is no longer a way for one to
+exist inside a folder they can read.
+
 **2026-09-05: sharing was audited the day after it shipped, and two doors beside it were closed.**
 
 `SharingService` held — only the owner shares, ownership follows the tree, nothing crosses trees, a

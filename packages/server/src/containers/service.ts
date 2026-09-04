@@ -589,7 +589,7 @@ export class ContainerService {
             throw badRequest("A container cannot be moved to the top level");
         }
         await this.acl.requireActor(actor, request.parentId, "edit");
-        await this.assertMayReparent(actor, containerId, request.parentId);
+        await this.assertMayReparent(containerId, request.parentId);
         // Warmed before the transaction opens: the type map is read inside it, and a cold cache would
         // have the transaction waiting on a second connection from the same pool.
         await this.types.ready();
@@ -654,25 +654,18 @@ export class ContainerService {
     }
 
     /**
-     * Whether this actor may move the container to a parent governed by different grants.
+     * Whether the container may be moved under this parent.
      *
-     * Re-parenting is a sharing decision wearing a different hat. A container inherits its permissions
-     * from where it sits, so carrying one into another part of the tree hands it to everybody who can
-     * read *that* part — which is exactly what `PUT /acl` requires `admin` for, and what `move` used
-     * to do for `edit`. A collaborator with `edit` on somebody's folder could take a document out of it
-     * and into their own, where their own grantees could read it, and the owner would see nothing
-     * unusual: they still own the row, so they keep `admin` on it.
+     * One rule, and it is about ownership rather than about grants — see below.
      *
-     * Two cases are deliberately left at `edit`, because neither changes who can see anything:
-     *
-     * - **Reordering, and any move inside the same governing chain.** Both parents resolve to the same
-     *   ACL root, so the same grants applied before and apply after. This is the common case — dragging
-     *   a document between two folders of a project that was shared as a whole — and requiring `admin`
-     *   for it would make ordinary collaboration need ownership.
-     * - **A container that does not inherit.** Its grants are its own wherever it sits, so moving it
-     *   tells nobody anything new.
+     * There used to be a second: a move that carried a container from under one set of grants to under
+     * another was a sharing decision wearing a different hat, so it asked for `admin`. Nothing can
+     * reach that case any more. Inheritance does not break (ADR 0118) and an account has exactly one
+     * root, so every move that survives the check below is a move inside one tree, where the grants
+     * that governed the container before are the ones that govern it after. Moving something between
+     * two folders of a project shared as a whole tells nobody anything they could not already read.
      */
-    private async assertMayReparent(actor: Actor, containerId: string, parentId: string): Promise<void> {
+    private async assertMayReparent(containerId: string, parentId: string): Promise<void> {
         const container = await this.row(containerId);
         const parent = await this.row(parentId);
         /*
@@ -690,14 +683,6 @@ export class ContainerService {
         if (parent.ownerId !== container.ownerId) {
             throw forbidden("A container cannot be moved into somebody else's tree. Make a link instead.");
         }
-        if (container.parentId === parentId || !container.inheritAcl) {
-            return;
-        }
-        const [from, to] = await Promise.all([this.acl.aclRootOf(containerId), this.acl.aclRootOf(parentId)]);
-        if (from === to) {
-            return;
-        }
-        await this.acl.requireActor(actor, containerId, "admin");
     }
 
     /**

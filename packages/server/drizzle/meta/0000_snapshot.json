@@ -1296,13 +1296,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "inherit_acl": {
-          "name": "inherit_acl",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",

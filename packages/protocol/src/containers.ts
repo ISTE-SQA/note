@@ -352,12 +352,7 @@ export type AclGrant = z.infer<typeof aclGrantSchema>;
 export const containerAclSchema = z.object({
     /** Grants attached to this container itself. */
     grants: z.array(aclGrantSchema),
-    /**
-     * False breaks inheritance: the container's own grants become the complete set. The owner always
-     * keeps admin regardless, so a break cannot orphan a container.
-     */
-    inherit: z.boolean(),
-    /** Grants that currently apply through an ancestor, for display. Empty when `inherit` is false. */
+    /** Grants that apply through an ancestor, for display. Never editable here — they belong there. */
     inherited: z.array(aclGrantSchema)
 });
 
@@ -376,16 +371,14 @@ export type ContainerAcl = z.infer<typeof containerAclSchema>;
  * written in the meantime. Until a resolver knows what a group is, this refuses to record one.
  */
 export const setAclRequestSchema = z.object({
-    inherit: z.boolean().optional(),
-    grants: z
-        .array(
-            z.object({
-                subjectType: z.literal("user"),
-                subjectId: idSchema,
-                level: z.enum(permissionLevels)
-            })
-        )
-        .optional()
+    /** The complete list, which is what a save is: whoever is not in it stops reaching the container. */
+    grants: z.array(
+        z.object({
+            subjectType: z.literal("user"),
+            subjectId: idSchema,
+            level: z.enum(permissionLevels)
+        })
+    )
 });
 
 export type SetAclRequest = z.infer<typeof setAclRequestSchema>;

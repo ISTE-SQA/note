@@ -5,7 +5,6 @@ import { containers } from "../db/schema.js";
 import type { CrdtService } from "../crdt/service.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
-import type { AclService } from "./acl.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerChangeEvent } from "./service.js";
 
@@ -17,14 +16,13 @@ import type { ContainerChangeEvent } from "./service.js";
  * this is the service that finally makes that true. Every structural change now happens in a Loro
  * movable tree first; the columns are written from what the document says afterwards.
  *
- * ### One document per ACL root
+ * ### One document per root
  *
- * A tree document is named after an **ACL root** — a container with no parent, or one that broke
- * inheritance — and holds exactly the containers that root governs. That is what makes it safe to
- * hand to a client: subscribing is one permission question about one container, answered by the one
- * guard. A subtree that broke inheritance did so precisely so that some reader of its parent cannot
- * see it, so it is not in the parent's document; it is the root of its own, and its placement among
- * its siblings stays in SQL, changed only by the `admin`-gated move that put it there.
+ * A tree document is named after a **root** — a container with no parent — and holds exactly the
+ * containers under it. That is what makes it safe to hand to a client: grants inherit all the way
+ * down and nothing breaks the chain (ADR 0118), so everything in one document is governed by one set
+ * of grants, and subscribing is one permission question about one container, answered by the one
+ * guard.
  *
  * ### Which direction is authoritative, and when
  *
@@ -34,8 +32,7 @@ import type { ContainerChangeEvent } from "./service.js";
  *   settle and writes the columns from the document. It never writes back into the document, so the
  *   two directions cannot chase each other.
  * - {@link rebuild} is the third direction, columns to document, and is the repair: it runs when a
- *   document turns out to be missing what SQL knows about, and when a split gives an ACL root a
- *   document of its own.
+ *   document turns out to be missing what SQL knows about.
  */
 
 /**
@@ -58,7 +55,6 @@ interface RegionRow {
 export interface TreeDeps {
     db: Database;
     crdt: CrdtService;
-    acl: AclService;
     /** For the containment rule a peer's move is held to, exactly as a REST move is. */
     types: ContainerTypeRegistry;
     log: Logger;
@@ -70,23 +66,43 @@ export class TreeService {
     constructor(private readonly deps: TreeDeps) {}
 
     /**
-     * The document a container's **node** lives in: the ACL root governing its parent, or the
-     * container itself when it is a root of its own.
+     * The document a container's **node** lives in: the root of the tree its parent is in.
      *
-     * Asked about the parent rather than about the container because of the break: a container that
-     * does not inherit is its own ACL root, and its node is not in any document at all.
+     * Asked about the parent rather than about the container so that a root answers `undefined` — its
+     * own placement is held by nothing but SQL, because there is nothing above it to place it among.
      */
     async documentOf(containerId: string): Promise<string | undefined> {
         const [row] = await this.deps.db
-            .select({ parentId: containers.parentId, inheritAcl: containers.inheritAcl })
+            .select({ parentId: containers.parentId, rootId: containers.rootId })
             .from(containers)
             .where(eq(containers.id, containerId))
             .limit(1);
-        if (!row || row.parentId === null || !row.inheritAcl) {
-            // A root, or a container that broke inheritance: nothing holds its placement but SQL.
+        if (!row || row.parentId === null) {
             return undefined;
         }
-        return this.deps.acl.aclRootOf(row.parentId);
+        // A container and its parent are in the same tree, so this container's own root is the
+        // document its node lives in.
+        return row.rootId;
+    }
+
+    /**
+     * The root of the tree this container is in — the document everything in that tree shares.
+     *
+     * One document per root, and a root is a container with no parent (ADR 0040, as ADR 0118 left
+     * it): grants inherit all the way down and nothing breaks the chain, so every container a root
+     * governs is one the same grants govern, which is what makes handing the whole document to a
+     * subscriber a single permission question.
+     *
+     * `root_id` is the denormalisation that answers it in one indexed lookup rather than a climb —
+     * `ContainerService.move` rewrites it for the subtree it moves, which is the only way it changes.
+     */
+    private async rootOf(containerId: string): Promise<string> {
+        const [row] = await this.deps.db
+            .select({ rootId: containers.rootId })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        return row?.rootId ?? containerId;
     }
 
     /**
@@ -98,10 +114,10 @@ export class TreeService {
      * would be a container the sidebar shows in a position no peer can agree with.
      */
     async place(containerId: string, parentId: string, index?: number): Promise<string> {
-        const docId = await this.deps.acl.aclRootOf(parentId);
+        const docId = await this.rootOf(parentId);
         // Deliberately *not* checked for existence first. Building a `ContainerTree` indexes every
         // node in the document — 118ms over a thirteen-thousand-node one — and asking "is the root
-        // node there" that way made every create pay for the size of the whole ACL root. The answer
+        // node there" that way made every create pay for the size of the whole tree. The answer
         // it protected against is the same one {@link placing} already recovers from: a parent the
         // document does not know is caught, rebuilt and retried there.
         return this.placing(docId, containerId, parentId, index);
@@ -109,12 +125,15 @@ export class TreeService {
 
     /**
      * Moves a container that already exists. Within one document this is a tree move and merges as
-     * one; across two — which only happens when the move crosses an ACL boundary, and therefore only
-     * with `admin` — it is a detach and a re-place, and the subtree is rebuilt on the far side.
+     * one; across two it is a detach and a re-place, with the subtree rebuilt on the far side.
+     *
+     * Two documents can only differ when the two containers are in different trees, which
+     * `ContainerService.assertMayReparent` refuses outright (ADR 0116) — so the far branch is the
+     * mechanism rather than a case a caller can reach today.
      */
     async relocate(containerId: string, newParentId: string, index?: number): Promise<string> {
         const fromDoc = await this.documentOf(containerId);
-        const toDoc = await this.deps.acl.aclRootOf(newParentId);
+        const toDoc = await this.rootOf(newParentId);
 
         if (fromDoc !== undefined && fromDoc !== toDoc) {
             await this.write(fromDoc, (tree) => {
@@ -144,7 +163,7 @@ export class TreeService {
         });
     }
 
-    /** Takes a container out of its document for good — a hard delete, or a change of ACL root. */
+    /** Takes a container out of its document for good — a hard delete, or a move into another tree. */
     async forget(containerId: string): Promise<void> {
         const docId = await this.documentOf(containerId);
         if (docId === undefined) {
@@ -154,36 +173,6 @@ export class TreeService {
             tree.detach(containerId);
             return undefined;
         });
-    }
-
-    /**
-     * Inheritance broke, or healed. Either way a subtree changes which document it belongs to, which
-     * is a server-side reshape rather than anything a peer can express — and an `admin` act, because
-     * changing who can see a subtree is what `PUT /acl` is.
-     */
-    async resplit(containerId: string): Promise<void> {
-        const [row] = await this.deps.db
-            .select({ parentId: containers.parentId, inheritAcl: containers.inheritAcl })
-            .from(containers)
-            .where(eq(containers.id, containerId))
-            .limit(1);
-        if (!row || row.parentId === null) {
-            return;
-        }
-        const parentDoc = await this.deps.acl.aclRootOf(row.parentId);
-        if (row.inheritAcl) {
-            // Healed: the subtree rejoins the parent's document and stops having one of its own.
-            // `rebuild` makes the root node itself, so there is nothing to ensure first.
-            await this.rebuild(parentDoc);
-            this.deps.crdt.forget(containerId, "tree");
-        } else {
-            // Broken: it leaves the parent's document and becomes the root of its own.
-            await this.write(parentDoc, (tree) => {
-                tree.detach(containerId);
-                return undefined;
-            });
-            await this.rebuild(containerId);
-        }
     }
 
     // --- document → columns ---------------------------------------------------------------------
@@ -334,7 +323,7 @@ export class TreeService {
     /**
      * Builds a document from the columns, adding whatever it is missing and taking out whatever SQL
      * no longer has. Idempotent, and the only thing that ever writes a document from SQL — the first
-     * build of an ACL root's document, and the repair after a split.
+     * build of a root's document, and the repair when one has drifted.
      */
     async rebuild(docId: string): Promise<void> {
         const rows = await this.region(docId);
@@ -369,7 +358,7 @@ export class TreeService {
             for (const placement of tree.placements()) {
                 if (!known.has(placement.containerId)) {
                     // In the document and not in the region any more: hard-deleted, or moved into
-                    // another ACL root by an instance whose detach did not reach this document.
+                    // another tree by an instance whose detach did not reach this document.
                     tree.detach(placement.containerId);
                 }
             }
@@ -436,7 +425,7 @@ export class TreeService {
         }
     }
 
-    /** The containers one ACL root governs: itself, and every descendant that still inherits. */
+    /** The containers one root governs: itself, and every descendant. */
     private async region(docId: string): Promise<RegionRow[]> {
         const rows = await this.deps.db.execute<{
             id: string;
@@ -456,9 +445,6 @@ export class TreeService {
                 select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at
                 from ${containers} c
                 join region on c.parent_id = region.id
-                -- A child that broke inheritance is governed by itself: it is the root of its own
-                -- document, and neither it nor its subtree belongs to this one.
-                where c.inherit_acl
             )
             select id, type, parent_id, sort_key, deleted_at from region
         `);
@@ -490,7 +476,7 @@ export class TreeService {
         const applied = await this.deps.crdt.mutate(docId, "tree", () => {
             try {
                 // Kept beside the document rather than rebuilt per write: constructing one indexes
-                // every node in the ACL root, which was the last cost here that grew with the size of
+                // every node in the root's document, which was the last cost here that grew with the size of
                 // the tree instead of with the size of the change. `CrdtService.view` drops it the
                 // moment anything imports into the document, and `place`/`detach` keep it current as
                 // this write goes — so the instance handed back is never one that has missed a change.

@@ -17,11 +17,13 @@ import type { ContainerTypeRegistry } from "./registry.js";
  *
  * The effective permission for a user on a container is the strongest of:
  *
- * - `admin`, if they own the container or any ancestor in its inheritance chain;
- * - the strongest grant naming them on the container or on any ancestor in that chain.
+ * - `admin`, if they own the container or any ancestor;
+ * - the strongest grant naming them on the container or on any ancestor.
  *
- * The chain stops at the first container with `inheritAcl = false`, inclusive: a break means "my own
- * grants are the whole story from here down".
+ * **Inheritance does not break** (ADR 0118). A grant reaches everything under the container it is
+ * attached to, all the way down, and the walk below climbs to the root every time. Something that
+ * should not be shared is not put in a shared folder — that is the whole of the model, and the tree
+ * is therefore the honest picture of who sees what.
  *
  * Deliberately **not** included: platform administrators. `role = "admin"` governs accounts, plugins
  * and invitations — not other people's content. An administrator who needs to read a container has to
@@ -54,16 +56,13 @@ export class AclService {
     async resolve(userId: string, containerId: string): Promise<PermissionLevel | undefined> {
         const rows = await this.db.execute<{ owns: boolean | null; level: number | null }>(sql`
             with recursive chain as (
-                select c.id, c.parent_id, c.owner_id, c.inherit_acl
+                select c.id, c.parent_id, c.owner_id
                 from ${containers} c
                 where c.id = ${containerId}
                 union all
-                select parent.id, parent.parent_id, parent.owner_id, parent.inherit_acl
+                select parent.id, parent.parent_id, parent.owner_id
                 from ${containers} parent
                 join chain on parent.id = chain.parent_id
-                -- Climb only while the child still inherits; the breaking container itself is included
-                -- by the row that produced it, its ancestors are not.
-                where chain.inherit_acl
             )
             select
                 bool_or(chain.owner_id = ${userId}) as owns,
@@ -152,7 +151,8 @@ export class AclService {
     /**
      * Derives children's permissions from their parent's, which the caller has already resolved.
      * Equivalent to running the full walk per child, but one query instead of N: the recursive
-     * definition means a child that inherits simply gets the parent's effective level.
+     * definition means a child simply gets the parent's effective level, unless something of its own
+     * — ownership, or a grant naming this user — is stronger.
      */
     async resolveChildren(
         userId: string,
@@ -167,7 +167,6 @@ export class AclService {
         const rows = await this.db
             .select({
                 id: containers.id,
-                inheritAcl: containers.inheritAcl,
                 owns: sql<boolean>`(${containers.ownerId} = ${userId})`,
                 level: sql<number | null>`max(${grantRank})`
             })
@@ -181,13 +180,13 @@ export class AclService {
                 )
             )
             .where(inArray(containers.id, [...childIds]))
-            .groupBy(containers.id, containers.inheritAcl, containers.ownerId);
+            .groupBy(containers.id, containers.ownerId);
 
         for (const row of rows) {
             const candidates: (PermissionLevel | undefined)[] = [
                 row.owns ? "admin" : undefined,
                 levelFromRank(row.level),
-                row.inheritAcl ? parentPermission : undefined
+                parentPermission
             ];
             const strongest = candidates.reduce<PermissionLevel | undefined>(
                 (best, candidate) => (candidate && !permissionAtLeast(best, candidate) ? candidate : best),
@@ -430,39 +429,19 @@ export class AclService {
             created_at: Date;
         }>(sql`
             with recursive chain as (
-                select c.id, c.parent_id, c.inherit_acl, true as is_self
+                select c.id, c.parent_id, true as is_self
                 from ${containers} c
                 where c.id = ${containerId}
                 union all
-                select parent.id, parent.parent_id, parent.inherit_acl, false as is_self
+                select parent.id, parent.parent_id, false as is_self
                 from ${containers} parent
                 join chain on parent.id = chain.parent_id
-                where chain.inherit_acl
             )
             select g.*
             from chain
             join ${aclGrants} g on g.container_id = chain.id
             where not chain.is_self
         `);
-    }
-
-    async setInherit(containerId: string, inherit: boolean): Promise<void> {
-        await this.db
-            .update(containers)
-            .set({ inheritAcl: inherit, updatedAt: new Date() })
-            .where(eq(containers.id, containerId));
-        this.inheritListener?.(containerId);
-    }
-
-    /**
-     * Told when a container starts or stops inheriting. The one listener is the tree service: the
-     * break is what decides which tree document a subtree belongs to (ADR 0040), so changing it moves
-     * a subtree from one document to another.
-     */
-    private inheritListener: ((containerId: string) => void) | undefined;
-
-    onInheritChanged(listener: (containerId: string) => void): void {
-        this.inheritListener = listener;
     }
 
     /**
@@ -521,9 +500,9 @@ export class AclService {
      * Topmost is the whole difficulty. A grant on a folder and a second grant on a page inside it are
      * two rows and one thing: the page is already reachable by opening the folder, so listing both
      * would put it in the sidebar twice, once at the top level of a section that is meant to be a
-     * list of *what was shared*. So a granted container is dropped when an ancestor it still inherits
-     * from is granted to the same person — which is the same climb {@link resolve} does, asked once
-     * for every grant this account holds rather than once per container on the instance.
+     * list of *what was shared*. So a granted container is dropped when any ancestor of it is granted
+     * to the same person — which is the same climb {@link resolve} does, asked once for every grant
+     * this account holds rather than once per container on the instance.
      *
      * Containers this user owns are excluded outright. Somebody granting the owner a level on their
      * own container changes nothing (ownership is already `admin`), and it is not a thing that was
@@ -542,23 +521,20 @@ export class AclService {
                 group by c.id
             ),
             climb as (
-                -- One row per grant, carrying that container's own parent and whether it inherits.
-                select granted.id as origin, c.parent_id as next, c.inherit_acl
+                -- One row per grant, carrying that container's own parent.
+                select granted.id as origin, c.parent_id as next
                 from granted
                 join ${containers} c on c.id = granted.id
                 union all
-                -- Climb only while the child inherits, exactly as the permission walk does.
-                select climb.origin, parent.parent_id, parent.inherit_acl
+                select climb.origin, parent.parent_id
                 from ${containers} parent
                 join climb on parent.id = climb.next
-                where climb.inherit_acl
             )
             select granted.id as id, granted.level as level
             from granted
             where not exists (
                 select 1 from climb
                 where climb.origin = granted.id
-                    and climb.inherit_acl
                     and climb.next in (select id from granted)
             )
         `);
@@ -597,31 +573,6 @@ export class AclService {
             .from(aclGrants)
             .where(and(eq(aclGrants.containerId, containerId), eq(aclGrants.subjectType, "user")));
         return rows.map((row) => row.subjectId);
-    }
-
-    /**
-     * The container whose grants govern this one: the topmost ancestor still reached by inheritance.
-     *
-     * It is `resolve`'s own walk, stopping where that one stops, but answering *where* the authority
-     * comes from rather than what it amounts to. Two containers with the same ACL root are governed by
-     * exactly the same grants, which is the question {@link ContainerService.move} needs answered
-     * before it decides whether moving one of them is a change to who can see it.
-     */
-    async aclRootOf(containerId: string): Promise<string> {
-        const rows = await this.db.execute<{ id: string }>(sql`
-            with recursive chain as (
-                select c.id, c.parent_id, c.inherit_acl, 0 as depth
-                from ${containers} c
-                where c.id = ${containerId}
-                union all
-                select parent.id, parent.parent_id, parent.inherit_acl, chain.depth + 1
-                from ${containers} parent
-                join chain on parent.id = chain.parent_id
-                where chain.inherit_acl
-            )
-            select id from chain order by depth desc limit 1
-        `);
-        return rows[0]?.id ?? containerId;
     }
 
     /**
@@ -668,11 +619,9 @@ export class AclService {
      * One query for the whole candidate set, not one per id. It is {@link resolve}'s recursion with an
      * `origin` column threaded through it: every seed row remembers which candidate it descends from,
      * so a single walk climbs all the chains at once and the grouping at the end asks the same
-     * question per origin that `resolve` asks for one container. The stop condition is unchanged —
-     * `where chain.inherit_acl` climbs only while the child inherits, which includes the breaking
-     * container itself and excludes its ancestors — and so is the verdict: readable means owning any
-     * container in the chain, or holding any grant on one, at any level (`view` is the weakest, so any
-     * grant at all is enough to read).
+     * question per origin that `resolve` asks for one container. The verdict is the same too: readable
+     * means owning any container in the chain, or holding any grant on one, at any level (`view` is
+     * the weakest, so any grant at all is enough to read).
      *
      * An id that names no row simply produces no seed and is absent from the result, which is how the
      * previous implementation's existence check behaved. Soft-deleted containers stay readable: the
@@ -690,14 +639,13 @@ export class AclService {
         );
         const rows = await this.db.execute<{ origin: string }>(sql`
             with recursive chain as (
-                select c.id as origin, c.id, c.parent_id, c.owner_id, c.inherit_acl
+                select c.id as origin, c.id, c.parent_id, c.owner_id
                 from ${containers} c
                 where c.id in (${candidates})
                 union all
-                select chain.origin, parent.id, parent.parent_id, parent.owner_id, parent.inherit_acl
+                select chain.origin, parent.id, parent.parent_id, parent.owner_id
                 from ${containers} parent
                 join chain on parent.id = chain.parent_id
-                where chain.inherit_acl
             )
             select chain.origin as origin
             from chain

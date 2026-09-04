@@ -91,7 +91,7 @@ export class SharingService {
         const row = await this.containerService.row(containerId);
         const [own, inherited] = await Promise.all([
             this.acl.listGrants(containerId),
-            row.inheritAcl ? this.acl.listInheritedGrants(containerId) : Promise.resolve([])
+            this.acl.listInheritedGrants(containerId)
         ]);
 
         const direct = own
@@ -195,18 +195,6 @@ export class SharingService {
             userId,
             grants.map((grant) => ({ subjectType: "user" as const, subjectId: grant.subjectId, level: grant.level }))
         );
-    }
-
-    /**
-     * Breaks or restores inheritance — "this folder's own grants are the whole story from here down".
-     *
-     * The owner's, like every other write here, and for a reason of its own on top: the break is what
-     * decides which tree document a subtree belongs to (ADR 0040), so a collaborator who could set it
-     * would be splitting the owner's tree in two.
-     */
-    async setInherit(userId: string, containerId: string, inherit: boolean): Promise<void> {
-        await this.requireOwner(userId, containerId);
-        await this.acl.setInherit(containerId, inherit);
     }
 
     /**

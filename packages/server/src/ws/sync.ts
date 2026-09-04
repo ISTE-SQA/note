@@ -38,7 +38,7 @@ const containerChangedEvent = "container.changed";
 
 /**
  * A subscription is to a **document**, and since ADR 0040 a container has more than one: its content
- * and, when it is an ACL root, the containment tree the same grants govern. Everything the hub tracks
+ * and, when it is a root, the containment tree the same grants govern. Everything the hub tracks
  * is therefore keyed by the pair, and the few things that are genuinely about the container rather
  * than about one of its documents — presence, and the ACL revalidation — say so by naming the kind
  * they mean or by projecting the keys back onto container ids.

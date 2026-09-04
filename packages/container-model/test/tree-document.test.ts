@@ -84,7 +84,7 @@ describe("the tree document", () => {
         expect(new ContainerTree(doc, root).placementOf("page")?.deletedAt).toBeNull();
     });
 
-    it("forgets a container that has left this ACL root, with its subtree", () => {
+    it("forgets a container that has left this tree, with its subtree", () => {
         const doc = new LoroDoc();
         const tree = new ContainerTree(doc, root);
         tree.root();

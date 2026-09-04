@@ -8,14 +8,12 @@ import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
  *
  * ### What a tree document covers
  *
- * One document per **ACL root** — a container whose grants are its own, either because it is a root or
- * because it broke inheritance. The document holds exactly the containers that root governs, and no
- * others. That boundary is not an implementation detail, it is the whole reason the document can be
- * handed to a client at all: subscribing to it is a single permission question, asked about the
- * container it is named after, answered by the one guard (CLAUDE.md §4.2). A subtree that broke
- * inheritance was broken off *precisely* so that some reader of the parent cannot see it, so it is
- * not in the parent's document — it is the root of its own, and its placement among its siblings
- * stays in SQL, changed only by an `admin`-gated move.
+ * One document per **root** — a container with no parent. The document holds exactly the containers
+ * under it, and no others. That boundary is not an implementation detail, it is the whole reason the
+ * document can be handed to a client at all: grants inherit all the way down and nothing breaks the
+ * chain (ADR 0118), so everything in one document is governed by one set of grants, and subscribing
+ * to it is a single permission question, asked about the container it is named after, answered by the
+ * one guard (CLAUDE.md §4.2).
  *
  * ### What is in a node, and what is deliberately not
  *
@@ -29,12 +27,12 @@ import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
  *
  * The product's delete is soft and reversible (a trash), so the node stays and `deletedAt` is set in
  * its data. Loro's own `delete` is kept for the one case that really removes a node from this
- * document: a container moving out of this ACL root and into another one. Modelling the trash as a
+ * document: a container moving out of this tree and into another one. Modelling the trash as a
  * flag also makes delete-versus-restore across two disconnected peers a last-write-wins on one map
  * key, which is the answer the product already gives everywhere else (CLAUDE.md §4.3).
  */
 
-/** The tree container's name inside the document. One per document; the root node is the ACL root. */
+/** The tree container's name inside the document. One per document; the root node is the root. */
 export const containerTreeKey = "containers";
 
 export interface ContainerTreeData extends Record<string, unknown> {
@@ -64,7 +62,7 @@ export const unorderedSortKey = "";
  * A view over one document, holding the containerId-to-node index the tree needs to be addressable by
  * the ids the rest of the product uses.
  *
- * **Building it walks every node**, so it is not cheap over a large ACL root — 25ms across thirteen
+ * **Building it walks every node**, so it is not cheap over a large tree — 25ms across thirteen
  * thousand nodes, 120ms across thirty-two. That is a cost per *write*, not per node written, so a
  * caller that constructs one per structural change makes every create pay for the size of the whole
  * workspace. `CrdtService.view` therefore keeps one beside the document instead.
@@ -83,7 +81,7 @@ export class ContainerTree {
 
     constructor(
         doc: LoroDoc,
-        /** The ACL root this document is named after. Its node is the tree's one root node. */
+        /** The root this document is named after. Its node is the tree's one root node. */
         readonly rootContainerId: string
     ) {
         // `getTree`'s type parameter names the *container*, not what a node's data holds, and a
@@ -97,7 +95,7 @@ export class ContainerTree {
         if (!this.tree.isFractionalIndexEnabled()) {
             this.tree.enableFractionalIndex(2);
         }
-        // Live nodes only. A node Loro has deleted is one whose container left this ACL root, and it
+        // Live nodes only. A node Loro has deleted is one whose container left this tree, and it
         // is not here any more in every sense that matters — including that placing the container
         // back must make a new node rather than resurrect a tombstone whose parent is the trash.
         for (const node of this.tree.getNodes({ withDeleted: false })) {
@@ -167,7 +165,7 @@ export class ContainerTree {
 
     /**
      * Takes a container out of this document entirely, with its subtree. For a container leaving this
-     * ACL root — a move into another one, or a hard delete — and for nothing else. A trashed
+     * tree — a move into another one, or a hard delete — and for nothing else. A trashed
      * container stays; see {@link setDeleted}.
      */
     detach(containerId: string): void {
@@ -204,7 +202,7 @@ export class ContainerTree {
      * This used to be `placements().find(...)`, which walked every node in the document — calling
      * `fractionalIndex()` and three `data.get()`s on each — to answer a question about one of them.
      * Every create pays for this call once, to read back the sort key it has just written, so the
-     * cost of adding a container grew with the size of the whole ACL root: 41ms of it at eight
+     * cost of adding a container grew with the size of the whole tree: 41ms of it at eight
      * thousand nodes, against 0.1ms for the Loro write it was reading back.
      */
     placementOf(containerId: string): ContainerPlacement | undefined {

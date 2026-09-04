@@ -713,13 +713,11 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         async (request) => {
             // Seeing who else has access is itself a disclosure, so it needs admin on the container.
             await acl.require(request.principal!.userId, request.params.id, "admin");
-            const row = await containers.row(request.params.id);
             const [own, inherited] = await Promise.all([
                 acl.listGrants(request.params.id),
-                row.inheritAcl ? acl.listInheritedGrants(request.params.id) : Promise.resolve([])
+                acl.listInheritedGrants(request.params.id)
             ]);
             return {
-                inherit: row.inheritAcl,
                 grants: own.map((grant) => ({
                     id: grant.id,
                     containerId: grant.containerId,
@@ -760,14 +758,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         },
         async (request, reply) => {
             const userId = request.principal!.userId;
-            if (request.body.inherit !== undefined) {
-                // The break is the owner's decision too, and for a stronger reason than the grants
-                // are: it decides which tree document a subtree belongs to (ADR 0040).
-                await sharing.setInherit(userId, request.params.id, request.body.inherit);
-            }
-            if (request.body.grants) {
-                await sharing.share(userId, request.params.id, request.body.grants);
-            }
+            await sharing.share(userId, request.params.id, request.body.grants);
             const row = await containers.row(request.params.id);
             // Anyone subscribed has to re-evaluate: a revoked grant must close their subscription.
             containers.emit({ containerId: row.id, parentId: row.parentId, change: "aclChanged" });

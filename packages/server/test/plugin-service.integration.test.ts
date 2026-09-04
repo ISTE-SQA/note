@@ -429,7 +429,7 @@ describe("what a service is still not", () => {
             method: "PUT",
             url: `/api/containers/${accountId}/acl`,
             headers: auth(serviceToken),
-            payload: { inherit: false }
+            payload: { grants: [] }
         });
         expect(write.statusCode).toBe(401);
     });

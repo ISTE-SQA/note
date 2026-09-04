@@ -3,6 +3,10 @@
 - **Status:** accepted
 - **Date:** 2026-08-19
 - **Supersedes:** [ADR 0003](0003-sql-authoritative-containment-tree.md)
+- **Amended by:** [ADR 0116](0116-a-share-is-the-owners-to-give.md) (who owns what a peer creates),
+  [ADR 0118](0118-inheritance-does-not-break.md) (the document boundary is the root: with no break,
+  the ACL root of a container is simply the root of its tree, so "Why the boundary is the ACL root,
+  not the root" below now describes a distinction that no longer exists)
 
 ## Context
 

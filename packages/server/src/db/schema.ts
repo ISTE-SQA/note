@@ -296,8 +296,6 @@ export const containers = pgTable(
         linkTargetId: uuid("link_target_id").references((): AnyPgColumn => containers.id, { onDelete: "cascade" }),
         /** Type-specific settings for `requiresConfiguration` types (mail account, wiki URL, chat login). */
         config: jsonb("config"),
-        /** False breaks ACL inheritance: the container's own grants become the complete set. */
-        inheritAcl: boolean("inherit_acl").notNull().default(true),
         createdAt,
         updatedAt,
         /** Soft delete: containers go to the trash, and the trash is a view over this column. */

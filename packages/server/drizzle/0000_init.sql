@@ -156,7 +156,6 @@ CREATE TABLE "container" (
 	"owner_id" uuid NOT NULL,
 	"link_target_id" uuid,
 	"config" jsonb,
-	"inherit_acl" boolean DEFAULT true NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"deleted_at" timestamp with time zone

@@ -253,7 +253,7 @@ export class CrdtService {
      * containerId-to-node index a structural write has to have. Building that index walks every node
      * in the document, so a create in a thirteen-thousand-node tree spent 25ms on it and a create in
      * a hundred-thousand-node one would spend far more: a cost paid per write that grows with the
-     * size of the whole ACL root, which is exactly the shape a workspace accumulates over years.
+     * size of the whole tree, which is exactly the shape a workspace accumulates over years.
      *
      * **The invalidation is the whole design.** A held index is correct only while the document
      * changes through the very object holding it — `place` and `detach` keep it current as they go.

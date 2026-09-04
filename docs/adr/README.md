@@ -156,3 +156,4 @@ Nothing outstanding.
 | [0115](0115-a-count-can-say-all.md)                                        | A count can say All, and there is one number box                                          | accepted   |
 | [0116](0116-a-share-is-the-owners-to-give.md)                              | A share is the owner's to give, and ownership does not move                               | accepted   |
 | [0117](0117-a-link-is-read-with-the-readers-eyes.md)                       | A link is read with the reader's eyes, and an account's configuration is its owner's      | accepted   |
+| [0118](0118-inheritance-does-not-break.md)                                 | Inheritance does not break; a shared folder shares everything under it                    | accepted   |

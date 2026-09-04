@@ -132,7 +132,7 @@ describe("CRDT persistence", () => {
 
     /**
      * The held view (`CrdtService.view`) is what stops every structural write from re-indexing the
-     * whole ACL root, and its only safety property is that an import throws it away. A view kept
+     * whole tree, and its only safety property is that an import throws it away. A view kept
      * across somebody else's update is an index that has never seen their nodes — the write after it
      * would place a container under a node that is not there any more, and nothing would say so.
      *

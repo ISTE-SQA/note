@@ -11,8 +11,8 @@ import { buildApp, type App } from "../src/http/app.js";
 
 /**
  * Containers, the tree, and access control against a real Postgres. The interesting behaviour here —
- * inheritance, the inheritance break, cycle rejection, "invisible means 404 not 403" — is all
- * database behaviour, so there is nothing a mock could usefully stand in for.
+ * inheritance, cycle rejection, "invisible means 404 not 403" — is all database behaviour, so there
+ * is nothing a mock could usefully stand in for.
  */
 const prefix = `ctest-${Date.now()}`;
 const password = "test-password-not-secret";
@@ -547,7 +547,7 @@ describe("the tree", () => {
 });
 
 describe("permissions", () => {
-    it("inherits down the tree and stops at an explicit break", async () => {
+    it("inherits down the tree, all the way", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const shared = await service.create(owner.id, {
             type: "directory",
@@ -571,10 +571,6 @@ describe("permissions", () => {
         expect(await acl.resolve(stranger.id, nested.id)).toBeUndefined();
         // The owner is always admin, grant or no grant.
         expect(await acl.resolve(owner.id, nested.id)).toBe("admin");
-
-        await acl.setInherit(nested.id, false);
-        expect(await acl.resolve(friend.id, nested.id)).toBeUndefined();
-        expect(await acl.resolve(friend.id, shared.id)).toBe("edit");
     });
 
     it("takes the strongest of the applicable grants", async () => {
@@ -698,39 +694,6 @@ describe("permissions", () => {
         expect(unfiltered.items.map((item) => item.id)).toContain(pointer.id);
 
         await acl.replaceGrants(shelf.id, owner.id, []);
-    });
-
-    it("omits unreadable children from a listing rather than showing placeholders", async () => {
-        const root = await service.ensureUserRoot(owner.id);
-        const shared = await service.create(owner.id, {
-            type: "directory",
-            parentId: root.id,
-            title: "Shared parent",
-            icon: null,
-            config: null
-        });
-        const visible = await service.create(owner.id, {
-            type: "directory",
-            parentId: shared.id,
-            title: "Visible",
-            icon: null,
-            config: null
-        });
-        const hidden = await service.create(owner.id, {
-            type: "directory",
-            parentId: shared.id,
-            title: "Hidden",
-            icon: null,
-            config: null
-        });
-
-        await acl.replaceGrants(shared.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
-        await acl.setInherit(hidden.id, false);
-
-        const page = await service.children(friend.id, shared.id, { limit: 100, includeDeleted: false });
-        const ids = page.items.map((item) => item.id);
-        expect(ids).toContain(visible.id);
-        expect(ids).not.toContain(hidden.id);
     });
 
     it("requires admin to read or change the sharing settings", async () => {
@@ -1142,8 +1105,8 @@ describe("hasChildren", () => {
     });
 });
 
-describe("re-parenting is a sharing decision", () => {
-    it("needs admin to carry a container out of the chain that governs it, and edit to stay inside it", async () => {
+describe("re-parenting", () => {
+    it("stays inside one tree at edit, and never crosses into somebody else's", async () => {
         const ownerRoot = await service.ensureUserRoot(owner.id);
         const project = await service.create(owner.id, {
             type: "directory",
@@ -1183,14 +1146,20 @@ describe("re-parenting is a sharing decision", () => {
         const moved = await service.move(stranger.id, note.id, { parentId: archive.id });
         expect(moved.parentId).toBe(archive.id);
 
-        // Out of it is a different matter: the note would inherit the stranger's own grants instead,
-        // which is the sharing dialog's decision and needs what the sharing dialog needs.
+        // Out of it is a different matter, and not a matter of level: the note would land in somebody
+        // else's tree, where ownership would have to change hands to stay true (ADR 0116). Refused for
+        // the collaborator…
         const strangerRoot = await service.ensureUserRoot(stranger.id);
         await expect(service.move(stranger.id, note.id, { parentId: strangerRoot.id })).rejects.toMatchObject({
             code: "forbidden"
         });
+        // …and for the owner too, who is refused earlier still: they cannot see the stranger's root, and
+        // a container this account cannot read answers 404 rather than admitting it is there.
+        await expect(service.move(owner.id, note.id, { parentId: strangerRoot.id })).rejects.toMatchObject({
+            code: "not_found"
+        });
 
-        // The owner, who has admin on it, may.
+        // Anywhere in their own tree, the owner may.
         const carried = await service.move(owner.id, note.id, { parentId: ownerRoot.id });
         expect(carried.parentId).toBe(ownerRoot.id);
 

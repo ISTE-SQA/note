@@ -333,7 +333,6 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const treeService = new TreeService({
         db,
         crdt,
-        acl,
         types: containerTypes,
         log: server.log,
         publish: (containerId, payload) => sync.publishServerUpdate(containerId, "tree", payload)
@@ -343,13 +342,6 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);
-    acl.onInheritChanged((containerId) => {
-        // Breaking or healing inheritance moves a subtree between two tree documents. It is an
-        // `admin` act on a rare path, so it is done eagerly rather than deferred to a settle.
-        void treeService.resplit(containerId).catch((error: unknown) => {
-            server.log.error({ err: error, containerId }, "failed to reshape a tree document");
-        });
-    });
     const notify = new NotifyHub(connections, bus);
     // Markdown written by the server rather than by a browser (ADR 0010): the agent's edits, and a
     // plugin service filling a container it mirrored. It needs the sync hub, which is why it is built

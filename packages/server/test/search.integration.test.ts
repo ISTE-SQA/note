@@ -510,21 +510,17 @@ describe("permission", () => {
 
     it("resolves a whole candidate set in one walk, with the semantics of resolve()", async () => {
         // `AclService.filterReadable` is what the query above leans on, so its edges are checked here
-        // rather than only through a result list: ownership, a grant, an inheritance break, and an id
-        // that names nothing at all.
+        // rather than only through a result list: ownership, a grant, a container the grant does not
+        // reach, and an id that names nothing at all.
         const area = await newContainer("directory", "Batch area");
         const granted = await newContainer("document", "Granted", area);
-        const broken = await newContainer("document", "Broken", area);
         const unrelated = await newContainer("document", "Unrelated");
         const missing = uuidv7();
         await acl.replaceGrants(area, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
-        await acl.setInherit(broken, false);
 
-        const candidates = [area, granted, broken, unrelated, missing];
+        const candidates = [area, granted, unrelated, missing];
         expect([...(await acl.filterReadable(friend.id, candidates))].sort()).toEqual([area, granted].sort());
-        expect([...(await acl.filterReadable(owner.id, candidates))].sort()).toEqual(
-            [area, granted, broken, unrelated].sort()
-        );
+        expect([...(await acl.filterReadable(owner.id, candidates))].sort()).toEqual([area, granted, unrelated].sort());
         expect(await acl.filterReadable(stranger.id, candidates)).toEqual(new Set());
 
         // And it agrees with the per-id walk it replaced, which is the property that matters.
@@ -532,19 +528,6 @@ describe("permission", () => {
             const resolved = (await acl.resolve(friend.id, candidate)) !== undefined;
             expect((await acl.filterReadable(friend.id, [candidate])).has(candidate)).toBe(resolved);
         }
-    });
-
-    it("stops at a container that breaks inheritance", async () => {
-        const shared = await newContainer("directory", "Shared area");
-        const open = await newContainer("document", "Open", shared);
-        const sealed = await newContainer("document", "Sealed", shared);
-        await writeDocument(open, 422, `${nonce} okapi in the open`);
-        await writeDocument(sealed, 423, `${nonce} okapi behind a break`);
-        await acl.replaceGrants(shared, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
-        await acl.setInherit(sealed, false);
-
-        expect(idsOf((await search(friend.token, `q=${nonce}+okapi`)).hits)).toEqual([open]);
-        expect(idsOf((await search(owner.token, `q=${nonce}+okapi`)).hits).sort()).toEqual([open, sealed].sort());
     });
 });
 

@@ -157,7 +157,7 @@ export class ChatMessageProjection {
         // key of its own from `fractional-indexing` was not wrong so much as unplaced: the document
         // never learnt about the row, so the first container created *inside* a message — the table a
         // markdown table becomes (ADR 0051) — found a parent the document had never heard of and
-        // rebuilt the whole ACL root to recover. Correct, and far longer than the create could wait.
+        // rebuilt the whole tree to recover. Correct, and far longer than the create could wait.
         const sortKey = await this.containers.placeOnInsert(id, chatContainerId);
         // The insert is the claim. A second server that got here first owns the document and this one
         // stops — including when the document was written and has since been deleted, which is the

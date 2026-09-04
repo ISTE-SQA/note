@@ -64,7 +64,7 @@ export class OfflineContainers {
     /**
      * Makes one, in the tree document and in the copy, and queues the call that will make the row.
      *
-     * The parent's ACL root is where the tree document is, and offline that is not something this
+     * The parent's root is where the tree document is, and offline that is not something this
      * machine can resolve — it has no ACL. The **root of the parent's own document** is used instead:
      * whichever tree document this peer already holds the parent in. A parent in no document at all
      * means the placement cannot be recorded, and the container is still made — it will land wherever

@@ -1,5 +1,5 @@
 import { permissionAtLeast, permissionLevels, type PermissionLevel } from "@note/protocol";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import type { Database } from "../db/index.js";
@@ -490,6 +490,104 @@ export class AclService {
                 );
             }
         });
+    }
+
+    /**
+     * Removes one person's own grant on a container — the recipient's half of a share.
+     *
+     * Separate from {@link replaceGrants} because it is a different act by a different person: that
+     * one is the owner deciding who reaches their tree, and needs ownership; this is somebody
+     * declining what they were handed, and needs only that the grant name them. It cannot widen
+     * anything, which is what makes it safe to let a non-owner call it.
+     */
+    async removeGrantsFor(containerId: string, userId: string): Promise<number> {
+        const removed = await this.db
+            .delete(aclGrants)
+            .where(
+                and(
+                    eq(aclGrants.containerId, containerId),
+                    eq(aclGrants.subjectType, "user"),
+                    eq(aclGrants.subjectId, userId)
+                )
+            )
+            .returning({ id: aclGrants.id });
+        return removed.length;
+    }
+
+    /**
+     * The **topmost** containers somebody else shared with this user — the Shared section of the
+     * sidebar, in one query.
+     *
+     * Topmost is the whole difficulty. A grant on a folder and a second grant on a page inside it are
+     * two rows and one thing: the page is already reachable by opening the folder, so listing both
+     * would put it in the sidebar twice, once at the top level of a section that is meant to be a
+     * list of *what was shared*. So a granted container is dropped when an ancestor it still inherits
+     * from is granted to the same person — which is the same climb {@link resolve} does, asked once
+     * for every grant this account holds rather than once per container on the instance.
+     *
+     * Containers this user owns are excluded outright. Somebody granting the owner a level on their
+     * own container changes nothing (ownership is already `admin`), and it is not a thing that was
+     * *shared with* them.
+     */
+    async sharedWithUser(userId: string): Promise<{ containerId: string; level: PermissionLevel }[]> {
+        const rows = await this.db.execute<{ id: string; level: number | null }>(sql`
+            with recursive granted as (
+                select c.id, max(${grantRank}) as level
+                from ${aclGrants}
+                join ${containers} c on c.id = ${aclGrants.containerId}
+                where ${aclGrants.subjectType} = 'user'
+                    and ${aclGrants.subjectId} = ${userId}
+                    and c.deleted_at is null
+                    and c.owner_id <> ${userId}
+                group by c.id
+            ),
+            climb as (
+                -- One row per grant, carrying that container's own parent and whether it inherits.
+                select granted.id as origin, c.parent_id as next, c.inherit_acl
+                from granted
+                join ${containers} c on c.id = granted.id
+                union all
+                -- Climb only while the child inherits, exactly as the permission walk does.
+                select climb.origin, parent.parent_id, parent.inherit_acl
+                from ${containers} parent
+                join climb on parent.id = climb.next
+                where climb.inherit_acl
+            )
+            select granted.id as id, granted.level as level
+            from granted
+            where not exists (
+                select 1 from climb
+                where climb.origin = granted.id
+                    and climb.inherit_acl
+                    and climb.next in (select id from granted)
+            )
+        `);
+
+        const shared: { containerId: string; level: PermissionLevel }[] = [];
+        for (const row of rows) {
+            const level = levelFromRank(row.level);
+            if (level) {
+                shared.push({ containerId: row.id, level });
+            }
+        }
+        return shared;
+    }
+
+    /**
+     * The containers this user owns that carry a grant of their own — everything they have shared.
+     *
+     * Only the container the grant is *attached* to, never the subtree under it. That is what the
+     * sidebar draws a mark on: the folder somebody shared, not the four hundred things inside it that
+     * are shared as a consequence. Answered from the grants rather than from the tree, so the cost
+     * tracks how much this account has shared and not how much it owns.
+     */
+    async sharedByUser(userId: string): Promise<string[]> {
+        const rows = await this.db
+            .selectDistinct({ id: containers.id })
+            .from(aclGrants)
+            .innerJoin(containers, eq(containers.id, aclGrants.containerId))
+            .where(and(eq(containers.ownerId, userId), isNull(containers.deletedAt)));
+        return rows.map((row) => row.id);
     }
 
     /** Every user who has any grant on this container, used to decide who to notify of a change. */

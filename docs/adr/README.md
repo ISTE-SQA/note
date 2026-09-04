@@ -154,3 +154,4 @@ Nothing outstanding.
 | [0113](0113-a-search-is-a-list-of-questions.md)                            | A search is a list of questions                                                           | accepted   |
 | [0114](0114-an-export-is-a-mime-type-the-type-offers.md)                   | An export is a MIME type the container type offers                                        | accepted   |
 | [0115](0115-a-count-can-say-all.md)                                        | A count can say All, and there is one number box                                          | accepted   |
+| [0116](0116-a-share-is-the-owners-to-give.md)                              | A share is the owner's to give, and ownership does not move                               | accepted   |

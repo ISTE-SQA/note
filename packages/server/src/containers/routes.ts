@@ -11,6 +11,7 @@ import {
     containerSchema,
     containerSearchQuerySchema,
     containerSearchResponseSchema,
+    containerSharingSchema,
     containerTextQuerySchema,
     containerTextSchema,
     containersQuerySchema,
@@ -28,6 +29,7 @@ import {
     secretStatusSchema,
     secretValuesSchema,
     setAclRequestSchema,
+    shareOverviewSchema,
     setSecretsRequestSchema,
     updateContainerRequestSchema,
     writeContainerCrdtRequestSchema,
@@ -56,6 +58,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const containers = app.containerService;
     const acl = app.aclService;
+    const sharing = app.sharing;
 
     routes.get(
         "/api/containers/roots",
@@ -64,6 +67,22 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             schema: { tags: ["containers"], response: { 200: z.array(containerSchema) } }
         },
         async (request) => containers.roots(request.principal!.userId)
+    );
+
+    /**
+     * What this account has shared and what has been shared with it (ADR 0116).
+     *
+     * Beside the roots deliberately: together they are everything the sidebar draws that it cannot
+     * reach by descending from somewhere. A shared *root* is in `roots` because it is one; a shared
+     * folder six levels inside somebody else's tree is here, because nothing else would ever list it.
+     */
+    routes.get(
+        "/api/containers/shares",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["containers"], response: { 200: shareOverviewSchema } }
+        },
+        async (request) => sharing.overview(request.principal!.userId)
     );
 
     routes.get(
@@ -718,6 +737,13 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         }
     );
 
+    /**
+     * Changes who a container is shared with — **the owner, and nobody else** (ADR 0116).
+     *
+     * It used to ask for `admin`, which a grantee can hold, so a share could be passed on by whoever
+     * received it and the person who made it would never know. `SharingService.share` is where that
+     * rule now lives, together with the check that a level is one a share may actually carry.
+     */
     routes.put(
         "/api/containers/:id/acl",
         {
@@ -726,22 +752,72 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 tags: ["containers"],
                 params: paramsSchema,
                 body: setAclRequestSchema,
-                response: { 204: z.null(), 403: apiErrorSchema, 404: apiErrorSchema }
+                response: { 204: z.null(), 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
             }
         },
         async (request, reply) => {
             const userId = request.principal!.userId;
-            await acl.require(userId, request.params.id, "admin");
             if (request.body.inherit !== undefined) {
-                await acl.setInherit(request.params.id, request.body.inherit);
+                // The break is the owner's decision too, and for a stronger reason than the grants
+                // are: it decides which tree document a subtree belongs to (ADR 0040).
+                await sharing.setInherit(userId, request.params.id, request.body.inherit);
             }
             if (request.body.grants) {
-                await acl.replaceGrants(request.params.id, userId, request.body.grants);
+                await sharing.share(userId, request.params.id, request.body.grants);
             }
             const row = await containers.row(request.params.id);
             // Anyone subscribed has to re-evaluate: a revoked grant must close their subscription.
             containers.emit({ containerId: row.id, parentId: row.parentId, change: "aclChanged" });
             return reply.status(204).send(null);
+        }
+    );
+
+    /**
+     * Who reaches this container, for the sharing dialog. Readable by anybody who can read it —
+     * see `SharingService.sharing` for why, and for what that deliberately does not disclose.
+     */
+    routes.get(
+        "/api/containers/:id/sharing",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: containerSharingSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const userId = request.principal!.userId;
+            await acl.require(userId, request.params.id, "view");
+            return sharing.sharing(userId, request.params.id);
+        }
+    );
+
+    /**
+     * Giving up a share. The recipient's own door, and the only write in this file that does not need
+     * ownership: it can narrow what the caller reaches and nothing else.
+     */
+    routes.delete(
+        "/api/containers/:id/acl/me",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: {
+                    200: z.object({ stillShared: z.boolean() }),
+                    403: apiErrorSchema,
+                    404: apiErrorSchema
+                }
+            }
+        },
+        async (request) => {
+            const userId = request.principal!.userId;
+            await acl.require(userId, request.params.id, "view");
+            const result = await sharing.leave(userId, request.params.id);
+            const row = await containers.row(request.params.id);
+            containers.emit({ containerId: row.id, parentId: row.parentId, change: "aclChanged" });
+            return result;
         }
     );
 

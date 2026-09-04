@@ -156,6 +156,17 @@ export const offline: Record<RouteName, OfflineAnswer> = {
 
     containerAcl: needsServer,
     containerAclSet: needsServer,
+    containerAclLeave: needsServer,
+    // Who a container reaches is a live answer about other people, and giving up a share is a
+    // decision that has to land where it can be enforced. Neither is a thing this app may guess at.
+    containerSharing: needsServer,
+    /*
+     * The sidebar's Shared section, held. It names containers in *somebody else's* tree, so it is the
+     * one listing the walk cannot reach by descending from this account's root — and without it a
+     * disconnected app draws a sidebar that quietly omits everything that was shared, which looks
+     * exactly like nothing having been shared.
+     */
+    containerShares: "copy",
     containerContentSet: needsServer,
     containerCopyCreate: needsServer,
     containerExportCreate: needsServer,
@@ -167,6 +178,14 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerSecretsSet: needsServer,
     containerSecretsStatus: needsServer,
     containerByType: needsServer,
+
+    // --- the people on this instance ----------------------------------------------------------
+    /*
+     * Copied, for the same reason the shares are: a grant stores a subject id, and a name has to come
+     * from somewhere or the Shared section is a list of uuids. The walk asks for the owners of what
+     * is shared with this account, which is exactly the set the sidebar needs to draw itself.
+     */
+    users: "copy",
 
     // --- the desktop app's own updates --------------------------------------------------------
     // There is no point pretending: an update is bytes from the server (ADR 0101, 0104).

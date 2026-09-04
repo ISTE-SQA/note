@@ -15,7 +15,7 @@ import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
 import { containers, type ContainerRow } from "../db/schema.js";
-import { badRequest, conflict, notFound } from "../http/errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
 import type { TreeService } from "./tree.js";
@@ -383,7 +383,7 @@ export class ContainerService {
             throw badRequest("A container must have a parent");
         }
 
-        await this.acl.requireActor(actor, request.parentId, "edit");
+        const parentPermission = await this.acl.requireActor(actor, request.parentId, "edit");
         const parent = await this.row(request.parentId);
         if (parent.deletedAt) {
             throw conflict("Cannot create inside a deleted container");
@@ -400,20 +400,32 @@ export class ContainerService {
         }
         const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
 
-        // Ownership of a service-created container (D9). `owner_id` is `not null` and a service is not
-        // a person, so a container a service creates is owned by *the owner of its parent*. That is the
-        // real case this exists for: a mail plugin's service creating message containers under the
-        // mail-account container a user configured, and those messages belonging to that user. It keeps
-        // the "the owner is always admin" invariant intact — whoever set the parent up keeps admin over
-        // everything the plugin puts inside it, and can share or delete it like anything else — and it
-        // introduces no service user, no system account and no ownerless row.
-        //
-        // It is also why a service creating a root is refused above rather than special-cased: a root
-        // has no parent to take an owner from, and a root belongs to a person.
-        const ownerId = typeof actor === "string" ? actor : parent.ownerId;
-        // The creator's own permission on what they just made: a user owns it, and "edit" is the one
-        // grade a service ever has.
-        const permission: PermissionLevel = typeof actor === "string" ? "admin" : "edit";
+        /*
+         * **A container belongs to whoever owns the tree it is in** — always the parent's owner, for a
+         * person and for a plugin service alike (D9, §3.5).
+         *
+         * The service half was always this and is the case it was written for: a mail plugin's service
+         * creating message containers under the mail-account container a user configured, and those
+         * messages belonging to that user. What changed is the other half. A person creating something
+         * inside a folder somebody shared with them used to own what they made, which put a container
+         * they own inside a tree they do not — so the owner of the folder was not `admin` on the page
+         * in it, could not share the folder and have the page follow, and could not delete their own
+         * folder without leaving somebody else's row inside it. Sharing a directory is meant to be one
+         * decision about one subtree; ownership that changes hands halfway down is a second, invisible
+         * one.
+         *
+         * Nothing is given up by it. A collaborator with `edit` still creates, edits, moves and deletes
+         * exactly as before — that is what the grant says — and the row they made is governed by the
+         * grants that govern everything around it. What they do not get is authority over it, because
+         * authority follows the tree and never the keystroke (ADR 0116).
+         *
+         * It is also why a service creating a root is refused above rather than special-cased: a root
+         * has no parent to take an owner from, and a root belongs to a person.
+         */
+        const ownerId = parent.ownerId;
+        // The creator's own permission on what they just made: whatever they hold over the parent,
+        // which is what the new row inherits. "edit" is the one grade a service ever has.
+        const permission: PermissionLevel = parentPermission;
 
         // The credentials are taken out of the configuration before it is stored, so `container.config`
         // — which is returned with the container to anyone who may see it — has never held one.
@@ -628,6 +640,22 @@ export class ContainerService {
      */
     private async assertMayReparent(actor: Actor, containerId: string, parentId: string): Promise<void> {
         const container = await this.row(containerId);
+        const parent = await this.row(parentId);
+        /*
+         * **Nothing ever crosses between two people's trees** (ADR 0116). A move that would put this
+         * container under somebody else's is refused outright — for the owner of either side, for an
+         * administrator, for anyone — because ownership follows the tree and a container that moved
+         * would have to change hands to keep that true. Ownership is the one thing sharing does not
+         * negotiate.
+         *
+         * The gesture is not lost, it is answered differently: dragging something out of a shared
+         * folder and into your own tree leaves a **link** there, which is a second name for a thing
+         * that stays where it is and where its owner can still see it. The sidebar decides that before
+         * the mouse comes up (§6.2), so this is the backstop rather than the message anybody reads.
+         */
+        if (parent.ownerId !== container.ownerId) {
+            throw forbidden("A container cannot be moved into somebody else's tree. Make a link instead.");
+        }
         if (container.parentId === parentId || !container.inheritAcl) {
             return;
         }

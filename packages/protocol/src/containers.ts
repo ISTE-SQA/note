@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { userSummarySchema } from "./auth.js";
 import { idSchema } from "./ids.js";
 
 /**
@@ -388,6 +389,85 @@ export const setAclRequestSchema = z.object({
 });
 
 export type SetAclRequest = z.infer<typeof setAclRequestSchema>;
+
+/**
+ * The levels the sharing dialog offers, which is **not** every level that exists.
+ *
+ * `admin` is missing on purpose. A share travels down the containment tree and confers the level it
+ * names on everything under it, and `admin` is the one level that reads as authority over the thing
+ * rather than access to it — so an `admin` grant is the shape somebody would reach for when they
+ * meant "let them run this folder", and would then be surprised by what it does not do. Ownership is
+ * what runs a subtree, ownership never changes hands (§3.5), and the three levels below are the whole
+ * of what a share can say.
+ *
+ * Rows written before this exist and are still read back and enforced: {@link aclGrantSchema} knows
+ * about every level, and the dialog shows an `admin` grant it did not make rather than pretending it
+ * is not there.
+ */
+export const shareableLevels = ["view", "comment", "edit"] as const;
+export type ShareableLevel = (typeof shareableLevels)[number];
+
+/**
+ * One person's access to one container, as the sharing dialog lists it.
+ *
+ * `via` is what makes an inherited grant legible: a container three levels inside a shared folder is
+ * shared, and the row that says so has to be able to point at the folder that did it — otherwise the
+ * only honest thing the dialog can say about the grant it cannot remove is nothing.
+ */
+export const shareEntrySchema = z.object({
+    user: userSummarySchema,
+    level: z.enum(permissionLevels),
+    /** The container the grant is attached to. Equal to the container asked about, or an ancestor. */
+    containerId: idSchema,
+    /** That ancestor's title, when it is one. Null for a grant on the container itself. */
+    via: z.string().nullable()
+});
+
+export type ShareEntry = z.infer<typeof shareEntrySchema>;
+
+/**
+ * Everything the sharing dialog needs about one container, in one answer.
+ *
+ * It is a *view*, not the ACL: {@link containerAclSchema} is the grant rows, which only an owner may
+ * read, and this is what anybody who can see the container may be told about who else can — the
+ * owner, the people it reaches, and whether this account is allowed to change any of it.
+ */
+export const containerSharingSchema = z.object({
+    containerId: idSchema,
+    owner: userSummarySchema,
+    /** True when this account owns the container and may therefore change the grants below (§3.5). */
+    mayManage: z.boolean(),
+    /** Grants on the container itself, which an owner may edit. */
+    direct: z.array(shareEntrySchema),
+    /** Grants reaching it through an ancestor. Never editable here — they belong to that ancestor. */
+    inherited: z.array(shareEntrySchema)
+});
+
+export type ContainerSharing = z.infer<typeof containerSharingSchema>;
+
+/**
+ * What this account has shared and what has been shared with it — the sidebar's Shared section and
+ * the badges in the tree, in one call.
+ *
+ * Ids rather than containers on the `byMe` side: those rows are already in the tree the sidebar is
+ * drawing, and a second copy of them would be a second thing to keep up to date. The `withMe` side
+ * carries whole containers because they are somewhere the sidebar has never listed — that is what
+ * being shared *with* you means — and the account has nowhere else to get them from.
+ */
+export const shareOverviewSchema = z.object({
+    /** Containers this account owns that carry a grant of their own. */
+    byMe: z.array(idSchema),
+    /**
+     * The topmost container of each thing somebody else shared. A grant on a folder *and* on a page
+     * inside it is one entry, the folder — the page is reachable through it, and listing both would
+     * put the same thing in the sidebar twice.
+     */
+    withMe: z.array(containerSchema),
+    /** Everyone named above — the owners of `withMe` — so the sidebar can group without a second call. */
+    users: z.array(userSummarySchema)
+});
+
+export type ShareOverview = z.infer<typeof shareOverviewSchema>;
 
 // --- references (embeds) -----------------------------------------------------------------------------
 

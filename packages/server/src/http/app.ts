@@ -33,6 +33,7 @@ import { TextProjectionService } from "../containers/text.js";
 import { UpstreamSearchService } from "../containers/upstream.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
+import { SharingService } from "../containers/sharing.js";
 import { ContainerService } from "../containers/service.js";
 import { SecretStore } from "../containers/secrets.js";
 import { TreeService } from "../containers/tree.js";
@@ -217,6 +218,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("aclService", acl);
     server.decorate("crdtService", crdt);
     server.decorate("containerService", containerService);
+    server.decorate("sharing", new SharingService(db, acl, containerService));
     server.decorate("containerTypes", containerTypes);
     server.decorate("documentProjection", documentProjection);
     server.decorate("textProjection", textProjection);

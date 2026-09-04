@@ -20,6 +20,8 @@ import {
     totpConfirmRequestSchema,
     totpDisableRequestSchema,
     totpEnrolmentSchema,
+    userDirectoryQuerySchema,
+    userDirectorySchema,
     userSchema,
     userSettingsUpdateSchema
 } from "@note/protocol";
@@ -188,6 +190,41 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             }
         },
         async (request) => app.authService.updateSettings(request.principal!.userId, request.body)
+    );
+
+    // --- the people on this instance ------------------------------------------------------------
+
+    /**
+     * The directory the sharing dialog picks from (ADR 0116).
+     *
+     * Not `requireAdmin`, unlike the account list below it, and that is the decision worth naming. You
+     * cannot grant somebody something without naming them, so a product with sharing has a directory
+     * whether or not it admits to one — the alternative is a box that wants an exact address, which
+     * people work around by sending each other links, which is worse for everybody including the
+     * person whose privacy it was meant to protect.
+     *
+     * What it discloses is a name and an address, of accounts that are not disabled, to somebody who
+     * is already signed in to the same instance. It says nothing about roles, settings, sessions, or
+     * what anybody owns; the administrative list next door is where that lives and it still needs an
+     * administrator.
+     */
+    routes.get(
+        "/api/users",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                querystring: userDirectoryQuerySchema,
+                response: { 200: userDirectorySchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            items: await app.sharing.directory({
+                q: request.query.q,
+                ids: request.query.ids?.split(",").map((id) => id.trim()),
+                limit: request.query.limit
+            })
+        })
     );
 
     // --- administration (D15) -----------------------------------------------------------------------

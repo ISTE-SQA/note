@@ -104,6 +104,43 @@ export const userSchema = z.object({
 export type User = z.infer<typeof userSchema>;
 
 /**
+ * A person, as everybody else on the instance may see them: a name to put beside a grant and an
+ * address to tell two people with the same name apart.
+ *
+ * Deliberately not {@link userSchema}. Sharing needs a *directory* — you cannot grant somebody
+ * something without naming them — but a directory is a disclosure, so it carries the three fields a
+ * share needs and none of the ones that are the account's own business: the role, the settings, the
+ * TOTP flag and the disabled date all stay behind the administrative route they were always behind.
+ */
+export const userSummarySchema = z.object({
+    id: idSchema,
+    displayName: z.string(),
+    email: z.email()
+});
+
+export type UserSummary = z.infer<typeof userSummarySchema>;
+
+/**
+ * Who to offer in the sharing dialog, asked in one of two ways.
+ *
+ * `q` matches a name or an address, for the picker somebody is typing into. `ids` resolves a list of
+ * ids that are already written down — the grants on a container, the owners of what has been shared
+ * with this account — because a grant stores a subject id and a person reads a name.
+ */
+export const userDirectoryQuerySchema = z.object({
+    q: z.string().trim().max(200).optional(),
+    /** Comma-separated ids. Answered whether or not they match `q`. */
+    ids: z.string().max(4000).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(25)
+});
+
+export type UserDirectoryQuery = z.infer<typeof userDirectoryQuerySchema>;
+
+export const userDirectorySchema = z.object({ items: z.array(userSummarySchema) });
+
+export type UserDirectory = z.infer<typeof userDirectorySchema>;
+
+/**
  * An account as an administrator sees it (Note.md D15). The ordinary {@link userSchema} is what a
  * person sees of themselves and deliberately says nothing about whether an account is disabled —
  * that is administrative state, and this is the one shape that carries it.

@@ -18,6 +18,7 @@ import type { UpstreamSearchService } from "./containers/upstream.js";
 import type { InstanceSettingsService } from "./instance/settings.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
+import type { SharingService } from "./containers/sharing.js";
 import type { SecretStore } from "./containers/secrets.js";
 import type { ContainerService } from "./containers/service.js";
 import type { TreeService } from "./containers/tree.js";
@@ -45,6 +46,8 @@ declare module "fastify" {
         aclService: AclService;
         crdtService: CrdtService;
         containerService: ContainerService;
+        /** Who a container is shared with, and the rules about who may change that (ADR 0116). */
+        sharing: SharingService;
         treeService: TreeService;
         containerTypes: ContainerTypeRegistry;
         /** Markdown written into a container by the server itself — the agent, a plugin service (ADR 0010). */

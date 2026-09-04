@@ -6,6 +6,8 @@ import { createDatabase } from "../db/index.js";
 import { identities, users } from "../db/schema.js";
 import { buildApp } from "../http/app.js";
 import type { ContainerService } from "../containers/service.js";
+import type { SharingService } from "../containers/sharing.js";
+import type { ContentWriter } from "../containers/content.js";
 
 /**
  * Test data for sharing (ADR 0116): a second person, who shares a folder with you and has one of
@@ -43,6 +45,7 @@ async function main(): Promise<void> {
     const app = await buildApp(config, { db });
     const containers: ContainerService = app.server.containerService;
     const sharing = app.server.sharing;
+    const content = app.server.contentWriter;
 
     try {
         const you = await findUser(db, target);
@@ -60,20 +63,41 @@ async function main(): Promise<void> {
         // you can do inside it: creating here makes a container owned by *them*, which is the rule
         // ADR 0116 is mostly about and the one that is invisible until you try it.
         const theirs = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's plans");
-        await ensureDocument(containers, partner.id, theirs.id, "Kick-off notes");
+        await ensureDocument(
+            containers,
+            content,
+            partner.id,
+            theirs.id,
+            "Kick-off notes",
+            "# Kick-off\n\nWhat we agreed:\n\n- Robin writes the plan\n- You can edit this page, because the folder it is in was shared at `edit`\n"
+        );
         await ensureDirectory(containers, partner.id, theirs.id, "Drafts");
-        await sharing.share(partner.id, theirs.id, [{ subjectId: you.id, level: "edit" }]);
+        await addGrant(sharing, partner.id, theirs.id, you.id, "edit");
 
         // A second one at `view`, so the difference between the two levels is on screen: this one
         // refuses a new child, a rename and a delete, and the row says so by what it will not do.
         const readOnly = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's reading list");
-        await ensureDocument(containers, partner.id, readOnly.id, "Papers to read");
-        await sharing.share(partner.id, readOnly.id, [{ subjectId: you.id, level: "view" }]);
+        await ensureDocument(
+            containers,
+            content,
+            partner.id,
+            readOnly.id,
+            "Papers to read",
+            "# Papers to read\n\nThis folder was shared at `view`, so this page is rendered rather than editable.\n\n1. Something about movable trees\n2. Something about fractional indexing\n"
+        );
+        await addGrant(sharing, partner.id, readOnly.id, you.id, "view");
 
         // --- what you share with them -------------------------------------------------------------
         const yours = await ensureDirectory(containers, you.id, yourRoot.id, "Shared with Robin");
-        await ensureDocument(containers, you.id, yours.id, "Agenda");
-        await sharing.share(you.id, yours.id, [{ subjectId: partner.id, level: "edit" }]);
+        await ensureDocument(
+            containers,
+            content,
+            you.id,
+            yours.id,
+            "Agenda",
+            "# Agenda\n\nRobin can edit this, and anything either of us makes in this folder belongs to you — ownership follows the tree (ADR 0116).\n"
+        );
+        await addGrant(sharing, you.id, yours.id, partner.id, "edit");
 
         console.log(`Signed in as ${target}, you now have:`);
         console.log(`  · “Robin's plans” shared with you at edit, and “Robin's reading list” at view`);
@@ -84,6 +108,30 @@ async function main(): Promise<void> {
         await app.close();
         await close();
     }
+}
+
+/**
+ * Adds one grant, keeping the ones that are already there.
+ *
+ * `SharingService.share` replaces the list wholesale, which is what the dialog does and is right for
+ * it — and wrong here. Run for a second person, this command reuses Robin's same folders (they are
+ * found by title, which is what makes it idempotent), so a plain `share` handed the new target the
+ * folder and **silently took it away from whoever had it before**. Which is exactly what happened:
+ * seeding for the e2e account un-shared the developer's own copy, and the sidebar was then correctly
+ * reporting that nothing was shared.
+ */
+async function addGrant(
+    sharing: SharingService,
+    ownerId: string,
+    containerId: string,
+    subjectId: string,
+    level: "view" | "comment" | "edit"
+): Promise<void> {
+    const current = await sharing.sharing(ownerId, containerId);
+    const kept = current.direct
+        .filter((entry) => entry.user.id !== subjectId)
+        .map((entry) => ({ subjectId: entry.user.id, level: entry.level }));
+    await sharing.share(ownerId, containerId, [...kept, { subjectId, level }]);
 }
 
 function argument(name: string): string | undefined {
@@ -140,13 +188,24 @@ async function ensureDirectory(
     return ensureChild(containers, ownerId, parentId, "directory", title);
 }
 
+/**
+ * A document with something in it.
+ *
+ * The text is not decoration: a document shared at `view` is *rendered* rather than edited, and an
+ * empty one is a blank pane that looks exactly like the feature not working — which is what it was
+ * mistaken for the first time somebody opened this fixture.
+ */
 async function ensureDocument(
     containers: ContainerService,
+    content: ContentWriter,
     ownerId: string,
     parentId: string,
-    title: string
+    title: string,
+    text: string
 ): Promise<{ id: string }> {
-    return ensureChild(containers, ownerId, parentId, "document", title);
+    const container = await ensureChild(containers, ownerId, parentId, "document", title);
+    await content.write(ownerId, container.id, "document", text, "replace");
+    return container;
 }
 
 async function ensureChild(

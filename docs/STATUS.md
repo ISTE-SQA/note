@@ -2,6 +2,83 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-04, later still: sharing exists, and it cost an ownership rule rather than a dialog.**
+
+`PLAN.md` has called the sharing dialog "a day's work, the only finished API in the tree with no
+caller" since Milestone 1. The API was finished and wrong in three places, each of which only becomes
+visible the moment something calls it. ADR 0116 has the reasoning; the short version:
+
+- **`PUT /acl` asked for `admin`**, which is a level a _grant_ can confer. So whoever received a share
+  could pass it on, indefinitely, and the person who made it would never be told. It now asks for
+  **ownership**, which nothing can confer.
+- **A collaborator's work in a shared folder belonged to the collaborator.** `create` set `owner_id`
+  to the acting user, so sharing a directory at `edit` meant that the first page made inside it was a
+  container its owner was not `admin` on — they could not share the folder and have it follow, and
+  could not delete their own folder without leaving a foreign row in it. `owner_id` is now always the
+  parent's owner, for a person exactly as it already was for a plugin service.
+- **A move between two people's trees was a permission question.** It is an ownership question, and
+  ownership does not move: the move is refused in both directions, for everybody, and the gesture
+  leaves a **link** instead — which the sidebar decides before the mouse comes up.
+
+`admin` is no longer offered as a share level. It was the grade that reads as authority and never was
+one; grants written before this are still enforced and are shown in the dialog as what they are.
+
+**The sidebar is three stacked trees now** (§6.2): Favourites, Files, Shared with me. Each collapses
+from its header, the two at the ends carry a dragged height, `PanelResizer` learned the second axis
+rather than growing a horizontal twin. Three things worth knowing about it:
+
+- **Being open is keyed by the row, not the container** (`rowKey(scope, id)` in `state/containers.ts`).
+  Without that, expanding a favourite opened the same folder in the files tree below — one row
+  answering for another, which is the fault a link would have had if `expanded` were keyed by target.
+- **The favourites take a drop.** Between two rows orders the list (it is a per-user setting, so
+  "where" is an index rather than a sort key); into a row is the ordinary move into that container;
+  the space below is "pin it at the end".
+- **Shared roots came out of the files tree.** They used to be rows at the bottom of it; with a
+  Shared section they were listed twice in one sidebar.
+- **An empty section is not drawn**, header and divider and all. Two other arrangements were tried
+  first and both were reported within minutes of being on screen: a fixed height on an empty section
+  wastes a third of the sidebar, and shrinking one to its header takes its divider away, which reads
+  as a control that has gone missing. Not drawing it takes the question away — at the cost of the
+  first favourite having to come off a row's context menu, because a drop target for pinning cannot
+  exist before there is a section to drop into.
+
+**A document shared at `view` opened blank, and it was one flag asked twice.** `DocumentView` decides
+what to _draw_ from "is this editable" and decided what to _fetch_ from "is this a tab". Those agree
+for every document you own and disagree for exactly one case — somebody else's page, in a tab, at
+`view` — so the markdown view was drawn with a source nothing had filled. The first thing anybody saw
+of a read-only share was an empty pane: no editor, no text, no message. Both now ask `editable`.
+
+**Nothing a share does should reach the console.** The platform answers "you may not read this" with a
+404 and must (`AclService.require`: telling a refusal from a non-existent id tells a prober which
+guesses were real). But every ordinary `GET` for a container that turns out not to be ours is then a
+red line the person using the product sees and cannot act on — and a product with sharing in it has
+three places that ask about a container they may well not get: the walk up from something shared, an
+embed pointing at a page that was not shared, and a tab opening either. All three go through
+`findContainer` now, which asks the **batch** route (ADR 0059): 200 with the unreadable ids left out,
+so "not yours" arrives as a missing map entry rather than an error status. It falls back to the single
+route when the batch one cannot be answered, which offline it usually cannot — the copy is keyed by URL
+and holds `/api/containers/<id>`, never the batch URL that names it beside four others.
+
+**And the offline copy walks the shared tree.** `Backfill` started at `containerRoots`, so a folder
+somebody shared — which lives inside _their_ root, one this account cannot list — was never copied.
+Offline that reads as nothing having been shared, which is exactly the failure mode ADR 0108 exists to
+make impossible. The walk seeds itself from `containerShares` as well now, de-duplicated against the
+roots so a shared _root_ is not walked twice.
+
+**And a fixture that shares can un-share.** `seed:sharing` finds Robin's folders by title so that it
+can be run twice; the first version then called `SharingService.share`, which **replaces** the grant
+list, so seeding for a second person silently took the folder away from the first. Which is what
+happened — running it for the e2e account left the development instance correctly reporting that
+nothing was shared with it. It merges now, and the general shape is worth remembering: `share` is the
+_dialog's_ operation, and anything that is not a dialog wants to read the list before writing it.
+
+**Two accounts are now a fixture rather than a chore.** `npm run seed:sharing` makes `robin@note.local`
+and wires shares in both directions with whoever you name (`--for`, default `SEED_ADMIN_EMAIL`); it is
+idempotent, and goes through `ContainerService` so the tree document agrees with the columns.
+`e2e/sharing.spec.ts` is the two-account suite, with `e2e-p<n>@note.local` provisioned per worker by
+`globalSetup` — a **member**, because an administrator passing a check by being one proves nothing
+about a grant.
+
 **2026-09-04, later: the tree is a virtual list, and a delete does not stay cascaded.**
 
 **The flaky e2e test is closed, and it was never about timing.** `shell.spec.ts` → "drags a tab onto

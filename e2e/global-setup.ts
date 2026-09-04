@@ -4,6 +4,9 @@ import {
     accountEmail,
     accountName,
     adminPassword,
+    partnerAccountEmail,
+    partnerAccountName,
+    partnerPassword,
     pluginOrigin,
     privateRootId,
     resetLayout,
@@ -58,6 +61,21 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
             } finally {
                 await worker.api.dispose();
             }
+            /*
+             * And the account that worker shares with (ADR 0116). A **member**, not an admin: what is
+             * being tested is an ordinary collaborator, and an administrator would pass a check by
+             * being one rather than by having been granted something.
+             *
+             * Its fixtures are cleared too, because a share lives in the *sharer's* tree — so last
+             * run's shared folders are in here rather than in the worker's account, where clearing
+             * would never have reached them.
+             */
+            const partner = await ensureAccount(seed, index, "partner");
+            try {
+                await clearFixtures(partner);
+            } finally {
+                await partner.api.dispose();
+            }
         }
     } finally {
         await seed.api.dispose();
@@ -72,10 +90,12 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
  * halfway through `auth.spec.ts`. They are kept between runs — an account is not a fixture, and
  * redeeming eight invites per run would be eight argon2 hashes nobody asked for.
  */
-async function ensureAccount(seed: Admin, index: number): Promise<Admin> {
-    const email = accountEmail(index);
+async function ensureAccount(seed: Admin, index: number, kind: "worker" | "partner" = "worker"): Promise<Admin> {
+    const partner = kind === "partner";
+    const email = partner ? partnerAccountEmail(index) : accountEmail(index);
+    const password = partner ? partnerPassword : adminPassword;
     const api = await playwrightRequest.newContext({ baseURL: serverUrl });
-    const login = await api.post("/api/auth/login", { data: { email, password: adminPassword } });
+    const login = await api.post("/api/auth/login", { data: { email, password } });
     if (login.ok()) {
         const { accessToken } = (await login.json()) as { accessToken: string };
         return { api, token: accessToken };
@@ -84,7 +104,7 @@ async function ensureAccount(seed: Admin, index: number): Promise<Admin> {
 
     const invite = await seed.api.post("/api/auth/invites", {
         headers: { authorization: `Bearer ${seed.token}` },
-        data: { email, role: "admin", ttlHours: 1 }
+        data: { email, role: partner ? "member" : "admin", ttlHours: 1 }
     });
     if (!invite.ok()) {
         throw new Error(`could not invite ${email}: ${invite.status()} ${await invite.text()}`);
@@ -92,12 +112,12 @@ async function ensureAccount(seed: Admin, index: number): Promise<Admin> {
     const { token } = (await invite.json()) as { token: string };
 
     const redeemed = await seed.api.post("/api/auth/invites/redeem", {
-        data: { token, displayName: accountName(index), password: adminPassword }
+        data: { token, displayName: partner ? partnerAccountName(index) : accountName(index), password }
     });
     if (!redeemed.ok()) {
         throw new Error(`could not create ${email}: ${redeemed.status()} ${await redeemed.text()}`);
     }
-    return signInApi(email, adminPassword, `the account just made for worker ${index} must log in`);
+    return signInApi(email, password, `the ${kind} account just made for worker ${index} must log in`);
 }
 
 async function clearFixtures(admin: Admin): Promise<void> {
@@ -142,7 +162,13 @@ async function clearFixtures(admin: Admin): Promise<void> {
      */
     await admin.api.patch("/api/auth/me/settings", {
         headers: { authorization: `Bearer ${admin.token}` },
-        data: { defaultChatFolderId: null, memoryContainerId: null }
+        /*
+         * The favourites go with it, for the same reason and one more: they are ids of containers
+         * that have just been deleted, and the sidebar's Favourites section is now a *tree* that
+         * draws them. A leftover pin is a section full of rows pointing at nothing, in the panel
+         * every other spec reads its assertions out of.
+         */
+        data: { defaultChatFolderId: null, memoryContainerId: null, favouriteContainerIds: [] }
     });
 }
 

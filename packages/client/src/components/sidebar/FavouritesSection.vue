@@ -104,11 +104,13 @@ async function onDrop(event: DragEvent): Promise<void> {
         >
             <SidebarRows :rows="rows" scope="favourites" />
 
-            <!-- The empty state is an instruction, and it is one worth giving: this is the only
-                 place in the sidebar where dragging something does not move it. -->
-            <p v-if="favourites.length === 0" class="px-2 py-1.5 text-xs text-muted-foreground">
-                Drag something here to keep it in reach.
-            </p>
+            <!--
+                Only ever seen in the gap between the setting arriving and the containers it names
+                being fetched: the section is not drawn at all when nothing is pinned
+                (`ContainerTree`), so "no favourites" is not a state this has to describe. It is here
+                so that the gap is a line of text rather than a section that flickers.
+            -->
+            <p v-if="favourites.length === 0" class="px-2 py-1.5 text-xs text-muted-foreground">Loading…</p>
         </div>
     </ScrollArea>
 </template>

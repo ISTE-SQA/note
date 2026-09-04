@@ -365,7 +365,29 @@ export class Backfill {
         // the outbox reads `deferrable` out of it when there is no server to ask.
         await this.fetch(url("plugins"));
 
-        const roots = (await this.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
+        const own = (await this.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
+
+        /*
+         * **And what other people have shared** (ADR 0116), which is the one part of the sidebar the
+         * walk cannot reach by descending.
+         *
+         * A shared folder lives in the *sharer's* tree, six levels inside a root this account has
+         * never been able to list, so every walk that started at `containerRoots` copied everything
+         * except the section the app draws at the bottom of the sidebar. Offline, that reads as
+         * nothing having been shared — which is indistinguishable from a share that was withdrawn,
+         * and is the failure ADR 0108 exists to stop being invisible.
+         *
+         * A listing, not a body: it is the frontier of a second tree, and the reasoning in
+         * {@link listing} applies to it exactly. The answer is also what the shell reads back for its
+         * Shared section, names and all, so copying it is both halves of the job.
+         */
+        const shares = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
+        // De-duplicated against the roots: a *root* somebody shared is in both answers, and visiting
+        // it twice would copy an entire second account's tree a second time.
+        const ownIds = new Set(own.map((container) => container.id));
+        const shared = (shares?.withMe ?? []).filter((container) => !ownIds.has(container.id));
+
+        const roots = [...own, ...shared];
         this.rows(roots);
         const seen = new Set(roots.map((container) => container.id));
         this.report({ ...this.progressState, discovered: seen.size });

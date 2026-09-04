@@ -61,6 +61,34 @@ export function accountName(index: number): string {
     return `E2E worker ${index}`;
 }
 
+/**
+ * The **other** account this worker shares with (ADR 0116).
+ *
+ * Sharing is the one feature that cannot be tested by one account: a grant is a fact about two of
+ * them, and every assertion worth making — who sees what, who may change it, what a recipient's
+ * sidebar looks like — needs both ends. So each worker has a partner as well as an admin, and the
+ * partner is a **member** rather than an admin, because "an ordinary collaborator" is the case.
+ *
+ * Per worker, for the reason the admin accounts are: the specs run in parallel and a share is
+ * account-wide state. Two workers sharing one partner would be two tests writing one Shared section.
+ */
+export const partnerEmail = partnerAccountEmail(workerIndex);
+export const partnerPassword = "e2e-partner-password";
+export const partnerName = partnerAccountName(workerIndex);
+
+export function partnerAccountEmail(index: number): string {
+    return `e2e-p${index}@note.local`;
+}
+
+export function partnerAccountName(index: number): string {
+    return `E2E partner ${index}`;
+}
+
+/** Signs the partner in over HTTP, the way {@link adminApi} does for this worker's own account. */
+export async function partnerApi(): Promise<Admin> {
+    return signInApi(partnerEmail, partnerPassword, "this worker's partner account must be able to log in");
+}
+
 /** The one directory the suite owns. Everything a spec creates goes in it. */
 export const testsRoot = "Tests";
 
@@ -129,6 +157,53 @@ export async function createContainer(
     });
     expect(created.status(), `creating a ${type} returned ${created.status()}`).toBe(201);
     return ((await created.json()) as { id: string }).id;
+}
+
+/**
+ * Shares a container with somebody, as its owner — the call the sharing dialog makes.
+ *
+ * Wholesale, like the route: what is passed is the complete list of people the container is shared
+ * with, so passing `[]` is how a spec takes a share back.
+ */
+export async function shareWith(
+    { api, token }: Admin,
+    containerId: string,
+    grants: readonly { subjectId: string; level: "view" | "comment" | "edit" }[]
+): Promise<void> {
+    const response = await api.put(`/api/containers/${containerId}/acl`, {
+        headers: authorized(token),
+        data: { grants: grants.map((grant) => ({ subjectType: "user", ...grant })) }
+    });
+    expect(response.status(), `sharing returned ${response.status()}: ${await response.text()}`).toBe(204);
+}
+
+/**
+ * Replaces a container's markdown, as the server writing a full CRDT peer (ADR 0010).
+ *
+ * The one way a spec can put an **embed** in a document without driving the editor: an embed is
+ * `!embed[<id>]` in the source and nothing else (`@note/editor-model`), so this is how a page that
+ * quotes a container the reader may not see gets written by somebody who can.
+ */
+export async function writeMarkdown({ api, token }: Admin, containerId: string, text: string): Promise<void> {
+    const response = await api.put(`/api/containers/${containerId}/content`, {
+        headers: authorized(token),
+        data: { text, mode: "replace" }
+    });
+    expect(response.ok(), `writing markdown returned ${response.status()}`).toBeTruthy();
+}
+
+/** This account's id, which a share has to name. */
+export async function userId({ api, token }: Admin): Promise<string> {
+    const me = await api.get("/api/auth/me", { headers: authorized(token) });
+    expect(me.ok(), "the signed-in account must be readable").toBeTruthy();
+    return ((await me.json()) as { id: string }).id;
+}
+
+/** What this account has shared and what has been shared with it. */
+export async function shares({ api, token }: Admin): Promise<{ byMe: string[]; withMe: { id: string }[] }> {
+    const response = await api.get("/api/containers/shares", { headers: authorized(token) });
+    expect(response.ok(), "the share overview must be readable").toBeTruthy();
+    return (await response.json()) as { byMe: string[]; withMe: { id: string }[] };
 }
 
 /**

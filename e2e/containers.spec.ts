@@ -197,18 +197,20 @@ test.describe("the container tree", () => {
         await row(page, title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Add to favourites" }).click();
 
-        // Above the tree, and a flat row rather than a second place the container lives: a favourite
-        // is a shortcut, so it has no chevron of its own to disagree with the row further down.
+        // A section of its own at the top of the sidebar (§6.2), holding a tree row like any other —
+        // it expands, and its expansion is the row's own rather than the container's.
         const favourites = page.getByTestId("favourites");
-        await expect(favourites.getByText(title)).toBeVisible();
+        await expect(favourites.getByRole("treeitem", { name: title, exact: true })).toBeVisible();
 
         // It is a *setting*, so it is still there in a browser that has just started.
         await page.reload();
-        await expect(page.getByTestId("favourites").getByText(title)).toBeVisible();
+        await expect(page.getByTestId("favourites").getByRole("treeitem", { name: title, exact: true })).toBeVisible();
 
         await page.getByTestId("favourites").getByText(title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Remove from favourites" }).click();
-        await expect(page.getByTestId("favourites")).toBeHidden();
+        // And the section goes with the last row in it: an empty section with a heading is a standing
+        // instruction to use a feature, at the top of the one panel a person looks at all day.
+        await expect(page.getByTestId("favourites-section")).toHaveCount(0);
 
         await admin.api.dispose();
     });

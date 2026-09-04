@@ -40,7 +40,7 @@ import {
     sharedCollapsed,
     sharedHeight
 } from "@/state/shell";
-import { favourites } from "@/state/favourites";
+import { favouriteIds, favourites } from "@/state/favourites";
 import { ensureSharesLoaded, sharedWithMe } from "@/state/sharing";
 import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
@@ -116,23 +116,66 @@ useAutoReveal(
 /* --- how the three sections share the column ----------------------------------------------------- */
 
 /**
+ * **A section that has nothing in it is not drawn at all** — not as a header, not as an empty state.
+ *
+ * An empty section with a heading is a permanent instruction to use a feature, at the top and bottom
+ * of the one panel a person looks at all day; and the alternatives are worse in both directions,
+ * which is how this arrived here by elimination. Giving an empty section its full height wastes it;
+ * shrinking it to a header takes its divider away, because there is then no size to drag. Not drawing
+ * it takes the question away.
+ *
+ * The favourites are keyed off the **setting** rather than off the resolved containers, so the
+ * section does not appear and vanish again while the ids it holds are being fetched.
+ *
+ * The first favourite is therefore made from a row's context menu rather than by dragging. That is
+ * the trade: the drop target for pinning only exists once there is one pinned thing, which is the
+ * same bargain the section made before it was a tree.
+ */
+const showFavourites = computed(() => favouriteIds.value.length > 0);
+const showShared = computed(() => sharedWithMe.value.length > 0);
+
+/**
  * Which section takes the space nobody claimed.
  *
  * Normally the files tree, which is why it is the one with no stored height. But a collapsed section
- * cannot fill anything, and a sidebar whose three sections are all a fixed height leaves a band of
- * empty grey at the bottom that nothing owns and nothing explains. So the job passes down the stack:
- * files, then what is shared, then the favourites — and whichever section holds it loses its divider,
+ * cannot fill anything, and a sidebar whose sections all have a fixed height leaves a band of empty
+ * grey at the bottom that nothing owns and nothing explains. So the job passes down the stack: files,
+ * then what is shared, then the favourites — and whichever section holds it loses its divider,
  * because there is no longer a size to drag.
  */
 const fillingSection = computed<"files" | "shared" | "favourites">(() => {
     if (!filesCollapsed.value) {
         return "files";
     }
-    return sharedCollapsed.value ? "favourites" : "shared";
+    if (showShared.value && !sharedCollapsed.value) {
+        return "shared";
+    }
+    return "favourites";
 });
 
 /**
- * Dragging a divider sets the height of the section **above or below it**, and the files tree takes
+ * How tall each end section is, or `undefined` for the one holding the leftover space.
+ *
+ * **An open section always has its height, empty or not, and therefore always has its divider.** That
+ * was not the first answer: a section with nothing in it used to shrink to its header, so an empty
+ * Favourites cost the files tree nothing — and the divider went with it, because there was no size
+ * left to drag. It reads as a control that is missing, which is worse than the space it saved. A
+ * section that is in the way is what the header's chevron is for, and that one is always there.
+ *
+ * The defaults are small for the same reason the shrinking was tried: neither of these is the section
+ * somebody spends the day in.
+ */
+const favouritesSize = computed(() => (fillingSection.value === "favourites" ? undefined : favouritesHeight.value));
+
+const sharedSize = computed(() => (fillingSection.value === "shared" ? undefined : sharedHeight.value));
+
+/** And which of the three is holding the leftover space, which is a different question (`fill`). */
+const favouritesFills = computed(() => fillingSection.value === "favourites");
+const sharedFills = computed(() => fillingSection.value === "shared");
+const filesFill = computed(() => fillingSection.value === "files");
+
+/**
+ * Dragging a divider sets the **ceiling** of the section above or below it, and the files tree takes
  * whatever is left. Which is why only two numbers are stored: a third would have to agree with the
  * window, and the window is the one thing none of them knows about.
  */
@@ -333,19 +376,21 @@ async function onDrop(event: DragEvent): Promise<void> {
     -->
     <div ref="tree" class="flex min-h-0 flex-1 flex-col">
         <SidebarSection
+            v-if="showFavourites"
             v-model:collapsed="favouritesCollapsed"
             title="Favourites"
             :count="favourites.length"
-            :height="fillingSection === 'favourites' ? undefined : favouritesHeight"
+            :height="favouritesSize"
+            :fill="favouritesFills"
             testid="favourites-section"
         >
             <FavouritesSection />
         </SidebarSection>
 
         <PanelResizer
-            v-if="!favouritesCollapsed && fillingSection !== 'favourites'"
+            v-if="showFavourites && !favouritesCollapsed && favouritesSize !== undefined"
             side="top"
-            :width="favouritesHeight"
+            :width="favouritesSize ?? 0"
             :max="600"
             :collapse-at="sectionMinHeight"
             label="Resize the favourites"
@@ -354,7 +399,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         />
 
         <!-- No stored height: this is the section that takes whatever the other two leave. -->
-        <SidebarSection v-model:collapsed="filesCollapsed" title="Files" testid="files-section">
+        <SidebarSection v-model:collapsed="filesCollapsed" title="Files" :fill="filesFill" testid="files-section">
             <!--
                 `scroll-area-fill` (index.css) is load-bearing here: without it the rows' container ends
                 where the rows do, and "the space below them is the rest of the top level" is not true —
@@ -433,9 +478,9 @@ async function onDrop(event: DragEvent): Promise<void> {
         </SidebarSection>
 
         <PanelResizer
-            v-if="!sharedCollapsed && fillingSection !== 'shared'"
+            v-if="showShared && !sharedCollapsed && sharedSize !== undefined"
             side="bottom"
-            :width="sharedHeight"
+            :width="sharedSize ?? 0"
             :max="600"
             :collapse-at="sectionMinHeight"
             label="Resize what is shared with you"
@@ -444,10 +489,12 @@ async function onDrop(event: DragEvent): Promise<void> {
         />
 
         <SidebarSection
+            v-if="showShared"
             v-model:collapsed="sharedCollapsed"
             title="Shared with me"
             :count="sharedWithMe.length"
-            :height="fillingSection === 'shared' ? undefined : sharedHeight"
+            :height="sharedSize"
+            :fill="sharedFills"
             testid="shared-section"
         >
             <SharedSection />

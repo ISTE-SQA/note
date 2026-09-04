@@ -181,11 +181,13 @@ export const offline: Record<RouteName, OfflineAnswer> = {
 
     // --- the people on this instance ----------------------------------------------------------
     /*
-     * Copied, for the same reason the shares are: a grant stores a subject id, and a name has to come
-     * from somewhere or the Shared section is a list of uuids. The walk asks for the owners of what
-     * is shared with this account, which is exactly the set the sidebar needs to draw itself.
+     * The directory the sharing dialog picks from, and a live question about other accounts — one
+     * this app has no business guessing at, and no reason to: the **names** the sidebar needs come
+     * with `containerShares`, which carries a summary of every owner it names. Nothing reads this
+     * route out of the copy, so holding it would be bytes kept for a dialog that needs the server
+     * anyway to save what it collected.
      */
-    users: "copy",
+    users: needsServer,
 
     // --- the desktop app's own updates --------------------------------------------------------
     // There is no point pretending: an update is bytes from the server (ADR 0101, 0104).

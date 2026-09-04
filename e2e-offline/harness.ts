@@ -535,6 +535,20 @@ export async function startHarness(): Promise<Harness> {
                 local.keep(path, "application/json", body);
                 return { status: 200, body };
             }
+            /*
+             * And the second frontier the walk has since ADR 0116: what other people have shared.
+             *
+             * Scoped away for the same reason the roots are. The walk seeds itself from both, so a
+             * pass that asked the real server here would copy whatever happens to be shared with
+             * whichever account this suite is signed in as — which on a development instance is
+             * somebody else's fixtures, and turns "this pass copied two containers" into a number
+             * that depends on what a different spec did an hour ago.
+             */
+            if (pretendRoots && path === "/api/containers/shares") {
+                const body = Buffer.from(JSON.stringify({ byMe: [], withMe: [], users: [] }));
+                local.keep(path, "application/json", body);
+                return { status: 200, body };
+            }
             return local.warm(path, options);
         },
         held: (path) => local.held(path),

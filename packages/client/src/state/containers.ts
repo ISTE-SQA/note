@@ -141,6 +141,7 @@ export async function loadRoots(): Promise<void> {
         return;
     }
     rootsLoading.value = true;
+    outOfReach.clear();
     try {
         const items = await api.listRoots();
         for (const item of items) {
@@ -237,6 +238,14 @@ async function loadChildren(parentId: string, force = false): Promise<void> {
         rememberCursor(parentId, after);
         adoptChildren(parentId, items);
     } catch (error) {
+        // Access revoked, or the container is gone: it is no longer part of this user's tree, which
+        // is a fact rather than a failure. `refresh` has always answered a 403/404 that way; a
+        // listing did not, so revoking a share while somebody had the folder open raised a toast
+        // blaming the network for a decision somebody had just made on purpose.
+        if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) {
+            forget(parentId);
+            return;
+        }
         report("Could not load the contents of that container", error);
     } finally {
         loadingChildren.delete(parentId);
@@ -362,19 +371,49 @@ export function reveal(id: string, options: { expand?: boolean } = {}): void {
     // Expanded only if there is something to expand: a level with nothing in it draws no chevron, so
     // opening one would leave a row that cannot be closed the way it was opened.
     const container = containersById.get(id);
-    if (options.expand === true && !expanded.has(id) && container && isExpandable(container)) {
-        toggleExpanded(id);
+    if (options.expand === true && container && isExpandable(container)) {
+        openEverywhere(id);
     }
     const ancestors: string[] = [];
     let current = containersById.get(id)?.parentId ?? null;
-    while (current && !ancestors.includes(current)) {
+    /*
+     * **The walk stops where the cache does**, which is the top of a share.
+     *
+     * A container somebody shared out of their own tree has a `parentId` naming a folder — often
+     * their private root — that this account cannot read at all. Following it produced a `GET` and a
+     * `children` call that both answered 404, a warning in the console and a toast reading "Could not
+     * load the contents of that container", every time a shared document was opened. `loadAncestors`
+     * has always stopped at the first ancestor it may not read; this walk went one further, because
+     * it reads `parentId` rather than fetching, and an id it cannot resolve looked the same as one it
+     * had simply not needed yet.
+     */
+    while (current && containersById.has(current) && !ancestors.includes(current)) {
         ancestors.push(current);
         current = containersById.get(current)?.parentId ?? null;
     }
     // Top down, so each level's children are already being fetched when the next one is opened.
     for (const ancestor of ancestors.reverse()) {
-        if (!expanded.has(ancestor)) {
-            toggleExpanded(ancestor);
+        openEverywhere(ancestor);
+    }
+}
+
+/**
+ * Opens a row in every tree it might be drawn in.
+ *
+ * Being open belongs to the row rather than to the container ({@link rowKey}), and a container
+ * reached by auto-reveal can be in either of two of the sidebar's trees: its own, or the Shared
+ * section, when it lives under something somebody else shared. Nothing here knows which — that is the
+ * Shared section's own answer, and asking it from this module would be a cycle — so both keys are
+ * opened. The one that names a row nobody is drawing costs an entry in a set.
+ *
+ * The **favourites** are deliberately not among them: those are a person's shortcuts, and switching
+ * tabs is not a reason to unfold somebody's list of them.
+ */
+function openEverywhere(id: string): void {
+    for (const scope of ["tree", "shared"] as const) {
+        const key = rowKey(scope, id);
+        if (!expanded.has(key)) {
+            toggleExpanded(key, id);
         }
     }
 }
@@ -403,6 +442,58 @@ export async function ensureContainer(id: string): Promise<Container> {
 }
 
 /**
+ * A container, or nothing — **asked in a way that does not raise a 404**.
+ *
+ * The platform answers "you may not read this" and "this does not exist" identically and with a 404,
+ * on purpose (`AclService.require`): telling them apart would tell somebody probing for ids which of
+ * their guesses were real. That is right, and it means every ordinary `GET` for a container that
+ * turns out not to be ours is a **red line in the browser console** — which the person using the
+ * product sees, cannot act on, and reasonably reads as something being broken.
+ *
+ * There are three places that ask about a container they have every reason to expect not to get:
+ * the walk up from something somebody shared, an embed pointing at a page that was not shared with
+ * the reader, and a tab opening either of those. All three are ordinary states of a product with
+ * sharing in it, not faults.
+ *
+ * So they ask the **batch** route instead (ADR 0059). It answers 200 with whatever of the set the
+ * caller may read, so "not yours" arrives as an id missing from a map rather than as an error status
+ * — the same information, through a door that is not an exception. A deleted row is absent here for
+ * the same reason {@link ensureContainer} refuses one: `cache` will not store it, so handing it back
+ * would produce callers holding something the rest of the shell denies all knowledge of.
+ */
+export async function findContainer(id: string): Promise<Container | undefined> {
+    const known = containersById.get(id);
+    if (known) {
+        return known;
+    }
+    let found: Container | undefined;
+    try {
+        found = (await api.getContainers([id])).get(id);
+    } catch {
+        /*
+         * **The batch route may simply not be answerable**, and offline it usually is not.
+         *
+         * The desktop copy is keyed by the URL a client asked with (ADR 0041), and a batch URL
+         * carries the ids in its query string — so the copy holds a row under `/api/containers/<id>`
+         * and has never seen the batch URL that names it beside four others. Falling through to the
+         * single-container route is what keeps a copied container openable with no server; it is the
+         * *online* path that has to avoid the 404, because that is where a console is being read.
+         */
+        try {
+            found = await api.getContainer(id);
+        } catch (error) {
+            logger.debug("could not look up a container", id, error);
+            return undefined;
+        }
+    }
+    if (!found || found.deletedAt) {
+        return undefined;
+    }
+    cache(found);
+    return found;
+}
+
+/**
  * Where a container sits, from the root down to its parent — the answer to "where is this thing?"
  * for something the user is looking at somewhere other than where it lives.
  *
@@ -419,12 +510,14 @@ export async function loadAncestors(id: string, limit = 8): Promise<Container[]>
     const chain: Container[] = [];
     const seen = new Set<string>([id]);
     let next = containersById.get(id)?.parentId ?? null;
-    while (next && chain.length < limit && !seen.has(next)) {
+    while (next && chain.length < limit && !seen.has(next) && !outOfReach.has(next)) {
         seen.add(next);
-        let parent: Container;
-        try {
-            parent = await ensureContainer(next);
-        } catch {
+        const parent = await findContainer(next);
+        if (!parent) {
+            // Remembered, not merely given up on. The parent of a shared folder is the sharer's own
+            // root, and the tree follows the panes — so without this every switch to a tab inside a
+            // share asked about it again, on every reveal, for ever.
+            outOfReach.add(next);
             break;
         }
         chain.unshift(parent);
@@ -432,6 +525,15 @@ export async function loadAncestors(id: string, limit = 8): Promise<Container[]>
     }
     return chain;
 }
+
+/**
+ * Ancestors this account turned out not to be able to read — the container a share hangs under.
+ *
+ * Cleared whenever the roots are reloaded, which is sign-in and every reconnect: that is the moment
+ * "what can I see" may have changed underneath us, and it is cheap to find out again then rather than
+ * on every reveal.
+ */
+const outOfReach = new Set<string>();
 
 /**
  * Creation is server-confirmed rather than optimistic: the id, the sort key and the resolved icon all

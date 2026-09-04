@@ -4,8 +4,9 @@ import { vTooltip } from "@/state/tooltip";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { openContainer } from "@/components/search/navigate";
 import { describeType } from "@/state/container-types";
-import { containersById, ensureContainer, homeContainer, loadAncestors } from "@/state/containers";
+import { containersById, findContainer, homeContainer, loadAncestors } from "@/state/containers";
 import type { Container, RenderMode } from "@note/protocol";
+import { Lock } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 
 /**
@@ -93,15 +94,16 @@ const captioned = computed(
 const isReference = computed(() => props.mode === "reference");
 
 onMounted(async () => {
-    try {
-        await ensureContainer(props.containerId);
-        state.value = "ready";
-    } catch {
-        // Deleted and forbidden are the same placeholder on purpose: telling them apart tells the
-        // reader whether a container they cannot see exists.
+    // `findContainer` rather than `ensureContainer`: an embed pointing at something the reader was
+    // not shared is an ordinary state of a page, and asking through the door that answers 404 put a
+    // red line in the console for every one of them. Deleted and forbidden are the same placeholder
+    // on purpose — telling them apart tells the reader whether a container they cannot see exists.
+    if (!(await findContainer(props.containerId))) {
         state.value = "denied";
         return;
     }
+    state.value = "ready";
+
     if (isReference.value) {
         ensureIcons();
     }
@@ -128,8 +130,13 @@ onMounted(async () => {
         <component :is="icon" class="note-reference-icon" aria-hidden="true" />
         <span class="note-reference-title">{{ container?.title || "Untitled" }}</span>
     </button>
-    <span v-else-if="isReference && state === 'denied'" class="note-reference note-reference-denied">
-        Not available
+    <span
+        v-else-if="isReference && state === 'denied'"
+        v-tooltip="'This is not shared with you'"
+        class="note-reference note-reference-denied"
+        data-testid="reference-denied"
+    >
+        Not shared with you
     </span>
     <span v-else-if="isReference" class="note-reference note-reference-denied">…</span>
 
@@ -175,7 +182,20 @@ onMounted(async () => {
             :readonly="readonly"
             :view-key="viewKey"
         />
-        <p v-else-if="state === 'denied'" class="note-embedded-message">You do not have access to this container.</p>
+        <!--
+            The one thing an embed is allowed to say about a container the reader may not see (§3.3):
+            that there is one, and nothing else — not its title, not its type, not whether it is a
+            refusal or a deletion, because telling those two apart tells the reader whether something
+            they cannot see exists. Two lines rather than one so that the second can say what to do
+            about it, which is the part somebody reading a page they were shared actually needs.
+        -->
+        <div v-else-if="state === 'denied'" class="note-embedded-message" data-testid="embed-denied">
+            <p class="flex items-center gap-2 font-medium">
+                <Lock class="size-3.5 shrink-0" aria-hidden="true" />
+                This is not shared with you
+            </p>
+            <p class="mt-1">Whoever wrote this page can share it, and it will appear here.</p>
+        </div>
         <p v-else class="note-embedded-message">Loading…</p>
     </div>
 </template>

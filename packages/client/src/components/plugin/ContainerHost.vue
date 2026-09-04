@@ -8,7 +8,7 @@ import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
-import { containersById, ensureContainer } from "@/state/containers";
+import { containersById, findContainer } from "@/state/containers";
 import { registerContainerInstance } from "@/state/container-instances";
 import {
     containerTypeFor,
@@ -113,9 +113,9 @@ const noView = ref(false);
  * through to "no installed plugin provides the container type ``", with an empty type in the message,
  * which blames the plugin registry for a container the shell simply had not fetched.
  *
- * So: fetch it. `ensureContainer` is the platform's own reader and its 403 is the ACL answering, so a
+ * So: fetch it. `findContainer` is the platform's own reader asked through the batch route, so a
  * container that is gone and one that is not ours arrive here the same way — as `missing`, which is a
- * sentence about the container rather than about plugins.
+ * sentence about the container rather than about plugins, and which costs no error status on the way.
  */
 const missing = ref(false);
 const fetching = ref(false);
@@ -128,11 +128,11 @@ async function ensureLoaded(): Promise<void> {
     }
     fetching.value = true;
     try {
-        await ensureContainer(id);
-        missing.value = false;
-    } catch (error) {
-        logger.debug(`could not load the container ${id}`, error);
-        missing.value = true;
+        // `findContainer`, not `ensureContainer`: opening a tab on something that was not shared with
+        // this reader is an ordinary state of a product with sharing in it, and the platform answers
+        // it with a 404 by design — so asking that way put a red line in the console under a
+        // perfectly good placeholder. The batch route says the same thing without an error status.
+        missing.value = (await findContainer(id)) === undefined;
     } finally {
         fetching.value = false;
     }

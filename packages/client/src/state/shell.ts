@@ -93,8 +93,8 @@ export const favouritesCollapsed: RemovableRef<boolean> = useLocalStorage("note.
 export const filesCollapsed: RemovableRef<boolean> = useLocalStorage("note.sidebar.files-collapsed", false);
 export const sharedCollapsed: RemovableRef<boolean> = useLocalStorage("note.sidebar.shared-collapsed", false);
 
-export const favouritesHeight: RemovableRef<number> = useLocalStorage("note.sidebar.favourites-height", 160);
-export const sharedHeight: RemovableRef<number> = useLocalStorage("note.sidebar.shared-height", 180);
+export const favouritesHeight: RemovableRef<number> = useLocalStorage("note.sidebar.favourites-height", 120);
+export const sharedHeight: RemovableRef<number> = useLocalStorage("note.sidebar.shared-height", 140);
 
 /**
  * How short a section may be dragged, and how tall.
@@ -104,7 +104,7 @@ export const sharedHeight: RemovableRef<number> = useLocalStorage("note.sidebar.
  * of the window rather than a constant, because the files section is the one that must not be
  * squeezed out — three sections that could each take the whole column would leave the tree with none.
  */
-export const sectionMinHeight = 68;
+export const sectionMinHeight = 58;
 
 export function clampSectionHeight(height: number): number {
     const ceiling = Math.max(sectionMinHeight, Math.round((window.innerHeight || 800) * 0.6));

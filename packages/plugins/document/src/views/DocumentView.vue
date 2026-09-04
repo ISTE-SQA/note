@@ -87,9 +87,20 @@ watchEffect(async () => {
         await opened.ready;
         handle.value = opened;
 
-        // The rendered modes need the text; the editor does not, because CodeMirror is bound to the
-        // CRDT directly and re-reading it here would be a second source of truth.
-        if (props.ctx.mode !== "full") {
+        /*
+         * **Whatever is not the editor needs the text**, and that is not the same set as "not a tab".
+         *
+         * The editor does not: CodeMirror is bound to the CRDT directly, and re-reading it here would
+         * be a second source of truth. Everything else is `MarkdownView`, which is handed a string.
+         *
+         * This asked about the *mode* and the template asks about {@link editable}, and the two
+         * stopped agreeing the moment `view` was a permission somebody could actually be given: a
+         * document shared read-only is `full` mode and **not** editable, so the template drew the
+         * markdown view and this never filled it. The tab opened completely blank — no editor, no
+         * text, no message — which is the worst possible answer to "somebody shared a page with me".
+         * One flag, asked once, is the fix and the guard against it happening again.
+         */
+        if (!editable) {
             const text = documentText(opened.doc);
             source.value = text.toString();
             release = opened.onRemoteUpdate(() => {

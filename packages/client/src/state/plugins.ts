@@ -33,7 +33,7 @@ import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
-import { containersById, ensureContainer } from "@/state/containers";
+import { containersById, ensureContainer, findContainer } from "@/state/containers";
 import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
 import { reachability } from "@/state/reachability";
@@ -1006,7 +1006,10 @@ type EmbedShape = { chrome: "card" | "none"; size: "natural" | "measure" | "page
 
 async function embedShapeFor(containerId: string): Promise<EmbedShape> {
     try {
-        const container = containersById.get(containerId) ?? (await ensureContainer(containerId));
+        const container = containersById.get(containerId) ?? (await findContainer(containerId));
+        if (!container) {
+            return { chrome: "card", size: "measure" };
+        }
         await ensurePluginsLoaded();
         const impl = containerTypeFor(container.type)?.impl;
         // `partOfPage` reading out loud: a block of the page needs no card, because a card says "a
@@ -1106,9 +1109,10 @@ const ui: UiApi = {
          * The same attribute convention as `data-note-embed-chrome` right above, and read the same
          * way: after the mount resolves, off the element that was passed in.
          */
-        const available = await ensureContainer(containerId)
-            .then(() => true)
-            .catch(() => false);
+        // `findContainer`, which asks the batch route: an embed pointing at something the reader was
+        // never shared is an ordinary state of a page, and the ordinary `GET` answers it with a 404 —
+        // a red line in the console under a placeholder that is working exactly as designed.
+        const available = (await findContainer(containerId)) !== undefined;
         element.dataset.noteEmbedState = available ? "ready" : "unavailable";
         const readonly = options?.readonly === true;
 

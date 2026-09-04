@@ -2,7 +2,13 @@
 import DropLine from "@/components/DropLine.vue";
 import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, leftElement, springLoaded } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@note/ui/context-menu";
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger
+} from "@note/ui/context-menu";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
@@ -24,7 +30,8 @@ import { activeLayout } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { pluginViewLabel } from "@/state/plugin-views";
-import { Compass, CopyX, ListX, Plus, X } from "@lucide/vue";
+import { openSharing } from "@/state/sharing";
+import { Compass, CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -416,6 +423,20 @@ function onDrop(event: DragEvent): void {
                     </ContextMenuTrigger>
 
                     <ContextMenuContent class="w-48">
+                        <!--
+                            Sharing is asked for wherever a container is named (§3.5), and a tab names
+                            one as plainly as a row does — a person reading something is exactly who
+                            wants to know who else can. Absent on a tab with nothing behind it: the
+                            start page and a blank tab are not containers and there is nothing to
+                            share.
+                        -->
+                        <template v-if="tab.containerId">
+                            <ContextMenuItem @select="openSharing(tab.containerId!)">
+                                <Share2 class="size-4 text-muted-foreground" />
+                                Sharing…
+                            </ContextMenuItem>
+                            <ContextMenuSeparator />
+                        </template>
                         <ContextMenuItem @select="closeTab(pane.id, tab.id)">
                             <X class="size-4 text-muted-foreground" />
                             Close

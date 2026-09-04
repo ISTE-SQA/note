@@ -142,10 +142,6 @@ function address(ownerId: string): string {
                     </div>
                 </template>
             </SidebarRows>
-
-            <p v-if="sharedGroups.length === 0" class="px-2 py-1.5 text-xs text-muted-foreground">
-                Nothing is shared with you yet.
-            </p>
         </div>
     </ScrollArea>
 </template>

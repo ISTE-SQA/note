@@ -204,8 +204,8 @@ async function leave(): Promise<void> {
 <template>
     <Dialog :open="open" @update:open="(value: boolean) => !value && closeSharing()">
         <DialogContent class="sm:max-w-lg" data-testid="share-dialog">
-            <DialogHeader>
-                <DialogTitle>Share “{{ container?.title || "Untitled" }}”</DialogTitle>
+            <DialogHeader class="min-w-0">
+                <DialogTitle class="truncate">Share “{{ container?.title || "Untitled" }}”</DialogTitle>
                 <DialogDescription>
                     <template v-if="sharing?.mayManage">
                         Everything inside this is shared too. People you add cannot share it on.
@@ -220,9 +220,19 @@ async function leave(): Promise<void> {
                 <Skeleton class="h-9 w-2/3" />
             </div>
 
-            <div v-else-if="sharing" class="flex flex-col gap-4">
+            <!--
+                `min-w-0` all the way down, and it is load-bearing rather than tidy. `DialogContent`
+                is a grid, and a grid column is at least the min-content of what is in it: an address
+                like `test-1787922216649-disposable@example.test` is one unbreakable word, so the row
+                holding it made the column 564px wide inside a 512px dialog and everything that fills
+                its width — the search box, the level dropdown, the remove button — was drawn past the
+                right edge, over the page. `truncate` alone does not stop it: an item's min-content
+                still reaches the column that sizes it. Zeroing the minimum at each flex level is what
+                lets the ellipsis do its job.
+            -->
+            <div v-else-if="sharing" class="flex min-w-0 flex-col gap-4">
                 <!-- The picker. Only for the owner: nobody else can act on what it would find. -->
-                <div v-if="sharing.mayManage" class="flex flex-col gap-2">
+                <div v-if="sharing.mayManage" class="flex min-w-0 flex-col gap-2">
                     <Label for="share-search">Add someone</Label>
                     <div class="relative">
                         <Input
@@ -258,7 +268,7 @@ async function leave(): Promise<void> {
                                 v-for="person in offerable"
                                 :key="person.id"
                                 type="button"
-                                class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent"
+                                class="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent"
                                 :data-user-id="person.id"
                                 @click="add(person)"
                             >
@@ -283,10 +293,10 @@ async function leave(): Promise<void> {
 
                 <!-- Who has it now. The owner first, because "who is this" is the question underneath
                      every other row in the list. -->
-                <div class="flex flex-col gap-1" data-testid="share-people">
-                    <div class="flex h-10 items-center gap-2 px-1 text-sm">
-                        <span class="truncate">{{ sharing.owner.displayName }}</span>
-                        <span v-if="addressOf(sharing.owner)" class="truncate text-xs text-muted-foreground">
+                <div class="flex min-w-0 flex-col gap-1" data-testid="share-people">
+                    <div class="flex h-10 min-w-0 items-center gap-2 px-1 text-sm">
+                        <span class="max-w-[45%] shrink-0 truncate">{{ sharing.owner.displayName }}</span>
+                        <span v-if="addressOf(sharing.owner)" class="min-w-0 truncate text-xs text-muted-foreground">
                             {{ addressOf(sharing.owner) }}
                         </span>
                         <span class="ml-auto shrink-0 text-xs text-muted-foreground">Owner</span>
@@ -295,13 +305,13 @@ async function leave(): Promise<void> {
                     <div
                         v-for="entry in draft"
                         :key="entry.user.id"
-                        class="flex h-10 items-center gap-2 px-1 text-sm"
+                        class="flex h-10 min-w-0 items-center gap-2 px-1 text-sm"
                         :data-user-id="entry.user.id"
                     >
-                        <span class="truncate">{{ entry.user.displayName }}</span>
+                        <span class="max-w-[45%] shrink-0 truncate">{{ entry.user.displayName }}</span>
                         <span
                             v-if="addressOf(entry.user)"
-                            class="hidden truncate text-xs text-muted-foreground sm:inline"
+                            class="hidden min-w-0 truncate text-xs text-muted-foreground sm:inline"
                         >
                             {{ addressOf(entry.user) }}
                         </span>
@@ -348,12 +358,12 @@ async function leave(): Promise<void> {
 
                 <!-- What reaches this from further up. Never editable here: the grant belongs to that
                      folder, and the row says which one so it can be found. -->
-                <div v-if="sharing.inherited.length > 0" class="flex flex-col gap-1 border-t pt-3">
+                <div v-if="sharing.inherited.length > 0" class="flex min-w-0 flex-col gap-1 border-t pt-3">
                     <p class="px-1 text-xs font-medium text-muted-foreground">Through a folder above</p>
                     <div
                         v-for="entry in sharing.inherited"
                         :key="`${entry.containerId}:${entry.user.id}`"
-                        class="flex h-8 items-center gap-2 px-1 text-sm"
+                        class="flex h-8 min-w-0 items-center gap-2 px-1 text-sm"
                         data-testid="share-inherited"
                     >
                         <span class="truncate">{{ entry.user.displayName }}</span>

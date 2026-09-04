@@ -1012,14 +1012,20 @@
      * belongs to everything inside it.
      */
     background: color-mix(in oklch, var(--brand, currentColor) 10%, transparent);
-    /* Measured, so it follows a column being typed into rather than jumping a centimetre per keystroke. */
-    transition: inset 140ms ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .cm-note-embed-block.cm-note-embed-selected::after {
-        transition: none;
-    }
+    /*
+     * **No transition on the inset**, and the reason is what a ring is for.
+     *
+     * These four numbers are a measurement of the thing underneath (`traceExtent`), so animating them
+     * is animating the frame *away* from what it frames: for the length of the animation the ring is
+     * demonstrably not around the card. It used to ease over 140ms, on the argument that a column
+     * being typed into should not make it jump a centimetre per keystroke — but the column jumps, so
+     * the ring jumping with it is the honest answer and the lag was the artefact.
+     *
+     * It was reported from the other end (2026-09-04): a card whose extent is measured *after* the
+     * ring is already up — a container mounting, a type that turns out to size itself to its content
+     * — animated the ring visibly down from the width of the whole frame to the width of the card,
+     * which reads as the selection shrinking of its own accord.
+     */
 }
 
 /*

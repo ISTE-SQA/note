@@ -781,7 +781,14 @@ export function embedSelection(): Extension {
                 { key: "ArrowUp", run: (view) => moveOut(view, -1) },
                 { key: "ArrowRight", run: (view) => moveOut(view, 1) },
                 { key: "ArrowDown", run: (view) => moveOut(view, 1) },
-                { key: "Enter", run: (view) => openLineAfter(view) },
+                // `shift` as well as `run`, and it is not a nicety: the *only* keystroke that reaches
+                // a selected card and is not handled here goes to whatever else has bound it, which
+                // acts on the **parked** caret — a position chosen so the DOM can hold it, not one
+                // anybody is looking at. A composer binds Shift-Enter to `insertNewlineAndIndent`
+                // (`submit.ts`) and the default keymap binds it too, so in a box holding one card the
+                // new line arrived *above* it, and below the last card of a page it landed at the end
+                // of the paragraph before. Reported 2026-09-04, of a chat message and of a page.
+                { key: "Enter", run: (view) => openLineAfter(view), shift: (view) => openLineAfter(view) },
                 { key: "Backspace", run: (view) => removeSelected(view) || selectNeighbour(view, -1) },
                 { key: "Delete", run: (view) => removeSelected(view) || selectNeighbour(view, 1) }
             ])

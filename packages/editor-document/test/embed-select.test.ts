@@ -7,7 +7,8 @@ import {
     selectEmbed,
     selectedEmbed
 } from "../src/editor/embed-select";
-import { EditorSelection, EditorState } from "@codemirror/state";
+import { sendOnEnter } from "../src/editor/submit";
+import { EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -26,10 +27,22 @@ const REFERENCE = `!embed[${ID}]{mode=link}`;
 
 let view: EditorView | undefined;
 
-function open(doc: string): EditorView {
+function open(doc: string, extra: Extension[] = []): EditorView {
     view?.destroy();
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [embedSelection()] }) });
+    view = new EditorView({ state: EditorState.create({ doc, extensions: [embedSelection(), ...extra] }) });
     return view;
+}
+
+/**
+ * A **composer**: the same editor with the extension that makes Enter send, in the order `setup.ts`
+ * assembles them — this file's extensions first, the host's `extra` after.
+ *
+ * It is the arrangement the keymap has to survive rather than a detail of the test: `sendOnEnter`
+ * binds Shift-Enter to a newline at the same precedence this file's keymap uses, so which of the two
+ * answers a keystroke is decided by that order and by nothing else.
+ */
+function openComposer(doc: string): EditorView {
+    return open(doc, [sendOnEnter(() => undefined)]);
 }
 
 afterEach(() => {
@@ -38,8 +51,10 @@ afterEach(() => {
 });
 
 /** A keystroke as the editor receives it, for the tests whose subject is the keymap. */
-function press(view: EditorView, key: string, keyCode: number): void {
-    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true }));
+function press(view: EditorView, key: string, keyCode: number, shiftKey = false): void {
+    view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key, keyCode, shiftKey, bubbles: true, cancelable: true })
+    );
 }
 
 describe("what counts as a block embed", () => {
@@ -202,6 +217,43 @@ describe("Enter, with a card selected", () => {
         pressEnter(view);
         // Whatever the default keymap does with it, this file does not touch the document.
         expect(view.state.doc.toString()).toContain(`${EMBED}\nBelow`);
+    });
+
+    /**
+     * **Shift-Enter is the same gesture** (reported 2026-09-04, of a chat message and of a page).
+     *
+     * It is the newline in a composer — Enter sends there — so a message that is one card and a
+     * sentence about it is written with this key and no other. Unbound here, it went to whatever else
+     * had it: `submit.ts` binds it to `insertNewlineAndIndent`, the default keymap binds it too, and
+     * both act on the **parked** caret, which is the start of the card's own line when there is
+     * nowhere else to park and the end of the line *above* when the card is last. So the line arrived
+     * above the card in the first case and between the paragraph and the card in the second.
+     */
+    const pressShiftEnter = (view: EditorView): void => press(view, "Enter", 13, true);
+
+    it("opens a line under the card for Shift-Enter too", () => {
+        const view = open(`Above\n${EMBED}\nBelow`);
+        const line = view.state.doc.line(2);
+        selectEmbed(view, line);
+        pressShiftEnter(view);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\n\nBelow`);
+        expect(view.state.selection.main.head).toBe(line.to + 1);
+        expect(selectedEmbed(view.state)).toBeNull();
+    });
+
+    it("wins over the composer's own Shift-Enter, which is a newline at the parked caret", () => {
+        const view = openComposer(`Above\n${EMBED}`);
+        selectEmbed(view, view.state.doc.line(2));
+        pressShiftEnter(view);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\n`);
+    });
+
+    it("opens it under a card that is the whole document, where the caret is parked on the card", () => {
+        const view = open(EMBED);
+        selectEmbed(view, view.state.doc.line(1));
+        pressShiftEnter(view);
+        expect(view.state.doc.toString()).toBe(`${EMBED}\n`);
+        expect(view.state.selection.main.head).toBe(view.state.doc.length);
     });
 });
 

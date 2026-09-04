@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { ScrollArea } from "@note/ui/scroll-area";
+import { Lock } from "@lucide/vue";
 import { logger } from "@/lib/logger";
 import { documents } from "@/lib/document";
-import { containersById, ensureContainer } from "@/state/containers";
+import { containersById, findContainer } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
 import { embedRenderer } from "@/state/plugins";
 import { documentSections, type DocumentSection } from "@note/editor-model";
 import { documentText } from "@note/editor-document";
 import { MarkdownView } from "@note/editor-document/render";
-import type { RenderMode } from "@note/protocol";
+import type { Container, RenderMode } from "@note/protocol";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
 /**
@@ -30,6 +31,8 @@ const props = defineProps<{ containerId: string; mode: RenderMode }>();
 const documentId = ref<string>();
 const source = ref("");
 const failure = ref<string>();
+/** The document above this one is not this reader's to open. Its own state, because it is not a fault. */
+const denied = ref(false);
 const lease = shallowRef<{ release: () => void }>();
 let stopUpdates: (() => void) | undefined;
 
@@ -69,12 +72,31 @@ const text = computed(() => (slice.value ? source.value.slice(slice.value.from, 
 /** The shell mounts embedded containers; this only says where they go. */
 const embed = embedRenderer();
 
-async function findDocument(): Promise<string | undefined> {
-    let current = containersById.get(props.containerId) ?? (await ensureContainer(props.containerId));
+/**
+ * The document this belongs to, or why there is none to be had.
+ *
+ * `"denied"` is a real answer and not a failure: a grant can name this row — one written before the
+ * dialog stopped offering it, or by hand — and the text is still in a document nobody has shared, so
+ * the walk stops at a parent that is simply not there for this reader. It is asked for through
+ * `findContainer`, which uses the batch route: a refusal comes back as an id that is missing from the
+ * answer rather than as a 404 in the console (ADR 0059).
+ */
+async function findDocument(): Promise<string | "denied" | undefined> {
+    // Typed explicitly: `parent` below is derived from it and it from `parent`, which without an
+    // annotation is a circular inference rather than a type.
+    let current: Container | undefined =
+        containersById.get(props.containerId) ?? (await findContainer(props.containerId));
+    if (!current) {
+        return "denied";
+    }
     // Bounded rather than trusting the data: a cycle here would be a tree the server refuses to
     // write, and hanging the tab over it is worse than showing nothing.
     for (let hops = 0; hops < 32 && current.parentId; hops += 1) {
-        const parent = containersById.get(current.parentId) ?? (await ensureContainer(current.parentId));
+        const parent: Container | undefined =
+            containersById.get(current.parentId) ?? (await findContainer(current.parentId));
+        if (!parent) {
+            return "denied";
+        }
         if (parent.type !== "document.section") {
             return parent.id;
         }
@@ -95,9 +117,14 @@ watch(
     async () => {
         close();
         failure.value = undefined;
+        denied.value = false;
         source.value = "";
         try {
             const owner = await findDocument();
+            if (owner === "denied") {
+                denied.value = true;
+                return;
+            }
             if (!owner) {
                 failure.value = "This section's document could not be found.";
                 return;
@@ -124,7 +151,19 @@ onBeforeUnmount(close);
 
 <template>
     <ScrollArea class="note-section h-full" data-testid="section-view" :data-mode="mode">
-        <p v-if="failure" class="p-4 text-sm text-muted-foreground">{{ failure }}</p>
+        <!--
+            A grant that names this row and nothing above it. The document holds the text, so there
+            is nothing here to draw — and the useful thing to say is which of the two the reader
+            needs, because "share the document, not the section" is a sentence they can act on.
+        -->
+        <div v-if="denied" class="p-4 text-sm text-muted-foreground" data-testid="section-denied">
+            <p class="flex items-center gap-2 font-medium text-foreground">
+                <Lock class="size-3.5 shrink-0" aria-hidden="true" />
+                This is part of a document that is not shared with you
+            </p>
+            <p class="mt-1">A section has no text of its own. Ask for the document, and this comes with it.</p>
+        </div>
+        <p v-else-if="failure" class="p-4 text-sm text-muted-foreground">{{ failure }}</p>
         <!--
             A section whose path no longer resolves is one whose heading has just been edited: the row
             is a settle behind the text. Saying so beats an empty page, and it corrects itself.

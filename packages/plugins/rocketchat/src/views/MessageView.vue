@@ -3,6 +3,7 @@ import MessageBody from "../components/MessageBody.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
 import ReactionMark from "../components/ReactionMark.vue";
 import { fullLabel, readAvatars, readMessage, speakerName } from "../lib/config";
+import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -31,7 +32,10 @@ onMounted(async () => {
     body.value = await props.ctx.containers.content(props.ctx.container.value.id).catch(() => "");
     let current: Container | undefined = props.ctx.container.value;
     for (let step = 0; step < 4 && current?.parentId; step += 1) {
-        current = await props.ctx.containers.get(current.parentId).catch(() => undefined);
+        // `maybeContainer` rather than `get`: a message can be shared on its own (ADR 0116), and
+        // then the room above it is not this reader's — an answer, not an error, and `get` made it a
+        // 404 in the console under a view that had drawn the message perfectly well.
+        current = await maybeContainer(props.ctx.containers, current.parentId);
         if (current?.type === "rocketchat-channel") {
             room.value = current;
         }

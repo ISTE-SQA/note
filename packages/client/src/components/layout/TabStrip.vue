@@ -12,6 +12,7 @@ import {
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
+import { isProjectedType } from "@note/protocol";
 import {
     activateTab,
     closeAllTabs,
@@ -178,6 +179,17 @@ function onMiddleClick(event: MouseEvent, tab: LayoutTab): void {
  * suddenly stop working. The viewport is looked up per event instead of held in a ref, since it
  * belongs to `ScrollArea` — CLI-owned, and not ours to add a ref to.
  */
+/**
+ * Whether this tab is something a share can be about.
+ *
+ * A section and a code block are not: their text is a range of the document above them, so a grant
+ * on one would let somebody through to a page they still may not read (`projectedContainerTypes`).
+ * The sidebar row hides the item for the same reason, and the platform refuses the write.
+ */
+function mayShare(containerId: string): boolean {
+    return !isProjectedType(containersById.get(containerId)?.type);
+}
+
 function onWheel(event: WheelEvent): void {
     const viewport = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
         "[data-slot=scroll-area-viewport]"
@@ -430,7 +442,7 @@ function onDrop(event: DragEvent): void {
                             start page and a blank tab are not containers and there is nothing to
                             share.
                         -->
-                        <template v-if="tab.containerId">
+                        <template v-if="tab.containerId && mayShare(tab.containerId)">
                             <ContextMenuItem @select="openSharing(tab.containerId!)">
                                 <Share2 class="size-4 text-muted-foreground" />
                                 Sharing…

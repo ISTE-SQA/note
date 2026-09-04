@@ -9,6 +9,7 @@ import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
 import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
+import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -180,7 +181,13 @@ async function describeLink(link: Container): Promise<Row | undefined> {
     try {
         // Never itself a link: the platform collapses a chain to what it ends at when the link is
         // made, so one hop is all there ever is.
-        const row = await describe(await props.ctx.containers.get(link.linkTo));
+        //
+        // Asked for with `maybeContainer`, because a link is the one row here that points *out* of
+        // what the reader was given: a Drafts folder is full of links to conversations in other
+        // folders, and somebody who was shared the folder alone (ADR 0116) may read none of them.
+        // The row is dropped either way; this drops it without a 404 in the console.
+        const target = await maybeContainer(props.ctx.containers, link.linkTo);
+        const row = target ? await describe(target) : undefined;
         return row
             ? { ...row, id: link.id, linked: true, reference: text(link, "conversation") || row.reference }
             : undefined;

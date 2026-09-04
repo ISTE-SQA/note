@@ -135,6 +135,9 @@ describe("who may share", () => {
         const folder = await directory(owner.id, root.id, "Levels");
 
         expect(await share(owner.token, folder.id, friend.id, "admin")).toBe(400);
+        // `comment` is off the list too, for a plainer reason than `admin`: nothing in the product
+        // has comments yet, so it is a level that would refuse nothing the one below it allows.
+        expect(await share(owner.token, folder.id, friend.id, "comment")).toBe(400);
         expect(await share(owner.token, folder.id, owner.id, "edit")).toBe(400);
         expect(await acl.listGrants(folder.id)).toHaveLength(0);
     });

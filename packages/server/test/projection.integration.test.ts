@@ -422,6 +422,54 @@ describe("section derivation", () => {
         expect((await sectionsOf(top[0]!.id))[0]!.config).toEqual({ path: [0, 0] });
     });
 
+    /**
+     * A section is not a thing to share, and the platform says so rather than letting somebody find
+     * out (ADR 0116).
+     *
+     * A grant on one would be honoured by the guard and useless to the person holding it: the text is
+     * in the document's CRDT, so the view opens *that* — and is refused. The sidebar hides the item;
+     * this is the half that cannot be got around, and the message names what to share instead.
+     */
+    it("refuses a share of a section, because the text is the document's", async () => {
+        const doc = await newContainer("document", "Doc");
+        // Two headings, because a single leading one is the document's title and makes no section.
+        await edit(doc, documentPeer(530), "# One\nbody\n# Two\nbody\n");
+        const section = (await sectionsOf(doc))[0]!;
+
+        const refused = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${section.id}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [{ subjectType: "user", subjectId: friend.id, level: "view" }] }
+        });
+        expect(refused.statusCode).toBe(400);
+        expect(refused.json().error.message).toMatch(/part of a document/i);
+
+        // The document itself shares as anything else does, and the section comes with it.
+        const allowed = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${doc}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [{ subjectType: "user", subjectId: friend.id, level: "view" }] }
+        });
+        expect(allowed.statusCode).toBe(204);
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${section.id}`,
+            headers: auth(friend.token)
+        });
+        expect(read.statusCode).toBe(200);
+
+        // And clearing a grant is never refused: it is the way out of one written before this rule.
+        const cleared = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${section.id}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [] }
+        });
+        expect(cleared.statusCode).toBe(204);
+    });
+
     it("makes no section for a leading heading that is the document's title", async () => {
         const doc = await newContainer("document", "Doc");
         await edit(doc, documentPeer(502), "# Report\nintro\n## First\na\n## Second\nb\n");

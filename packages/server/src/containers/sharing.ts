@@ -1,4 +1,5 @@
 import {
+    isProjectedType,
     permissionAtLeast,
     shareableLevels,
     type ContainerSharing,
@@ -155,6 +156,13 @@ export class SharingService {
         grants: readonly { subjectId: string; level: PermissionLevel }[]
     ): Promise<void> {
         const row = await this.requireOwner(userId, containerId);
+
+        // A section has no content of its own to give — see `projectedContainerTypes`. Refused here
+        // rather than left to disappoint the reader, who would otherwise be let through to a row
+        // whose text is in a document they may not open.
+        if (isProjectedType(row.type) && grants.length > 0) {
+            throw badRequest("This is part of a document. Share the document, and what is in it follows.");
+        }
 
         const seen = new Set<string>();
         for (const grant of grants) {

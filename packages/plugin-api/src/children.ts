@@ -28,3 +28,24 @@ export async function everyChild(containers: ContainerApi, containerId: string):
     } while (after);
     return items;
 }
+
+/**
+ * One container, when "you may not read that" is an ordinary answer rather than a fault.
+ *
+ * {@link ContainerApi.get} is the right call when the id came from somewhere that has already
+ * established the caller may read it — a child listing, a search hit. It is the wrong one for
+ * everything a plugin resolves *speculatively*: the room a message is in, the thread a link points
+ * at, the document a quote came from. Since sharing (ADR 0116) any of those can belong to somebody
+ * who shared the row and not what is around it, and the platform answers "not yours" and "not there"
+ * identically, with a **404** — on purpose, because telling them apart tells whoever is guessing ids
+ * which guesses were real.
+ *
+ * A `get(...).catch(() => undefined)` therefore reads correctly and still paints a red line in the
+ * browser console for something that is working exactly as designed. This asks {@link
+ * ContainerApi.many} instead, which answers **200 with the unreadable ids left out** (ADR 0059) — the
+ * same information through a door that is not an exception.
+ */
+export async function maybeContainer(containers: ContainerApi, containerId: string): Promise<Container | undefined> {
+    const found = await containers.many([containerId]).catch(() => new Map<string, Container>());
+    return found.get(containerId);
+}

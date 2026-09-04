@@ -61,7 +61,7 @@ import { addFavouriteAt, favourites, isFavourite, toggleFavourite } from "@/stat
 import { isSharedByMe, isSharedWithMe, leaveShare, openSharing } from "@/state/sharing";
 import { currentUser } from "@/state/auth";
 import { wouldCreateCycle } from "@note/container-model";
-import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
+import { isProjectedType, permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
 import {
     ChevronRight,
     ClipboardPaste,
@@ -253,6 +253,16 @@ const sharedIn = computed(() => !owned.value && scope.value !== "shared" && isSh
 function openSharingDialog(): void {
     openSharing(subject.value.id);
 }
+
+/**
+ * Not on a section or a code block.
+ *
+ * Those two rows have no content of their own — they name a range of the document above them
+ * (`projectedContainerTypes`) — so a grant on one lets somebody through to a page whose text they
+ * still may not read. The platform refuses to write it; this is why the item is not there to try.
+ * The document one row up is what the person means, and its own Share… is a right-click away.
+ */
+const mayShare = computed(() => !isProjectedType(subject.value.type));
 
 /**
  * Handing a share back, from the row that has it.
@@ -1394,7 +1404,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     which is worth having on a row you do not own, because "who else can see this"
                     is a question about something you are looking at.
                 -->
-                <ContextMenuItem @select="openSharingDialog">
+                <ContextMenuItem v-if="mayShare" @select="openSharingDialog">
                     <Share2 class="size-4 text-muted-foreground" />
                     {{ owned ? "Share…" : "Sharing…" }}
                 </ContextMenuItem>

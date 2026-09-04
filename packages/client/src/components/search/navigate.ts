@@ -13,7 +13,7 @@ import type { ContainerSearchHit, RevealTarget } from "@note/plugin-api";
 export type OpenableHit = Omit<ContainerSearchHit, "id"> & { id?: string };
 import { router } from "@/router";
 import { anythingCapturesOpen, capturesOpen } from "@/state/container-types";
-import { ensureContainer, loadAncestors, select } from "@/state/containers";
+import { findContainer, loadAncestors, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
@@ -66,27 +66,28 @@ export interface OpenOptions {
 }
 
 export async function openContainer(containerId: string, options: OpenOptions = {}): Promise<void> {
-    let container;
-    try {
-        container = await ensureContainer(containerId);
-    } catch (error) {
-        // The index and the ACL are checked on the same request, so this is almost always a container
-        // deleted between indexing and clicking rather than a permission the user never had.
-        logger.warn("could not open a container", containerId, error);
-        toast.error("That container is no longer available");
+    /**
+     * Three answers arrive here as one, and that is deliberate.
+     *
+     * `findContainer` gives back nothing for a container that has been **deleted** — soft deletion
+     * leaves it readable, and opening one would be a tab that fails on the first write — for one that
+     * is **not there**, and for one that is somebody else's and **not shared** with this reader. The
+     * platform cannot tell the last two apart on purpose (`AclService.require` answers both with a
+     * 404, so that guessing ids tells nobody which guesses were real), so neither can this, and the
+     * message says both rather than picking one and being wrong half the time.
+     *
+     * It asks through the batch route, which answers 200 with the id left out (ADR 0059). A link
+     * somebody sent to something they forgot to share is an ordinary thing to click, and it should
+     * not be a red line in the console on top of everything else.
+     */
+    const container = await findContainer(containerId);
+    if (!container) {
+        logger.warn("could not open a container", containerId);
+        toast.error("That is not available", {
+            description: "It may have been deleted, or it may not be shared with you."
+        });
         // And it must stop being offered: the shortlist is the one place that would keep proposing a
         // container the user can no longer open, once per start page, forever.
-        forgetOpened(containerId);
-        return;
-    }
-    /**
-     * Deleted, but still readable — which is what soft deletion means on the server (restore, and the
-     * exports that outlive what they exported). Nothing can be *done* with it, so opening it would be
-     * a tab that fails on the first write, and the answer is the one above.
-     */
-    if (container.deletedAt) {
-        logger.warn("refusing to open a deleted container", containerId);
-        toast.error("That container is no longer available");
         forgetOpened(containerId);
         return;
     }

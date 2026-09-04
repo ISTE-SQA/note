@@ -3,6 +3,7 @@ import { Button } from "@note/ui/button";
 import { ContainerList, ListSearch, usePagedChildren } from "@note/ui/container-list";
 import WikiBody from "../components/WikiBody.vue";
 import { editedLabel, pageIndex, readCategory, readCategoryIds, wikiUrl } from "../lib/config";
+import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -115,12 +116,15 @@ async function loadSite(): Promise<void> {
         return;
     }
     try {
-        const drawer = await props.ctx.containers.get(drawerId);
-        if (!drawer.parentId) {
+        // `maybeContainer`, twice: a category can be shared on its own (ADR 0116), and then neither
+        // the drawer nor the site above it is this reader's to see. That is a link this view will not
+        // draw, not an error — and asking with `get` made it two red 404s in the console.
+        const drawer = await maybeContainer(props.ctx.containers, drawerId);
+        if (!drawer?.parentId) {
             return;
         }
-        site.value = await props.ctx.containers.get(drawer.parentId);
-        if (info.value.description) {
+        site.value = await maybeContainer(props.ctx.containers, drawer.parentId);
+        if (site.value && info.value.description) {
             const page = await props.ctx.containers.children(drawer.parentId, { limit: 500 });
             pages.value = page.items;
         }

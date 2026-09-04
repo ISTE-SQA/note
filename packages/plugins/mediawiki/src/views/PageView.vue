@@ -5,6 +5,7 @@ import WikiBody from "../components/WikiBody.vue";
 import { editedLabel, isMirrored, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
 import { registerFinder } from "../lib/finder";
 import { documentText } from "@note/editor-document";
+import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
@@ -89,12 +90,16 @@ async function loadNeighbours(): Promise<void> {
         return;
     }
     try {
-        const [parent, page] = await Promise.all([
-            props.ctx.containers.get(parentId),
-            props.ctx.containers.children(parentId, { limit: 500 })
-        ]);
+        // The site is asked for through `maybeContainer`, and the siblings only once it answers.
+        // A page can be shared on its own (ADR 0116), and then the site above it is not this
+        // reader's to see: two 404s in the console for a view that is working, and the second of
+        // them for a listing there was never any point asking for.
+        const parent = await maybeContainer(props.ctx.containers, parentId);
+        if (!parent) {
+            return;
+        }
         site.value = parent;
-        siblings.value = page.items;
+        siblings.value = (await props.ctx.containers.children(parentId, { limit: 500 })).items;
     } catch {
         // Link resolution is a nicety: without it the links go to the wiki, which is honest.
     }

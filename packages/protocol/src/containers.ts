@@ -391,20 +391,49 @@ export const setAclRequestSchema = z.object({
 export type SetAclRequest = z.infer<typeof setAclRequestSchema>;
 
 /**
- * The levels the sharing dialog offers, which is **not** every level that exists.
+ * The two types whose **content is not their own**: they name a range of the document above them.
+ *
+ * `DocumentProjection` makes a `document.section` when a heading is typed and a `document.code` when
+ * a fence is, and neither has a CRDT, a `content` or anything else to read — the text is in the
+ * document's, and every reader of a section opens *that* and slices it (`SectionView`, `CodeView`).
+ *
+ * Which is why they are named here rather than left to be discovered: **a grant on one of them
+ * cannot be honoured.** The platform would let the reader through and the view would then find a
+ * document it may not open, which is a share that appears to work and shows nothing. So the sharing
+ * dialog does not offer it and {@link SharingService.share} refuses it — share the document, and the
+ * sections in it follow, which is what the person meant.
+ *
+ * It is a list of two names rather than a manifest flag because it is not a property a plugin can
+ * have: these two types are the platform's own projection of its own document format, and the shell
+ * already names them for the same reason (`components/plugin/core-views.ts`).
+ */
+export const projectedContainerTypes = ["document.section", "document.code"] as const;
+
+/** Whether this type's content is a slice of the document above it. See {@link projectedContainerTypes}. */
+export function isProjectedType(type: string | undefined): boolean {
+    return (projectedContainerTypes as readonly string[]).includes(type ?? "");
+}
+
+/**
+ * The levels a share may be given, which is **not** every level that exists.
  *
  * `admin` is missing on purpose. A share travels down the containment tree and confers the level it
  * names on everything under it, and `admin` is the one level that reads as authority over the thing
  * rather than access to it — so an `admin` grant is the shape somebody would reach for when they
  * meant "let them run this folder", and would then be surprised by what it does not do. Ownership is
- * what runs a subtree, ownership never changes hands (§3.5), and the three levels below are the whole
- * of what a share can say.
+ * what runs a subtree, ownership never changes hands (§3.5).
  *
- * Rows written before this exist and are still read back and enforced: {@link aclGrantSchema} knows
- * about every level, and the dialog shows an `admin` grant it did not make rather than pretending it
- * is not there.
+ * `comment` is missing for a plainer reason: **there are no comments yet.** The level exists in the
+ * ladder (`permissionLevels`) and is enforced wherever it appears, but nothing in the product reads
+ * or writes a comment, so offering it would be offering a choice between "can look" and "can look" —
+ * and the person who picked it would reasonably expect the other one to have refused something. It
+ * comes back here the day commenting does, and nothing else has to change for that.
+ *
+ * Rows written before either of those exist and are still read back and enforced: {@link
+ * aclGrantSchema} knows about every level, and the dialog shows a grant it did not make — `admin`,
+ * `comment` — as what it is rather than pretending it is not there.
  */
-export const shareableLevels = ["view", "comment", "edit"] as const;
+export const shareableLevels = ["view", "edit"] as const;
 export type ShareableLevel = (typeof shareableLevels)[number];
 
 /**

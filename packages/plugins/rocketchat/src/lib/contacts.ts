@@ -1,3 +1,4 @@
+import { maybeContainer } from "@note/plugin-api";
 import type {
     Capability,
     Contact,
@@ -35,7 +36,7 @@ async function serverOf(ctx: ContainerContext, person: Container): Promise<strin
         if (current.type === "rocketchat-server") {
             return current.id;
         }
-        current = current.parentId ? await ctx.containers.get(current.parentId).catch(() => undefined) : undefined;
+        current = current.parentId ? await maybeContainer(ctx.containers, current.parentId) : undefined;
     }
     return undefined;
 }

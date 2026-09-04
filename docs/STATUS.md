@@ -11085,3 +11085,57 @@ says nothing is charged the declaration, and one for an undeclared action still 
 
 Gate: typecheck, eslint, prettier clean; 577 server, 1454 packages, 536 client+desktop; 138 e2e
 (10 skipped, the agent specs); 23 offline.
+
+## 2026-09-04, later still — sharing every container type, one at a time
+
+The question was whether a share works for **anything**, not just a folder of documents, so all 37
+container types this instance has were shared with a second account — each one **alone**, with every
+ancestor invisible, in a fresh browser context — and opened. (`share-one2.mjs` in the session's
+scratchpad; the shape is worth repeating: share exactly one row, sign in as the recipient, `goto
+/c/<id>`, read the pane's text through the shadow roots, collect console errors and 4xx, unshare.)
+
+**Thirty-three of thirty-seven rendered correctly with a clean console.** Mail, RocketChat, the wiki,
+the calendar, tables, drawings, diagrams, the literature shelf, workflows, chats, files, links, and
+the platform's own directories all draw properly for somebody reading through one grant, and the text
+projection (`/text`) answers for every one of them — including the types whose text comes from a
+plugin service, which never sees a user's ACL.
+
+**The first attempt was contaminated and it is worth saying how**: one long-lived page for all 37, so
+the shell kept what it had already loaded and every unshared subject went on being drawn — its id
+turning up as a 404 under the _next_ subject's name. A context per subject fixed it; the refresh
+cookie rotates, so each one signs in for itself rather than reusing a saved state.
+
+Four bugs, all fixed:
+
+- **A section or a code block could not be opened at all** — "This section could not be opened", plus
+  a 404. Those two rows have no content of their own: the text is a range of the document above them,
+  which the reader may not have. So a grant on one can never work, and now nothing offers to write
+  one (the row's menu, the tab's menu) and the platform refuses it (`SharingService.share`), naming
+  the document instead. A grant made before this — or by hand — renders a placeholder that says which
+  of the two to ask for. `projectedContainerTypes` in `@note/protocol` is the one list of the two type
+  names; the shell already needed it for `core-views.ts`.
+- **Plugin views logged a 404 for every ancestor they could not read.** A wiki page shared alone asked
+  for its site _and_ the site's 500 children; a category asked for its drawer and the site; a chat
+  message climbed to its room; a Drafts folder resolved links to conversations elsewhere. Each was a
+  `containers.get(id).catch(() => undefined)` — the author already knew it might fail — and each was a
+  red line under a view that was working. `maybeContainer(containers, id)` in `@note/plugin-api` asks
+  the batch route instead, which answers 200 with the id left out (ADR 0059).
+- **A deep link to something not shared** left the same 404 and a toast saying it was "no longer
+  available", which is one of the two things it could mean. `openContainer` now asks through the batch
+  route and says both: it may have been deleted, or it may not be shared with you. The platform cannot
+  tell those apart on purpose, so neither should the sentence.
+- (From the same pass, fixed earlier the same evening: a plugin RPC cost `edit` whatever its manifest
+  declared, which is why a shared wiki refused to fetch the page somebody opened.)
+
+**Checked and correct, no change:** at `edit`, a collaborator creates, renames, nests and deletes in a
+shared folder of every type, and everything they make belongs to the **folder's owner**; re-sharing is
+403 on every type; moving anything into their own tree is 403; at `view` every write is refused.
+
+**Known and left alone**, both being "a derived row shared entirely on its own": a `rocketchat-draft`
+logs one 404 listing the room it belongs to (`findDraft`), and a `rocketchat-user` cannot fetch its
+avatar, because the blob is filed under the _server_ and the reader has only the person. Fixing either
+means an extra request on every open of the ordinary case.
+
+**"Can comment" is gone from the dialog.** The level still exists in the ladder and is still enforced
+where a row already carries it; nothing in the product has comments, so offering it was offering a
+choice between "can look" and "can look".

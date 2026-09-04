@@ -152,12 +152,18 @@ function setLevel(userId: string, level: PermissionLevel): void {
 
 const levelLabels: Record<PermissionLevel, string> = {
     view: "Can view",
-    comment: "Can comment",
     edit: "Can edit",
-    // Not offered, and still named: a grant written before `admin` came off the list is shown as
-    // what it is rather than as a blank dropdown.
+    // Neither of these is on offer — `comment` because nothing in the product has comments yet,
+    // `admin` because authority over a subtree is ownership's — and both are still named, so a grant
+    // that already says one is shown as what it is rather than as a blank dropdown.
+    comment: "Can comment (legacy)",
     admin: "Full access (legacy)"
 };
+
+/** Whether this level is one somebody may still choose, as against one a row already carries. */
+function offered(level: PermissionLevel): boolean {
+    return (shareableLevels as readonly string[]).includes(level);
+}
 
 const dirty = computed(() => {
     const before = (sharing.value?.direct ?? []).map((entry) => `${entry.user.id}:${entry.level}`).sort();
@@ -312,10 +318,11 @@ async function leave(): Promise<void> {
                                     <SelectItem v-for="level in shareableLevels" :key="level" :value="level">
                                         {{ levelLabels[level] }}
                                     </SelectItem>
-                                    <!-- Kept selectable only while it is what the row already says, so
-                                         a legacy grant can be looked at without being rewritten. -->
-                                    <SelectItem v-if="entry.level === 'admin'" value="admin">
-                                        {{ levelLabels.admin }}
+                                    <!-- A level this dialog no longer offers stays selectable while it
+                                         is what the row already says, so a grant made before it came
+                                         off the list can be looked at without being rewritten. -->
+                                    <SelectItem v-if="!offered(entry.level)" :value="entry.level">
+                                        {{ levelLabels[entry.level] }}
                                     </SelectItem>
                                 </SelectContent>
                             </Select>

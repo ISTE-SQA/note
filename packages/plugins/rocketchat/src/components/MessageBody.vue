@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
@@ -128,7 +129,9 @@ async function quotesThisRoom(containerId: string): Promise<boolean> {
     if (!props.container.parentId) {
         return false;
     }
-    const target = await props.ctx.containers.get(containerId).catch(() => undefined);
+    // A quote of something the reader may not open is an ordinary state of a shared room, and
+    // `maybeContainer` is how that is asked without a 404 (ADR 0059).
+    const target = await maybeContainer(props.ctx.containers, containerId);
     return target?.type === "rocketchat-message" && target.parentId === props.container.parentId;
 }
 

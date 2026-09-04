@@ -284,6 +284,41 @@ test.describe("sharing something of mine", () => {
         expect(gone.status()).toBe(404);
     });
 
+    /**
+     * The one row in the tree that has no Share of its own (ADR 0116).
+     *
+     * A section's text is a range of its document's, so a grant on it would let somebody through to a
+     * page they still cannot open — a share that looks like it worked and shows nothing. The platform
+     * refuses the write (`projection.integration.test.ts`); this is the half a person meets, which is
+     * that the item is not there to try, one row below a document where it is.
+     */
+    test("does not offer to share a part of a document", async ({ page }) => {
+        const title = `${prefix} outline`;
+        const tests = await testsRootId(worker);
+        const document = await createContainer(worker, tests, "document", title);
+        // Two headings: a single leading one is the document's own title and makes no section.
+        await writeMarkdown(worker, document, "# First part\nsomething\n# Second part\nsomething\n");
+        await resetLayout(worker);
+        await signIn(page);
+
+        await expandRow(page, testsRoot);
+        await revealRow(page, title);
+        const tree = page.getByTestId("container-tree");
+
+        // The document itself shares like anything else…
+        await header(tree, title).click({ button: "right" });
+        await expect(page.getByRole("menuitem", { name: "Share…" })).toBeVisible();
+        await page.keyboard.press("Escape");
+
+        // …and the section under it does not, because there is nothing there to give.
+        await expandRow(page, title);
+        await revealRow(page, "First part");
+        await header(tree, "First part").click({ button: "right" });
+        await expect(page.getByRole("menuitem", { name: "Add to favourites" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: /Shar/ })).toHaveCount(0);
+        await page.keyboard.press("Escape");
+    });
+
     test("keeps the owner the owner of what a collaborator makes inside it", async () => {
         const tests = await testsRootId(worker);
         const folder = await createContainer(worker, tests, "directory", `${prefix} inbox`);

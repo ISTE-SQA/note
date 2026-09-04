@@ -25,6 +25,7 @@ import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
+import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -889,7 +890,9 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
 async function findServer(from: Container): Promise<Container | undefined> {
     let current: Container | undefined = from;
     for (let step = 0; step < 4 && current?.parentId; step += 1) {
-        current = await props.ctx.containers.get(current.parentId).catch(() => undefined);
+        // See `MessageView`: a room shared on its own has a server above it this reader may not
+        // see, which the batch route answers without a 404.
+        current = await maybeContainer(props.ctx.containers, current.parentId);
         if (current?.type === "rocketchat-server") {
             return current;
         }

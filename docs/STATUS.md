@@ -2,6 +2,62 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-04, later: the tree is a virtual list, and a delete does not stay cascaded.**
+
+**The flaky e2e test is closed, and it was never about timing.** `shell.spec.ts` → "drags a tab onto
+the tree as a link" failed once in a 4-worker run and passed alone in 1.9s, which is the signature
+everything in this file says not to chase. Reproduced 1-in-10 at `--workers=1` with `--trace=on`, and
+the call log is unambiguous: the drag pressed the mouse on the tab, then waited out the whole 30s
+looking for `getByRole('treeitem', { name: 'Tests' })` — a locator that never resolved.
+
+Since 2026-09-01 `ContainerTree.vue` renders **only a window of rows** (`rows.slice(first, last)`,
+`OVERSCAN = 6`). So a row that is merely scrolled away is **not in the DOM**, and Playwright — which
+scrolls an invisible element into view for you — has nothing to scroll to. Measured directly: a
+directory with 70 children, scrolled to the bottom, and the parent's own treeitem count is 0, for
+ever. The test reached for `Tests` cold, right after `openFixtures` had scrolled down to its fixture,
+and whether that worked depended on how full `Tests` was — which is why it passed alone, passed early
+in the file and failed late in it.
+
+Six call sites across five specs reached for `row(page, testsRoot)` with no `revealRow`. All six now
+reveal — and four needed a **second** reveal, because revealing scrolls the tree and takes whatever
+the test looks at next out of the window. That is the trap in the fix: the reveal is not free.
+
+Two assertions had to change with it. Counting treeitems is a statement about the scroll position as
+much as about the data, so "there are now two rows named X" became a question to the API, the way
+`agent.spec.ts` already asks it. And filtering that listing by _name_ finds nothing: **a link carries
+no title of its own**, it resolves one from its target, so it is stored with an empty title and only
+the tree knows what to call it. `linkTo` is the field that means "a second name for that container".
+Filtering by name made a drop that had worked every single time look like a drop that never happened.
+18 consecutive repeats green, where the original was 1-in-10.
+
+**A soft delete does not stick to the descendants** (found while working out why the dev log grows
+1.3 GB an hour). Deleting a directory over the API:
+
+```
++   0ms : dir=deleted  child=deleted  grandchild=deleted
++1000ms : dir=deleted  child=live     grandchild=live
+```
+
+`ContainerService.remove` marks the whole subtree in the columns — a recursive CTE, verified correct
+by hand — but `tree.setDeleted` marks only **that one node** in the tree document. `TreeService`'s
+settle then writes the columns from the document, sees every descendant's placement still saying
+`deletedAt === null`, takes the restore branch and calls `markSubtree(child, null)`. `remove`'s own
+docstring is about a near-miss of exactly this and its write ordering fixes the container's own row;
+nothing fixes the children.
+
+**39,167 live rows sit under a deleted parent** on this instance, and `listByType` — the only door a
+plugin service has for "what exists" — filters on the row's own `deletedAt`. So the chat mirror polls
+**213 deleted RocketChat servers** every 30 seconds: ~20,000 API requests a minute on a stack nobody
+is touching. That is the whole of the log volume, and it reads from outside as a noisy log and a busy
+machine rather than as a delete bug. **Not fixed** — it is a change to delete semantics with data
+behind it. The likely fix is in `TreeService.setDeleted`: mark the subtree in the document, the way
+`markSubtree` marks it in the columns.
+
+`.env` is now `LOG_LEVEL=warn` (was `debug`). Worth knowing before turning it back up: `debug` was
+**1%** of the volume. The mix in an idle minute was ~10,000 INFO to 4,900 USERLVL to 136 DEBUG —
+Fastify's `incoming request`/`request completed` pair, ~14 pretty-printed lines per request, plus the
+`service.access` audit line. Nothing rotates the log; `truncate -s 0` reclaims it with the stack up.
+
 **2026-09-04: a count can say All, and there is one number box** (ADR 0115).
 
 Three things, from one look at the MediaWiki site dialog.

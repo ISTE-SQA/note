@@ -520,9 +520,14 @@ test.describe("the document editor", () => {
         await expect(row(page, title).getByRole("button").first()).toBeVisible({ timeout: 20_000 });
         await page.waitForTimeout(700);
 
+        // The row has to be in the DOM to have a centre: the tree is a virtual list and the waits
+        // above scrolled it to this document. See `shell.spec.ts`.
+        await revealRow(page, testsRoot);
         await dragBlockTo(page, "Beta", await centreOf(row(page, testsRoot)));
 
         // A second row named after the section, inside the fixture directory, carrying a link mark.
+        // Revealed, because the drop's own `revealRow` put the tree back at the top.
+        await revealRow(page, "Beta");
         const filed = page.getByRole("treeitem", { name: "Beta", exact: true });
         await expect(filed.first()).toBeVisible({ timeout: 20_000 });
         // The document still has its section: filing a link took nothing away.

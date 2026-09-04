@@ -5,6 +5,7 @@ import {
     adminPassword,
     createContainer,
     pluginOrigin,
+    revealRow,
     testsRoot,
     testsRootId,
     type Admin
@@ -69,7 +70,12 @@ async function seed(admin: Admin, type: string, title: string): Promise<{ id: st
  * to click is one chevron down — and the sidebar fetches that level only when it is opened.
  */
 async function openFixtures(page: Page, expected: string): Promise<void> {
+    // See `shell.spec.ts`: the tree is a virtual list, so a row above the window is not in the DOM.
+    await revealRow(page, testsRoot);
     await row(page, testsRoot).getByRole("button").first().click();
+    // The level `Tests` just opened can be longer than the tree's window, and opening it scrolled
+    // nothing — so the row this caller is waiting for may not be in the DOM at all.
+    await revealRow(page, expected);
     await expect(row(page, expected)).toBeVisible();
 }
 

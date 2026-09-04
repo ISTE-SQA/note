@@ -78,6 +78,20 @@ async function seed(type: string, title: string): Promise<{ id: string }> {
 }
 
 /**
+ * What is actually filed in the fixture directory, over the API.
+ *
+ * The oracle for anything about *where a container is*, because the sidebar cannot be one: it is a
+ * virtual list, so a row's absence from the DOM says where the tree is scrolled and nothing about the
+ * tree itself.
+ */
+async function fixtureChildren(): Promise<{ title: string; type: string; linkTo: string | null }[]> {
+    const listed = await admin.api.get(`/api/containers/${fixtureParent}/children?limit=200`, {
+        headers: { authorization: `Bearer ${admin.token}` }
+    });
+    return ((await listed.json()) as { items: { title: string; type: string; linkTo: string | null }[] }).items;
+}
+
+/**
  * The same, with a `config` and anywhere in the tree.
  *
  * `createContainer` deliberately does not take one — nearly every fixture is a title and a type. A
@@ -114,6 +128,9 @@ async function writeContent(containerId: string, text: string): Promise<void> {
  * to click is one chevron down — and the sidebar fetches that level only when it is opened.
  */
 async function openFixtures(page: Page, expected: string): Promise<void> {
+    // The fixture directory's own row can be scrolled out of the virtual window by whatever the last
+    // test left on screen, and a row that is not in the DOM has no chevron to click.
+    await revealRow(page, testsRoot);
     await row(page, testsRoot).getByRole("button").first().click();
     await revealRow(page, expected);
     await expect(row(page, expected)).toBeVisible();
@@ -463,7 +480,7 @@ test.describe("the shell", () => {
         const page1 = `Tabbed A ${Date.now()}`;
         const page2 = `Tabbed B ${Date.now()}`;
         await seed("document", page1);
-        await seed("document", page2);
+        const page2Id = (await seed("document", page2)).id;
 
         await signIn(page);
         await openFixtures(page, page1);
@@ -475,8 +492,32 @@ test.describe("the shell", () => {
 
         // Onto the file tree: a second name for the container, and the tab stays open — filing
         // something is not closing it.
+        //
+        // `Tests` has to be *revealed* first, and this is not belt-and-braces: `openFixtures` above
+        // scrolled the tree down to the fixture it wanted, and since the tree became a flat virtual
+        // list (2026-09-01, `ContainerTree.vue`) a row more than `OVERSCAN` lines above the window is
+        // **not in the DOM**. So the drop target simply does not resolve, and `dragTo` presses the
+        // mouse on the tab and then waits out the test's whole timeout looking for it. It depends on
+        // how long the level is, which is why it passed alone and failed once `Tests` had filled up.
+        await revealRow(page, testsRoot);
         await tab(page, page2).dragTo(row(page, testsRoot));
-        await expect(page.getByRole("treeitem", { name: page2, exact: true })).toHaveCount(2, { timeout: 15_000 });
+        // Checked against the fixture directory's own listing rather than by counting rows, and for
+        // the same reason the reveal above exists: the sidebar is a virtual list, so *which* rows are
+        // in the DOM depends on where the tree is scrolled — and the two rows named after this
+        // document sit at the far end of a level the reveal just scrolled away from. Counting them
+        // saw 0 of an expected 2.
+        //
+        // **By what it points at, not by its name.** A link carries no title of its own — it resolves
+        // one from its target (§2.3) — so it is stored with an empty title and only the *tree* knows
+        // what to call it. Filtering this listing by name therefore finds the document and never the
+        // link, which reads as the drop having done nothing at all. It had done it every time.
+        await expect
+            .poll(
+                async () =>
+                    (await fixtureChildren()).some((child) => child.type === "link" && child.linkTo === page2Id),
+                { timeout: 15_000 }
+            )
+            .toBe(true);
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
 
         // Into the open document: an embed, not a third tab and not a move of the tab.

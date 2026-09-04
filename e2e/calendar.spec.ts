@@ -6,6 +6,7 @@ import {
     createContainer,
     expandRow,
     pluginOrigin,
+    revealRow,
     testsRoot,
     testsRootId
 } from "./fixtures.js";
@@ -85,6 +86,9 @@ async function dragIntoTheOpenPage(page: Page, title: string): Promise<void> {
 
 /** A page in the fixture directory, made the way a person makes one. */
 async function makePage(page: Page, title: string): Promise<void> {
+    // Called once per fixture, so by the third one the tree may be scrolled past `Tests` — and a row
+    // outside the virtual window is not in the DOM. See `shell.spec.ts`.
+    await revealRow(page, testsRoot);
     await row(page, testsRoot).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New…" }).click();
     await page.getByRole("menuitem", { name: "Document", exact: true }).click();
@@ -92,6 +96,9 @@ async function makePage(page: Page, title: string): Promise<void> {
     await expect(naming).toBeFocused();
     await naming.fill(title);
     await naming.press("Enter");
+    // And again for the new row: the reveal above scrolled the tree to the top, and this one is at
+    // the far end of a level that grows by a fixture per test.
+    await revealRow(page, title);
     await row(page, title).click();
     await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
 }

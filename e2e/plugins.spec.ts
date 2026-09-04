@@ -6,6 +6,7 @@ import {
     expandRow,
     pluginOrigin,
     resetLayout,
+    revealRow,
     testsRoot,
     testsRootId
 } from "./fixtures.js";
@@ -283,6 +284,9 @@ async function closeSettings(page: Page): Promise<void> {
 /** Creates a probe container inside the fixture directory, through its context menu, and opens it. */
 /** Creates a disposable-fixture container inside the fixture directory, and opens it. */
 async function createDisposable(page: Page, title: string): Promise<void> {
+    // Revealed first: these run once per fixture, and a row scrolled out of the tree's virtual
+    // window is not in the DOM. See `shell.spec.ts`.
+    await revealRow(page, testsRoot);
     await row(page, testsRoot).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New\u2026" }).click();
     await page.getByRole("menuitem", { name: "Disposable", exact: true }).click();
@@ -290,11 +294,17 @@ async function createDisposable(page: Page, title: string): Promise<void> {
     await expect(editor).toBeFocused();
     await editor.fill(title);
     await editor.press("Enter");
+    // And again for the new row: the reveal above scrolled the tree to the top, and this one is at
+    // the far end of a level that grows by a fixture per test.
+    await revealRow(page, title);
     await row(page, title).click();
     await expect(page.getByTestId("disposable-body")).toBeVisible({ timeout: 15_000 });
 }
 
 async function createProbe(page: Page, title: string): Promise<void> {
+    // Revealed first: these run once per fixture, and a row scrolled out of the tree's virtual
+    // window is not in the DOM. See `shell.spec.ts`.
+    await revealRow(page, testsRoot);
     await row(page, testsRoot).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New…" }).click();
     await page.getByRole("menuitem", { name: "Probe", exact: true }).click();
@@ -302,6 +312,9 @@ async function createProbe(page: Page, title: string): Promise<void> {
     await expect(editor).toBeFocused();
     await editor.fill(title);
     await editor.press("Enter");
+    // And again for the new row: the reveal above scrolled the tree to the top, and this one is at
+    // the far end of a level that grows by a fixture per test.
+    await revealRow(page, title);
     await row(page, title).click();
     await expect(page.getByTestId("probe-heading")).toBeVisible({ timeout: 15_000 });
 }

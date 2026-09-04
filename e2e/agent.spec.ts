@@ -7,6 +7,7 @@ import {
     expandRow,
     privateRootId,
     resetLayout,
+    revealRow,
     testsRoot,
     testsRootId,
     type Admin
@@ -494,6 +495,9 @@ test.describe("the agent", () => {
         // And filed elsewhere it is where it was put: a move, because a document goes anywhere. Checked
         // against the tree itself rather than against the sidebar, which shows the row in its new
         // place only once that level has been opened.
+        // Revealed first: finding the answer's row scrolled the tree, and a row scrolled out of the
+        // virtual window is not in the DOM to be dropped on. See `shell.spec.ts`.
+        await revealRow(page, testsRoot);
         await row(page, `Answer ${stamp}`).dragTo(row(page, testsRoot));
         await expect
             .poll(

@@ -137,7 +137,7 @@ const editor = useTemplateRef<{ focus: () => void }>("editor");
  * (`fill`), where the height is the window's and there is nothing above it to drag against.
  */
 const resize = useComposerResize(
-    props.ctx,
+    props.ctx.view,
     () => box.value?.querySelector<HTMLElement>(".cm-scroller"),
     `composerHeight:${props.draft.id}`
 );

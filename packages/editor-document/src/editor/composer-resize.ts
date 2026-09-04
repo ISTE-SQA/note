@@ -1,4 +1,4 @@
-import type { ContainerContext } from "@note/plugin-api";
+import type { ViewStateApi } from "@note/plugin-api";
 import { computed, ref, type ComputedRef, type Ref } from "vue";
 
 /**
@@ -11,12 +11,20 @@ import { computed, ref, type ComputedRef, type Ref } from "vue";
  *
  * **Local, and kept in view state.** It is a fact about how one person is using one pane right now,
  * not about the room or the mail — the same room in the other pane, and the same room tomorrow, are
- * not asking for the box this one was dragged to. `ctx.view.ref` is exactly that scope: it survives
- * the view being rebuilt (a pane split, a tab dragged) and goes when the view is closed.
+ * not asking for the box this one was dragged to. `ViewStateApi.ref` is exactly that scope: it
+ * survives the view being rebuilt (a pane split, a tab dragged) and goes when the view is closed. A
+ * composer with no view — an embed, a test mounting one on its own — keeps the height in an ordinary
+ * `ref` and loses it, which is the right answer there.
  *
- * What is applied is a *floor and a ceiling at once*, not a bigger cap. A cap alone is invisible
- * until enough has been typed to reach it, so dragging a nearly-empty box would do nothing at all and
- * read as broken.
+ * **What is dragged is the ceiling, and the box still grows into it.** The height a person chooses is
+ * how big this box may *get*; it is as tall as what is in it up to that, exactly as it is under the
+ * 12rem default. Requested 2026-09-04 ("these should automatically grow up to their max size when
+ * needed"), and it replaces a floor and a ceiling at the same height — which pinned an empty box open
+ * at whatever it was last dragged to, and made the drag a size rather than a limit.
+ *
+ * A cap alone is invisible until enough has been typed to reach it, though, and a gesture that moves
+ * nothing reads as broken. So the floor is applied **while the grip is held**: the box follows the
+ * pointer through the drag and settles onto its content when it is let go.
  */
 export interface ComposerResize {
     /** The chosen height in pixels, or 0 while nothing has been chosen. */
@@ -64,11 +72,14 @@ function floorOf(): number {
  * from a number nobody chose.
  */
 export function useComposerResize(
-    ctx: ContainerContext,
+    view: ViewStateApi | undefined,
     measure: () => HTMLElement | null | undefined,
     key = "composerHeight"
 ): ComposerResize {
-    const height = ctx.view.ref<number>(key, 0);
+    // The view rather than the whole context, because the agent's composer has one and no context:
+    // it is a core view of the shell's own chat, and what it needs from here is the same scope
+    // everything else in this file needs — see the note on view state above.
+    const height = view ? view.ref<number>(key, 0) : ref(0);
     const dragging = ref(false);
 
     /** Nothing chosen: the stylesheet's own default is what applies, and nothing is written here. */
@@ -79,7 +90,11 @@ export function useComposerResize(
             return growing;
         }
         const px = `${height.value}px`;
-        return { "--note-composer-min": px, "--note-composer-max": px };
+        // The floor only while the grip is held. See the note above: the chosen height is a ceiling,
+        // and the drag is the one moment where the box has to *be* it for the gesture to be legible.
+        return dragging.value
+            ? { "--note-composer-min": px, "--note-composer-max": px }
+            : { "--note-composer-max": px };
     });
 
     function grab(event: PointerEvent): void {

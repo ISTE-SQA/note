@@ -5,7 +5,7 @@ import { chatDrop } from "../lib/chat-drop.js";
 import { encodeEmbed } from "@note/editor-model";
 import { platform } from "../lib/context.js";
 import type { ViewStateApi } from "@note/plugin-api";
-import { NoteEditor } from "@note/editor-document";
+import { NoteEditor, useComposerResize } from "@note/editor-document";
 import { ArrowUp, Loader2, Square } from "@lucide/vue";
 import { keymap } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
@@ -90,6 +90,20 @@ watchPostEffect((onCleanup) => {
         onCleanup(platform().ui.reserve(card.value));
     }
 });
+
+/**
+ * The box's height, when the person writing wants a different one — the same grip the mail reply and a
+ * chat room have, and the same hook behind it (`useComposerResize`).
+ *
+ * A prompt is markdown, so a question with a list, a quote or a container in it is exactly as likely
+ * here as it is in a mail; twelve rems is right for "what does this say?" and much too small for the
+ * other kind. The scope is the view, so a chat in two panes has two heights, and it is dropped when
+ * the tab is.
+ *
+ * Only when {@link docked}. Centred on an empty conversation this composer *is* the middle of the
+ * pane, with nothing above it to take room from — the same reason mail's `fill` draws no grip.
+ */
+const resize = useComposerResize(props.view, () => card.value?.querySelector<HTMLElement>(".cm-scroller"));
 
 /**
  * The half-written prompt, kept in the **view's** state rather than this component's (`ViewStateApi`).
@@ -191,7 +205,22 @@ watch(
         (`ChatView` sets the same `max-w-3xl`), and a composer that ran the full width of a maximised
         pane put the send button a hand's travel away from the last word of the answer above it.
     -->
-    <div :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
+    <div :class="docked ? 'relative shrink-0 bg-background p-2' : ''" :style="docked ? resize.style.value : undefined">
+        <!-- The divider between the conversation and the box you write in, made grabbable: the line
+             the eye already reads as the edge between the two *is* the grip, which is why the bar
+             above draws no `border-t` of its own (`.note-resizer--overlay`, `@note/ui/base.css`). -->
+        <div
+            v-if="docked"
+            class="note-resizer note-resizer--horizontal note-resizer--overlay"
+            :data-dragging="resize.dragging.value || undefined"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize the message box"
+            data-testid="composer-grip"
+            data-tip="Drag to resize · double-click to reset"
+            @pointerdown="resize.grab"
+            @dblclick="resize.reset"
+        ></div>
         <div
             ref="card"
             class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"

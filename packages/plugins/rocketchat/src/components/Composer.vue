@@ -122,7 +122,7 @@ onMounted(() => {
 // Two composers can be on screen in one view — the room's and the thread panel's — and they are two
 // boxes, so they are two heights. One key each, or dragging either one moved both.
 const resize = useComposerResize(
-    props.ctx,
+    props.ctx.view,
     // The editor's scroller, or — before anybody has engaged and there is no editor — the placeholder
     // standing in for it. A drag starts from the height of the box on screen, and until this had
     // something to measure in the second case it started from the floor instead, so the first pixel
@@ -697,14 +697,15 @@ const outbound = computed(() => ({
                      tabbing to it is what makes the draft, so a room that was only read stays a room
                      that was only read.
 
-                     **Including the height it was dragged to.** `--note-composer-min` is read by the
-                     editor's scroller, and there is no editor here — so dragging the grip on a room
-                     nobody had typed in yet moved the number and nothing on screen, and the box jumped
-                     to the size that had been asked for a minute earlier the moment it was clicked.
-                     Standing in for the editor means standing in for its height. Its own default is
-                     the fallback, so at rest this is the one-line box it always was; `items-start`
-                     rather than centred because a taller box is a box the text starts at the top of,
-                     which is where the caret will be. -->
+                     **Including the height while it is being dragged.** `--note-composer-min` is read
+                     by the editor's scroller, and there is no editor here — so dragging the grip on a
+                     room nobody had typed in yet moved the number and nothing on screen. Standing in
+                     for the editor means standing in for its height, and the variable is set for
+                     exactly as long as the grip is held (`composer-resize.ts`): what is chosen is a
+                     ceiling, so once it is let go an empty box is a one-line box again, here and in
+                     the editor alike. Its own default is the fallback; `items-start` rather than
+                     centred because a taller box is a box the text starts at the top of, which is
+                     where the caret will be. -->
                     <button
                         v-else
                         class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:var(--note-composer-min,calc(var(--chat-line)-2px))]"

@@ -221,6 +221,11 @@ export interface WikiSiteSettings {
     /** The bearer token, for `oauth2`. Empty for every other method. */
     token: string;
     namespace: number;
+    /**
+     * How many pages the listing window holds, already resolved: **All is a number by the time it
+     * gets here.** The dialog stores `null` for it and {@link readSettings} turns that into
+     * {@link MAX_SCAN}, so nothing downstream has two cases to think about.
+     */
     pages: number;
     /**
      * How many of the wiki's categories become folders in the tree. 0 leaves categories off entirely.
@@ -260,11 +265,28 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         password,
         token: secrets.token ?? "",
         namespace: number("namespace", 0),
-        pages: Math.min(Math.max(number("pages", 200), 1), 5000),
+        pages: limit(config, "pages", 200, 1),
         // Zero is a real answer here, unlike `pages`: a wiki that organises by hand rather than by
         // category should not grow an empty folder saying so.
-        categories: Math.min(Math.max(number("categories", 100), 0), 1000)
+        categories: limit(config, "categories", 100, 0)
     };
+}
+
+/**
+ * A window over the wiki, clamped — and `null` for "all of it".
+ *
+ * `null` is what the configure dialog stores for **All** (`x-note-unlimited` in the manifest), and it
+ * has to be told apart from an absent key: absent is a site added before the field existed, and its
+ * answer is the default. Both end at {@link MAX_SCAN}, because a listing pass cannot see past it
+ * however the site is configured — so All is not a bigger number, it is the promise that this setting
+ * stops being the limit.
+ */
+function limit(config: Record<string, unknown>, key: string, fallback: number, least: number): number {
+    if (config[key] === null) {
+        return MAX_SCAN;
+    }
+    const asked = typeof config[key] === "number" ? (config[key] as number) : fallback;
+    return Math.min(Math.max(asked, least), MAX_SCAN);
 }
 
 /**

@@ -29,6 +29,10 @@ import type { PluginManifestInput } from "@note/protocol";
  * whole wiki here", which is a real thing to want — the agent can only read what is mirrored — and
  * they are the only paths in the plugin that ask for everything. They run in the background, pace
  * themselves, and stop when told.
+ *
+ * The **All** in the settings below is the other half of that sentence and not the same one: it
+ * widens the *listing* — which pages exist in the tree at all — and fetches no text by itself. The
+ * whole wiki, text included, is still All plus one of those actions.
  */
 export const manifest = {
     id: "dev.note.mediawiki",
@@ -147,23 +151,42 @@ mode, and not through any action here.`
                         type: "integer",
                         title: "Namespace to mirror",
                         description: "0 is the article namespace. Talk, User and the rest are left on the wiki.",
-                        default: 0
+                        default: 0,
+                        minimum: 0
                     },
+                    /**
+                     * Both windows can be answered with **All** — an empty box, stored as `null`
+                     * (`x-note-unlimited`, `@note/ui/schema-form`).
+                     *
+                     * It is a real answer and not the same as typing the maximum. A listing pass
+                     * walks up to `MAX_SCAN` titles whatever this says (`service/source.ts`), so All
+                     * means "everything the scan reaches, whatever that comes to" and keeps meaning
+                     * that if the ceiling ever moves; 5000 means five thousand. Somebody who wants
+                     * their whole wiki here should not have to know today's number to say so.
+                     */
                     pages: {
                         type: "integer",
                         title: "Pages to mirror",
                         description:
                             "The most recently edited this many appear in the tree. Pages that have " +
-                            "not been touched in longer stay on the wiki.",
-                        default: 200
+                            "not been touched in longer stay on the wiki. All mirrors every page the " +
+                            "listing reaches.",
+                        default: 200,
+                        minimum: 1,
+                        maximum: 5000,
+                        "x-note-unlimited": true
                     },
                     categories: {
                         type: "integer",
                         title: "Categories to mirror",
                         description:
                             "The largest this many become folders of links to the pages filed under " +
-                            "them. 0 leaves categories off entirely.",
-                        default: 100
+                            "them. 0 leaves categories off entirely; All makes a folder for every one " +
+                            "of them, which on a large wiki is thousands.",
+                        default: 100,
+                        minimum: 0,
+                        maximum: 5000,
+                        "x-note-unlimited": true
                     }
                 }
             },

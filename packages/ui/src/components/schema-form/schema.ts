@@ -7,8 +7,9 @@
  * pure function over plain data.
  *
  * **What it supports, on purpose:** an object schema whose properties are `string`, `number`,
- * `integer`, `boolean`, or any of those constrained by `enum`, with `title`, `description`, `default`
- * and `required` — plus the three `x-note-` annotations below. That is the whole of it.
+ * `integer`, `boolean`, or any of those constrained by `enum`, with `title`, `description`, `default`,
+ * `required` and — for the numbers — `minimum`, `maximum` and `multipleOf`, plus the four `x-note-`
+ * annotations below. That is the whole of it.
  *
  * **What it refuses:** everything else — arrays, nested objects, `oneOf`/`anyOf`/`allOf`, `$ref`,
  * untyped properties. Refusing means rendering the field as an explicit "unsupported field type" row,
@@ -70,6 +71,25 @@ export const ENUM_LABELS_ANNOTATION = "x-note-enum-labels";
  */
 export const VISIBLE_WHEN_ANNOTATION = "x-note-visible-when";
 
+/**
+ * Says that an **empty box is an answer** on a `number` or `integer` field: no limit, all of them.
+ *
+ * ```json
+ * "pages": { "type": "integer", "default": 200, "maximum": 5000, "x-note-unlimited": true }
+ * ```
+ *
+ * A count usually has no way to say "everything" — the largest number the field accepts is a guess
+ * at it, and 0 is already taken (`categories: 0` means *no* categories, which is the opposite). So
+ * the form draws an **All** toggle beside the box: pressing it empties the box, and emptying the box
+ * by hand is the same thing. There is one state, not two, which is why nothing can drift.
+ *
+ * What reaches the settings object for All is **`null`**, not an absent key. Absent already means
+ * "no opinion, use the plugin's default" ({@link toSettings}), and a field that means "all" is very
+ * much an opinion. A field carrying this is therefore never reported as missing, whatever `required`
+ * says — blank is a filled-in answer here.
+ */
+export const UNLIMITED_ANNOTATION = "x-note-unlimited";
+
 /** What {@link VISIBLE_WHEN_ANNOTATION} parses into: the controlling field and the values that show this one. */
 export interface VisibleWhen {
     field: string;
@@ -101,6 +121,19 @@ export interface SupportedField extends FieldBase {
     options?: EnumOption[];
     /** Present exactly when `kind` is `"container"`: the container type the picker is filtered to. */
     containerType?: string;
+    /**
+     * `minimum`/`maximum`/`multipleOf`, for `number` and `integer`.
+     *
+     * They were read by nothing before the box could enforce them: the native input took them as
+     * attributes, which constrain its arrows and not a typed value, so a schema saying `maximum: 5000`
+     * accepted 90000 and stored it. {@link SupportedKind} numbers now go to `NumberInput`, which
+     * clamps.
+     */
+    min?: number;
+    max?: number;
+    step?: number;
+    /** Set by {@link UNLIMITED_ANNOTATION}: an empty box means "no limit", and is stored as `null`. */
+    unlimited?: boolean;
 }
 
 export interface UnsupportedField extends FieldBase {
@@ -214,7 +247,20 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
     }
 
     const type = raw.type;
-    if (type === "string" || type === "number" || type === "integer" || type === "boolean") {
+    if (type === "number" || type === "integer") {
+        return {
+            ...base,
+            kind: type,
+            ...(raw.default !== undefined && { default: raw.default }),
+            ...(typeof raw.minimum === "number" && { min: raw.minimum }),
+            ...(typeof raw.maximum === "number" && { max: raw.maximum }),
+            // A whole number steps by one unless the schema says otherwise; a `number` with no
+            // `multipleOf` has no natural step, and the box is then typed into rather than stepped.
+            ...(typeof raw.multipleOf === "number" ? { step: raw.multipleOf } : type === "integer" && { step: 1 }),
+            ...(raw[UNLIMITED_ANNOTATION] === true && { unlimited: true })
+        };
+    }
+    if (type === "string" || type === "boolean") {
         return { ...base, kind: type, ...(raw.default !== undefined && { default: raw.default }) };
     }
 
@@ -269,7 +315,10 @@ export function toDraft(form: SchemaForm, settings: Record<string, unknown>): Fo
         if (entry.kind === "unsupported") {
             continue;
         }
-        const value = settings[entry.name] ?? entry.default;
+        // `??` would read the stored `null` as "nothing stored" and put the default back, which is
+        // exactly the answer All was chosen instead of.
+        const stored = settings[entry.name];
+        const value = entry.unlimited && stored === null ? null : (stored ?? entry.default);
         if (entry.kind === "boolean") {
             draft[entry.name] = value === true;
         } else {
@@ -314,7 +363,11 @@ export function toSettings(form: SchemaForm, draft: FormDraft, settings: Record<
 
         const text = typeof raw === "string" ? raw.trim() : "";
         if (text === "") {
-            if (entry.required) {
+            if (entry.unlimited) {
+                // Blank is the answer "all of them", and only an explicit null says so: deleting the
+                // key would hand the plugin's own default back.
+                values[entry.name] = null;
+            } else if (entry.required) {
                 errors[entry.name] = "This setting is required";
             } else {
                 // An emptied optional field is a removal, not an empty string: the plugin's own

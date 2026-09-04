@@ -22,6 +22,10 @@
             "types": "./src/components/container-list/index.ts",
             "import": "./src/components/container-list/index.ts"
         },
+        "./number-input": {
+            "types": "./src/components/number-input/index.ts",
+            "import": "./src/components/number-input/index.ts"
+        },
         "./schema-form": {
             "types": "./src/components/schema-form/index.ts",
             "import": "./src/components/schema-form/index.ts"

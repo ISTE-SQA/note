@@ -2,6 +2,49 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-04: a count can say All, and there is one number box** (ADR 0115).
+
+Three things, from one look at the MediaWiki site dialog.
+
+**The focus ring was cut off**, which is what was reported and reads as the _field_ being cropped.
+`ConfigureContainerDialog`'s form is the scroll container and every field is its full width, so the
+3px outset ring lost both sides — measured `left: 0, right: 0` against the form's box, where the fix
+is a negative number. The icon picker's grid had the same shape on its top row and left column
+(`0, 0` against the `ScrollArea` viewport). Both now carry 4px of room, a pixel more than the ring
+because a dialog centred by a translate lands on a fractional pixel — 3px measured 2.9. Nothing else
+in the shell has a control flush against a scroll edge: the settings sections are `p-5` inside their
+`ScrollArea`, the workflow node panel `p-3`.
+
+**`x-note-unlimited` makes an empty box an answer.** The wiki's `pages` and `categories` windows had
+no way to say "all of it" — `0` was already taken on one of them and means the opposite — so the form
+now draws an **All** toggle beside such a box. There is one piece of state, whether the box is empty,
+so pressing All clears the number and clearing the number selects All, and neither can drift.
+Stored as `null`, which is deliberately not an absent key: absent means "a site added before the
+field existed, use the default". `readSettings` turns `null` into the listing ceiling, and that is
+not the same as typing 5000 — a pass walks up to `MAX_SCAN` whatever the setting says, so All keeps
+meaning "everything a pass reaches" if the ceiling ever moves.
+
+**`<input type="number">` is gone from the product.** `@note/ui/number-input` wraps shadcn-vue's
+`number-field` (added with the CLI) and wears `Input`'s own classes, so a column of mixed fields is
+one design. It fixes three faults that only show up in a form with several: the **wheel** edited a
+focused field, and this dialog _is_ a scrolling box full of them; Chrome draws its spinner only on
+hover, so one control always looked unlike the rest; and `minimum`/`maximum` were read by nothing at
+all — a schema saying `maximum: 5000` accepted 90000 and stored it. Verified in the browser: 90000
+clamps to 5,000, the wheel over a focused field changes nothing, All round-trips as `pages: null`.
+The other three number inputs in the product — token expiry, the offline limit, the recurrence
+interval — went the same way.
+
+Two consequences worth knowing. The input is `type="text"` with `role="spinbutton"`, so a selector
+looking for `input[type=number]` finds nothing, and the value is locale-formatted (`5,000`). And it
+commits on **blur and Enter** rather than per keystroke, which is reka's design and is right for both
+callers with a save button.
+
+**Left alone, and worth someone's time:** that form is a native `overflow-y-auto` div, which
+`CLAUDE.md` says should be a `ScrollArea` — converting it needs the viewport bounded in an absolute
+length, since the dialog is `max-h-[80vh]`. And the Wiki URL field is drawn as a three-row
+`Textarea`, because `SchemaFields` picks a textarea for any string whose _description_ runs past 80
+characters — a heuristic about the label deciding the shape of the value.
+
 **2026-09-03: an export is a MIME type the container type offers** (ADR 0114).
 
 The whole export path was one axis — `ExportFormat = "pdf" | "svg" | "png"`, `svg` refused

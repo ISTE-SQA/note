@@ -1,5 +1,5 @@
 import { apiCandidates, MediaWikiSource } from "../service/mediawiki.js";
-import { readSettings } from "../service/source.js";
+import { MAX_SCAN, readSettings } from "../service/source.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -264,5 +264,34 @@ describe("a site configured before sign-in was a question", () => {
         expect(
             readSettings({ url: "https://w.example.com", auth: "none", username: "Ada" }, { password: "x" }).auth
         ).toBe("none");
+    });
+});
+
+/**
+ * "All", which the configure dialog stores as `null` (`x-note-unlimited`).
+ *
+ * The distinction that matters is `null` against *absent*: absent is a site added before the field
+ * existed and its answer is the default, and reading the two the same way is how All would silently
+ * become 200 again.
+ */
+describe("a window that says All", () => {
+    const site = { url: "https://w.example.com" };
+
+    it("mirrors as much as a pass can reach", () => {
+        const settings = readSettings({ ...site, pages: null, categories: null }, {});
+        expect(settings.pages).toBe(MAX_SCAN);
+        expect(settings.categories).toBe(MAX_SCAN);
+    });
+
+    it("is not the same as leaving the field out, which is the default", () => {
+        const settings = readSettings(site, {});
+        expect(settings.pages).toBe(200);
+        expect(settings.categories).toBe(100);
+    });
+
+    it("still clamps a number, and 0 categories still means none", () => {
+        expect(readSettings({ ...site, pages: 90000 }, {}).pages).toBe(MAX_SCAN);
+        expect(readSettings({ ...site, pages: 0 }, {}).pages).toBe(1);
+        expect(readSettings({ ...site, categories: 0 }, {}).categories).toBe(0);
     });
 });

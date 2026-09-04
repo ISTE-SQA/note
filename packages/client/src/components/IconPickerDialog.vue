@@ -211,7 +211,9 @@ function choose(name: string | null): void {
             />
 
             <ScrollArea ref="area" class="min-h-0 flex-1">
-                <div class="flex flex-col gap-3 pr-3">
+                <!-- Room for the 3px focus ring, which the top row and the left column would
+                     otherwise lose to the scroll box's edge. See `ConfigureContainerDialog`. -->
+                <div class="flex flex-col gap-3 pt-1 pr-3 pb-1 pl-1">
                     <div class="grid grid-cols-8 gap-1">
                         <button
                             v-tooltip="'No icon'"

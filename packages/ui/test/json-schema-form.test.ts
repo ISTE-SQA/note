@@ -129,3 +129,69 @@ describe("a form whose fields depend on a choice", () => {
         expect(visibleFields(orphan, toDraft(orphan, {})).map((field) => field.name)).toEqual(["token"]);
     });
 });
+
+/**
+ * `x-note-unlimited`: a count whose empty box means "all of them" (the wiki's page and category
+ * windows). The whole point is that **All and a stored number are two different things**, so the
+ * cases below are all about telling `null`, absent and a number apart.
+ */
+describe("a count that can say All", () => {
+    const schema = {
+        type: "object",
+        required: ["pages"],
+        properties: {
+            pages: {
+                type: "integer",
+                title: "Pages to mirror",
+                default: 200,
+                minimum: 1,
+                maximum: 5000,
+                "x-note-unlimited": true
+            },
+            // The neighbour that did not opt in, so every assertion below has a control.
+            namespace: { type: "integer", default: 0, minimum: 0 }
+        }
+    };
+    const form = parseSettingsSchema(schema);
+    const pages = form.fields.find((field) => field.name === "pages")!;
+
+    it("carries the bounds the box clamps to, which nothing read before", () => {
+        expect(pages).toMatchObject({ kind: "integer", min: 1, max: 5000, step: 1, unlimited: true });
+    });
+
+    it("does not offer All to a field that did not ask for it", () => {
+        expect(form.fields.find((field) => field.name === "namespace")).not.toHaveProperty("unlimited");
+    });
+
+    it("stores an emptied box as null — an answer, not an absent key", () => {
+        const result = toSettings(form, { pages: "", namespace: "0" }, { pages: 200, namespace: 0 });
+        expect(result.errors).toEqual({});
+        expect(result.values).toEqual({ pages: null, namespace: 0 });
+    });
+
+    it("does not call an emptied one missing, whatever `required` says", () => {
+        expect(toSettings(form, { pages: "", namespace: "0" }, {}).errors).toEqual({});
+    });
+
+    /**
+     * The bug this guards: `settings[name] ?? default` reads a stored `null` as "nothing stored" and
+     * puts 200 back, so All silently became 200 the next time the dialog was opened.
+     */
+    it("re-opens a saved All as an empty box, not as the default", () => {
+        expect(toDraft(form, { pages: null, namespace: 0 })).toEqual({ pages: "", namespace: "0" });
+    });
+
+    it("still fills an absent value from the default, which is not All", () => {
+        expect(toDraft(form, {})).toEqual({ pages: "200", namespace: "0" });
+    });
+
+    it("round-trips a number typed back over All", () => {
+        const result = toSettings(form, { pages: "50", namespace: "0" }, { pages: null });
+        expect(result.values).toEqual({ pages: 50, namespace: 0 });
+    });
+
+    it("keeps emptying an ordinary optional field a removal", () => {
+        const optional = parseSettingsSchema({ type: "object", properties: { limit: { type: "integer" } } });
+        expect(toSettings(optional, { limit: "" }, { limit: 5 }).values).toEqual({});
+    });
+});

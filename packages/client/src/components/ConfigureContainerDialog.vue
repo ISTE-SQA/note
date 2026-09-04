@@ -108,7 +108,17 @@ async function submit(): Promise<void> {
                 </DialogDescription>
             </DialogHeader>
 
-            <form class="flex flex-col gap-4 overflow-y-auto" @submit.prevent="submit">
+            <!--
+                The padding is the focus ring, which `@note/ui`'s controls paint *outside* their
+                border box (3px). This form is the scroll container and every field is its full
+                width, so without room the ring is cut off flat down both sides — which reads as the
+                field being cropped rather than as a ring being clipped. The negative margin gives
+                the box the room and puts the fields back under the title; `scroll-p-1` is for the
+                same ring at the top and bottom, since focusing a control scrolls it flush to the
+                edge. A pixel more than the ring because the dialog is centred by a translate and
+                therefore lands on a fractional pixel: 3px of padding measured 2.9.
+            -->
+            <form class="-mx-1 flex flex-col gap-4 overflow-y-auto px-1 py-1 scroll-p-1" @submit.prevent="submit">
                 <div class="flex flex-col gap-1.5">
                     <Label for="configure-title">Name</Label>
                     <Input id="configure-title" ref="titleInput" v-model="title" autocomplete="off" />

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
-import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
+import { NumberInput } from "@note/ui/number-input";
 import {
     formatBytes,
     loadOfflineState,
@@ -32,7 +32,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
  * where there is nothing to answer.
  */
 
-const limitGb = ref(2);
+// `undefined` while the box is empty mid-edit; `chooseRecent` is what decides what an unanswered
+// limit means, and it already did.
+const limitGb = ref<number | undefined>(2);
 const failure = ref<string | undefined>(undefined);
 
 let stopWatching: (() => void) | undefined;
@@ -262,7 +264,8 @@ async function choose(policy: OfflinePolicy): Promise<void> {
 }
 
 async function chooseRecent(): Promise<void> {
-    const gigabytes = Number.isFinite(limitGb.value) && limitGb.value > 0 ? limitGb.value : 2;
+    const asked = limitGb.value ?? 0;
+    const gigabytes = Number.isFinite(asked) && asked > 0 ? asked : 2;
     limitGb.value = gigabytes;
     await choose({ mode: "recent", limitBytes: Math.round(gigabytes * 1e9) });
 }
@@ -375,13 +378,12 @@ const options = [
             <div class="flex flex-col gap-1.5">
                 <Label for="offline-limit">Limit</Label>
                 <div class="flex items-center gap-2">
-                    <Input
+                    <NumberInput
                         id="offline-limit"
-                        v-model.number="limitGb"
-                        type="number"
-                        min="0.1"
-                        step="0.5"
-                        class="w-28"
+                        v-model="limitGb"
+                        :min="0.1"
+                        :step="0.5"
+                        class="w-32"
                         data-testid="offline-limit"
                     />
                     <span class="text-sm text-muted-foreground">GB</span>

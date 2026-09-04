@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
-import { Input } from "@note/ui/input";
+import { NumberInput } from "@note/ui/number-input";
 import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import { codeOf, describeRule, parseRule, writeRule, type Freq, type Recurrence } from "../lib/recurrence";
@@ -92,8 +92,10 @@ function chooseFrequency(value: unknown): void {
     emitRule({ freq: value as Freq, interval: interval.value });
 }
 
-function chooseInterval(value: string | number): void {
-    const parsed = Math.max(1, Math.min(Number.parseInt(String(value), 10) || 1, 999));
+function chooseInterval(value: number | undefined): void {
+    // The box clamps to the declared 1..999 itself; what is left to decide here is the empty box,
+    // which arrives as `undefined` and means "every one", not "no recurrence".
+    const parsed = value === undefined || !Number.isFinite(value) ? 1 : Math.max(1, Math.min(Math.round(value), 999));
     const current = rule.value;
     if (!current) {
         return;
@@ -136,11 +138,10 @@ function chooseUntil(value: string): void {
 
             <template v-if="rule && simple">
                 <span class="text-[0.75rem] text-muted-foreground">every</span>
-                <Input
-                    class="w-[4.5rem]"
-                    type="number"
-                    min="1"
-                    max="999"
+                <NumberInput
+                    class="w-[5.5rem]"
+                    :min="1"
+                    :max="999"
                     :model-value="interval"
                     :disabled="disabled"
                     aria-label="Repeat every"

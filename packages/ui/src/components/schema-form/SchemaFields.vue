@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
+import { NumberInput } from "@note/ui/number-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Switch } from "@note/ui/switch";
 import { Textarea } from "@note/ui/textarea";
@@ -159,6 +160,24 @@ const text = (name: string): string => String(draft.value[name] ?? "");
 const flag = (name: string): boolean => draft.value[name] === true;
 const isSecret = (name: string): boolean => secretNames.value.has(name);
 
+/**
+ * The draft holds text and `NumberInput` speaks numbers, so the two meet here.
+ *
+ * An empty box is `undefined` in both directions, which is what carries "All" across: `toSettings`
+ * turns it into the `null` the setting is stored as, and only for a field that declared itself
+ * unlimited.
+ */
+const count = (name: string): number | undefined => {
+    const raw = text(name);
+    return raw === "" || !Number.isFinite(Number(raw)) ? undefined : Number(raw);
+};
+
+function setCount(name: string, value: number | undefined): void {
+    draft.value[name] = value === undefined ? "" : String(value);
+    delete errors.value[name];
+    commit();
+}
+
 function setText(name: string, value: unknown): void {
     draft.value[name] = String(value ?? "");
     // The complaint goes away as soon as the thing complained about is being dealt with.
@@ -254,11 +273,23 @@ function setFlag(name: string, value: boolean): void {
                     @update:model-value="setText(field.name, $event)"
                 />
 
+                <NumberInput
+                    v-else-if="(field.kind === 'number' || field.kind === 'integer') && !isSecret(field.name)"
+                    :id="`${idPrefix}-${field.name}`"
+                    :model-value="count(field.name)"
+                    :min="field.min"
+                    :max="field.max"
+                    :step="field.step"
+                    :allow-all="field.unlimited"
+                    :fallback="typeof field.default === 'number' ? field.default : undefined"
+                    :class="controlClass"
+                    @update:model-value="setCount(field.name, $event)"
+                />
+
                 <Input
                     v-else
                     :id="`${idPrefix}-${field.name}`"
-                    :type="isSecret(field.name) ? 'password' : field.kind === 'string' ? 'text' : 'number'"
-                    :step="field.kind === 'integer' ? 1 : 'any'"
+                    :type="isSecret(field.name) ? 'password' : 'text'"
                     :placeholder="isSecret(field.name) && storedNames.has(field.name) ? 'Unchanged' : ''"
                     :autocomplete="isSecret(field.name) ? 'new-password' : 'off'"
                     :model-value="text(field.name)"

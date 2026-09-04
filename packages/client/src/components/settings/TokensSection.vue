@@ -4,6 +4,7 @@ import { api, currentUser } from "@/state/auth";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
+import { NumberInput } from "@note/ui/number-input";
 import { Checkbox } from "@note/ui/checkbox";
 import { copyText } from "@note/ui/lib/clipboard";
 import { adminOnlyScopes, tokenScopes, type ApiToken, type TokenScope } from "@note/protocol";
@@ -28,7 +29,9 @@ const busy = ref(false);
 const problem = ref<string | undefined>(undefined);
 
 const name = ref("");
-const days = ref(90);
+// `undefined` while the box is empty mid-edit — `NumberInput` reports what is in it, and there is
+// nothing in it. `expiresInDays` falls back below rather than sending NaN.
+const days = ref<number | undefined>(90);
 const chosen = ref<TokenScope[]>([]);
 const created = ref<{ secret: string; name: string } | undefined>(undefined);
 const copied = ref(false);
@@ -76,7 +79,7 @@ async function create(): Promise<void> {
         const answer = await api.createToken({
             name: name.value.trim(),
             scopes: chosen.value,
-            expiresInDays: days.value
+            expiresInDays: days.value ?? 90
         });
         created.value = { secret: answer.secret, name: answer.token.name };
         copied.value = false;
@@ -195,7 +198,7 @@ onMounted(load);
 
             <div class="flex flex-col gap-1.5">
                 <Label for="token-days">Expires in (days)</Label>
-                <Input id="token-days" v-model.number="days" type="number" min="1" max="365" :disabled="busy" />
+                <NumberInput id="token-days" v-model="days" :min="1" :max="365" :disabled="busy" class="max-w-40" />
             </div>
 
             <div>

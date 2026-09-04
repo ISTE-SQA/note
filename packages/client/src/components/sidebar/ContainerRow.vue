@@ -48,14 +48,18 @@ import {
     move as moveContainer,
     remove as removeContainer,
     rename as renameContainer,
+    rowKey,
     select,
     selectedContainerId,
     setAppearance,
-    toggleExpanded
+    toggleExpanded,
+    type TreeScope
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
 import { noteTreeClick } from "./auto-reveal";
-import { isFavourite, toggleFavourite } from "@/state/favourites";
+import { addFavouriteAt, favourites, isFavourite, toggleFavourite } from "@/state/favourites";
+import { isSharedByMe, isSharedWithMe, leaveShare, openSharing } from "@/state/sharing";
+import { currentUser } from "@/state/auth";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
 import {
@@ -64,14 +68,17 @@ import {
     Copy,
     Link2,
     Loader2,
+    LogOut,
     Pencil,
     Plus,
     Scissors,
     Palette,
     Settings2,
+    Share2,
     Star,
     StarOff,
-    Trash2
+    Trash2,
+    UserRound
 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import { configureExisting, creatableTypes, createInto } from "./create";
@@ -127,7 +134,26 @@ const props = defineProps<{
      * keeps a deep, empty folder something a container can be dropped into.
      */
     placeholder?: "empty" | "pending";
+    /**
+     * Which of the sidebar's three trees this row is in (§6.2). It decides two things and nothing
+     * else: what "open" is keyed by — a folder expanded in the favourites must not open the same
+     * folder in the tree — and what dropping *between* two of these rows means, which in the
+     * favourites is an ordering of somebody's shortcuts rather than a move in the containment tree.
+     */
+    scope?: TreeScope;
 }>();
+
+const scope = computed<TreeScope>(() => props.scope ?? "tree");
+
+/** This row's identity for the expansion set. See {@link rowKey}. */
+const openKey = computed(() => rowKey(scope.value, props.container.id));
+
+/**
+ * A favourite as it sits in the favourites section: the top level of that list, and the only rows in
+ * the sidebar whose *order* is a per-person setting rather than a place in a tree. Everything below
+ * one is an ordinary tree row that happens to be reached from here.
+ */
+const isFavouriteRoot = computed(() => scope.value === "favourites" && props.depth === 0);
 
 /**
  * A **link** row (§2.3): a second name for a container that lives somewhere else. Its place in the
@@ -160,7 +186,7 @@ watch(
     { immediate: true }
 );
 
-const isOpen = computed(() => expanded.has(props.container.id));
+const isOpen = computed(() => expanded.has(openKey.value));
 /** Still the row's own business: the spinner it shows while the level it opened is being fetched. */
 const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
@@ -198,6 +224,53 @@ const structural = computed(() => isStructural(subject.value.type));
  * gestures a link exists to allow.
  */
 const derived = computed(() => isDerived(props.container.type));
+
+/* --- sharing (ADR 0116) -------------------------------------------------------------------------- */
+
+/**
+ * Whether this account owns the container the row is about — the one question every sharing decision
+ * turns on. Asked of the **subject**, so a link offers to share what it points at rather than the
+ * pointer, which is nobody's idea of a thing to share.
+ */
+const owned = computed(() => subject.value.ownerId === currentUser.value?.id);
+
+/**
+ * The two marks a shared row wears, and they are deliberately different glyphs rather than one in two
+ * colours: "I let other people in here" and "somebody let me in here" are opposite facts, and a
+ * sidebar is read at a glance.
+ *
+ * Both sit on the **top** of a share and not on its subtree. Everything inside a shared folder is
+ * shared too, and marking all of it would put a badge on every row in the section; the folder's own
+ * row is where the fact belongs, and it is above whatever a person is looking at.
+ */
+const sharedOut = computed(() => owned.value && isSharedByMe(subject.value.id));
+/**
+ * Not in the Shared section, where every row is under a heading naming the person who shared it. A
+ * badge saying "shared with you" beside each one is the section's own title repeated per row.
+ */
+const sharedIn = computed(() => !owned.value && scope.value !== "shared" && isSharedWithMe(subject.value.id));
+
+function openSharingDialog(): void {
+    openSharing(subject.value.id);
+}
+
+/**
+ * Handing a share back, from the row that has it.
+ *
+ * Confirmed, unlike almost everything else on this menu, because it is the one action here that
+ * cannot be undone from this side: getting it back means asking the person who shared it.
+ */
+async function leaveShared(): Promise<void> {
+    const name = title.value || "this";
+    if (
+        await requestConfirmation(`Remove “${name}”?`, {
+            description:
+                "It stays where it is. You will not be able to open it again unless it is shared with you once more."
+        })
+    ) {
+        await leaveShare(subject.value.id);
+    }
+}
 
 /**
  * **Where the chevron is drawn**, which follows from what a click on the row already does.
@@ -263,7 +336,7 @@ function open(event: MouseEvent): void {
         // holding nothing, and vanished again the moment the row was closed.
         select(props.container.id);
         if (expandable.value) {
-            toggleExpanded(props.container.id, treeId.value);
+            toggleExpanded(openKey.value, treeId.value);
         }
         return;
     }
@@ -302,7 +375,7 @@ function openPermanently(): void {
 }
 
 function toggle(): void {
-    toggleExpanded(props.container.id, treeId.value);
+    toggleExpanded(openKey.value, treeId.value);
 }
 
 // --- inline rename ----------------------------------------------------------------------------
@@ -622,7 +695,23 @@ function onDragEnd(): void {
  * own descendant is not a target at all.
  */
 function isValidDrop(position: DropPosition, dragged: string, linkOnly: boolean): boolean {
-    return dropInto(position, dragged, linkOnly) !== undefined;
+    return favouriteOrdering(position, dragged) || dropInto(position, dragged, linkOnly) !== undefined;
+}
+
+/**
+ * Whether dropping here would place something in the **favourites list** rather than in a tree.
+ *
+ * Between two favourites is the one boundary in the sidebar that is not a place in a containment
+ * tree: it is an order somebody chose, per person, over shortcuts to containers that live elsewhere
+ * (§6.4). So the gesture that everywhere else reorders siblings here adds a favourite — or moves one
+ * that is already in the list — and it is offered for anything that can be dragged, because anything
+ * can be a favourite.
+ *
+ * Dropping *into* a favourite is deliberately left alone. That row names a real container, and
+ * putting something inside it is the ordinary move the rest of this file describes.
+ */
+function favouriteOrdering(position: DropPosition, dragged: string | undefined): boolean {
+    return isFavouriteRoot.value && position !== "inside" && dragged !== undefined;
 }
 
 /**
@@ -662,6 +751,24 @@ function dropInto(
         // different and much larger thing than the gesture said. Reading the source is enough for
         // this — it is `parent` that is being written to — so the edit check above is the only one.
         return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
+    }
+    /*
+     * **Two people's trees never exchange containers** (ADR 0116), so this is a link too.
+     *
+     * Ownership follows the tree: a container that crossed would have to change hands, and nothing in
+     * the product changes who owns something. Dragging a page out of a folder somebody shared, into
+     * your own sidebar, is answered with a second name for it — which is what you wanted anyway, and
+     * leaves the page where its owner can still find it.
+     *
+     * Decided here rather than left to the server's refusal so the pointer says `copy` on the way
+     * across, before the mouse comes up.
+     */
+    if (source && parent && source.ownerId !== parent.ownerId) {
+        const alreadyALink = source.linkTo !== undefined && source.linkTo !== null;
+        if (!alreadyALink && !isReferencable(source.type)) {
+            return undefined;
+        }
+        return canContain(parent.type, "link") ? { parentId, link: true } : undefined;
     }
     if (source && !permissionAtLeast(source.permission, "edit")) {
         return undefined;
@@ -758,10 +865,12 @@ function onDragOver(event: DragEvent): void {
     event.preventDefault();
     if (event.dataTransfer) {
         // A drop that leaves a link behind is a `copy` — the container itself does not go anywhere,
-        // and the pointer says so before the mouse comes up.
+        // and the pointer says so before the mouse comes up. Pinning a favourite is the same answer
+        // for the same reason: nothing in any tree moves.
         const over = activeDrag.value;
         const outcome = over?.containerId ? dropInto(position, over.containerId, over.origin !== "tree") : undefined;
-        event.dataTransfer.dropEffect = outcome?.link ? "copy" : "move";
+        const pinning = favouriteOrdering(position, over?.containerId ?? undefined);
+        event.dataTransfer.dropEffect = pinning || outcome?.link ? "copy" : "move";
     }
 }
 
@@ -777,7 +886,7 @@ function springOpen(): void {
     if (!expandable.value || isOpen.value) {
         return;
     }
-    springLoaded(`row:${props.container.id}`, toggle);
+    springLoaded(`row:${openKey.value}`, toggle);
 }
 
 /**
@@ -791,7 +900,7 @@ function onDragLeave(event: DragEvent): void {
     }
     dropPosition.value = undefined;
     droppingFiles.value = false;
-    cancelSpring(`row:${props.container.id}`);
+    cancelSpring(`row:${openKey.value}`);
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
@@ -816,6 +925,13 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (!drag || !dragged || !position) {
         return;
     }
+    if (favouriteOrdering(position, dragged)) {
+        // The favourites are a list of ids in a user setting, so "where" is an index among the rows
+        // of *this* section — not a sort key among somebody's children.
+        const at = favourites.value.findIndex((favourite) => favourite.id === props.container.id);
+        await addFavouriteAt(subjectOf(dragged), at < 0 ? undefined : at + (position === "after" ? 1 : 0));
+        return;
+    }
     const outcome = dropInto(position, dragged, drag.origin !== "tree");
     if (!outcome) {
         return;
@@ -830,6 +946,16 @@ async function onDrop(event: DragEvent): Promise<void> {
     const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== dragged);
     const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
     await place(outcome, dragged, targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 : 0));
+}
+
+/**
+ * What a drag is really about: a link's target, and otherwise the container itself.
+ *
+ * A favourite of a link would be a shortcut to a shortcut, and it would break the first time somebody
+ * tidied the tree — the same reasoning the context menu's "Add to favourites" already follows.
+ */
+function subjectOf(dragged: string): string {
+    return containersById.get(dragged)?.linkTo ?? dragged;
 }
 
 /** Carries out what {@link dropInto} decided: a move, or a link where a move is not allowed. */
@@ -1138,6 +1264,31 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         data-testid="container-link-badge"
                     />
 
+                    <!--
+                        And a share says so, in the same place and for the same reason: without it a
+                        folder other people are working in looks exactly like one nobody has ever
+                        seen. Two glyphs rather than one, because the two facts are opposites — the
+                        arrow leaves, the person arrives — and `ml-auto` only on the first mark in the
+                        row so that a link and a share sit together at the end rather than at two
+                        different ends.
+                    -->
+                    <Share2
+                        v-if="sharedOut"
+                        v-tooltip="'You share this with other people'"
+                        class="size-3.5 shrink-0 text-muted-foreground"
+                        :class="!linkTo && 'ml-auto'"
+                        aria-label="Shared by you"
+                        data-testid="shared-by-me-badge"
+                    />
+                    <UserRound
+                        v-else-if="sharedIn"
+                        v-tooltip="`Shared with you`"
+                        class="size-3.5 shrink-0 text-muted-foreground"
+                        :class="!linkTo && 'ml-auto'"
+                        aria-label="Shared with you"
+                        data-testid="shared-with-me-badge"
+                    />
+
                     <Loader2
                         v-if="childrenPending"
                         class="ml-auto size-3.5 shrink-0 animate-spin text-muted-foreground"
@@ -1235,6 +1386,26 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 >
                     <Palette class="size-4 text-muted-foreground" />
                     Appearance…
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <!--
+                    Sharing, on every row (§3.5). The item is the same door whoever opens it and the
+                    dialog decides what it shows: the owner edits the list, everybody else reads it —
+                    which is worth having on a row you do not own, because "who else can see this"
+                    is a question about something you are looking at.
+                -->
+                <ContextMenuItem @select="openSharingDialog">
+                    <Share2 class="size-4 text-muted-foreground" />
+                    {{ owned ? "Share…" : "Sharing…" }}
+                </ContextMenuItem>
+                <!--
+                    And the recipient's one write: giving a share back. Only on the row where the
+                    share begins — leaving from halfway down a shared folder would be asking for a
+                    grant to be taken off a container that never had one.
+                -->
+                <ContextMenuItem v-if="sharedIn" @select="leaveShared">
+                    <LogOut class="size-4 text-muted-foreground" />
+                    Remove from shared with me
                 </ContextMenuItem>
                 <!-- Offered on every row, including one somebody else shared: a favourite is this
                      person's shortcut and needs no permission over what it points at. -->

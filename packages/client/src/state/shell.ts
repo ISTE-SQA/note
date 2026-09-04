@@ -74,3 +74,39 @@ export function resizeSidebar(width: number): void {
  * before anything is on screen.
  */
 export const paneAreaWidth: Ref<number> = ref(0);
+
+/* --- the sidebar's stacked sections (§6.2) -------------------------------------------------------- */
+
+/**
+ * The sidebar is three trees stacked in one column: the **favourites**, the **files** and what other
+ * people have **shared**. Each one collapses to its header and the two that do not fill the column
+ * carry a height somebody dragged — VS Code's arrangement, and the one people already know.
+ *
+ * Per browser rather than per user, exactly like the sidebar's own width above it and for the same
+ * reason: it tracks how tall this window happens to be, which is a property of the machine.
+ *
+ * **The files section has no stored height.** It is the one that takes whatever is left, so its size
+ * is a consequence of the other two rather than a setting — and making all three sizeable would mean
+ * three numbers that have to add up to a window nobody has measured yet.
+ */
+export const favouritesCollapsed: RemovableRef<boolean> = useLocalStorage("note.sidebar.favourites-collapsed", false);
+export const filesCollapsed: RemovableRef<boolean> = useLocalStorage("note.sidebar.files-collapsed", false);
+export const sharedCollapsed: RemovableRef<boolean> = useLocalStorage("note.sidebar.shared-collapsed", false);
+
+export const favouritesHeight: RemovableRef<number> = useLocalStorage("note.sidebar.favourites-height", 160);
+export const sharedHeight: RemovableRef<number> = useLocalStorage("note.sidebar.shared-height", 180);
+
+/**
+ * How short a section may be dragged, and how tall.
+ *
+ * The floor is two rows and the header: a section shorter than that cannot show that it has anything
+ * in it, and collapsing is what "I do not want to see this" already means. The ceiling is a fraction
+ * of the window rather than a constant, because the files section is the one that must not be
+ * squeezed out — three sections that could each take the whole column would leave the tree with none.
+ */
+export const sectionMinHeight = 68;
+
+export function clampSectionHeight(height: number): number {
+    const ceiling = Math.max(sectionMinHeight, Math.round((window.innerHeight || 800) * 0.6));
+    return Math.round(Math.min(Math.max(height, sectionMinHeight), ceiling));
+}

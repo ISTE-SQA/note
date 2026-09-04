@@ -10,6 +10,7 @@ import {
 } from "@note/ui/context-menu";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Skeleton } from "@note/ui/skeleton";
+import PanelResizer from "@/components/layout/PanelResizer.vue";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import { canContain, ensureContainerTypesLoaded, isReferencable } from "@/state/container-types";
 import { canPaste, canPasteLink, clipboardTitle, paste, pasteLink } from "@/state/clipboard";
@@ -17,19 +18,30 @@ import {
     containersById,
     homeContainer,
     link as linkContainer,
-    loadMoreChildren,
     loadRoots,
     move as moveContainer,
-    sharedRoots,
     topLevel,
     topLevelPending
 } from "@/state/containers";
 import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
-import ContainerRow from "./ContainerRow.vue";
-import { ROW_HEIGHT, flattenTree, type FlatRow } from "./flatten";
-import FavouriteRows from "./FavouriteRows.vue";
+import { computed, onMounted, ref, useTemplateRef } from "vue";
+import { flattenTree, type FlatRow } from "./flatten";
+import FavouritesSection from "./FavouritesSection.vue";
+import SharedSection from "./SharedSection.vue";
+import SidebarRows from "./SidebarRows.vue";
+import SidebarSection from "./SidebarSection.vue";
+import {
+    clampSectionHeight,
+    favouritesCollapsed,
+    favouritesHeight,
+    filesCollapsed,
+    sectionMinHeight,
+    sharedCollapsed,
+    sharedHeight
+} from "@/state/shell";
+import { favourites } from "@/state/favourites";
+import { ensureSharesLoaded, sharedWithMe } from "@/state/sharing";
 import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, typeIcon } from "./icons";
@@ -42,8 +54,12 @@ import { carriesExternalFiles, uploadFilesInto } from "./uploads";
  * What it shows is the *inside* of the user's private root, not the root itself: §3.2 makes the top
  * level a directory container, and this component is that container's view. So the empty space below
  * the rows is not empty — it is the rest of that directory, and it takes a drop and a right-click the
- * same way a row does. Shared roots are listed after it, as rows, because those are somebody else's
- * tree and clicking into them means something.
+ * same way a row does.
+ *
+ * **Only this account's own things.** Shared roots used to be rows at the bottom of this list, on the
+ * argument that somebody else's tree is a place you enter — which was true and is now the Shared
+ * section's job (ADR 0116). Leaving them here as well would list the same container twice in one
+ * sidebar, once under a heading saying whose it is and once under nothing at all.
  *
  * There is no chrome above the rows at all. The one button that used to live there — a `+` for "new
  * at the top level" — said nothing a right-click on the level itself does not, and it was the only
@@ -58,6 +74,9 @@ onMounted(() => {
     // Which types exist and which are structural: the tree's rows read the answer synchronously.
     void ensureContainerTypesLoaded();
     void loadRoots();
+    // What other people have shared. Asked here as well as by the section itself, so that the marks
+    // on the rows of *this* tree are right even while the Shared section is collapsed.
+    ensureSharesLoaded();
 });
 
 // The tree follows the panes: switching tabs selects what that tab shows and scrolls to it. The
@@ -85,34 +104,7 @@ const rowsElement = useTemplateRef<HTMLElement>("rowsElement");
  * scroll position converts to an index with a division. It is also the constraint — every line must
  * be {@link ROW_HEIGHT} tall, placeholders included, or the rows after it are drawn in the wrong place.
  */
-const rows = computed<FlatRow[]>(() => flattenTree([...topLevel.value, ...sharedRoots.value]));
-
-/** The scroll box the rows live in. Owned by `ScrollArea`, so it is found rather than declared. */
-const viewport = ref<HTMLElement | undefined>(undefined);
-const scrollTop = ref(0);
-const viewportHeight = ref(0);
-
-/**
- * How many rows above and below the visible run are kept mounted.
- *
- * Not a smoothness tweak: a row that does not exist cannot be focused, and the keyboard moves the
- * selection one row past the edge routinely. Six is enough that the next row is already there when
- * the focus arrives, and small enough that it costs nothing.
- */
-const OVERSCAN = 6;
-
-const range = computed(() => {
-    const first = Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN);
-    const visible = Math.ceil((viewportHeight.value || 800) / ROW_HEIGHT) + OVERSCAN * 2;
-    return { first, last: Math.min(rows.value.length, first + visible) };
-});
-
-const windowed = computed(() =>
-    rows.value.slice(range.value.first, range.value.last).map((row, offset) => ({
-        row,
-        top: (range.value.first + offset) * ROW_HEIGHT
-    }))
-);
+const rows = computed<FlatRow[]>(() => flattenTree(topLevel.value));
 
 // Set up here rather than beside the template ref above: the watcher inside runs immediately, and
 // what it reads is `rows`. Declared after it, that is a temporal dead zone away from a crash.
@@ -121,61 +113,36 @@ useAutoReveal(
     () => rows.value
 );
 
+/* --- how the three sections share the column ----------------------------------------------------- */
+
 /**
- * Fetches the next page of a level whose end is in sight.
+ * Which section takes the space nobody claimed.
  *
- * The trigger is the line {@link flattenTree} puts at the end of a partly-loaded level, and the margin
- * is generous on purpose: arriving at the end and *then* asking is a stall the reader sees, where
- * asking twenty rows early is a request that has usually landed by the time they get there.
+ * Normally the files tree, which is why it is the one with no stored height. But a collapsed section
+ * cannot fill anything, and a sidebar whose three sections are all a fixed height leaves a band of
+ * empty grey at the bottom that nothing owns and nothing explains. So the job passes down the stack:
+ * files, then what is shared, then the favourites — and whichever section holds it loses its divider,
+ * because there is no longer a size to drag.
  */
-const REACH_AHEAD = 20;
-watch(
-    () => [range.value.first, range.value.last, rows.value.length] as const,
-    () => {
-        const upto = Math.min(rows.value.length, range.value.last + REACH_AHEAD);
-        for (let index = range.value.first; index < upto; index += 1) {
-            const row = rows.value[index];
-            if (row?.kind === "pending") {
-                void loadMoreChildren(row.parentId);
-            }
-        }
-    },
-    { immediate: true }
-);
-
-/** The full height the rows would occupy, so the scrollbar means what it says. */
-const totalHeight = computed(() => rows.value.length * ROW_HEIGHT);
-
-function readViewport(): void {
-    const element = viewport.value;
-    if (element) {
-        scrollTop.value = element.scrollTop;
-        viewportHeight.value = element.clientHeight;
+const fillingSection = computed<"files" | "shared" | "favourites">(() => {
+    if (!filesCollapsed.value) {
+        return "files";
     }
+    return sharedCollapsed.value ? "favourites" : "shared";
+});
+
+/**
+ * Dragging a divider sets the height of the section **above or below it**, and the files tree takes
+ * whatever is left. Which is why only two numbers are stored: a third would have to agree with the
+ * window, and the window is the one thing none of them knows about.
+ */
+function resizeFavourites(height: number): void {
+    favouritesHeight.value = clampSectionHeight(height);
 }
 
-let observer: ResizeObserver | undefined;
-
-onMounted(() => {
-    viewport.value = rowsElement.value?.closest<HTMLElement>("[data-slot=scroll-area-viewport]") ?? undefined;
-    const element = viewport.value;
-    if (!element) {
-        return;
-    }
-    element.addEventListener("scroll", readViewport, { passive: true });
-    observer = new ResizeObserver(readViewport);
-    observer.observe(element);
-    readViewport();
-});
-
-onBeforeUnmount(() => {
-    viewport.value?.removeEventListener("scroll", readViewport);
-    observer?.disconnect();
-});
-
-// Collapsing a level shortens the list, and a scroll position past the new end leaves the window
-// looking at nothing. The browser corrects `scrollTop` itself; this is what notices that it did.
-watch(totalHeight, () => requestAnimationFrame(readViewport));
+function resizeShared(height: number): void {
+    sharedHeight.value = clampSectionHeight(height);
+}
 
 // --- creating at the top level ------------------------------------------------------------------
 
@@ -308,7 +275,11 @@ function outcomeFor(dragged: string, linkOnly: boolean): { link: boolean } | und
         // A tab or a block filed at the top level leaves a name, never the thing (ADR 0012).
         return canContain(homeContainer.value?.type, "link") ? { link: true } : undefined;
     }
-    if (canContain(homeContainer.value?.type, source?.type)) {
+    // Somebody else's container is a link here too, for the reason `ContainerRow.dropInto` gives at
+    // length: ownership follows the tree and never moves (ADR 0116). This is the gesture the Shared
+    // section exists to make — drag what somebody shared into your own sidebar and keep a name for it.
+    const foreign = source !== undefined && source.ownerId !== homeContainer.value?.ownerId;
+    if (!foreign && canContain(homeContainer.value?.type, source?.type)) {
         return { link: false };
     }
     const linked = source?.linkTo !== undefined && source.linkTo !== null;
@@ -354,114 +325,132 @@ async function onDrop(event: DragEvent): Promise<void> {
 </script>
 
 <template>
+    <!--
+        Three stacked trees (§6.2), in the order a person reads them: what they pinned, what is theirs,
+        and what other people let them into. Each collapses to its header; the two at the ends carry a
+        height somebody dragged and the files tree takes the rest. It is VS Code's arrangement, which
+        is what a file tree in a panel is expected to be.
+    -->
     <div ref="tree" class="flex min-h-0 flex-1 flex-col">
-        <!-- Above the scroller, not inside it: the favourites are a fixed handful and the tree below
-             them is what scrolls. Being outside also keeps them clear of the drop and right-click
-             semantics of the rows' container, where the empty space *is* the top level. -->
-        <FavouriteRows />
+        <SidebarSection
+            v-model:collapsed="favouritesCollapsed"
+            title="Favourites"
+            :count="favourites.length"
+            :height="fillingSection === 'favourites' ? undefined : favouritesHeight"
+            testid="favourites-section"
+        >
+            <FavouritesSection />
+        </SidebarSection>
 
-        <!--
-            `scroll-area-fill` (index.css) is load-bearing here: without it the rows' container ends
-            where the rows do, and "the space below them is the rest of the top level" is not true —
-            a drop or a right-click a centimetre under the last row hits nothing at all.
-        -->
-        <ScrollArea class="scroll-area-fill min-h-0 flex-1">
-            <ContextMenu>
-                <ContextMenuTrigger as-child>
-                    <!-- `flex-1` so the run below the last row belongs to the top level: the empty
-                         space is the rest of that directory, not padding. It is what takes the drop
-                         and what the "New…" menu below creates into. -->
-                    <div
-                        ref="rowsElement"
-                        class="flex flex-1 flex-col gap-0.5 px-1.5 py-1.5"
-                        :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
-                        role="tree"
-                        aria-label="Containers"
-                        data-testid="container-tree"
-                        :data-dropping="droppingHere || undefined"
-                        @dragover="onDragOver"
-                        @dragleave="onDragLeave"
-                        @drop="onDrop"
-                    >
-                        <template v-if="topLevelPending">
-                            <div v-for="placeholder in 3" :key="placeholder" class="flex h-8 items-center px-2">
-                                <Skeleton class="h-3 w-28" />
-                            </div>
-                        </template>
+        <PanelResizer
+            v-if="!favouritesCollapsed && fillingSection !== 'favourites'"
+            side="top"
+            :width="favouritesHeight"
+            :max="600"
+            :collapse-at="sectionMinHeight"
+            label="Resize the favourites"
+            testid="favourites-resizer"
+            @resize="resizeFavourites"
+        />
 
-                        <!--
-                            The rows are positioned rather than stacked: this box is as tall as the
-                            whole tree so the scrollbar is honest, and each rendered row sits at its
-                            index. Shared roots are in the same list — somebody else's tree is a row
-                            at the top level, because entering it is a decision — and everything
-                            below the visible run costs an object in an array rather than a component.
-                        -->
-                        <div class="relative" :style="{ height: `${totalHeight}px` }">
-                            <div
-                                v-for="entry in windowed"
-                                :key="entry.row.key"
-                                class="absolute inset-x-0"
-                                :style="{ top: `${entry.top}px` }"
-                            >
-                                <ContainerRow
-                                    v-if="entry.row.kind === 'row'"
-                                    :container="entry.row.container"
-                                    :depth="entry.row.depth"
-                                    :position="entry.row.position"
-                                    :siblings="entry.row.siblings"
-                                />
-                                <ContainerRow
-                                    v-else-if="containersById.get(entry.row.parentId)"
-                                    :container="containersById.get(entry.row.parentId)!"
-                                    :depth="entry.row.depth"
-                                    :placeholder="entry.row.kind"
-                                />
-                            </div>
-                        </div>
-
-                        <p
-                            v-if="!topLevelPending && topLevel.length === 0 && sharedRoots.length === 0"
-                            class="px-2 py-2 text-sm text-muted-foreground"
+        <!-- No stored height: this is the section that takes whatever the other two leave. -->
+        <SidebarSection v-model:collapsed="filesCollapsed" title="Files" testid="files-section">
+            <!--
+                `scroll-area-fill` (index.css) is load-bearing here: without it the rows' container ends
+                where the rows do, and "the space below them is the rest of the top level" is not true —
+                a drop or a right-click a centimetre under the last row hits nothing at all.
+            -->
+            <ScrollArea class="scroll-area-fill min-h-0 flex-1">
+                <ContextMenu>
+                    <ContextMenuTrigger as-child>
+                        <!-- `flex-1` so the run below the last row belongs to the top level: the empty
+                             space is the rest of that directory, not padding. It is what takes the drop
+                             and what the "New…" menu below creates into. -->
+                        <div
+                            ref="rowsElement"
+                            class="flex flex-1 flex-col gap-0.5 px-1.5 pb-1.5"
+                            :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
+                            role="tree"
+                            aria-label="Containers"
+                            data-testid="container-tree"
+                            :data-dropping="droppingHere || undefined"
+                            @dragover="onDragOver"
+                            @dragleave="onDragLeave"
+                            @drop="onDrop"
                         >
-                            Nothing here yet. Right-click to add something.
-                        </p>
-                    </div>
-                </ContextMenuTrigger>
+                            <template v-if="topLevelPending">
+                                <div v-for="placeholder in 3" :key="placeholder" class="flex h-8 items-center px-2">
+                                    <Skeleton class="h-3 w-28" />
+                                </div>
+                            </template>
 
-                <ContextMenuContent class="w-56" data-testid="tree-menu" @close-auto-focus="onCloseAutoFocus">
-                    <ContextMenuSub>
-                        <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
-                        <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
-                            <Plus class="size-4 text-muted-foreground" />
-                            New…
-                        </ContextMenuSubTrigger>
-                        <ContextMenuSubContent class="w-52">
-                            <!-- The colour is explicit for the reason `ContainerRow`'s copy of this
-                                 menu explains: lucide's class names collide with the item's own
-                                 "leave a coloured icon alone" selector. -->
-                            <ContextMenuItem
-                                v-for="descriptor in types"
-                                :key="descriptor.type"
-                                @select="createAtTopLevel(descriptor)"
+                            <SidebarRows :rows="rows" scope="tree" />
+
+                            <p
+                                v-if="!topLevelPending && topLevel.length === 0"
+                                class="px-2 py-2 text-sm text-muted-foreground"
                             >
-                                <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
-                                {{ descriptor.label }}
-                            </ContextMenuItem>
-                            <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
-                                Nothing can be added here
-                            </div>
-                        </ContextMenuSubContent>
-                    </ContextMenuSub>
-                    <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
-                        <ClipboardPaste class="size-4 text-muted-foreground" />
-                        {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
-                    </ContextMenuItem>
-                    <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
-                        <Link2 class="size-4 text-muted-foreground" />
-                        Paste reference
-                    </ContextMenuItem>
-                </ContextMenuContent>
-            </ContextMenu>
-        </ScrollArea>
+                                Nothing here yet. Right-click to add something.
+                            </p>
+                        </div>
+                    </ContextMenuTrigger>
+
+                    <ContextMenuContent class="w-56" data-testid="tree-menu" @close-auto-focus="onCloseAutoFocus">
+                        <ContextMenuSub>
+                            <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
+                            <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
+                                <Plus class="size-4 text-muted-foreground" />
+                                New…
+                            </ContextMenuSubTrigger>
+                            <ContextMenuSubContent class="w-52">
+                                <!-- The colour is explicit for the reason `ContainerRow`'s copy of this
+                                     menu explains: lucide's class names collide with the item's own
+                                     "leave a coloured icon alone" selector. -->
+                                <ContextMenuItem
+                                    v-for="descriptor in types"
+                                    :key="descriptor.type"
+                                    @select="createAtTopLevel(descriptor)"
+                                >
+                                    <component :is="typeIcon(descriptor)" class="size-4 text-muted-foreground" />
+                                    {{ descriptor.label }}
+                                </ContextMenuItem>
+                                <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
+                                    Nothing can be added here
+                                </div>
+                            </ContextMenuSubContent>
+                        </ContextMenuSub>
+                        <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
+                            <ClipboardPaste class="size-4 text-muted-foreground" />
+                            {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
+                        </ContextMenuItem>
+                        <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
+                            <Link2 class="size-4 text-muted-foreground" />
+                            Paste reference
+                        </ContextMenuItem>
+                    </ContextMenuContent>
+                </ContextMenu>
+            </ScrollArea>
+        </SidebarSection>
+
+        <PanelResizer
+            v-if="!sharedCollapsed && fillingSection !== 'shared'"
+            side="bottom"
+            :width="sharedHeight"
+            :max="600"
+            :collapse-at="sectionMinHeight"
+            label="Resize what is shared with you"
+            testid="shared-resizer"
+            @resize="resizeShared"
+        />
+
+        <SidebarSection
+            v-model:collapsed="sharedCollapsed"
+            title="Shared with me"
+            :count="sharedWithMe.length"
+            :height="fillingSection === 'shared' ? undefined : sharedHeight"
+            testid="shared-section"
+        >
+            <SharedSection />
+        </SidebarSection>
     </div>
 </template>

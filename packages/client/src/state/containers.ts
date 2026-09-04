@@ -79,6 +79,35 @@ export const topLevelPending: ComputedRef<boolean> = computed(() => {
     return loadingChildren.has(homeContainer.value.id) && topLevel.value.length === 0;
 });
 
+/**
+ * Where a row is drawn. Two rows naming one container in two sections are two rows.
+ *
+ * The sidebar has three trees now (§6.2): the tree itself, the favourites above it and what other
+ * people have shared below. Being open is a property of the **row**, so a folder expanded in the
+ * favourites must not open the same folder in the tree — that is one row answering for another, the
+ * same fault a link would have if `expanded` were keyed by the container it points at.
+ *
+ * The main tree's key is the bare id, so `reveal` and everything else that thinks in container ids
+ * goes on working unchanged; the other two carry a prefix.
+ */
+export type TreeScope = "tree" | "favourites" | "shared";
+
+export function rowKey(scope: TreeScope, id: string): string {
+    return scope === "tree" ? id : `${scope}:${id}`;
+}
+
+/**
+ * Puts containers into the cache that no listing of this account's own would ever return.
+ *
+ * Exactly one caller: the Shared section (`state/sharing.ts`), whose rows live in somebody else's
+ * tree. Everything else in the sidebar arrives through a listing or a fetch, which cache themselves.
+ */
+export function adopt(items: readonly Container[]): void {
+    for (const item of items) {
+        cache(item);
+    }
+}
+
 /** The loaded children of a container, in tree order. Empty until it has been expanded once. */
 export function childrenOf(id: string): Container[] {
     return resolve(childIds.get(id) ?? []);
@@ -757,6 +786,19 @@ function markHasChildren(id: string): void {
     const container = containersById.get(id);
     if (container && !container.hasChildren) {
         containersById.set(id, { ...container, hasChildren: true });
+    }
+}
+
+/**
+ * Takes a container out of the tree this window is drawing, without deleting anything.
+ *
+ * One caller: giving up a share (`state/sharing.ts`). The row is gone for this account the moment the
+ * grant is, and the `aclChanged` frame that would otherwise tell us is not guaranteed to arrive —
+ * the person who left may well have been the only subscriber to the thing they just left.
+ */
+export function dropContainer(id: string): void {
+    if (containersById.has(id)) {
+        forget(id);
     }
 }
 

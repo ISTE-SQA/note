@@ -5,6 +5,7 @@ import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
+import ShareDialog from "@/components/ShareDialog.vue";
 import { connection } from "@/lib/connection";
 import { openContainer } from "@/components/search/navigate";
 import { activeGroup, ensureViewGroupsLoaded } from "@/state/layout";
@@ -231,5 +232,9 @@ watch(
         </div>
 
         <SettingsDialog />
+        <!-- One of it, mounted here rather than on a row: the doors are many (a tree row, a shared
+             row, a tab) and a dialog owned by a row would be unmounted the moment the virtual list
+             scrolled that row out of the window. -->
+        <ShareDialog />
     </div>
 </template>

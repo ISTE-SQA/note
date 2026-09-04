@@ -34,6 +34,7 @@
         "db:generate": "npm run -w @note/server db:generate",
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
+        "seed:sharing": "npm run -w @note/server seed:sharing --",
         "plugins:sync": "npm run -w @note/server plugins:sync",
         "plugin:token": "npm run -w @note/server plugin:token --",
         "set:password": "npm run -w @note/server set:password --",

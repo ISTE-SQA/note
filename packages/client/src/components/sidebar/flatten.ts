@@ -1,5 +1,5 @@
 import type { Container } from "@note/protocol";
-import { childrenOf, expanded, hasMoreChildren, loadingChildren } from "@/state/containers";
+import { childrenOf, expanded, hasMoreChildren, loadingChildren, rowKey, type TreeScope } from "@/state/containers";
 
 /**
  * The tree, as the one flat list a virtualised sidebar can window over.
@@ -59,7 +59,18 @@ export type FlatRow =
      * carries a job: it is the drop target for "inside this container", which used to be the indented
      * box itself. A deep, empty folder is otherwise a thing nothing can be dropped into.
      */
-    | { kind: "empty" | "pending"; key: string; depth: number; parentId: string };
+    | { kind: "empty" | "pending"; key: string; depth: number; parentId: string }
+    /**
+     * A heading over the things one person shared (§6.2). It is **not a folder** and the distinction is
+     * the whole design of the Shared section: there is no container behind it, nothing can be dropped
+     * into it, and it cannot be renamed or shared on — it is the one grouping of that list anybody
+     * would ask for, drawn where a folder would be so that the section reads like the rest of the
+     * sidebar.
+     *
+     * It is a `FlatRow` because it has to be windowed with everything under it: a group and its rows
+     * are one list, and two lists would be two scroll positions that have to agree.
+     */
+    | { kind: "group"; key: string; depth: number; ownerId: string };
 
 /**
  * One entry per line the sidebar would draw, in the order it would draw them.
@@ -69,9 +80,9 @@ export type FlatRow =
  * on screen. So the walk asks `expanded` about the row's own id and asks for children by the id the
  * row is *about*, which for a link is its target.
  */
-export function flattenTree(roots: readonly Container[]): FlatRow[] {
+export function flattenTree(roots: readonly Container[], scope: TreeScope = "tree", depth = 0): FlatRow[] {
     const rows: FlatRow[] = [];
-    walk(roots, 0, "", rows, new Set());
+    walk(roots, depth, scope === "tree" ? "" : scope, rows, new Set(), scope);
     return rows;
 }
 
@@ -84,7 +95,9 @@ function walk(
      * The row ids on the way down. A link whose target is one of its own ancestors would otherwise
      * walk forever — the containment tree cannot hold a cycle, but a link across it can name one.
      */
-    ancestors: Set<string>
+    ancestors: Set<string>,
+    /** Which of the sidebar's trees this is. Decides what "open" is keyed by — see {@link rowKey}. */
+    scope: TreeScope
 ): void {
     for (const [index, container] of containers.entries()) {
         // Unique per *line*, not per container: the same container reached through two links is two
@@ -99,7 +112,7 @@ function walk(
             siblings: containers.length
         });
 
-        if (!expanded.has(container.id)) {
+        if (!expanded.has(rowKey(scope, container.id))) {
             continue;
         }
         const treeId = container.linkTo ?? container.id;
@@ -109,7 +122,7 @@ function walk(
         const children = childrenOf(treeId);
         if (children.length > 0) {
             ancestors.add(treeId);
-            walk(children, depth + 1, key, rows, ancestors);
+            walk(children, depth + 1, key, rows, ancestors, scope);
             ancestors.delete(treeId);
             if (hasMoreChildren(treeId)) {
                 // The end of what has been fetched, drawn as a line of its own. It is both the sign

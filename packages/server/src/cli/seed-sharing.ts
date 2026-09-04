@@ -1,0 +1,170 @@
+import { sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { hashPassword } from "../auth/passwords.js";
+import { loadConfig } from "../config.js";
+import { createDatabase } from "../db/index.js";
+import { identities, users } from "../db/schema.js";
+import { buildApp } from "../http/app.js";
+import type { ContainerService } from "../containers/service.js";
+
+/**
+ * Test data for sharing (ADR 0116): a second person, who shares a folder with you and has one of
+ * yours shared with them.
+ *
+ * Sharing is the one feature nobody can try alone. Every other thing in the product can be looked at
+ * on a development instance with one account; a share needs two, in both directions, with something
+ * inside each — and building that by hand is six API calls and an invitation flow. So it is a command.
+ *
+ * ```
+ * npm run seed:sharing                     # shares with SEED_ADMIN_EMAIL
+ * npm run seed:sharing -- --for me@x.test  # …or with whoever you name
+ * ```
+ *
+ * **Idempotent, and it makes nothing it cannot find.** Everything is looked up by title first, so
+ * running it twice leaves one of each rather than two — which matters because the thing it seeds is
+ * a sidebar, and a sidebar with four folders called "Shared by Robin" tests nothing.
+ *
+ * It goes through `ContainerService` and `SharingService` rather than writing rows, deliberately: the
+ * containment tree is a CRDT with SQL mirrored from it (ADR 0040), so an `insert` here would make
+ * data the reconciler disagrees with — and the point of test data is to be indistinguishable from the
+ * real thing.
+ */
+
+/** The person this makes. A member, not an administrator: a collaborator is the case being tested. */
+const partnerEmail = process.env.SEED_SHARING_EMAIL ?? "robin@note.local";
+const partnerName = process.env.SEED_SHARING_NAME ?? "Robin Demo";
+const partnerPassword = process.env.SEED_SHARING_PASSWORD ?? "sharing-demo-password";
+
+async function main(): Promise<void> {
+    const config = loadConfig();
+    const target = argument("--for") ?? config.SEED_ADMIN_EMAIL;
+
+    const { db, close } = createDatabase({ ...config, DATABASE_POOL_MAX: 4 });
+    const app = await buildApp(config, { db });
+    const containers: ContainerService = app.server.containerService;
+    const sharing = app.server.sharing;
+
+    try {
+        const you = await findUser(db, target);
+        if (!you) {
+            throw new Error(`No account for ${target}. Run seed:admin first, or pass --for <email>.`);
+        }
+        const partner = await ensurePartner(db);
+
+        const yourRoot = await containers.ensureUserRoot(you.id);
+        const theirRoot = await containers.ensureUserRoot(partner.id);
+
+        // --- what they share with you -------------------------------------------------------------
+        //
+        // A folder with something in it, at `edit`, because the interesting half of a share is what
+        // you can do inside it: creating here makes a container owned by *them*, which is the rule
+        // ADR 0116 is mostly about and the one that is invisible until you try it.
+        const theirs = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's plans");
+        await ensureDocument(containers, partner.id, theirs.id, "Kick-off notes");
+        await ensureDirectory(containers, partner.id, theirs.id, "Drafts");
+        await sharing.share(partner.id, theirs.id, [{ subjectId: you.id, level: "edit" }]);
+
+        // A second one at `view`, so the difference between the two levels is on screen: this one
+        // refuses a new child, a rename and a delete, and the row says so by what it will not do.
+        const readOnly = await ensureDirectory(containers, partner.id, theirRoot.id, "Robin's reading list");
+        await ensureDocument(containers, partner.id, readOnly.id, "Papers to read");
+        await sharing.share(partner.id, readOnly.id, [{ subjectId: you.id, level: "view" }]);
+
+        // --- what you share with them -------------------------------------------------------------
+        const yours = await ensureDirectory(containers, you.id, yourRoot.id, "Shared with Robin");
+        await ensureDocument(containers, you.id, yours.id, "Agenda");
+        await sharing.share(you.id, yours.id, [{ subjectId: partner.id, level: "edit" }]);
+
+        console.log(`Signed in as ${target}, you now have:`);
+        console.log(`  · “Robin's plans” shared with you at edit, and “Robin's reading list” at view`);
+        console.log(`  · “Shared with Robin” in your own tree, shared out at edit`);
+        console.log("");
+        console.log(`The other account is ${partnerEmail} / ${partnerPassword}`);
+    } finally {
+        await app.close();
+        await close();
+    }
+}
+
+function argument(name: string): string | undefined {
+    const index = process.argv.indexOf(name);
+    return index >= 0 ? process.argv[index + 1] : undefined;
+}
+
+async function findUser(
+    db: ReturnType<typeof createDatabase>["db"],
+    email: string
+): Promise<{ id: string } | undefined> {
+    const [row] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(sql`lower(${users.email}) = lower(${email})`)
+        .limit(1);
+    return row;
+}
+
+/**
+ * The other person, invited the short way.
+ *
+ * Accounts are invitation-only (D15) and this skips that door, which is the one liberty the command
+ * takes: it is a development fixture, it names itself in the log, and going through the invitation
+ * flow would mean minting a token and redeeming it to arrive at exactly this row.
+ */
+async function ensurePartner(db: ReturnType<typeof createDatabase>["db"]): Promise<{ id: string }> {
+    const existing = await findUser(db, partnerEmail);
+    if (existing) {
+        return existing;
+    }
+    const id = uuidv7();
+    await db.transaction(async (tx) => {
+        await tx.insert(users).values({
+            id,
+            email: partnerEmail,
+            displayName: partnerName,
+            role: "member",
+            passwordHash: await hashPassword(partnerPassword)
+        });
+        await tx.insert(identities).values({ id: uuidv7(), userId: id, provider: "local", subject: id });
+    });
+    console.log(`Created ${partnerEmail}`);
+    return { id };
+}
+
+/** Find-or-create by title, which is what makes running this twice a no-op. */
+async function ensureDirectory(
+    containers: ContainerService,
+    ownerId: string,
+    parentId: string,
+    title: string
+): Promise<{ id: string }> {
+    return ensureChild(containers, ownerId, parentId, "directory", title);
+}
+
+async function ensureDocument(
+    containers: ContainerService,
+    ownerId: string,
+    parentId: string,
+    title: string
+): Promise<{ id: string }> {
+    return ensureChild(containers, ownerId, parentId, "document", title);
+}
+
+async function ensureChild(
+    containers: ContainerService,
+    ownerId: string,
+    parentId: string,
+    type: string,
+    title: string
+): Promise<{ id: string }> {
+    const page = await containers.children(ownerId, parentId, { limit: 500, includeDeleted: false });
+    const existing = page.items.find((item) => item.title === title && item.type === type);
+    if (existing) {
+        return existing;
+    }
+    return containers.create(ownerId, { type, parentId, title, icon: null, config: null, linkTo: null });
+}
+
+main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+});

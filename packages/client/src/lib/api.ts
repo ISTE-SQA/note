@@ -18,6 +18,7 @@ import type {
     ContainerPage,
     ContainerSearchQuery,
     ContainerSearchResponse,
+    ContainerSharing,
     CreatedToken,
     CreateTokenRequest,
     CopyContainerRequest,
@@ -50,6 +51,7 @@ import type {
     ReadContentsResponse,
     SearchQuery,
     SearchResponse,
+    ShareOverview,
     SessionSummary,
     SetActiveNodeRequest,
     SortDirection,
@@ -59,6 +61,7 @@ import type {
     UpdatePluginRequest,
     User,
     UserSettingsUpdate,
+    UserSummary,
     ViewGroup,
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
@@ -662,6 +665,54 @@ export class ApiClient {
 
     async restoreContainer(id: string): Promise<Container> {
         return this.request<Container>(url("containerRestoreCreate", { id }), { method: "POST" });
+    }
+
+    // --- sharing (ADR 0116) -------------------------------------------------------------------
+
+    /**
+     * What this account has shared and what has been shared with it.
+     *
+     * One call for the whole feature: the Shared section of the sidebar is `withMe`, the marks on the
+     * rows of the tree are `byMe`, and `users` is what lets the section group by the person who
+     * shared rather than by a uuid.
+     */
+    async listShares(): Promise<ShareOverview> {
+        return this.request<ShareOverview>(url("containerShares"));
+    }
+
+    /** Who reaches one container, and whether this account may change that. */
+    async containerSharing(id: string): Promise<ContainerSharing> {
+        return this.request<ContainerSharing>(url("containerSharing", { id }));
+    }
+
+    /** Replaces who a container is shared with. The owner only — the platform enforces it. */
+    async setContainerGrants(
+        id: string,
+        grants: readonly { subjectId: string; level: PermissionLevel }[]
+    ): Promise<void> {
+        await this.request<void>(url("containerAclSet", { id }), {
+            method: "PUT",
+            body: { grants: grants.map((grant) => ({ subjectType: "user", ...grant })) }
+        });
+    }
+
+    /**
+     * Gives up a share. Answers whether an ancestor still shares the container, so the caller can say
+     * "it is still here, through the folder above" rather than reporting a button that did nothing.
+     */
+    async leaveShare(id: string): Promise<{ stillShared: boolean }> {
+        return this.request<{ stillShared: boolean }>(url("containerAclLeave", { id }), { method: "DELETE" });
+    }
+
+    /** People to name in a share: a search, a list of ids to resolve, or both at once. */
+    async listUsers(options: { q?: string; ids?: readonly string[] } = {}): Promise<UserSummary[]> {
+        const answer = await this.request<{ items: UserSummary[] }>(
+            url("users", {
+                q: options.q || undefined,
+                ids: options.ids && options.ids.length > 0 ? [...options.ids].join(",") : undefined
+            })
+        );
+        return answer.items;
     }
 
     /** What the sidebar's "New…" menu may offer; without a parent type, every known type. */

@@ -68,6 +68,28 @@ export async function removeFavourite(id: string): Promise<void> {
     }
 }
 
+/**
+ * Adds a container to the favourites at a position, or moves it there if it is already one.
+ *
+ * The drop half of "drag something into the favourites" (§6.4). It is one function rather than an add
+ * and a move because a drop cannot know which it is and should not have to: dragging a favourite
+ * within the section reorders it, dragging anything else pins it, and both are "this belongs here".
+ *
+ * `index` is counted **without** the container being placed, the same way a move among siblings is,
+ * so dropping a row one place below where it already is means one step down rather than none.
+ */
+export async function addFavouriteAt(id: string, index?: number): Promise<void> {
+    const without = ids.value.filter((other) => other !== id);
+    const at = index === undefined ? without.length : Math.max(0, Math.min(index, without.length));
+    const next = [...without.slice(0, at), id, ...without.slice(at)];
+    // Nothing to write when a drop lands where the row already was — which is most of the near misses
+    // a drag produces, and each one would otherwise be a settings write and a re-render.
+    if (next.length === ids.value.length && next.every((value, position) => value === ids.value[position])) {
+        return;
+    }
+    await save(next);
+}
+
 /** Reorders one favourite to a position in the list — the settings panel's up/down. */
 export async function moveFavourite(id: string, delta: number): Promise<void> {
     const current = [...ids.value];

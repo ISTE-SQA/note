@@ -688,6 +688,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         },
         async (request) => {
             await acl.requireActor(actorOf(request), request.params.id, "edit");
+            // The owner's or the service's, never a grantee's (ADR 0117) — see
+            // `ContainerService.assertMayConfigure` for what a grantee could otherwise do with it.
+            await containers.requireMayConfigure(actorOf(request), request.params.id);
             const row = await containers.row(request.params.id);
             const descriptor = await app.containerTypes.describeType(row.type);
             await app.secrets.set(request.params.id, descriptor.pluginId, request.body.secrets);

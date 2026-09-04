@@ -492,10 +492,18 @@ function onCloseAutoFocus(event: Event): void {
  * Whether this row's type is one that was configured into existence (ADR 0010), and can therefore be
  * reconfigured. A link is excluded because a link has no configuration of its own — it has the
  * target's, and the target is where that question belongs.
+ *
+ * And only by its **owner** when the type holds a credential (ADR 0117): the configuration says where
+ * the stored password goes, so changing it is the owner's, whatever level the row was shared at. The
+ * server refuses anybody else; this just keeps the item out of a menu where it could only fail.
  */
-const configurable = computed(
-    () => linkTo.value === null && describeType(props.container.type)?.requiresConfiguration === true
-);
+const configurable = computed(() => {
+    const descriptor = describeType(props.container.type);
+    if (linkTo.value !== null || descriptor?.requiresConfiguration !== true) {
+        return false;
+    }
+    return descriptor.secrets.length === 0 || props.container.ownerId === currentUser.value?.id;
+});
 
 async function configureFromMenu(): Promise<void> {
     await configureExisting(props.container);

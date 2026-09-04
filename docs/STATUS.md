@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-05: sharing was audited the day after it shipped, and two doors beside it were closed.**
+
+`SharingService` held — only the owner shares, ownership follows the tree, nothing crosses trees, a
+revoked grant closes every open subscription. The two findings that were fixed were both _edges_ of
+sharing rather than sharing itself, and both were confirmed with a probe against a real database before
+anything was changed. ADR 0117 has the reasoning:
+
+- **The text door followed a link without asking whether the reader may see the target.** A
+  collaborator with `edit` on a shared folder could plant a link to a page a third person had shared
+  with them alone, and the folder's owner read the page's text through it — after the share was
+  withdrawn, too. `TextProjectionService.walk` now resolves the walk's own user against the target and
+  otherwise reads the link as its title.
+- **`edit` on an account could repoint it.** `PATCH` of `config` on a `mail-account`, `mediawiki-site`
+  or `rocketchat-server` needed `edit`, and the stored password stayed attached to whatever `host` or
+  `url` was written — so a collaborator could have the owner's credential delivered to a server of
+  their own. For any type declaring `secrets`, `config` and `PUT /secrets` are now the owner's or the
+  plugin service's; title, icon and colour stay at `edit`. The sidebar offers **Configure…** on such a
+  type to its owner only.
+
+Named in the audit and **deliberately left**: a triggered workflow run acts as the owner while `enabled`
+lives in a graph an `edit` grantee may write (ADR 0112 left this open, and sharing makes it real); the
+plugin RPC route answers 403 for an unreadable-but-existing container before the guard, where every
+other door says 404; the sharing view and the container DTO disclose ids of ancestors the caller cannot
+read. An `edit` grantee may still trash the folder shared with them, including a subfolder inside it
+that broke inheritance and which they have never seen — soft, and the owner's to restore.
+
 **2026-09-04, later still: sharing exists, and it cost an ownership rule rather than a dialog.**
 
 `PLAN.md` has called the sharing dialog "a day's work, the only finished API in the tree with no

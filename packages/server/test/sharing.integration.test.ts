@@ -357,3 +357,201 @@ describe("the directory", () => {
         expect((resolved.json() as { items: { id: string }[] }).items.map((item) => item.id)).toEqual([stranger.id]);
     });
 });
+
+/**
+ * The two doors a grant could still walk through after ADR 0116, closed by ADR 0117. Both were found
+ * by a security audit on 2026-09-05 and both have the shape ADR 0112 describes: a credential meant as
+ * access carrying the owner's authority.
+ */
+describe("a link is read with the reader's eyes (ADR 0117)", () => {
+    it("does not hand a folder's readers the text of a target only the link-maker was granted", async () => {
+        // Sam has a private page, shared with Fred alone.
+        const samRoot = (await service.roots(stranger.id))[0]!.id;
+        const page = await service.create(stranger.id, {
+            type: "document",
+            parentId: samRoot,
+            title: "Sam's page",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await app.server.contentWriter.apply(
+            page.id,
+            "The figure Sam wrote down and shared with Fred only.",
+            "replace"
+        );
+        expect(await share(stranger.token, page.id, friend.id, "view")).toBe(204);
+
+        // Olive shares a folder with Fred at edit, and Fred leaves a link to Sam's page in it.
+        const oliveRoot = (await service.roots(owner.id))[0]!.id;
+        const folder = await directory(owner.id, oliveRoot, "Olive and Fred");
+        expect(await share(owner.token, folder.id, friend.id, "edit")).toBe(204);
+        const link = await service.create(friend.id, {
+            type: "link",
+            parentId: folder.id,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: page.id
+        });
+
+        const text = (token: string, id: string) =>
+            app.server.inject({ method: "GET", url: `/api/containers/${id}/text`, headers: auth(token) });
+
+        // Fred may read the page, so for Fred the link is the page.
+        expect((await text(friend.token, link.id)).json()).toMatchObject({ source: "document" });
+        expect((await text(friend.token, link.id)).json().text).toContain("figure Sam wrote");
+
+        // Olive was never granted it. The link is hers to see; what it points at is not.
+        expect((await text(owner.token, page.id)).statusCode).toBe(404);
+        const olive = await text(owner.token, link.id);
+        expect(olive.statusCode).toBe(200);
+        expect(olive.json()).toMatchObject({ source: "title" });
+        expect(olive.json().text).not.toContain("figure Sam wrote");
+
+        // And when Sam takes the share back, the link stops answering for Fred too.
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${page.id}/acl`,
+            headers: auth(stranger.token),
+            payload: { grants: [] }
+        });
+        const afterwards = await text(friend.token, link.id);
+        expect(afterwards.json()).toMatchObject({ source: "title" });
+        expect(afterwards.json().text).not.toContain("figure Sam wrote");
+    });
+});
+
+describe("an account's configuration is its owner's (ADR 0117)", () => {
+    /** A wiki site: a type with a `url` beside a `password`, which is the shape the rule is about. */
+    async function wiki(): Promise<string> {
+        const oliveRoot = (await service.roots(owner.id))[0]!.id;
+        const response = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: {
+                type: "mediawiki-site",
+                parentId: oliveRoot,
+                title: "Olive's wiki",
+                icon: null,
+                linkTo: null,
+                config: {
+                    url: "https://wiki.example.test/api.php",
+                    auth: "password",
+                    username: "olive",
+                    password: "olive-wiki-password",
+                    token: "",
+                    namespace: "",
+                    pages: 50,
+                    categories: ""
+                }
+            }
+        });
+        expect(response.statusCode).toBe(201);
+        return response.json().id as string;
+    }
+
+    it("names every type the rule reaches", async () => {
+        // Written down so that a plugin gaining a credential gains the rule with it, visibly: if this
+        // list changes, the ADR's reach changed and somebody should know.
+        const types = await app.server.containerTypes.ready();
+        const credentialed = [...types.values()]
+            .filter((type) => type.secrets.length > 0)
+            .map((type) => type.type)
+            .sort();
+        expect(credentialed).toEqual(["mail-account", "mediawiki-site", "rocketchat-server"]);
+    });
+
+    it("refuses an edit grantee the configuration and the credentials, and leaves them the title", async () => {
+        const id = await wiki();
+        expect(await share(owner.token, id, friend.id, "edit")).toBe(204);
+
+        // Pointing the account at another server, with the owner's password still attached to it.
+        const repoint = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${id}`,
+            headers: auth(friend.token),
+            payload: {
+                config: {
+                    url: "https://elsewhere.example.test/api.php",
+                    auth: "password",
+                    username: "olive",
+                    namespace: "",
+                    pages: 50,
+                    categories: ""
+                }
+            }
+        });
+        expect(repoint.statusCode).toBe(403);
+
+        // Replacing the credential on its own.
+        const rotate = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${id}/secrets`,
+            headers: auth(friend.token),
+            payload: { secrets: { password: "freds-password" } }
+        });
+        expect(rotate.statusCode).toBe(403);
+
+        // Everything that is content rather than configuration is still what `edit` says it is.
+        const rename = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${id}`,
+            headers: auth(friend.token),
+            payload: { title: "Our wiki" }
+        });
+        expect(rename.statusCode).toBe(200);
+
+        // The owner is untouched by the rule — and the fields they did not retype are still there.
+        const owned = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${id}`,
+            headers: auth(owner.token),
+            payload: {
+                config: {
+                    url: "https://wiki.example.test/w/api.php",
+                    auth: "password",
+                    username: "olive",
+                    namespace: "",
+                    pages: 50,
+                    categories: ""
+                }
+            }
+        });
+        expect(owned.statusCode).toBe(200);
+        expect(owned.json().config.url).toBe("https://wiki.example.test/w/api.php");
+        const names = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${id}/secrets/status`,
+            headers: auth(owner.token)
+        });
+        expect(names.json().names).toEqual(["password"]);
+    });
+
+    it("leaves the plugin's own service the door, which is what the credential was given to", async () => {
+        const id = await wiki();
+        // The mirror writes `lastCheckedAt` back through `update`, as the mediawiki service does.
+        const service_ = {
+            service: { pluginId: "dev.note.mediawiki", containerTypes: ["mediawiki-site"], events: [] }
+        };
+        const before = (await service.get(owner.id, id)).config ?? {};
+        const written = await service.update(service_, id, {
+            config: { ...before, lastCheckedAt: "2026-09-05T00:00:00Z" }
+        });
+        expect(written.config?.lastCheckedAt).toBe("2026-09-05T00:00:00Z");
+    });
+
+    it("leaves a type with no credential to edit, which is what editing content costs", async () => {
+        const oliveRoot = (await service.roots(owner.id))[0]!.id;
+        const folder = await directory(owner.id, oliveRoot, "Configured by Fred");
+        expect(await share(owner.token, folder.id, friend.id, "edit")).toBe(204);
+        const response = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${folder.id}`,
+            headers: auth(friend.token),
+            payload: { config: { anything: true } }
+        });
+        expect(response.statusCode).toBe(200);
+    });
+});

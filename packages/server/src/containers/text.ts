@@ -276,8 +276,22 @@ export class TextProjectionService {
         // A link is a second name for something else and its text is that something's. Followed here
         // rather than in `derive` so that the budget is spent once, by whichever call actually
         // produces the characters.
+        //
+        // **Followed with the reader's eyes, not the link-maker's** (ADR 0117). `linkTarget` checks
+        // that whoever *creates* a link may read its target, once, and that was the only check this
+        // walk had: a collaborator with `edit` on a shared folder could plant in it a link to a page a
+        // third person had shared with them alone, and the folder's owner read that page's text
+        // through the link — still, after the third person took the share back. The guard on the
+        // link itself says nothing about the target, so the target is asked about here, for the
+        // person this walk belongs to. A target they may not read reads as the link's own title,
+        // exactly as a link with no target does.
         if (row.type === linkType) {
-            if (row.linkTargetId && walk.depth > 0 && !walk.seen.has(row.linkTargetId)) {
+            if (
+                row.linkTargetId &&
+                walk.depth > 0 &&
+                !walk.seen.has(row.linkTargetId) &&
+                (await this.deps.acl.resolve(walk.userId, row.linkTargetId)) !== undefined
+            ) {
                 walk.seen.add(row.linkTargetId);
                 return this.walk(row.linkTargetId, { ...walk, depth: walk.depth - 1 });
             }

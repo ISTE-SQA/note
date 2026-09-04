@@ -494,6 +494,7 @@ export class ContainerService {
         if (patch.config !== undefined) {
             const existing = await this.row(containerId);
             const descriptor = await this.types.describeType(existing.type);
+            this.assertMayConfigure(actor, existing, descriptor.secrets);
             const split = splitSecrets(patch.config, descriptor.secrets);
             config = split.config;
             await this.writeSecrets(containerId, descriptor.pluginId, split.secrets);
@@ -515,6 +516,39 @@ export class ContainerService {
         }
         this.emit({ containerId, parentId: updated.parentId, change: "updated" });
         return toDto(updated, permission, await this.hasChildren(containerId));
+    }
+
+    /**
+     * **The configuration of a container that holds a credential is its owner's** (ADR 0117), and so
+     * is the credential.
+     *
+     * A stored secret is used wherever the configuration beside it says: a mail account's password is
+     * sent to `host`, a wiki's to `url`, a chat server's token to `url`. `edit` on the container was
+     * enough to change any of those fields, and `SecretStore.set` leaves a credential that is not
+     * mentioned alone — which is what lets an owner change a host without retyping a password, and
+     * is exactly what let a collaborator point the owner's account at a server of their own and have
+     * the owner's password delivered to it on the next pass. The same shape ADR 0112 closed elsewhere:
+     * a grant meant as access carrying the owner's authority — here, their credential.
+     *
+     * So for a type that declares secrets, `config` and the secrets themselves are written by the
+     * owner or by the plugin's own service, and by nobody a grant names. A **service** is exempt
+     * because it is the thing the credential was given to: the mirror writes `lastCheckedAt` and a
+     * refreshed token back through this same door, and a service has no ACL to be a grantee of. A type
+     * with no secrets is untouched: a calendar event's dates and a file's metadata are ordinary content,
+     * and `edit` is what editing content costs.
+     */
+    private assertMayConfigure(actor: Actor, row: ContainerRow, secrets: readonly string[]): void {
+        if (typeof actor !== "string" || secrets.length === 0 || row.ownerId === actor) {
+            return;
+        }
+        throw forbidden("Only the owner may change the configuration or credentials of this account");
+    }
+
+    /** {@link assertMayConfigure}, for the route that writes a credential on its own. */
+    async requireMayConfigure(actor: Actor, containerId: string): Promise<void> {
+        const row = await this.row(containerId);
+        const descriptor = await this.types.describeType(row.type);
+        this.assertMayConfigure(actor, row, descriptor.secrets);
     }
 
     /**

@@ -31,6 +31,29 @@ import type {
  * — the mirror, the search index, the agent, the message view — wants one representation. Markdown is
  * the one the platform already knows how to store, project and search (`document@1`, ADR 0001), so
  * converting once at the edge means nothing further in owns a second content format.
+ *
+ * ## nodemailer's six advisories, and why this file is not on the wrong side of them
+ *
+ * `npm audit` reports five high and one moderate against `nodemailer <= 9.0.0`, and the fix is
+ * `nodemailer@10`, a semver major published 2026-09-04 — inside `.npmrc`'s two-day cooldown, so it is
+ * not installable on 2026-09-05 and nothing in the tree may resolve to it yet. It is installable from
+ * **2026-09-06**, and the upgrade is one small surface: `createTransport` with host/port/secure/auth/
+ * tls, `MailComposer(...).compile().build()`, and `sendMail({ raw, envelope })`. Nothing else here
+ * touches the library.
+ *
+ * Meanwhile, checked one by one rather than assumed, because "audit is noisy" is how a real one gets
+ * through. **Five of the six concern an option this file never sets**: `envelope.size` (the envelope
+ * here is `{ from, to }`), the transport's `name` option (unset, so no attacker-shaped EHLO), `List-*`
+ * header comments (no `List-*` headers), `jsonTransport` (this is SMTP), and the OAuth2 token fetch
+ * (authentication is `{ user, pass }` out of the sealed account settings).
+ *
+ * The sixth is the one to be careful about, because it names something this file **does** use: the
+ * message-level `raw` option bypassing `disableFileAccess`/`disableUrlAccess`, giving arbitrary file
+ * read and a full-response SSRF *in the delivered message*. It does not reach here, and the reason is
+ * a property worth keeping: `raw` is always a Buffer this file composed a few lines earlier, never a
+ * `{ path }` or `{ href }` for nodemailer to go and fetch. The same holds for every attachment —
+ * `content` is `Buffer.from(...)`, never a path or a URL. **If either of those ever becomes a value
+ * from outside, this comment is wrong and the upgrade is no longer optional.**
  */
 
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });

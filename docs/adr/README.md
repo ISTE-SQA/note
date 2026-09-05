@@ -159,3 +159,4 @@ Nothing outstanding.
 | [0118](0118-inheritance-does-not-break.md)                                 | Inheritance does not break; a shared folder shares everything under it                    | accepted   |
 | [0119](0119-a-changed-occurrence-lives-under-its-series.md)                | A changed occurrence of a series is an event filed under it                               | accepted   |
 | [0120](0120-a-restore-carries-what-a-container-is.md)                      | A restore carries a container's configuration, documents and files, at the server's pace  | accepted   |
+| [0121](0121-a-stored-config-is-not-text.md)                                | A stored config is compared structurally, not as text                                     | accepted   |

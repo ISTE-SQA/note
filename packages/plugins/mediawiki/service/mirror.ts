@@ -12,6 +12,7 @@ import {
 } from "./source.js";
 import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
 import { articleUrl, normaliseTitle } from "../src/lib/config.js";
+import { sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
@@ -188,9 +189,14 @@ function hasFiles(container: Container): boolean {
     return stored > 0 && numberAt(container, "filesAt") === stored;
 }
 
-/** Whether two configs say the same thing, so a pass that changed nothing writes nothing. */
+/**
+ * Whether two configs say the same thing, so a pass that changed nothing writes nothing.
+ *
+ * `sameConfig` and not `JSON.stringify`, because the left side has been through Postgres `jsonb` and
+ * come back with its keys in a different order — see the note on `sameConfig` itself.
+ */
 function same(left: unknown, right: unknown): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
+    return sameConfig(left, right);
 }
 
 /**

@@ -28,6 +28,7 @@ export {
     type PluginServiceClientOptions,
     type RetryPolicy
 } from "./client.js";
+export { jsonbOrder, sameConfig } from "./config-equal.js";
 export { PluginApiError, isRetryableStatus } from "./errors.js";
 export { BulkJobs, JobAlreadyRunning, type BulkJobOptions, type JobControl } from "./jobs.js";
 export {

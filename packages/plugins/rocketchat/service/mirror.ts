@@ -1,3 +1,4 @@
+import { sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { RocketChatSource } from "./rocketchat.js";
@@ -162,9 +163,14 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
     };
 }
 
-/** Whether two configs say the same thing, so a pass that changed nothing writes nothing. */
+/**
+ * Whether two configs say the same thing, so a pass that changed nothing writes nothing.
+ *
+ * `sameConfig` and not `JSON.stringify`, because the left side has been through Postgres `jsonb` and
+ * come back with its keys in a different order — see the note on `sameConfig` itself.
+ */
 function same(left: unknown, right: unknown): boolean {
-    return JSON.stringify(left) === JSON.stringify(right);
+    return sameConfig(left, right);
 }
 
 /**
@@ -448,9 +454,11 @@ export class ChatMirror {
             current.minutes === settings.editing.minutes &&
             config.siteUrl === settings.siteUrl &&
             config.selfUsername === self &&
-            // Compared as text, because these are two short lists and an element-wise walk of a value
-            // that is rewritten wholesale would be more code saying the same thing.
-            JSON.stringify(config.uploads) === JSON.stringify(settings.uploads);
+            // Compared structurally, for the reason `same` gives: `uploads` is built here as
+            // `{ allow, deny }` and stored by Postgres as `{ deny, allow }`, so comparing the two as
+            // text was false on every pass — and this container is one this service also *listens*
+            // to, which turned the write that followed into a mirror triggering itself forever.
+            same(config.uploads, settings.uploads);
         if (unchanged) {
             return;
         }

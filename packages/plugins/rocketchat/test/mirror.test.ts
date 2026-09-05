@@ -1,3 +1,4 @@
+import { jsonbOrder } from "@note/plugin-sdk-server";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
@@ -29,7 +30,10 @@ function fakePlatform() {
             title: String(input.title ?? ""),
             icon: (input.icon as string | null) ?? null,
             ownerId: "owner",
-            config: (input.config as Record<string, unknown> | null) ?? null,
+            // Through `jsonbOrder`, because the real platform stores this in a `jsonb` column and
+            // hands it back with its keys reordered. A fake that preserves the order a service wrote
+            // cannot fail on a guard that compares configs as text — and one of them did, for months.
+            config: jsonbOrder((input.config as Record<string, unknown> | null) ?? null),
             linkTo: null,
             hasChildren: false,
             permission: "edit",
@@ -73,7 +77,7 @@ function fakePlatform() {
             const updated = {
                 ...existing,
                 title: patch.title ?? existing.title,
-                config: patch.config ?? existing.config
+                config: patch.config ? jsonbOrder(patch.config) : existing.config
             };
             containers.set(id, updated);
             return updated;
@@ -204,7 +208,13 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         upload: async () => undefined,
         react: async () => undefined,
         edit: async () => undefined,
-        serverSettings: async () => ({ editing: { allowed: true, minutes: 5 }, siteUrl: "http://chat.example" }),
+        serverSettings: async () => ({
+            editing: { allowed: true, minutes: 5 },
+            siteUrl: "http://chat.example",
+            // Built `{ allow, deny }` and stored `{ deny, allow }`, exactly as the real one is: this
+            // is the pair whose text comparison was false on every pass.
+            uploads: { allow: [], deny: ["image/svg+xml"] }
+        }),
         whoami: async () => "anna",
         markRead: async (roomId) => {
             read.push(roomId);
@@ -512,6 +522,36 @@ describe("mirroring a chat server", () => {
         platform.written.length = 0;
         await mirror.syncServer(server.id);
         expect(platform.written.filter((id) => people.has(id))).toEqual([]);
+    });
+
+    /**
+     * And the **server container** itself, which is the one that closes the loop.
+     *
+     * `main.ts` reacts to `onContainerChanged` for `rocketchat-server` by running a full pass, and a
+     * full pass ends in `syncSettings`. So a settings write that happens when nothing changed is not
+     * one wasted request: it is a pass that starts the next pass, forever, at whatever rate a pass
+     * completes. Measured on the development instance before this was fixed: the server container and
+     * all six of its people rewritten about once a second, on an account nobody was touching, which
+     * reached the browser as a `containerChanged` frame and a refetch each time.
+     *
+     * It survived the suite above for one reason — the fake platform handed configs back in the order
+     * they were written, and Postgres does not. See `jsonbOrder`.
+     */
+    it("leaves the server container alone when its settings have not changed", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "anna" })]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        // The first pass does write it — it learns the address, the editing window and who it is.
+        expect(platform.containers.get(server.id)!.config).toMatchObject({ siteUrl: "http://chat.example" });
+
+        platform.written.length = 0;
+        await mirror.syncServer(server.id);
+        await mirror.syncServer(server.id);
+        expect(platform.written).toEqual([]);
     });
 
     /**

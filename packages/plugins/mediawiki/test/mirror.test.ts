@@ -9,6 +9,7 @@ import type {
     WikiSearchHit,
     WikiSource
 } from "../service/source.js";
+import { jsonbOrder } from "@note/plugin-sdk-server";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
@@ -42,7 +43,10 @@ function fakePlatform() {
             icon: (input.icon as string | null) ?? null,
             color: null,
             ownerId: "owner",
-            config: (input.config as Record<string, unknown> | null) ?? null,
+            // Through `jsonbOrder`, because the real platform stores this in a `jsonb` column and
+            // hands it back with its keys reordered. A fake that preserves the order a service wrote
+            // cannot fail on a guard that compares configs as text.
+            config: jsonbOrder((input.config as Record<string, unknown> | null) ?? null),
             linkTo: (input.linkTo as string | null) ?? null,
             hasChildren: false,
             permission: "edit",
@@ -83,7 +87,7 @@ function fakePlatform() {
             const updated = {
                 ...existing,
                 title: patch.title ?? existing.title,
-                config: patch.config ?? existing.config
+                config: patch.config ? jsonbOrder(patch.config) : existing.config
             };
             containers.set(id, updated);
             return updated;

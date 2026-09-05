@@ -774,6 +774,50 @@ function reconcile(event: ContainerChanged): void {
     }
 }
 
+/**
+ * The same question about many containers, as one request instead of one each.
+ *
+ * This runs on every reconnect, over every container the tree is holding without a listing behind it
+ * — a tab opened by its own link, anything under a collapsed parent — and that set grows with how
+ * long the window has been used rather than with anything on screen. As a `Promise.all` of
+ * {@link refresh} it was a burst of single `GET`s at the exact moment the network has just come back,
+ * which is the worst moment to send one: the connection is fresh, its capacity is unknown, and the
+ * frames the socket is about to replay are queued behind them.
+ *
+ * The **batch** route (ADR 0059), for the second reason it exists as well as the first: an orphan may
+ * have been shared out from under this account while the socket was down, and asking about it one id
+ * at a time answers that with a 404 and a red line in the console for something that is an ordinary
+ * state of a product with sharing in it. Here "not yours any more" arrives as an id missing from the
+ * map, which is the same information through a door that is not an exception — and is exactly what
+ * {@link refresh} turns a 403 or a 404 into.
+ *
+ * A request that fails outright forgets **nothing**. Absence is only an answer when the server
+ * answered; a network that has dropped again mid-reconnect says nothing about who may read what, and
+ * treating it as though it did would empty the tree.
+ */
+async function refreshAll(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) {
+        return;
+    }
+    let found: Map<string, Container>;
+    try {
+        found = await api.getContainers(ids);
+    } catch (error) {
+        logger.warn("could not refresh the tree after reconnecting", error);
+        return;
+    }
+    for (const id of ids) {
+        const container = found.get(id);
+        if (container) {
+            // `cache` refuses a deleted row and forgets what it had, so a container deleted while the
+            // socket was down leaves here the same way one whose grant was revoked does.
+            cache(container);
+        } else {
+            forget(id);
+        }
+    }
+}
+
 async function refresh(id: string): Promise<void> {
     try {
         cache(await api.getContainer(id));
@@ -823,7 +867,7 @@ watch(connection.state, (state, previous) => {
         const orphans = [...containersById.values()].filter(
             (container) => container.parentId && !loadedChildren.has(container.parentId)
         );
-        await Promise.all(orphans.map((container) => refresh(container.id)));
+        await refreshAll(orphans.map((container) => container.id));
     })();
 });
 

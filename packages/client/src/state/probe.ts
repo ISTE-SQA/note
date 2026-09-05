@@ -3,6 +3,7 @@ import { api } from "@/state/auth";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { reachability } from "@/state/reachability";
+import { runningInDesktop } from "@/lib/window-controls";
 
 /**
  * Asking, on a timer, so that being offline is something the window notices rather than discovers.
@@ -81,11 +82,14 @@ let asking = false;
  *
  * The **answer is discarded**. What matters is the header the desktop app puts on the way past, which
  * `ApiClient` reads on every response including a failure, and which is what `reachability` is built
- * from. In a browser there is no header and no local copy, so this does nothing but cost a request
- * every fifteen seconds — the socket is the whole of the answer there.
+ * from.
+ *
+ * In a browser there is no header, so the whole of what a browser learns here is the *second* thing
+ * below: an answer is proof the server is reachable, and it empties the socket's backoff ladder. See
+ * {@link nothingToLearn} for when that is worth asking for.
  */
 async function ask(): Promise<void> {
-    if (asking) {
+    if (asking || nothingToLearn()) {
         return;
     }
     asking = true;
@@ -106,6 +110,29 @@ async function ask(): Promise<void> {
     } finally {
         asking = false;
     }
+}
+
+/**
+ * Whether asking would tell this window anything it does not already know.
+ *
+ * **A browser with an open socket: no.** The header this exists to read is the desktop app's, and a
+ * browser gets none — so the only thing an answer does here is `reconnectNow`, and that returns
+ * immediately when the socket is `open` or `connecting`. The request was made, the body was
+ * discarded, and the call it led to did nothing. Measured on an idle window before this guard: two
+ * requests every fifteen seconds, every one of them that.
+ *
+ * **A browser with a shut socket: yes, and this is the case the poll exists for.** The ladder in
+ * `connection.ts` climbs to thirty seconds, and an answer is not a guess — a window that has been
+ * offline a while comes back on the next probe rather than on the next rung. Reported as "even after
+ * waiting for 2min it does not reconnect automatically", which is that ladder.
+ *
+ * **The desktop app: always.** Its socket ends in the main process and stays open through anything
+ * the network does (ADR 0042), so "the socket is fine" is not evidence there — the app's header on
+ * this very request is the only thing that says whether the server is reachable, and it is needed
+ * exactly when everything else looks well.
+ */
+function nothingToLearn(): boolean {
+    return !runningInDesktop() && connection.state.value === "open";
 }
 
 function schedule(): void {

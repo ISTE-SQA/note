@@ -5,6 +5,11 @@ node_modules
 # OpenTofu's downloaded providers, which arrive with their own unformatted READMEs the moment
 # anyone runs `tofu init` and would otherwise fail `npm run format:check` for them.
 infra/tofu/.terraform
+# And its state, which `tofu apply` rewrites in its own JSON style. Gitignored, generated, and not
+# ours to format — but prettier reads it, so an apply would otherwise turn `npm run check` red on a
+# file no commit can contain.
+infra/tofu/terraform.tfstate
+infra/tofu/terraform.tfstate.backup
 packages/**/dist
 packages/**/lib
 packages/**/*.tsbuildinfo

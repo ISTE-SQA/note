@@ -95,15 +95,16 @@ down. What follows is a procedure, not a feature.
   been restored is a file of unknown quality; CNPG reports a `Backup` as `completed` on the basis of
   its own upload, which says nothing about whether Postgres can start from it. The README has the
   rehearsal as a numbered procedure against a throwaway Cluster.
-- `barmanObjectStore` is deprecated in CloudNativePG 1.26+ in favour of the barman-cloud plugin and
-  will be removed. It is what 1.27 supports without a second cluster-wide component; when the
-  operator moves past its removal this becomes an `ObjectStore` plus a `plugins:` entry, and the
-  bucket, credentials and schedule survive unchanged.
+- `barmanObjectStore` is deprecated in favour of the barman-cloud plugin, and the operator names the
+  version it goes in an admission warning on every apply: **"will be completely removed in
+  CloudNativePG 1.28.0"**. It is what 1.27 supports without a second cluster-wide component and its
+  cert-manager dependency. Upgrading the operator to 1.28 is therefore a blocking change here, not a
+  routine bump: this becomes an `ObjectStore` resource plus a `plugins:` entry on the Cluster, while
+  the bucket, the credentials and the schedule survive unchanged.
 - Nothing here backs up Redis, on purpose. It holds the BullMQ queues and the WebSocket fan-out bus:
   a lost job is a re-runnable job, and the durable record of everything a job is about is in
   Postgres. An export that vanishes is asked for again.
-- **Half of this is verified and half is not**, and the line between them is worth stating rather
-  than leaving for somebody to assume.
+- **All of this ran**, on 2026-09-05, against the deployed `note-prod` cluster.
 
   **The blob copy ran** against the deployed `note-prod` cluster on 2026-09-05: the bucket was
   created, `rclone copy` moved the store into `note-backups/blobs`, and source and destination
@@ -114,9 +115,20 @@ down. What follows is a procedure, not a feature.
   could not parse, `secret_access_key=` included, into the pod log. Both go away with
   `RCLONE_CONFIG_<NAME>_<KEY>` environment variables, which is why the job is written that way.
 
-  **The Postgres half is configuration that has never run.** Switching WAL archiving on means
-  patching a live database, which is not a thing to do to somebody's instance in passing. So a
-  `Backup` reaching `completed`, `ContinuousArchiving` going true, and a Cluster bootstrapped back
-  out of the archive are all unverified — recorded in PLAN.md's proof-debt list rather than left as
-  an assumption, because the failure mode of an unrehearsed backup is precisely that it looks
-  finished.
+  **The Postgres half was rehearsed on 2026-09-05**, against the `note-prod` cluster, once the
+  instance's owner said to go ahead. `ContinuousArchiving` went true, the `immediate` base backup
+  completed, and the archive held real bytes — 4.2 MiB, a `data.tar.gz` and four WAL segments. A row
+  written _after_ that base backup was then archived on a forced segment switch, `note-pg-restored`
+  was bootstrapped from the archive, and the row came back: WAL is replayed, not merely unpacked.
+  `container` matched at six rows, `datcollversion` was identical at `153.14`, `pg_trgm 1.6` was
+  present, and the generated `-app` secret connected as `note` to `note` and answered a trigram
+  query.
+
+  **And the rehearsal earned its keep on the way**, which is the argument for doing it at all. The
+  recovery manifest in the README omitted `database` and `owner`, whose defaults are `app`. Restoring
+  without them — measured, by putting the fault back — gives a cluster reporting `Cluster in healthy
+state`, an **empty** `app` database created beside the restored `note` one, and an `-app` secret
+  whose connection string _works_: 0 tables against 33 in `note` beside it. It does not point at
+  nothing, which would fail loudly. It points at a real empty database, and a migrate Job aimed there
+  would build the schema in it and bring the instance up blank with every row present and
+  unreferenced.

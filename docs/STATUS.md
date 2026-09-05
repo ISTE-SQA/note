@@ -2,6 +2,49 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-05, after that: the backup was rehearsed on the real cluster, and the rehearsal found a
+fault in its own runbook.**
+
+The user said to experiment with `note-prod`, so `backup.tf` went on with `tofu apply` rather than
+staying configuration. Staged, because two things had to be true in order.
+
+**The credential rotation first, and rustfs survived it** — which was an open question. Generating the
+object-storage pair means the first apply rotates it, and rustfs holds that pair as its _root_
+credentials on an existing volume. It restarted at 16:28 with a new key and served its existing
+object straight back, 966 bytes, byte-for-byte. So rotating rustfs's root credentials on live data is
+safe, and the `note/secrets` annotation added an hour earlier is what made the pods pick the change up
+at all.
+
+**Then archiving.** `ContinuousArchiving: True`, `LastBackupSucceeded: True`, and — the part worth
+doing rather than trusting — 4.2 MiB of real bytes in the bucket: `base/20260905T163159/data.tar.gz`
+and four WAL segments. `immediate: true` on the ScheduledBackup is what meant there was a base backup
+within seconds rather than at 02:30, which is the window that would otherwise have had archived WAL
+and nothing to replay it onto.
+
+**Then the restore, made rigorous on purpose.** A row was written into the live database _after_ the
+base backup, a `pg_switch_wal()` forced its segment out, and only once `last_archived_wal` reached
+`…31` was `note-pg-restored` bootstrapped from the archive. The row came back — so WAL is replayed,
+not merely unpacked, which is the difference the whole design rests on. `container` matched at six
+rows, `datcollversion` was identical at `153.14`, `pg_trgm 1.6` was present, and the generated
+`-app` secret connected **as the application** and answered a trigram query with the `<->` operator.
+
+**And the fault.** The recovery manifest written earlier that day omitted `bootstrap.recovery.database`
+and `owner`, whose defaults are `app`. Restored without them — measured, by putting the fault back in
+a second cluster — CNPG reports `Cluster in healthy state`, creates an **empty** `app` database
+beside the restored `note` one, and writes an `-app` secret whose connection string _works_. 0 tables
+in it, against 33 in `note` sitting beside it untouched. The earlier note said it "points at nothing",
+which would at least fail; it points at a real empty database, and a migrate Job aimed there would
+build the schema in it and bring the instance up blank with every row present and unreferenced. The
+README and ADR 0122 now carry what was measured rather than what was reasoned.
+
+**One thing to plan for:** the operator emits an admission warning on every apply saying
+`barmanObjectStore` "will be completely removed in CloudNativePG **1.28.0**". Upgrading the operator
+past 1.27 is therefore a blocking change for this configuration, not a routine bump — it becomes an
+`ObjectStore` resource plus a `plugins:` entry, with the bucket, credentials and schedule unchanged.
+
+Both rehearsal clusters and the marker table were deleted afterwards; `note-prod` is left with
+archiving on, a nightly ScheduledBackup, and the blob CronJob.
+
 **2026-09-05, last: a pre-production pass — the fixtures, the credentials, the hop count, and backups.**
 
 A read of the tree against "what has to be true before the first production deploy", and then the

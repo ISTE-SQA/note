@@ -492,10 +492,13 @@ So the first step is not a command:
        recovery:
          source: note-pg
          # Both of these, and neither is optional. `database` defaults to `app` and `owner`
-         # defaults to `database` — so leaving them out gives a restored cluster whose `-app`
-         # secret names a database called `app` that does not exist in the restored data, with
-         # the real one sitting there untouched under its own name. Nothing errors; the
-         # connection string just points at nothing.
+         # defaults to `database`. Measured on 2026-09-05 by restoring without them: CNPG
+         # brings up a cluster that reports `Cluster in healthy state`, creates an **empty**
+         # `app` database beside the restored `note` one, and writes an `-app` secret whose
+         # connection string works — 0 tables, against 33 in `note` right next to it. So it
+         # does not point at nothing, which would at least fail; it points at a real, empty
+         # database, and a migrate Job aimed at it would build the schema there and bring the
+         # instance up blank with all the data present and unreferenced.
          database: note
          owner: note
          # recoveryTarget: { targetTime: "2026-09-05 14:00:00.00000+02" }
@@ -513,6 +516,14 @@ So the first step is not a command:
    The same manifest with a throwaway name is also how the restore is **rehearsed**, which is the
    thing that actually has to be practised: CNPG reports a `Backup` as `completed` on the basis of its
    own upload, which says nothing about whether Postgres can start from it.
+
+   **Done once, on 2026-09-05, against this configuration** — the archive written by `note-pg`,
+   restored into `note-pg-restored`, checked and deleted. What it proved, in the order the checks
+   matter: a row written _after_ the base backup came back (so WAL is replayed, not just the tarball
+   unpacked); `container` had the same six rows as the live database; `datcollversion` was identical
+   at `153.14` and `pg_trgm 1.6` was present; and connecting **as the application**, with the
+   generated `-app` secret, reached `note` as `note` and answered a real trigram query. Repeat it
+   after anything that touches `backup.tf`, the operand image or the object store.
 
    **Check the collation version before trusting a restored database.** A recovery bootstrap does not
    run `initdb` — the collation comes out of the base backup, and this database records the ICU

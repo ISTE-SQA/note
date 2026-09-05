@@ -19,11 +19,56 @@ resource "random_password" "render_service_token" {
 resource "random_password" "s3_access_key_id" {
   length  = 24
   special = false
+  keepers = { rotation = var.s3_credential_rotation }
 }
 
 resource "random_password" "s3_secret_access_key" {
   length  = 48
   special = false
+  keepers = { rotation = var.s3_credential_rotation }
+}
+
+locals {
+  # A fingerprint of the credential material in `note-app`, stamped onto every pod template that
+  # reads it, so that changing a credential actually restarts the things holding it.
+  #
+  # **This did not matter until the credentials could change.** Every pod template was annotated with
+  # `note/revision` alone — the image revision — which is the right trigger while a secret's contents
+  # come from `terraform.tfvars` and a hard-coded default and therefore never move. Generating the
+  # object-storage credentials (below) made them able to move, and a secret referenced by
+  # `secretKeyRef` is read **into the environment at pod start**: updating it changes nothing that is
+  # already running, and Kubernetes restarts nothing on your behalf.
+  #
+  # What that would have looked like is worth spelling out, because it is silent in the direction
+  # that hurts. rustfs holds this pair as its *root* credentials and the server holds it as its
+  # client credentials, so both would keep working on the old value indefinitely — while
+  # `kubernetes_secret.backup` is a different Secret, mounted fresh by CloudNativePG's archiver, which
+  # would therefore present the **new** credentials to a rustfs still enforcing the old ones. Every
+  # WAL archive fails, Postgres may not recycle a segment it has not archived, and `pg_wal` fills the
+  # data volume until the database stops. Switching backups on and rotating a credential in one apply
+  # is the ordinary thing to do, and it was an outage on a timer.
+  #
+  # **Hashed from the configuration, not from `kubernetes_secret.app.data`**, which is the obvious
+  # spelling and does not work. A generated password is unknown until apply, so a checksum over the
+  # Secret is unknown at plan time — and `kubernetes_stateful_set` answers an unknown
+  # `spec.template.metadata.annotations` with **no diff at all**, silently, where the Deployments
+  # beside it show `-> (known after apply)` and update correctly. So rustfs, the one workload that
+  # most needs to restart, would have been the one workload that did not. Measured on 2026-09-05: the
+  # same annotation with a literal value diffs; with an unknown it vanishes from the plan.
+  #
+  # Everything below is a variable, so the value is known while planning. The generated credentials
+  # are covered by `s3_credential_rotation`, which is what `random_password` keys its `keepers` on —
+  # so the rotation lever and the restart trigger are the same lever, and cannot disagree.
+  app_secret_checksum = nonsensitive(sha256(jsonencode({
+    auth_secret            = var.auth_secret
+    secrets_key            = var.secrets_key
+    llm_api_key            = var.llm_api_key
+    seed_admin_email       = var.seed_admin_email
+    seed_admin_password    = var.seed_admin_password
+    s3_access_key_id       = var.s3_access_key_id
+    s3_secret_access_key   = var.s3_secret_access_key
+    s3_credential_rotation = var.s3_credential_rotation
+  })))
 }
 
 resource "kubernetes_secret" "app" {

@@ -33,17 +33,21 @@ registry_password_bcrypt = ""
 # values, and this file did not mention them — so the path of least resistance deployed a bucket
 # whose credentials are published in this repository.
 #
-# **Migrating an instance that was deployed before that.** Leaving these empty now generates a new
-# pair, and the plan will show `kubernetes_secret.app` updated in place — which is rustfs's *root*
-# credentials as well as the server's, so rustfs restarts holding a different key. To rotate
-# deliberately, apply and then confirm the server can still read a blob. To not rotate yet, pin the
-# old values here and change them when you mean to:
-#   s3_access_key_id     = "noteaccess"
-#   s3_secret_access_key = "notesecret"
-# Pinning them is refused by a validation, on purpose — those two strings are in this repository. If
-# that is genuinely where your instance is, rotate rather than pin.
+# **Migrating an instance deployed before that.** Leaving these empty generates a pair, so the first
+# apply after this change *is* a rotation: the plan shows `kubernetes_secret.app` updated in place,
+# and the `note/secrets` annotation on rustfs and the server changing with it, which is what restarts
+# them together. Both have to move at once — rustfs holds the pair as its root credentials, the
+# server as its client credentials, and a Secret reaches a pod only at start. Afterwards, check that
+# an upload still works.
+#
+# Pinning the old values instead is refused by a validation: `noteaccess` / `notesecret` are printed
+# in this repository. Rotate; there is no third option and there should not be.
 # s3_access_key_id     = ""
 # s3_secret_access_key = ""
+
+# Rotating the generated pair later: change this to any other string. It regenerates the credentials
+# and restarts the two workloads that hold them, in one apply.
+# s3_credential_rotation = "1"
 
 # The first account. An installation is invitation-only, so without one there is no way in.
 seed_admin_email    = ""

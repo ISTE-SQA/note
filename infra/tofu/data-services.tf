@@ -227,6 +227,14 @@ resource "kubernetes_stateful_set" "rustfs" {
     template {
       metadata {
         labels = merge(local.labels, { "app.kubernetes.io/name" = "rustfs" })
+        # rustfs takes this pair as its *root* credentials, out of note-app, into its environment at
+        # start. Without this annotation a rotation left it enforcing the old pair for ever while
+        # everything else moved on. See secrets.tf.
+        # Deliberately *not* `note/revision` like the Deployments beside it: rustfs runs a published
+        # image rather than one built from this tree, so keying it on the source revision would bounce
+        # the object store on every code change for no reason. Credentials are the only thing here
+        # that should restart it.
+        annotations = { "note/secrets" = local.app_secret_checksum }
       }
 
       spec {

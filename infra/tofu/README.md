@@ -331,6 +331,22 @@ its own, and the two drifted the moment a backend was added.
   a list of addresses or CIDR blocks, and this configuration sets it to `pod_cidr`; the server
   refuses to start if the old name is still present, because dropping it silently would key every
   limit on the gateway's own address and give the whole world one bucket.
+- **A rotated credential does not reach a running pod, and one workload would not have been told.**
+  A Secret read through `secretKeyRef` is copied into the environment at pod start, so updating it
+  changes nothing already running and Kubernetes restarts nothing for you. Every pod template here was
+  annotated with `note/revision` — the image revision — which is a sufficient trigger only while
+  credentials never move, and generating the object-storage pair made them move. `note/secrets`, a
+  checksum of the credential material, is now stamped on the three workloads that read `note-app`
+  (server, render, rustfs), and `s3_credential_rotation` is the lever: change it and the pair is
+  regenerated and those workloads restart in the same apply.
+
+  It is hashed from the **configuration** rather than from `kubernetes_secret.app.data`, which is the
+  obvious spelling and quietly does not work: a generated password is unknown until apply, and
+  `kubernetes_stateful_set` answers an unknown `spec.template.metadata.annotations` with **no diff at
+  all** — where the Deployments beside it show `-> (known after apply)` and update correctly. So the
+  one workload that most needed restarting, rustfs, would have been the only one that did not, and
+  the plan would not have mentioned it. Measured: the same annotation with a literal value diffs.
+
 - **The object store's credentials defaulted to the development pair.** `s3_access_key_id` and
   `s3_secret_access_key` were `noteaccess` and `notesecret` — `infra/docker-compose.yaml`'s values,
   published in this repository — and `terraform.tfvars.example` said "everything without a default is

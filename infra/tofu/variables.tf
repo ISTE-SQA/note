@@ -346,6 +346,22 @@ variable "s3_access_key_id" {
   }
 }
 
+variable "s3_credential_rotation" {
+  description = <<-EOT
+    Bump this to rotate the *generated* object-storage credentials — any string, "1" to "2" will do.
+
+    It is the `keepers` value on both `random_password` resources and it is part of the checksum
+    stamped on every pod that reads them, so one change regenerates the pair **and** restarts rustfs
+    and the server together. Those two have to move at the same time: rustfs holds the pair as its
+    root credentials and the server as its client credentials, and a Secret read through
+    `secretKeyRef` reaches a pod only at start.
+
+    Ignored when s3_access_key_id is set — then the values themselves are the trigger.
+  EOT
+  type        = string
+  default     = "1"
+}
+
 variable "s3_secret_access_key" {
   description = "S3_SECRET_ACCESS_KEY, and rustfs's root secret key. Empty generates one. Set it only alongside s3_access_key_id."
   type        = string

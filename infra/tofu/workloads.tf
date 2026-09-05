@@ -108,8 +108,12 @@ resource "kubernetes_deployment" "server" {
 
     template {
       metadata {
-        labels      = merge(local.labels, { "app.kubernetes.io/name" = "server" })
-        annotations = { "note/revision" = local.revision }
+        labels = merge(local.labels, { "app.kubernetes.io/name" = "server" })
+        annotations = {
+          "note/revision" = local.revision
+          # Reads note-app, so a credential change has to restart it. See secrets.tf.
+          "note/secrets" = local.app_secret_checksum
+        }
       }
 
       spec {
@@ -328,8 +332,12 @@ resource "kubernetes_deployment" "render" {
 
     template {
       metadata {
-        labels      = merge(local.labels, { "app.kubernetes.io/name" = "render" })
-        annotations = { "note/revision" = local.revision }
+        labels = merge(local.labels, { "app.kubernetes.io/name" = "render" })
+        annotations = {
+          "note/revision" = local.revision
+          # Reads note-app, so a credential change has to restart it. See secrets.tf.
+          "note/secrets" = local.app_secret_checksum
+        }
       }
 
       spec {

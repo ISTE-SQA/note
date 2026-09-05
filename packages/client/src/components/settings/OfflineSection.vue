@@ -14,9 +14,10 @@ import {
     runSurvival,
     setOfflinePolicy,
     watchOutbox,
-    type OfflinePolicy
+    type OfflinePolicy,
+    type SurvivalAnswer
 } from "@/lib/offline";
-import { roots } from "@/state/containers";
+import { homeContainer } from "@/state/containers";
 import { requestConfirmation } from "@/state/confirm";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
@@ -53,7 +54,9 @@ onMounted(async () => {
             // `unknown` is included for the same reason `waiting` is: the first pass runs a few
             // seconds after the app starts, and somebody who opened this panel before it did would
             // otherwise sit in front of "checking…" for as long as they cared to look.
-            pluginCopy.value?.state === "unknown"
+            pluginCopy.value?.state === "unknown" ||
+            // A restore is one IPC call that may run for an hour; this is the only thing that draws it.
+            survivalBusy.value
         ) {
             void loadOfflineState();
         }
@@ -279,7 +282,12 @@ async function survival(action: string): Promise<void> {
     try {
         const answer = await runSurvival({
             action,
-            ...(action === "restore" && { rootId: roots.value[0]?.id })
+            // **`homeContainer`, not the first root.** `roots()` happens to answer the private root
+            // first and a list order is not a contract — `state/containers.ts` says so where it makes
+            // the same distinction for the sidebar. Here the cost of being wrong is a whole snapshot
+            // pushed into a folder somebody else shared, where ownership follows the tree (ADR 0116)
+            // and every restored container would belong to them.
+            ...(action === "restore" && { rootId: homeContainer.value?.id })
         });
         if (answer.cancelled) {
             return;
@@ -297,13 +305,71 @@ async function survival(action: string): Promise<void> {
                     ? `Read back all ${checked} items and ${documents} documents. Nothing is damaged.`
                     : `${unreadable.length} items and ${brokenDocuments.length} documents could not be read.`;
         } else if (answer.restore) {
-            const { created, skipped, failed, damaged } = answer.restore;
-            survivalNote.value = `Restored ${created} containers (${skipped} were already there). ${failed.length} failed, ${damaged.length} files in the snapshot were damaged.`;
+            survivalNote.value = restoreReport(answer.restore);
         }
     } finally {
         survivalBusy.value = false;
     }
 }
+
+/**
+ * What a finished restore did, in the order somebody checks it.
+ *
+ * Containers, then the two halves that used to be silently missing — the documents and the files —
+ * then what was somebody else's, then what went wrong **and why**. The reasons matter: a restore
+ * fails per container, for reasons that are actionable one at a time ("A Wiki page cannot be put
+ * inside a Directory"), and a bare count of failures is a number nobody can do anything with.
+ */
+function restoreReport(result: NonNullable<SurvivalAnswer["restore"]>): string {
+    const { created, skipped, failed, damaged } = result;
+    const parts = [`Restored ${created} containers (${skipped} were already there)`];
+    // Absent means an app too old to have pushed them at all, which is not the same as none.
+    if (typeof result.documents === "number") {
+        parts.push(`${result.documents} documents`);
+    }
+    if (typeof result.files === "number") {
+        parts.push(`${result.files} files`);
+    }
+    if (result.inherited) {
+        parts.push(`${result.inherited} were shared with you by other people and are now yours`);
+    }
+    if (damaged.length > 0) {
+        parts.push(`${damaged.length} files in the snapshot were damaged`);
+    }
+    const note = `${parts.join(", ")}.`;
+    if (failed.length === 0) {
+        return note;
+    }
+    const reasons = [...new Set(failed.map((failure) => failure.reason))].slice(0, 3);
+    return `${note} ${failed.length} failed: ${reasons.join(" ")}`;
+}
+
+/**
+ * A push that is still going, as a line under the buttons.
+ *
+ * It is read off the polled offline answer rather than pushed, and every number is checked before it
+ * is used for the reason the receiving bar's are: this shell runs against installed apps that have
+ * never heard of the field.
+ */
+const restoring = computed(() => {
+    const progress = offlineState.value?.restore;
+    if (!progress) {
+        return undefined;
+    }
+    const done = Number.isFinite(progress.created + progress.skipped) ? progress.created + progress.skipped : 0;
+    const total = Number.isFinite(progress.total) ? (progress.total ?? 0) : 0;
+    const waiting = progress.waitingUntil
+        ? Math.max(0, Math.round((Date.parse(progress.waitingUntil) - now.value) / 1000))
+        : undefined;
+    return {
+        done,
+        total,
+        percent: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : undefined,
+        // The server's write budget is a minute long and an instance is bigger than a minute, so a
+        // restore that sits still is the ordinary case and has to say so.
+        note: waiting !== undefined ? `Waiting for the server's limit — ${waiting}s.` : undefined
+    };
+});
 
 async function restoreIntoServer(): Promise<void> {
     // Asked because it is a push into whatever server this app is currently pointed at, and the
@@ -576,6 +642,13 @@ const options = [
                 >
                     Restore into this server…
                 </Button>
+            </div>
+            <div v-if="restoring" class="flex flex-col gap-1" data-testid="offline-restore-progress">
+                <Progress v-if="restoring.percent !== undefined" :model-value="restoring.percent" class="h-1" />
+                <p class="text-xs text-muted-foreground">
+                    Restoring — {{ restoring.done }}{{ restoring.total ? ` of ${restoring.total}` : "" }} containers.
+                    {{ restoring.note ?? "" }}
+                </p>
             </div>
             <p v-if="survivalNote" class="text-xs text-muted-foreground" data-testid="offline-survival-note">
                 {{ survivalNote }}

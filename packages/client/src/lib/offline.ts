@@ -87,6 +87,14 @@ export interface OfflineState {
     account?: { id: string; email: string } | null;
     /** How many other accounts keep a copy on this machine. Those are kept, and closed. */
     others?: number;
+    /**
+     * A restore in flight, or null when there is none (ADR 0120).
+     *
+     * The push is one IPC call that may run for an hour, so what it has done so far is read off this
+     * answer — the one the panel already polls — rather than pushed over a bridge method nobody's
+     * installed app would have.
+     */
+    restore?: RestoreProgress | null;
 }
 
 /** One thing waiting to be sent (ADR 0043). */
@@ -120,9 +128,27 @@ export interface SurvivalAnswer {
     ok: boolean;
     message?: string;
     cancelled?: boolean;
-    snapshot?: { directory: string; containers: number; documents: number; bytes: number };
+    snapshot?: { directory: string; containers: number; documents: number; blobs?: number; bytes: number };
     check?: { checked: number; unreadable: string[]; documents: number; brokenDocuments: string[] };
-    restore?: { created: number; skipped: number; failed: { id: string; reason: string }[]; damaged: string[] };
+    restore?: RestoreProgress & { documents?: number; damaged: string[] };
+}
+
+/**
+ * A restore, as it goes (ADR 0120).
+ *
+ * Every number is optional in practice — an app older than the field sends nothing, and this shell
+ * reaches every installed app on its next launch (ADR 0039) — so the panel renders an absent count
+ * as "this app cannot say" rather than as a zero.
+ */
+export interface RestoreProgress {
+    created: number;
+    skipped: number;
+    files?: number;
+    inherited?: number;
+    failed: { id: string; reason: string }[];
+    total?: number;
+    /** When the server's write budget refills, while the push is waiting for it. */
+    waitingUntil?: string;
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -163,7 +189,10 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             backfill: answer.backfill ?? null,
             plugins: answer.plugins ?? null,
             account: answer.account ?? null,
-            others: answer.others ?? 0
+            others: answer.others ?? 0,
+            // Null while nothing is being pushed, and absent from an app older than the field — both
+            // of which the panel draws as no bar at all.
+            restore: answer.restore ?? null
         };
         return undefined;
     } catch (error) {

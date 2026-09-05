@@ -1,8 +1,12 @@
 # 0045 — A copy you can live on
 
-- **Status:** accepted
+- **Status:** accepted, amended by [ADR 0120](0120-a-restore-carries-what-a-container-is.md)
 - **Date:** 2026-08-19
 - **Follows:** [ADR 0041](0041-the-local-copy.md), [ADR 0042](0042-the-peer-in-the-middle.md)
+- **Amended by:** [ADR 0120](0120-a-restore-carries-what-a-container-is.md) — the shape below is
+  right and three of its promises were not kept: the `.loro` files were written and never read back,
+  the files were never uploaded, and a container was pushed as a row without the `config` that says
+  what it is for. Read that one before relying on any sentence here about what comes back.
 
 ## Context
 

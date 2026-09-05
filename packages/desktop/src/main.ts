@@ -16,7 +16,7 @@ import { LocalDatabase } from "./store/database.js";
 import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
 import { Snapshots } from "./store/snapshot.js";
-import { restore } from "./sync/restore.js";
+import { restore, type RestoreProgress } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
@@ -92,6 +92,8 @@ let checkpointing: ReturnType<typeof setInterval> | undefined;
 let sealer: Sealer | undefined;
 /** Whose copy is open (ADR 0112). Undefined while nobody is signed in, or there is no keyring. */
 let copyAccount: { id: string; email: string } | undefined;
+/** What a restore that is running has done so far, so the settings panel can draw a bar (ADR 0120). */
+let restoring: RestoreProgress | undefined;
 /** Set by the first `will-quit`, so the teardown below runs once rather than once per pass. */
 let shuttingDown = false;
 /**
@@ -704,17 +706,45 @@ function registerHandlers(): void {
                 return { ok: false, message: "Sign in to the server you are restoring into first." };
             }
             const read = Snapshots.read(chosen.filePaths[0]);
+            /*
+             * The documents, into this machine's peer, **before** anything is pushed (ADR 0120).
+             *
+             * `onRestored` below hands each container to the peer and the peer sends what the server
+             * is missing — so what is not in the peer is not restored. On the machine that wrote the
+             * snapshot everything already is; on a machine that has only the directory — a
+             * reinstall, a new laptop, an external drive, which is the case this whole feature is
+             * for — this is the only thing that puts it there. Without it a restore reported every
+             * container created and every document lost, and said nothing about it.
+             */
+            const absorbed = snapshots.absorb(chosen.filePaths[0]);
+            restoring = { created: 0, skipped: 0, files: 0, inherited: 0, failed: [], total: read.containers.length };
             const progress = await restore({
                 serverUrl: server,
                 token,
                 containers: read.containers,
+                blobs: read.blobs,
+                account: read.account,
                 rootId: request.rootId,
                 log,
                 // Every container that now exists gets its document pushed by the ordinary peer
                 // machinery: subscribe, be told what the server has, send the difference (ADR 0042).
-                onRestored: (containerId) => gateway?.adopt(containerId)
+                onRestored: (containerId) => gateway?.adopt(containerId),
+                // Read back off the `note:offline` answer the settings panel already polls, so a push
+                // that takes an hour is visibly a thing that is happening. A bridge method would have
+                // cost a raised `nativeContract`, which is a new installer for everybody.
+                onProgress: (current) => {
+                    restoring = { ...current };
+                }
             });
-            return { ok: true, restore: { ...progress, damaged: read.damaged } };
+            restoring = undefined;
+            return {
+                ok: true,
+                restore: {
+                    ...progress,
+                    documents: absorbed.documents,
+                    damaged: [...read.damaged, ...absorbed.unreadable]
+                }
+            };
         }
 
         return { ok: false, message: "Unknown request." };
@@ -775,7 +805,10 @@ function registerHandlers(): void {
             backfill: backfill ? { ...backfill.progress(), completedAt: backfill.completedAt() } : null,
             // And the plugins' own code, which is the half that decides whether what was copied can
             // be *opened* with no server (ADR 0105).
-            plugins: pluginAssets ? pluginAssets.progress() : null
+            plugins: pluginAssets ? pluginAssets.progress() : null,
+            // A restore in flight, if there is one. Optional for ever, like every field added to an
+            // IPC answer: an older shell simply does not draw it (CLAUDE.md, "Releasing").
+            restore: restoring ? { ...restoring } : null
         };
     });
 

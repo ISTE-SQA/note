@@ -7,16 +7,20 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { Session } from "../src/session.js";
 import { loadKey, Sealer } from "../src/store/crypto.js";
-import { Snapshots } from "../src/store/snapshot.js";
+import { Snapshots, type StoredContainer } from "../src/store/snapshot.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { restore } from "../src/sync/restore.js";
 
 /**
- * The copy as something to survive on (ADR 0045).
+ * The copy as something to survive on (ADR 0045, ADR 0120).
  *
  * Not a trash can — a deletion on the server is a deletion here — but the two things the "everything"
  * setting is actually for: a server that is down for days, and a server that is not coming back.
+ *
+ * The second half of this file is about the difference between a restore that puts a **tree of
+ * names** on a new server and one that puts the instance back: the documents, the files, and the
+ * configuration that says what a container is for.
  */
 
 const log = createLogger({ level: "error", console: false });
@@ -29,6 +33,12 @@ const box = {
 const rootId = "01a00000-0000-7000-8000-0000000000ff";
 const folderId = "01a00000-0000-7000-8000-00000000aaaa";
 const pageId = "01a00000-0000-7000-8000-00000000bbbb";
+const siteId = "01a00000-0000-7000-8000-00000000cccc";
+const wikiPageId = "01a00000-0000-7000-8000-00000000dddd";
+const linkId = "01a00000-0000-7000-8000-00000000eeee";
+const blobId = "01a00000-0000-7000-8000-000000000b0b";
+const me = "01a00000-0000-7000-8000-000000000001";
+const somebodyElse = "01a00000-0000-7000-8000-000000000002";
 
 let dir: string;
 let session: Session;
@@ -40,6 +50,15 @@ beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "note-survival-"));
     session = new Session(join(dir, "session.json"), box, log);
     session.setServerUrl("https://note.example.org");
+    session.rememberUser({
+        id: me,
+        email: "me@note.example.org",
+        displayName: "Me",
+        role: "admin",
+        totpEnabled: false,
+        settings: {},
+        createdAt: "2026-08-01T10:00:00.000Z"
+    });
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
     documents = new LocalDocuments(store, log);
@@ -57,6 +76,8 @@ beforeEach(() => {
                         title: "Project",
                         icon: null,
                         parentId: rootId,
+                        color: "teal",
+                        ownerId: me,
                         updatedAt: "2026-08-18T10:00:00.000Z"
                     },
                     {
@@ -65,11 +86,70 @@ beforeEach(() => {
                         title: "Notes",
                         icon: null,
                         parentId: folderId,
+                        ownerId: me,
                         updatedAt: "2026-08-19T10:00:00.000Z"
+                    },
+                    // An account container: everything about it that is not a credential is in its
+                    // configuration, and the platform has already taken the credential out (ADR 0010).
+                    {
+                        id: siteId,
+                        type: "mediawiki-site",
+                        title: "Uni wiki",
+                        icon: "book-open",
+                        parentId: folderId,
+                        ownerId: me,
+                        config: { url: "https://wiki.example.org", auth: "password", username: "me" },
+                        updatedAt: "2026-08-19T11:00:00.000Z"
+                    },
+                    // A mirrored page. `pageId` in its config is how the next mirror pass recognises
+                    // it; without that the mirror makes a second row for every page on the wiki.
+                    {
+                        id: wikiPageId,
+                        type: "mediawiki-page",
+                        title: "Main Page",
+                        icon: "file-text",
+                        parentId: siteId,
+                        ownerId: somebodyElse,
+                        config: { pageId: 1, revisionId: 7 },
+                        updatedAt: "2026-08-19T12:00:00.000Z"
+                    },
+                    {
+                        id: linkId,
+                        type: "link",
+                        title: "The notes, again",
+                        icon: null,
+                        parentId: folderId,
+                        ownerId: me,
+                        linkTo: pageId,
+                        updatedAt: "2026-08-19T13:00:00.000Z"
                     }
                 ]
             })
         )
+    });
+
+    // What the walk keeps for a container's files: the listing, and the bytes under the URL a client
+    // would have asked for them with.
+    store.put(`/api/containers/${pageId}/blobs`, {
+        status: 200,
+        contentType: "application/json",
+        body: Buffer.from(
+            JSON.stringify([
+                {
+                    id: blobId,
+                    sha256: "a".repeat(64),
+                    size: 11,
+                    contentType: "text/plain",
+                    status: "ready",
+                    safety: "safe"
+                }
+            ])
+        )
+    });
+    store.put(`/api/blobs/${blobId}/content?containerId=${pageId}`, {
+        status: 200,
+        contentType: "text/plain",
+        body: Buffer.from("the report")
     });
 
     const peer = new LoroDoc();
@@ -87,16 +167,56 @@ describe("writing a snapshot", () => {
         const out = join(dir, "snapshot");
         const result = snapshots.write(out);
 
-        expect(result.containers).toBe(2);
+        expect(result.containers).toBe(5);
         expect(result.documents).toBe(1);
 
         const containers = JSON.parse(readFileSync(join(out, "containers.json"), "utf8")) as { id: string }[];
-        expect(containers.map((container) => container.id).sort()).toEqual([folderId, pageId].sort());
+        expect(containers.map((container) => container.id).sort()).toEqual(
+            [folderId, pageId, siteId, wikiPageId, linkId].sort()
+        );
 
         // The bytes are what restores. The markdown is what survives if this software does not, which
         // is the whole reason the same document is written twice.
         expect(readFileSync(join(out, `documents/${pageId}.loro`)).length).toBeGreaterThan(0);
         expect(readFileSync(join(out, `documents/${pageId}.md`), "utf8")).toContain("The thing worth keeping");
+    });
+
+    /**
+     * ADR 0120. A wiki with no address is a row, not a wiki — and every one of these was dropped by a
+     * writer that kept six fields.
+     */
+    it("keeps what a container is for, not only what it is called", () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+        const read = Snapshots.read(out);
+
+        const site = read.containers.find((container) => container.id === siteId)!;
+        expect(site.config).toEqual({ url: "https://wiki.example.org", auth: "password", username: "me" });
+        expect(read.containers.find((container) => container.id === wikiPageId)?.config).toEqual({
+            pageId: 1,
+            revisionId: 7
+        });
+        expect(read.containers.find((container) => container.id === linkId)?.linkTo).toBe(pageId);
+        expect(read.containers.find((container) => container.id === folderId)?.color).toBe("teal");
+        // Which account this is a copy of, so a restore can say how much of it was somebody else's.
+        expect(read.account).toBe(me);
+    });
+
+    it("writes the files, once each, with a row per container that references them", () => {
+        const out = join(dir, "snapshot");
+        const result = snapshots.write(out);
+
+        expect(result.blobs).toBe(1);
+        expect(readFileSync(join(out, `blobs/${blobId}`), "utf8")).toBe("the report");
+        const read = Snapshots.read(out);
+        expect(read.blobs).toEqual([
+            expect.objectContaining({
+                id: blobId,
+                containerId: pageId,
+                sha256: "a".repeat(64),
+                contentType: "text/plain"
+            })
+        ]);
     });
 
     it("can be read back, and says which files no longer match what was written", () => {
@@ -107,6 +227,58 @@ describe("writing a snapshot", () => {
 
         writeFileSync(join(out, `documents/${pageId}.md`), "something else entirely");
         expect(Snapshots.read(out).damaged).toEqual([`documents/${pageId}.md`]);
+    });
+
+    /** A file whose bytes are not what the manifest says is not offered to the restore at all. */
+    it("keeps a damaged file out of the restore", () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+        writeFileSync(join(out, `blobs/${blobId}`), "not those bytes");
+
+        const read = Snapshots.read(out);
+        expect(read.damaged).toEqual([`blobs/${blobId}`]);
+        expect(read.blobs).toEqual([]);
+    });
+});
+
+/**
+ * The bug this exists to prevent, put back: a snapshot's documents were written, digest-checked on
+ * the way back in, and then never read. The push has no second write path for content — it is the
+ * peer that sends it (ADR 0042) — so a document that is not in the peer is a document that is not
+ * restored, and a fresh installation restored every container empty and reported no failures.
+ */
+describe("taking a snapshot's documents in", () => {
+    it("puts them into a peer that has never seen them", () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+
+        // A machine with nothing on it: the snapshot directory and an empty copy.
+        const fresh = mkdtempSync(join(tmpdir(), "note-fresh-"));
+        const other = new Session(join(fresh, "session.json"), box, log);
+        const sealer = loadKey(box, other.storeKey(), (value) => other.rememberStoreKey(value))!;
+        const store_ = new LocalStore(join(fresh, "store.sqlite"), sealer, log);
+        const documents_ = new LocalDocuments(store_, log);
+        const snapshots_ = new Snapshots(store_, documents_, other, log);
+
+        expect(documents_.has(pageId, "content")).toBe(false);
+
+        const absorbed = snapshots_.absorb(out);
+
+        expect(absorbed).toEqual({ documents: 1, unreadable: [] });
+        expect(documents_.open(pageId, "content").getText("content").toString()).toContain("The thing worth keeping");
+        store_.close();
+    });
+
+    it("is a merge, so absorbing the same snapshot twice changes nothing", () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+
+        snapshots.absorb(out);
+        snapshots.absorb(out);
+
+        expect(documents.open(pageId, "content").getText("content").toString()).toBe(
+            "# Notes\n\nThe thing worth keeping."
+        );
     });
 });
 
@@ -135,41 +307,136 @@ describe("checking the copy", () => {
     });
 });
 
-describe("restoring into a fresh installation", () => {
-    let server: Server;
-    let url: string;
-    let created: { id: string; parentId: string; title: string }[] = [];
-    let conflictOn = new Set<string>();
+/**
+ * A stand-in for the new server: the three routes a restore uses, and the refusals it has to handle.
+ * It records what it was sent, because what a restore *sends* is the whole of what a new instance
+ * ends up being.
+ */
+class NewServer {
+    readonly created: Record<string, string | null | Record<string, unknown>>[] = [];
+    readonly patched: { id: string; body: Record<string, unknown> }[] = [];
+    readonly tickets: Record<string, unknown>[] = [];
+    readonly uploaded: { id: string; body: Buffer }[] = [];
+    /** Ids to answer `409` for: a restore that was interrupted and started again. */
+    readonly conflictOn = new Set<string>();
+    /** Ids to refuse, with the sentence the real server would have refused them with. */
+    readonly refuse = new Map<string, string>();
+    /** How many more writes to answer `429` for, as a real one does when the minute is spent. */
+    tooMany = 0;
+    /** Whether the instance claims to hold a blob's bytes already, so nothing is sent for it. */
+    deduplicates = false;
+    private server: Server | undefined;
+    url = "";
 
-    beforeEach(async () => {
-        created = [];
-        conflictOn = new Set();
-        server = createServer((request, response) => {
+    async start(): Promise<void> {
+        this.server = createServer((request, response) => {
             const chunks: Buffer[] = [];
             request.on("data", (chunk: Buffer) => chunks.push(chunk));
             request.on("end", () => {
-                const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as {
-                    id: string;
-                    parentId: string;
-                    title: string;
+                const path = (request.url ?? "").split("?")[0] ?? "";
+                const raw = Buffer.concat(chunks);
+                const say = (status: number, body: unknown, headers: Record<string, string> = {}): void => {
+                    response.writeHead(status, { "content-type": "application/json", ...headers });
+                    response.end(JSON.stringify(body));
                 };
-                if (conflictOn.has(body.id)) {
-                    response.writeHead(409, { "content-type": "application/json" });
-                    response.end(JSON.stringify({ code: "conflict" }));
+
+                if (this.tooMany > 0 && request.method !== "GET") {
+                    this.tooMany -= 1;
+                    // What the platform sends: how long the window has left, and nothing else useful.
+                    say(
+                        429,
+                        { error: { code: "too_many", message: "Too many requests" } },
+                        {
+                            "x-ratelimit-limit": "600",
+                            "x-ratelimit-remaining": "0",
+                            "x-ratelimit-reset": "37"
+                        }
+                    );
                     return;
                 }
-                created.push(body);
-                response.writeHead(200, { "content-type": "application/json" });
-                response.end(JSON.stringify({ id: body.id }));
+
+                if (request.method === "POST" && path === "/api/containers") {
+                    const body = JSON.parse(raw.toString("utf8") || "{}") as { id: string };
+                    if (this.conflictOn.has(body.id)) {
+                        say(409, { error: { code: "conflict", message: "A container with that id already exists" } });
+                        return;
+                    }
+                    const refusal = this.refuse.get(body.id);
+                    if (refusal) {
+                        say(400, { error: { code: "bad_request", message: refusal } });
+                        return;
+                    }
+                    this.created.push(body as never);
+                    say(201, { id: body.id }, { "x-ratelimit-limit": "600", "x-ratelimit-remaining": "599" });
+                    return;
+                }
+                if (request.method === "PATCH" && path.startsWith("/api/containers/")) {
+                    this.patched.push({
+                        id: path.slice("/api/containers/".length),
+                        body: JSON.parse(raw.toString("utf8") || "{}") as Record<string, unknown>
+                    });
+                    say(200, {});
+                    return;
+                }
+                if (request.method === "POST" && path === "/api/blobs") {
+                    const body = JSON.parse(raw.toString("utf8") || "{}") as Record<string, unknown>;
+                    this.tickets.push(body);
+                    say(201, {
+                        blob: { id: blobId },
+                        upload: this.deduplicates
+                            ? null
+                            : {
+                                  url: `/api/blobs/${blobId}/content`,
+                                  method: "PUT",
+                                  headers: { "content-type": String(body.contentType) }
+                              }
+                    });
+                    return;
+                }
+                if (request.method === "PUT" && path.endsWith("/content")) {
+                    this.uploaded.push({ id: path.split("/")[3] ?? "", body: raw });
+                    say(200, { id: blobId, status: "ready" });
+                    return;
+                }
+                say(404, { error: { code: "not_found", message: "no such route" } });
             });
         });
-        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-        const address = server.address();
-        url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+        await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
+        const address = this.server.address();
+        this.url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    }
+
+    async stop(): Promise<void> {
+        await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+    }
+}
+
+describe("restoring into a fresh installation", () => {
+    let server: NewServer;
+    /** Every wait the push made, so a test can prove it waited without spending the time. */
+    let waits: number[];
+
+    const push = (containers: readonly StoredContainer[], extra: Partial<Parameters<typeof restore>[0]> = {}) =>
+        restore({
+            serverUrl: server.url,
+            token: "a-token",
+            containers,
+            rootId: "01a0-new-root",
+            log,
+            sleep: async (ms) => {
+                waits.push(ms);
+            },
+            ...extra
+        });
+
+    beforeEach(async () => {
+        waits = [];
+        server = new NewServer();
+        await server.start();
     });
 
     afterEach(async () => {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await server.stop();
     });
 
     /**
@@ -178,62 +445,177 @@ describe("restoring into a fresh installation", () => {
      */
     it("keeps the ids, and makes parents before children", async () => {
         const adopted: string[] = [];
-        const result = await restore({
-            serverUrl: url,
-            token: "a-token",
-            containers: snapshots.containers(),
-            rootId: "01a0-new-root",
-            log,
-            onRestored: (id) => adopted.push(id)
-        });
+        const result = await push(snapshots.containers(), { onRestored: (id: string) => adopted.push(id) });
 
         expect(result.failed).toEqual([]);
-        expect(created.map((container) => container.id)).toEqual([folderId, pageId]);
-        expect(created[1]?.parentId).toBe(folderId);
+        expect(server.created.map((container) => container.id)).toEqual([folderId, pageId, siteId, wikiPageId, linkId]);
+        expect(server.created[1]?.parentId).toBe(folderId);
         // Everything that now exists has its document pushed after it — including the folder, which
         // has none, because "the row exists" says nothing about what is in it.
-        expect(adopted).toEqual([folderId, pageId]);
+        expect(adopted).toContain(folderId);
+        expect(adopted).toContain(pageId);
+    });
+
+    /** ADR 0120: a container is restored as what it is. */
+    it("sends the configuration, the link and the colour with the container", async () => {
+        await push(snapshots.containers());
+
+        expect(server.created.find((container) => container.id === siteId)?.config).toEqual({
+            url: "https://wiki.example.org",
+            auth: "password",
+            username: "me"
+        });
+        expect(server.created.find((container) => container.id === wikiPageId)?.config).toEqual({
+            pageId: 1,
+            revisionId: 7
+        });
+        expect(server.created.find((container) => container.id === linkId)?.linkTo).toBe(pageId);
+        expect(server.patched).toEqual([{ id: folderId, body: { color: "teal" } }]);
+    });
+
+    /** A link is refused unless what it points at is readable, so the target goes first. */
+    it("makes a link after the container it points at", async () => {
+        const containers = snapshots.containers();
+        const link = containers.find((container) => container.id === linkId)!;
+        // Worst case: the link is first in the list and its target is last.
+        const shuffled = [link, ...containers.filter((container) => container.id !== linkId)];
+
+        await push(shuffled);
+
+        const order = server.created.map((container) => container.id);
+        expect(order.indexOf(pageId)).toBeLessThan(order.indexOf(linkId));
+    });
+
+    it("uploads the files, and sends nothing for bytes the instance already has", async () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+        const read = Snapshots.read(out);
+
+        const result = await push(read.containers, { blobs: read.blobs });
+
+        expect(result.files).toBe(1);
+        expect(result.failed).toEqual([]);
+        expect(server.tickets).toEqual([
+            expect.objectContaining({ containerId: pageId, sha256: "a".repeat(64), role: "content", safety: "safe" })
+        ]);
+        expect(server.uploaded[0]?.body.toString("utf8")).toBe("the report");
+
+        // The second run: the platform recognises the digest, so the reference is recorded and no
+        // bytes cross the wire.
+        server.deduplicates = true;
+        const again = await push(read.containers, { blobs: read.blobs });
+        expect(again.files).toBe(0);
+        expect(server.uploaded).toHaveLength(1);
     });
 
     it("puts a container whose parent is not in the copy under the new root", async () => {
         // As if only the page had ever been seen: its parent is a container this machine never held.
-        await restore({
-            serverUrl: url,
-            token: "a-token",
-            containers: [
-                {
-                    id: pageId,
-                    type: "document",
-                    title: "Notes",
-                    icon: null,
-                    parentId: "01a0-never-seen",
-                    updatedAt: "2026-08-19T10:00:00.000Z"
-                }
-            ],
-            rootId: "01a0-new-root",
-            log
-        });
+        await push([
+            {
+                id: pageId,
+                type: "document",
+                title: "Notes",
+                icon: null,
+                parentId: "01a0-never-seen",
+                updatedAt: "2026-08-19T10:00:00.000Z"
+            }
+        ]);
 
-        expect(created[0]?.parentId).toBe("01a0-new-root");
+        expect(server.created[0]?.parentId).toBe("01a0-new-root");
+    });
+
+    /**
+     * A loop between two containers used to lose both: each was sent to the other as a parent, and
+     * neither existed. What decides now is whether the parent was actually made.
+     */
+    it("files a loop at the root rather than losing it", async () => {
+        const a = "01a00000-0000-7000-8000-000000000a0a";
+        const b = "01a00000-0000-7000-8000-000000000b0c";
+        const result = await push([
+            { id: a, type: "directory", title: "A", icon: null, parentId: b, updatedAt: "2026-08-19T10:00:00.000Z" },
+            { id: b, type: "directory", title: "B", icon: null, parentId: a, updatedAt: "2026-08-19T10:00:00.000Z" }
+        ]);
+
+        expect(result.created).toBe(2);
+        expect(result.failed).toEqual([]);
+        // Whichever of the two the walk reaches first is filed at the root; the other goes under it.
+        expect(server.created[0]?.parentId).toBe("01a0-new-root");
+        expect(server.created[1]?.parentId).toBe(server.created[0]?.id);
+    });
+
+    /** The children of a container that could not be made are filed at the root, not lost with it. */
+    it("does not lose the children of a container the server refused", async () => {
+        server.refuse.set(folderId, "A Directory cannot be put inside a Directory.");
+
+        const result = await push(snapshots.containers());
+
+        expect(result.failed[0]).toEqual({
+            id: folderId,
+            reason: "A Directory cannot be put inside a Directory. (400)"
+        });
+        expect(server.created.find((container) => container.id === pageId)?.parentId).toBe("01a0-new-root");
     });
 
     /** Restoring tens of gigabytes over a home connection will be interrupted. */
     it("is resumable: what is already there is left alone and still pushed", async () => {
-        conflictOn.add(folderId);
+        server.conflictOn.add(folderId);
 
         const adopted: string[] = [];
-        const result = await restore({
-            serverUrl: url,
-            token: "a-token",
-            containers: snapshots.containers(),
-            rootId: "01a0-new-root",
-            log,
-            onRestored: (id) => adopted.push(id)
-        });
+        const result = await push(snapshots.containers(), { onRestored: (id: string) => adopted.push(id) });
 
         expect(result.skipped).toBe(1);
-        expect(result.created).toBe(1);
+        expect(result.created).toBe(4);
         expect(result.failed).toEqual([]);
         expect(adopted).toContain(folderId);
+    });
+
+    /**
+     * The write budget is a minute long and an instance is bigger than a minute (ADR 0120). This used
+     * to be counted as a failure, which made a restore stop at the limit **for ever**: the next
+     * attempt spent the same budget being told the first six hundred were already there.
+     */
+    it("waits out the server's rate limit and carries on", async () => {
+        server.tooMany = 2;
+
+        const result = await push(snapshots.containers());
+
+        expect(result.created).toBe(5);
+        expect(result.failed).toEqual([]);
+        // The reset the server named, plus the second that stops it asking again a moment too early.
+        expect(waits).toEqual([38_000, 38_000]);
+    });
+
+    it("gives up on one container after being refused too many times", async () => {
+        server.tooMany = 40;
+
+        const result = await push([snapshots.containers()[0]!]);
+
+        expect(result.created).toBe(0);
+        expect(result.failed[0]?.reason).toContain("429");
+    });
+
+    /**
+     * A copy holds what the account could read, and ownership follows the tree (ADR 0116) — so what
+     * somebody shared is now this person's. Counted and reported rather than discovered later.
+     */
+    it("says how much of what it pushed belonged to somebody else", async () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+        const read = Snapshots.read(out);
+
+        const result = await push(read.containers, { account: read.account });
+
+        expect(result.inherited).toBe(1);
+    });
+
+    /** A failure a person can act on says what the server said, not only what it answered. */
+    it("reports the server's own words when it refuses", async () => {
+        server.refuse.set(wikiPageId, "A Wiki page cannot be put inside a Directory.");
+
+        const result = await push(snapshots.containers().filter((container) => container.id === wikiPageId));
+
+        expect(result.failed).toEqual([
+            { id: wikiPageId, reason: "A Wiki page cannot be put inside a Directory. (400)" }
+        ]);
     });
 });

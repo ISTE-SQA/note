@@ -575,3 +575,93 @@ variable "encryption_key" {
     error_message = "encryption_key is now secrets_key, and sets SECRETS_KEY rather than ENCRYPTION_KEY, which nothing in the server reads. It must be 32 bytes base64: openssl rand -base64 32."
   }
 }
+
+# ---------------------------------------------------------------------------------------------
+# Backups (backup.tf)
+# ---------------------------------------------------------------------------------------------
+
+variable "enable_backups" {
+  description = <<-EOT
+    Continuous backup of Postgres (base backups plus archived WAL) and a periodic copy of the blob
+    store. On by default: an instance whose backups nobody switched on is the one failure in this
+    configuration that is invisible until the day it is not recoverable.
+
+    Turning it off removes the archive destination from the Cluster as well as the schedules, which
+    is the only safe way to turn it off — a Postgres left archiving to a bucket nothing maintains
+    fills its data volume with WAL it is not allowed to recycle.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "backup_endpoint_url" {
+  description = <<-EOT
+    S3 endpoint the backups are written to. Empty means the instance's own rustfs, in `backup_bucket`.
+
+    **What that default is worth, stated plainly:** it protects against everything that goes wrong
+    inside the software — a bad migration, a delete nobody meant, a bug that eats a table — and
+    against nothing that goes wrong under it, because rustfs is a StatefulSet on the same node with a
+    PVC from the same StorageClass. A disk takes the database and its backups together. Point this at
+    object storage somewhere else for a deployment where that matters.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "backup_bucket" {
+  description = "Bucket the backups go in. Created automatically only when backup_endpoint_url is empty (this deployment does not own an external store)."
+  type        = string
+  default     = "note-backups"
+}
+
+variable "backup_access_key_id" {
+  description = "Credentials for backup_endpoint_url. Empty reuses the instance's own object-storage credentials, which is right only while the destination is its own rustfs."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "backup_secret_access_key" {
+  description = "See backup_access_key_id."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "backup_schedule" {
+  description = <<-EOT
+    When the Postgres base backup runs. **Six fields, not five** — CloudNativePG uses robfig cron,
+    whose leading field is seconds, and a five-field expression is accepted and means something an
+    hour away from what it looks like. The default is 02:30 daily.
+  EOT
+  type        = string
+  default     = "0 30 2 * * *"
+
+  validation {
+    condition     = length(split(" ", trimspace(var.backup_schedule))) == 6
+    error_message = "backup_schedule needs six fields (seconds first): CloudNativePG uses robfig cron, and a five-field expression silently means a different time."
+  }
+}
+
+variable "rustfs_backup_schedule" {
+  description = "When the blob store is copied. Ordinary five-field Kubernetes CronJob syntax — this one is a CronJob, not a CNPG ScheduledBackup. Default 03:30 daily, after the base backup."
+  type        = string
+  default     = "30 3 * * *"
+
+  validation {
+    condition     = length(split(" ", trimspace(var.rustfs_backup_schedule))) == 5
+    error_message = "rustfs_backup_schedule is a Kubernetes CronJob schedule and takes five fields, unlike backup_schedule."
+  }
+}
+
+variable "backup_retention" {
+  description = "How long CloudNativePG keeps base backups and the WAL belonging to them. One knob for both, so the archive can never hold a base backup whose WAL has been swept."
+  type        = string
+  default     = "30d"
+}
+
+variable "rclone_image" {
+  description = "The image the blob-store copy runs in."
+  type        = string
+  default     = "rclone/rclone:1.75.0"
+}

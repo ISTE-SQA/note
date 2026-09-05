@@ -406,9 +406,102 @@ containers directory 540 MB on the development box before anyone looked.
 
 ## Backups
 
-Not here yet — PLAN.md Milestone 11 item 3. CloudNativePG can do continuous backup to object storage
-with a `Backup`/`ScheduledBackup`, which is the natural place to start, and rustfs needs its own
-answer alongside it.
+On by default (`enable_backups`), and `backup.tf` is the whole of it. ADR 0122 has the reasoning; this
+is what an operator needs.
+
+**Postgres is continuous.** A base backup on `backup_schedule` (02:30 daily) with WAL archived between
+them, so recovery is to any point in time within `backup_retention` (30 days). It carries the CRDT
+history too — `crdt_update.payload` and `crdt_snapshot.payload` are `bytea` columns, so there is no
+separate CRDT backup and no way for rows and documents to be restored to different moments.
+
+**Blobs are a periodic copy**, on `rustfs_backup_schedule` (03:30 daily), by an `rclone copy` CronJob.
+`copy`, never `sync`: the blob store is content-addressed and append-only, so a mirror that propagated
+deletions would propagate exactly the mistake a backup exists to survive.
+
+**Where they go, and what that is worth.** `backup_endpoint_url` defaults to the instance's own
+rustfs, in `note-backups`. That protects against everything that goes wrong inside the software — a
+bad migration, a delete nobody meant — and against **nothing** that goes wrong under it: rustfs is a
+StatefulSet on the same node with a PVC from the same StorageClass, and a disk takes the database and
+its backups together. Point `backup_endpoint_url`, `backup_bucket` and the two `backup_*` credentials
+at storage somewhere else for a deployment where that matters. Nothing else changes.
+
+**`backup_schedule` has six fields.** CloudNativePG's `ScheduledBackup` uses robfig cron, whose
+leading field is seconds; a five-field expression is accepted by the API and runs an hour away from
+where it looks. `rustfs_backup_schedule` is an ordinary Kubernetes CronJob and takes five. A
+validation on each refuses the other one's shape, because nothing else would.
+
+### Checking that it works
+
+```
+kubectl -n note get scheduledbackup note-pg-nightly
+kubectl -n note get backup                     # phase should reach `completed`
+kubectl -n note get cluster note-pg -o jsonpath='{.status.conditions}' | tr ',' '\n' | grep -i archiv
+kubectl -n note get cronjob note-rustfs-backup
+```
+
+`ContinuousArchiving` is the condition to watch, and it is the one that fails quietly: if the bucket
+is missing or the credentials are wrong, every archive command fails, Postgres may not recycle a
+segment it has not archived, and `pg_wal` grows on the data volume until the database stops. A missing
+backup bucket is not "no backups", it is an outage on a timer — which is why the bucket is a Job the
+Cluster depends on.
+
+### Restoring
+
+**Read ADR 0122 first, because the mental model is wrong by default.** A restore is not a rollback.
+Every open tab and every desktop app is a Loro peer holding its own copy; on reconnect they send the
+server everything it is missing and the CRDT merges it, so they _heal the server forward_. Content
+edited by somebody whose tab is still open largely comes back on its own — and, the same property
+seen from the other side, **a deletion between the backup and the restore does not stay deleted** if
+any peer still holds the document, and the desktop outbox will replay mutations whose
+`idempotency_record` the restore rewound.
+
+So the first step is not a command:
+
+0. **Take it down and tell people.** `kubectl -n note scale deploy/note-server --replicas=0` drops
+   every sync socket. Restoring underneath live peers is what turns a known loss into an
+   unpredictable merge.
+
+1. **Restore Postgres by bootstrapping a new Cluster from the archive**, which is how CNPG does it —
+   it never writes into an existing one. Same `barmanObjectStore` block, a new name, and either
+   `recoveryTarget` for a point in time or nothing for the latest:
+
+   ```yaml
+   apiVersion: postgresql.cnpg.io/v1
+   kind: Cluster
+   metadata: { name: note-pg-restored, namespace: note }
+   spec:
+     instances: 1
+     imageName: ghcr.io/cloudnative-pg/postgresql:17.6
+     bootstrap:
+       recovery:
+         source: note-pg
+         # recoveryTarget: { targetTime: "2026-09-05 14:00:00.00000+02" }
+     externalClusters:
+       - name: note-pg
+         barmanObjectStore:
+           destinationPath: s3://note-backups/postgres
+           endpointURL: http://note-rustfs.note.svc.cluster.local:9000
+           s3Credentials:
+             accessKeyId: { name: note-backup, key: ACCESS_KEY_ID }
+             secretAccessKey: { name: note-backup, key: SECRET_ACCESS_KEY }
+           wal: { compression: gzip }
+   ```
+
+   The same manifest with a throwaway name is also how the restore is **rehearsed**, which is the
+   thing that actually has to be practised: CNPG reports a `Backup` as `completed` on the basis of its
+   own upload, which says nothing about whether Postgres can start from it.
+
+2. **Then the blobs**, in that order. A `blob` row without its bytes is a download that fails; bytes
+   without a row are invisible and cost only storage, so the gap is spent on the harmless side.
+   Reverse the two remotes in the CronJob's command to copy back.
+
+3. **Point the instance at the restored database and bring it up.** `note-pg-restored` produces its
+   own `-app` secret; either repoint `local.database_url` at it or promote it by renaming, then scale
+   `note-server` back up.
+
+The one number worth knowing before the day: the development instance's database is about 10 MB with
+92,593 containers in it, so a base backup is seconds and the archive is small. What takes the time is
+deciding, not copying.
 
 ## Testing it locally
 

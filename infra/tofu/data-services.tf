@@ -21,7 +21,7 @@ resource "kubectl_manifest" "postgres" {
       namespace = local.namespace
       labels    = local.labels
     }
-    spec = {
+    spec = merge({
       instances = var.postgres_instances
       imageName = var.postgres_image
 
@@ -48,10 +48,15 @@ resource "kubectl_manifest" "postgres" {
       }
 
       enableSuperuserAccess = false
-    }
+    }, local.postgres_backup_spec)
   })
 
   wait_for_rollout = false
+
+  # The bucket has to exist before Postgres starts archiving into it, or every WAL archive fails and
+  # the segments pile up on the data volume until it is full — which is the standard way a database
+  # with backups switched on dies of them. See backup.tf.
+  depends_on = [kubernetes_job_v1.ensure_backup_bucket]
 }
 
 # The operator generates this: username, password, dbname, and a ready-made `uri` pointing at the

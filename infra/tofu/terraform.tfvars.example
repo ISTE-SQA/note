@@ -32,6 +32,16 @@ registry_password_bcrypt = ""
 # Until 2026-09-05 these defaulted to `noteaccess` / `notesecret`, the development compose file's
 # values, and this file did not mention them — so the path of least resistance deployed a bucket
 # whose credentials are published in this repository.
+#
+# **Migrating an instance that was deployed before that.** Leaving these empty now generates a new
+# pair, and the plan will show `kubernetes_secret.app` updated in place — which is rustfs's *root*
+# credentials as well as the server's, so rustfs restarts holding a different key. To rotate
+# deliberately, apply and then confirm the server can still read a blob. To not rotate yet, pin the
+# old values here and change them when you mean to:
+#   s3_access_key_id     = "noteaccess"
+#   s3_secret_access_key = "notesecret"
+# Pinning them is refused by a validation, on purpose — those two strings are in this repository. If
+# that is genuinely where your instance is, rotate rather than pin.
 # s3_access_key_id     = ""
 # s3_secret_access_key = ""
 

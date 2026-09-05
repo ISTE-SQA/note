@@ -36,9 +36,14 @@ locals {
     PORT          = "8080"
     PUBLIC_ORIGIN = local.public_origin
 
-    # One hop, the gateway. Higher and a client could spoof its own address by adding
-    # X-Forwarded-For entries, which is what the login rate limit is keyed on.
-    TRUST_PROXY_HOPS = "1"
+    # The gateway's pod is the immediate peer, so the pod network is who may say what a client's
+    # address is. This was TRUST_PROXY_HOPS = "1" until 2026-09-05, on the belief that skipping one
+    # hop read an entry only the gateway could have written — but a hop count never checks who
+    # connected, so a request that reached the server pod directly (anything else in the cluster,
+    # under the flat network Kubernetes requires) had its own forged X-Forwarded-For skipped back
+    # through in exactly the same way. fastify disabled the mode in 5.12.1; this is the replacement
+    # it names. Same variable as the renderer's allowlist, and for the same reason.
+    TRUSTED_PROXIES = var.pod_cidr
 
     RENDER_SERVICE_ALLOWED_IPS = var.pod_cidr
 

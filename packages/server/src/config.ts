@@ -171,19 +171,45 @@ const configSchema = z
          */
         API_READ_RATE_LIMIT: z.coerce.number().int().min(60).max(10_000_000).default(30_000),
         /**
-         * How many reverse proxies sit in front of this process. `0` — the default — means none, and
-         * `request.ip` is then the address of the socket.
+         * The addresses `X-Forwarded-*` may be believed from: the reverse proxies that actually sit
+         * in front of this process, as IPs or CIDR blocks, comma-separated. Empty — the default —
+         * trusts nobody, and `request.ip` is the address of the socket.
          *
-         * It is a *count* rather than a boolean because that is the only form of the question with a
-         * safe answer. `trustProxy: true` takes the leftmost entry of `X-Forwarded-For`, which is a
-         * header the client writes: every address-keyed limit in the system, login included, was then
-         * bypassed by varying it, and the rate limiting looked like it was working the whole time.
-         * A count makes the platform skip exactly the hops it is actually behind and read the address
-         * that its own proxy appended, which no client can forge.
+         * **This used to be `TRUST_PROXY_HOPS`, a count, and the count was the unsafe form.** The
+         * reasoning it carried was that `trustProxy: true` reads the leftmost `X-Forwarded-For`
+         * entry, which is a header the client writes, so every address-keyed limit here — login
+         * above all — was one forged header away from being unlimited; and that skipping a known
+         * number of hops instead reads the entry the deployment's own proxy appended, which no
+         * client can forge. The first half is right. The second does not follow, and fastify
+         * disabled the mode outright in 5.12.1 (GHSA-3m5p-2c4r-xxw2) with the one-line reason: a hop
+         * count **cannot validate the immediate peer**. Nothing in it asks who is connecting. A
+         * client that reaches this process directly and sends its own `X-Forwarded-For: a, b` is a
+         * client whose forged entries the count walks back through exactly as if a proxy had written
+         * them, and one hop of skipping is one entry of forgery.
          *
-         * Set it to the number of proxies you actually have — usually 1.
+         * Validating the peer is the whole of the fix, and it is what a list of addresses does: an
+         * `X-Forwarded-For` arriving from a machine that is not on this list is not read at all. In
+         * Kubernetes the immediate peer is the gateway's pod, so the pod network is the answer and
+         * the deployment passes `pod_cidr`. Behind nginx on the same host it is `127.0.0.1`.
+         *
+         * Getting it *wrong* is safe in the direction that matters: too narrow a list means every
+         * request looks like it comes from the proxy, so the limits are shared and too strict. Too
+         * wide is what this variable exists to prevent, which is why it has no permissive default.
          */
-        TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
+        TRUSTED_PROXIES: z
+            .string()
+            .default("")
+            .transform((value) =>
+                value
+                    .split(",")
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry.length > 0)
+            ),
+        /**
+         * Removed, and declared so that it can be **refused**. See {@link TRUSTED_PROXIES}; the check
+         * is in the `superRefine` below.
+         */
+        TRUST_PROXY_HOPS: z.string().optional(),
         /**
          * Login attempts per minute, counted per address **and** account. Thirty stops credential
          * stuffing (which needs thousands) without getting in the way of anything a human does — and
@@ -328,6 +354,21 @@ const configSchema = z
                 code: "custom",
                 path: ["AUTH_SECRET"],
                 message: "AUTH_SECRET must be at least 32 characters outside development"
+            });
+        }
+        // Refused rather than ignored. An instance that still sets the old variable is an instance
+        // somebody configured on purpose to be behind a proxy, and silently dropping it would leave
+        // every address-keyed limit keyed on the proxy's own address — one bucket for the world —
+        // with the configuration still saying what it used to mean. See TRUSTED_PROXIES.
+        if (value.TRUST_PROXY_HOPS !== undefined) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["TRUST_PROXY_HOPS"],
+                message:
+                    "TRUST_PROXY_HOPS is gone: a hop count cannot validate the immediate peer, so a " +
+                    "direct client could forge the entries it skipped (fastify GHSA-3m5p-2c4r-xxw2). " +
+                    "Set TRUSTED_PROXIES to the addresses or CIDR blocks your proxies connect from " +
+                    "— the pod network in Kubernetes, 127.0.0.1 behind a local nginx."
             });
         }
     });

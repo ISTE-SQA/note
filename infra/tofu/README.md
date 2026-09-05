@@ -179,7 +179,7 @@ spec:
         # Without this, k3s's ServiceLB hands Traefik the node's own CNI address as the client's, so
         # every request in the world arrives from 10.42.0.1. The login rate limit is keyed per
         # address (`LOGIN_RATE_LIMIT`), which then makes it one bucket for everybody, and
-        # `TRUST_PROXY_HOPS = 1` cannot recover an address the proxy never saw.
+        # no `TRUSTED_PROXIES` list can recover an address the proxy never saw.
         externalTrafficPolicy: Local
 
 # EOF
@@ -312,6 +312,15 @@ its own, and the two drifted the moment a backend was added.
   differently from every database the tests ran against.
 - **`/api/internal/` is not published at all**, and the pod-network allowlist that used to guard it
   never worked on k3s. See [Publishing it](#publishing-it).
+- **`TRUST_PROXY_HOPS` was the unsafe mode, not the safe one.** It replaced `trustProxy: true` on the
+  argument that skipping a known number of hops reads the `X-Forwarded-For` entry the gateway itself
+  appended. It does not: a hop count never validates the immediate peer, so anything that reaches the
+  server pod without going through the gateway — which, on Kubernetes' flat pod network, is every
+  other pod — could send its own `X-Forwarded-For` and have it skipped back through identically.
+  fastify disabled the mode in 5.12.1 (GHSA-3m5p-2c4r-xxw2). The variable is `TRUSTED_PROXIES` now,
+  a list of addresses or CIDR blocks, and this configuration sets it to `pod_cidr`; the server
+  refuses to start if the old name is still present, because dropping it silently would key every
+  limit on the gateway's own address and give the whole world one bucket.
 - **The object store's credentials defaulted to the development pair.** `s3_access_key_id` and
   `s3_secret_access_key` were `noteaccess` and `notesecret` — `infra/docker-compose.yaml`'s values,
   published in this repository — and `terraform.tfvars.example` said "everything without a default is

@@ -91,13 +91,19 @@ export interface BuildOptions {
 export async function buildApp(config: Config, options: BuildOptions = {}): Promise<App> {
     const server = fastify({
         logger: loggerOptions(config),
-        // **A hop count, not `true`.** `trustProxy: true` makes `request.ip` the leftmost entry of
-        // `X-Forwarded-For`, and that is a header the client writes — so every address-keyed limit
-        // here, login included, was one forged header away from being unlimited, while looking from
-        // the outside exactly like a limit that worked. A count skips the proxies this deployment
-        // actually has and reads the address the last of them appended. Zero, the default, means
-        // there is no proxy and the socket's own address is the answer.
-        trustProxy: config.TRUST_PROXY_HOPS,
+        // **Named proxies, not `true` and not a hop count.** `trustProxy: true` makes `request.ip`
+        // the leftmost entry of `X-Forwarded-For`, a header the client writes, so every
+        // address-keyed limit here — login included — would be one forged header away from being
+        // unlimited while looking from the outside exactly like a limit that worked. This was a hop
+        // count for the same reason and it was not enough: a count never asks *who is connecting*,
+        // so a client reaching this process directly has its own forged entries skipped back through
+        // exactly as if a proxy had written them (fastify GHSA-3m5p-2c4r-xxw2, which disabled the
+        // mode). A list validates the immediate peer, which is the property the other two lack.
+        //
+        // `false` for an empty list rather than `[]`: an empty array is a list that matches nothing,
+        // which is the same answer, but `false` is the one fastify documents for "there is no proxy"
+        // and is what the default configuration means.
+        trustProxy: config.TRUSTED_PROXIES.length > 0 ? config.TRUSTED_PROXIES : false,
         bodyLimit: 1024 * 1024,
         logController: new LogController({
             // Health probes fire every few seconds forever; logging them buries everything else.

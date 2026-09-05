@@ -78,4 +78,29 @@ describe("loadConfig", () => {
         } as NodeJS.ProcessEnv);
         expect(config.RENDER_SERVICE_ALLOWED_IPS).toEqual(["10.0.0.0/8", "192.168.4.7"]);
     });
+
+    it("parses the trusted proxies as a list, and trusts nobody by default", () => {
+        expect(loadConfig({ ...base } as NodeJS.ProcessEnv).TRUSTED_PROXIES).toEqual([]);
+        const config = loadConfig({
+            ...base,
+            TRUSTED_PROXIES: "10.42.0.0/16, 127.0.0.1"
+        } as NodeJS.ProcessEnv);
+        expect(config.TRUSTED_PROXIES).toEqual(["10.42.0.0/16", "127.0.0.1"]);
+    });
+
+    /**
+     * The hop count is gone because it could not validate the immediate peer — a client reaching the
+     * process directly had its own forged `X-Forwarded-For` entries skipped back through exactly as
+     * if a proxy had written them (fastify GHSA-3m5p-2c4r-xxw2).
+     *
+     * Refused rather than ignored, and that is the half worth a test. An instance still setting it is
+     * one somebody deliberately put behind a proxy; quietly dropping the value would key every
+     * address-keyed limit on the proxy's own address, which is one bucket for everybody — the exact
+     * failure `LOGIN_RATE_LIMIT` exists to prevent, arrived at by fixing a security bug.
+     */
+    it("refuses to start on the removed hop count rather than ignoring it", () => {
+        expect(() => loadConfig({ ...base, TRUST_PROXY_HOPS: "1" } as NodeJS.ProcessEnv)).toThrow(/TRUSTED_PROXIES/);
+        // Zero meant "no proxy" and is still a value somebody set on purpose.
+        expect(() => loadConfig({ ...base, TRUST_PROXY_HOPS: "0" } as NodeJS.ProcessEnv)).toThrow(/TRUST_PROXY_HOPS/);
+    });
 });

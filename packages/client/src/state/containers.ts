@@ -718,15 +718,71 @@ export async function restore(id: string): Promise<void> {
 // --- reconciliation ---------------------------------------------------------------------------------
 
 /**
+ * Ids to re-read and levels to re-list, collected from the frames that arrived in the same moment.
+ *
+ * A change frame is one container, and the shell used to answer each one on its own the instant it
+ * landed: a `GET` for the container, or a whole listing of its level. That is right for a rename
+ * somebody made while you watched, and wrong for every way changes actually arrive — a mirror pass
+ * finishing, a bulk move, a workflow writing its results. Measured: **25 renames became 25 requests
+ * in every open window**, and 25 creations into one folder became 25 listings *of the same folder*,
+ * each one throwing away the answer the last had just fetched.
+ *
+ * So the frames of one burst are collected and answered together. The ids become one batch call
+ * (ADR 0059), and a level is listed once however many of its children changed.
+ */
+const pendingRefresh = new Set<string>();
+const pendingListings = new Set<string>();
+let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * How long the frames of one burst are collected before they are answered.
+ *
+ * Short enough to be invisible — well under the threshold where a change appearing in the sidebar
+ * reads as delayed — and it is never the local user's own edit that waits: a rename, a move and a
+ * delete all write the cache themselves and never learn about it from the socket. Long enough that
+ * everything arriving in the same moment is one request, which is the shape a burst has.
+ */
+const coalesceMs = 50;
+
+function scheduleReconcile(): void {
+    if (reconcileTimer !== undefined) {
+        return;
+    }
+    reconcileTimer = setTimeout(() => {
+        reconcileTimer = undefined;
+        void flushReconcile();
+    }, coalesceMs);
+}
+
+async function flushReconcile(): Promise<void> {
+    const listings = new Set(pendingListings);
+    pendingListings.clear();
+    // A container whose level is about to be listed is answered by that listing, so asking about it
+    // as well is the same row fetched twice.
+    const ids = [...pendingRefresh].filter((id) => {
+        const parentId = containersById.get(id)?.parentId;
+        return parentId === null || parentId === undefined || !listings.has(parentId);
+    });
+    pendingRefresh.clear();
+
+    await Promise.all([refreshAll(ids), ...[...listings].map((parentId) => loadChildren(parentId, true))]);
+}
+
+/**
  * `containerChanged` is broadcast to every connected client — the server cannot cheaply know who can
  * see what — so anything about a container we have not loaded is simply dropped here.
+ *
+ * What is *not* dropped is answered on a short delay rather than at once — see {@link pendingRefresh}.
+ * Everything that changes the cache without asking the server stays synchronous, because a row must
+ * leave the sidebar the moment it is deleted rather than fifty milliseconds later.
  */
 function reconcile(event: ContainerChanged): void {
     switch (event.change) {
         case "created":
         case "restored":
             if (event.parentId && loadedChildren.has(event.parentId)) {
-                void loadChildren(event.parentId, true);
+                pendingListings.add(event.parentId);
+                scheduleReconcile();
             } else if (event.parentId) {
                 // The level is not open, so there is nothing to refetch — but the parent has just
                 // gained its first child and must start drawing a chevron. Only a row that *has*
@@ -748,26 +804,34 @@ function reconcile(event: ContainerChanged): void {
                 containersById.set(event.containerId, { ...known, parentId: event.parentId });
             }
             if (previousParentId && previousParentId !== event.parentId && loadedChildren.has(previousParentId)) {
-                void loadChildren(previousParentId, true);
+                pendingListings.add(previousParentId);
             }
             if (event.parentId && loadedChildren.has(event.parentId)) {
-                void loadChildren(event.parentId, true);
+                pendingListings.add(event.parentId);
             }
+            scheduleReconcile();
             break;
         }
         case "updated":
         case "aclChanged":
             if (containersById.has(event.containerId)) {
-                void refresh(event.containerId);
+                pendingRefresh.add(event.containerId);
+                scheduleReconcile();
             } else if (event.parentId && loadedChildren.has(event.parentId)) {
                 // We have the level open but not this container — either a creation whose listing is
                 // still in flight, or something that just became visible to us. Refetch the level
                 // rather than drop the change, or the row keeps whatever title it was created with.
-                void loadChildren(event.parentId, true);
+                pendingListings.add(event.parentId);
+                scheduleReconcile();
             }
             break;
         case "deleted":
             if (containersById.has(event.containerId)) {
+                // Synchronously, and dropped from whatever the pending flush was going to ask about
+                // it: a deleted row must leave the sidebar now, and a `GET` for it afterwards would
+                // be *answered* — the platform keeps a soft-deleted row readable on purpose — leaving
+                // `cache` to refuse what this had just gone and asked for.
+                pendingRefresh.delete(event.containerId);
                 forget(event.containerId);
             }
             break;
@@ -779,17 +843,17 @@ function reconcile(event: ContainerChanged): void {
  *
  * This runs on every reconnect, over every container the tree is holding without a listing behind it
  * — a tab opened by its own link, anything under a collapsed parent — and that set grows with how
- * long the window has been used rather than with anything on screen. As a `Promise.all` of
- * {@link refresh} it was a burst of single `GET`s at the exact moment the network has just come back,
- * which is the worst moment to send one: the connection is fresh, its capacity is unknown, and the
+ * long the window has been used rather than with anything on screen. As a `Promise.all` of single
+ * `GET`s it was a burst at the exact moment the network has just come back, which is the worst moment
+ * to send one: the connection is fresh, its capacity is unknown, and the
  * frames the socket is about to replay are queued behind them.
  *
  * The **batch** route (ADR 0059), for the second reason it exists as well as the first: an orphan may
  * have been shared out from under this account while the socket was down, and asking about it one id
  * at a time answers that with a 404 and a red line in the console for something that is an ordinary
  * state of a product with sharing in it. Here "not yours any more" arrives as an id missing from the
- * map, which is the same information through a door that is not an exception — and is exactly what
- * {@link refresh} turns a 403 or a 404 into.
+ * map, which is the same information through a door that is not an exception, rather than as a 403 or
+ * a 404 this window can do nothing with.
  *
  * A request that fails outright forgets **nothing**. Absence is only an answer when the server
  * answered; a network that has dropped again mid-reconnect says nothing about who may read what, and
@@ -815,19 +879,6 @@ async function refreshAll(ids: readonly string[]): Promise<void> {
         } else {
             forget(id);
         }
-    }
-}
-
-async function refresh(id: string): Promise<void> {
-    try {
-        cache(await api.getContainer(id));
-    } catch (error) {
-        if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) {
-            // Access revoked or hard-deleted: it is no longer part of this user's tree.
-            forget(id);
-            return;
-        }
-        logger.warn("could not refresh container", id, error);
     }
 }
 

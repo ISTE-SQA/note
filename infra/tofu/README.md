@@ -324,10 +324,19 @@ its own, and the two drifted the moment a backend was added.
   `note-plugins-sync-*` Job runs. Nothing looked wrong, because the CSP and the shadow root are
   exactly what it exists to fail against. It is behind `NODE_ENV` now, and this configuration's Jobs
   run as `production`.
-- **`ENCRYPTION_KEY` is not a variable the server reads.** `SecretBox` reads `SECRETS_KEY`; the
-  config schema declares `ENCRYPTION_KEY` and no code consults it. An instance that set it was still
-  deriving the sealing key from `AUTH_SECRET` and had no way to find out. The variable here is
-  `secrets_key`, it must be 32 bytes base64, and the old name now fails the plan by name.
+- **`ENCRYPTION_KEY` was never a variable the server read.** `SecretBox` reads `SECRETS_KEY`; the
+  config schema declared `ENCRYPTION_KEY` and no code consulted it, so an instance that set it was
+  still deriving the sealing key from `AUTH_SECRET` and had no way to find out. The dead declaration
+  is gone as of 2026-09-05. The variable here is `secrets_key`, it must be 32 bytes base64, and the
+  old name fails the plan by name.
+
+  **What that key covers, since the old description overstated it.** `SecretBox` seals the values the
+  platform has to _produce_ again — a mailbox password handed to an IMAP server, its own copy of a
+  service token — and nothing else. CRDT blobs, uploaded blob payloads and the search index are
+  stored as they are. D3's "at rest" is therefore column-level here and **volume-level in the
+  cluster**: encrypting the CloudNativePG and rustfs PVCs is the StorageClass's job and this
+  configuration does not do it for you. `storage_class_name` is where that decision goes.
+
 - **`LLM_PROVIDER` defaults to `mock`.** A deployment with `llm_base_url`, `llm_api_key` and
   `llm_model` all filled in still answered every chat from the canned model until this set
   `LLM_PROVIDER = litellm`, which `llm_provider` now does by default.

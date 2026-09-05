@@ -262,8 +262,6 @@ const configSchema = z
         SEED_ADMIN_EMAIL: z.string().default("admin@note.local"),
         SEED_ADMIN_PASSWORD: z.string().default(""),
 
-        ENCRYPTION_KEY: z.string().default(""),
-
         /**
          * Plugin base URLs installed at boot if they are not installed already (Note.md §2.3).
          * Comma-separated. This is what makes a fresh checkout and the e2e suite turnkey — without it

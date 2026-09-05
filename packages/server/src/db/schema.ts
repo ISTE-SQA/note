@@ -316,7 +316,32 @@ export const containers = pgTable(
          * pending trash with it. The entry loses its owner and the retention clock keeps running,
          * which is the right end for both.
          */
-        deletedBy: uuid("deleted_by").references(() => users.id, { onDelete: "set null" })
+        deletedBy: uuid("deleted_by").references(() => users.id, { onDelete: "set null" }),
+        /**
+         * **The instance's clock, as this row last saw it** (ADR 0124).
+         *
+         * A single `bigint` drawn from `note_change_seq`, the sequence `crdt_update.seq` also draws
+         * from — so one number orders every change this platform makes to a container or to a
+         * document, and "what has happened since I last looked" is one comparison against one
+         * watermark rather than a question per table.
+         *
+         * **Set by a trigger, not by application code.** `rev` has to move on *every* write to this
+         * table or a reader that trusts it silently misses one, and there are more than thirty places
+         * that update a container — the tree reconciler, the projection, the mirrors, the sharing
+         * service. A `before insert or update` trigger cannot be forgotten by the next one. The
+         * trigger and the sequence are in the hand-written tail of `drizzle/0000_init.sql`, with the
+         * `COLLATE "C"`, because drizzle-kit models neither.
+         *
+         * **A timestamp would not do**, which is why this is not `updated_at`. Two transactions can
+         * commit in an order their clocks disagree about, two rows can share a millisecond, and a
+         * watermark that is a time is a watermark that quietly skips whatever landed inside its own
+         * resolution. A sequence has neither problem.
+         *
+         * **What it cannot do is report a removal.** A hard-deleted row is not there to have a `rev`,
+         * so "everything since N" can never mention it — see ADR 0124 on why the copy still needs a
+         * periodic full pass, and why the trash is what makes that rare.
+         */
+        rev: bigint("rev", { mode: "number" }).notNull().default(0)
     },
     (table) => [
         index("container_parent_sort_idx").on(table.parentId, table.sortKey),
@@ -334,6 +359,8 @@ export const containers = pgTable(
         index("container_trash_idx")
             .on(table.deletedBy, table.deletedAt)
             .where(sql`deleted_by is not null`),
+        // "Everything that changed since N", which is the only question asked of `rev`.
+        index("container_rev_idx").on(table.rev),
         // Read when a container is deleted, to find the links that pointed at it. Also almost all null.
         index("container_link_target_idx")
             .on(table.linkTargetId)

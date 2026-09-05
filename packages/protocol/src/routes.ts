@@ -112,6 +112,7 @@ export const routes = {
     containerBatch: { method: "GET", pattern: "/api/containers/batch", actor: "userOrService" },
     containerBlobs: { method: "GET", pattern: "/api/containers/:id/blobs", actor: "userOrService" },
     containerByType: { method: "GET", pattern: "/api/containers/by-type", actor: "service" },
+    containerChanges: { method: "GET", pattern: "/api/containers/changes", actor: "user" },
     containerCanEmbed: { method: "GET", pattern: "/api/containers/:id/can-embed", actor: "userOrService" },
     containerChildren: { method: "GET", pattern: "/api/containers/:id/children", actor: "userOrService" },
     containerContent: { method: "GET", pattern: "/api/containers/:id/content", actor: "userOrService" },

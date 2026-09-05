@@ -223,6 +223,27 @@ export async function loadOutbox(command?: { action: string; id?: string }): Pro
     outboxCount.value = answer.count ?? { waiting: 0, failed: 0 };
 }
 
+/**
+ * Follows the local copy from **outside** the settings dialog (ADR 0124).
+ *
+ * The copy's progress existed only inside Settings → Offline, which meant a walk making a hundred
+ * thousand requests was invisible to anyone not looking at that one tab — and the one line the app did
+ * show, "Nothing is waiting to be sent", is about the *outbox*: a true answer to a question nobody was
+ * asking. So the shell polls it slowly, always, and the rail says what is happening.
+ *
+ * Slowly on purpose: this is a background copy and a number that moves once every ten seconds is
+ * enough to say "something is happening". The settings panel keeps its own two-second poll for the
+ * bar, which is where a number worth watching belongs.
+ */
+export function watchCopy(): () => void {
+    if (!offlineSupported()) {
+        return () => {};
+    }
+    void loadOfflineState();
+    const timer = setInterval(() => void loadOfflineState(), 10_000);
+    return () => clearInterval(timer);
+}
+
 /** Follows the queue while a view is showing it; returns the unsubscribe. */
 export function watchOutbox(): () => void {
     void loadOutbox();

@@ -29,11 +29,12 @@ import {
     type RailItem
 } from "@/state/rail";
 import { reachability, reachabilityLabel } from "@/state/reachability";
+import { offlineState, watchCopy } from "@/lib/offline";
 import { openSettings } from "@/state/settings";
 import { sidebarVisible, toggleSidebar } from "@/state/shell";
 import type { ViewGroup } from "@note/protocol";
 import { Moon, Plus, Settings, Sun } from "@lucide/vue";
-import { computed, onMounted } from "vue";
+import { computed, onMounted, onUnmounted } from "vue";
 
 /**
  * The side rail — the leftmost column of the shell, always visible (Note.md §6.1).
@@ -58,6 +59,45 @@ import { computed, onMounted } from "vue";
  */
 
 /** One class for every non-view-group tile, so the rail reads as one column and not six buttons. */
+/**
+ * What the local copy is doing, on the one tile that already stands for "this session and this
+ * machine" (ADR 0124).
+ *
+ * The copy's progress used to exist only inside Settings → Offline, so a walk making a hundred
+ * thousand requests was invisible unless that one tab happened to be open — and the line the app *did*
+ * show while it ran, "Nothing is waiting to be sent", is about the outbox: a true answer to a question
+ * nobody was asking. This is the smallest honest fix: the dot the tile already draws for the
+ * connection gains a sibling state, and the tooltip says the number.
+ *
+ * Only in the desktop app; `watchCopy` stands down in a browser, where there is no copy.
+ *
+ * On the dot itself the copy **outranks** the connection while it runs, because busy is the more
+ * surprising of the two facts and the tooltip beside it still says both. A double quote in a comment
+ * inside the class expression ends the attribute, which is why this is here rather than there.
+ */
+const copying = computed(() => {
+    const progress = offlineState.value?.backfill;
+    return progress?.state === "running" || progress?.state === "waiting" ? progress : undefined;
+});
+
+const copyLabel = computed(() => {
+    const progress = copying.value;
+    if (!progress) {
+        return undefined;
+    }
+    if (progress.state === "waiting") {
+        return "Copying — waiting for the server's rate limit";
+    }
+    const known = Number.isFinite(progress.discovered) ? progress.discovered : 0;
+    return known > 0 ? `Copying ${progress.containers} of ${known}` : `Copying — ${progress.containers} so far`;
+});
+
+let stopCopyWatch: (() => void) | undefined;
+onMounted(() => {
+    stopCopyWatch = watchCopy();
+});
+onUnmounted(() => stopCopyWatch?.());
+
 const railButton = cn(
     "flex size-10 shrink-0 items-center justify-center rounded-lg text-foreground/70",
     "transition-colors hover:bg-accent hover:text-accent-foreground",
@@ -387,7 +427,7 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
                 <button
                     type="button"
                     :class="cn(railButton, 'relative')"
-                    :aria-label="`Settings and account — ${reachabilityLabel.toLowerCase()}`"
+                    :aria-label="`Settings and account — ${reachabilityLabel.toLowerCase()}${copyLabel ? `, ${copyLabel.toLowerCase()}` : ''}`"
                     data-testid="rail-settings"
                     @click="openSettings()"
                 >
@@ -409,7 +449,8 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
                                 'absolute right-0.5 bottom-0.5 rounded-full ring-2 ring-background transition-all',
                                 reachability === 'online' && 'size-1.5 bg-emerald-500/70',
                                 reachability === 'connecting' && 'size-2 animate-pulse bg-amber-500',
-                                reachability === 'offline' && 'size-2 bg-red-500'
+                                reachability === 'offline' && 'size-2 bg-red-500',
+                                copying && 'size-2 animate-pulse bg-sky-500'
                             )
                         "
                         aria-hidden="true"
@@ -418,7 +459,10 @@ const onNewPage = computed(() => activeGroupId.value === undefined);
                     />
                 </button>
             </TooltipTrigger>
-            <TooltipContent side="right">Settings and account · {{ reachabilityLabel }}</TooltipContent>
+            <TooltipContent side="right">
+                Settings and account · {{ reachabilityLabel }}
+                <template v-if="copyLabel"> · {{ copyLabel }}</template>
+            </TooltipContent>
         </Tooltip>
     </nav>
 </template>

@@ -196,6 +196,13 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerSecretsSet: needsServer,
     containerSecretsStatus: needsServer,
     containerByType: needsServer,
+    /*
+     * The change feed (ADR 0124), and `server` is the only answer that means anything: it is a
+     * question *about* the server — what has happened there since this machine last looked — so a copy
+     * of yesterday's answer is not a stale version of it, it is a different question. The walk asks
+     * this one when there is a server and skips it entirely when there is not.
+     */
+    containerChanges: needsServer,
 
     // --- the people on this instance ----------------------------------------------------------
     /*

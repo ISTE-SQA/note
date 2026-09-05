@@ -125,7 +125,20 @@ export class Projection {
         await this.flushing;
     }
 
-    /** Forgets one container, for a delete the shell has seen. */
+    /** Every container this copy holds a row for. What the walk's removal sweep compares against. */
+    async known(): Promise<string[]> {
+        const rows = await this.db.query<{ id: string }>("select id from container");
+        return rows.map((row) => row.id);
+    }
+
+    /**
+     * Forgets one container: the row and its searchable body.
+     *
+     * **This existed, was correct, and was called by nothing** until ADR 0124 — which is why the copy
+     * only ever grew. Rows arrive by being harvested out of any stored answer, mostly listings, and a
+     * container that has been deleted simply stops appearing in one; nothing ever revisited the row it
+     * had already left behind. Offline search went on offering things that were gone.
+     */
     async forget(containerId: string): Promise<void> {
         this.queued.delete(containerId);
         this.bodies.delete(containerId);

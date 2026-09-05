@@ -2,6 +2,52 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06: the copy has a clock, and it forgets things.**
+
+Three observations about the desktop app, each turning out to be true: the offline copy holds more than
+the server does, the sync at startup loads the server heavily on several cores, and while it does the
+app shows nothing except a counter saying nothing is waiting to be sent.
+[ADR 0124](adr/0124-one-clock-and-what-it-cannot-tell-you.md).
+
+**The walk asked for 80,000 documents to find 563.** `Backfill.document` used `request` rather than
+`fetch`, so every launch fetched a full CRDT snapshot of every container — twice for anything with
+children — and the server answered each by loading a Loro document out of Postgres and exporting it.
+Measured here: 54,812 live containers, **563** with any CRDT update at all, and one snapshot request
+timed at 47 ms. About 99.3% of the expensive half of every pass constructed and exported an empty
+document.
+
+**`crdt_update.seq` was already the right idea and nobody used it** — a global `bigserial` whose own
+comment says it is global "so that a reader can ask for everything after this watermark with one index
+scan". So: one sequence, `note_change_seq`, drawn on by that column _and_ by a new `container.rev`,
+which a **trigger** sets because more than thirty places write a container row and one of them
+forgetting would make a copy quietly miss that container. `GET /api/containers/changes?since=` is the
+feed over it. A launch on a quiet day is now **two requests**; measured against the running instance,
+the feed answered empty in **8 ms**.
+
+**`Projection.forget` was written, correct, and called by nothing**, which is why the copy only ever
+grew. Rows are harvested out of any stored answer — mostly listings — and a deleted container just stops
+appearing in one; nothing revisited the row left behind, and `GET /containers/:id` would not have helped
+because a soft-deleted container still answers 200 with the whole body. Offline search returned things
+that were gone. It is now called from the socket (a delete while the app runs) and from a sweep at the
+end of a complete pass — at the end and not per listing, because a container that _moved_ is missing
+from the listing it left before it appears in the one it joined.
+
+**What a clock cannot do, written down rather than discovered later.** A row deleted outright is not
+there to carry a `rev`, so no feed can report it; since ADR 0123 almost every deletion is a _soft_ one
+and those are ordinary updates the feed does report, and the rest is what the daily full pass is for.
+A sequence also has gaps that can commit out of order, so the watermark is taken from committed maxima
+and read _before_ a walk rather than after — which narrows it; the full pass closes it.
+
+**Found while writing it:** the feed went through `fetch`, which answers out of the copy for anything
+held and less than a day old — and the feed's URL is stable exactly when nothing is changing, so a quiet
+launch would have re-read yesterday's "nothing has changed" off disk forever. It has its own `live`
+helper now, with a test that asks twice and requires two requests.
+
+**And the copy is visible from outside the settings dialog.** The rail's settings tile already carries
+the connection dot; it now also says when a copy is running and how far it has got. Verified in a
+browser with a stubbed bridge: a blue pulsing dot and "Settings and account · Connected · Copying 1241
+of 5000".
+
 **2026-09-05, last: the trash ends, and two of the things that make that safe were only found by
 running it.**
 

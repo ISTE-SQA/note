@@ -801,3 +801,72 @@ export const purgeResultSchema = z.object({
 });
 
 export type PurgeResult = z.infer<typeof purgeResultSchema>;
+
+// --- the change feed (ADR 0124) -----------------------------------------------------------------------
+
+/**
+ * One container row that has changed since a watermark. Deliberately not the whole `Container`: what a
+ * reader does with this is decide what to re-ask for, and the three fields below are what that decision
+ * needs. Sending the row itself would make the feed as expensive as the listings it exists to avoid.
+ */
+export const containerChangeSchema = z.object({
+    id: idSchema,
+    /** Where it is now — the listing a reader has to refresh. */
+    parentId: idSchema.nullable(),
+    /** Set when it is in the trash. A reader drops it rather than re-asking for it. */
+    deletedAt: z.iso.datetime().nullable(),
+    /** Its place on the instance's clock. */
+    rev: z.number().int()
+});
+
+export type ContainerChange = z.infer<typeof containerChangeSchema>;
+
+/** One document that has changed: the container it belongs to, and which of its two documents. */
+export const documentChangeSchema = z.object({
+    containerId: idSchema,
+    kind: z.enum(["content", "tree"])
+});
+
+export type DocumentChange = z.infer<typeof documentChangeSchema>;
+
+export const changesQuerySchema = z.object({
+    /**
+     * The watermark from the last answer. `0` — the default — means "I have nothing", and the honest
+     * answer to that is not this route: a reader with no watermark has to walk, because a feed can
+     * only report what changed and not what there is.
+     */
+    since: z.coerce.number().int().min(0).default(0),
+    limit: z.coerce.number().int().min(1).max(1000).default(500)
+});
+
+/**
+ * What has changed on this instance since a watermark, as far as this account may see it (ADR 0124).
+ *
+ * **It reports changes, never removals.** A row that has been deleted outright is not there to carry a
+ * `rev`, so no query over the table can mention it. Soft deletes are reported — `deletedAt` is set and
+ * the row is still there — and the trash is what makes that almost every deletion; the rest is what
+ * the periodic full pass is for.
+ */
+export const changesSchema = z.object({
+    rows: z.array(containerChangeSchema),
+    documents: z.array(documentChangeSchema),
+    /** Pass this back as `since`. It never moves past what this answer actually covers. */
+    watermark: z.number().int(),
+    /**
+     * The clock as it stands, over **committed** rows only.
+     *
+     * What a reader stores after walking everything: measured before the walk, so anything that
+     * happens during it is reported by the next feed rather than missed. It is the tables' own
+     * maxima rather than the sequence's `last_value`, which counts numbers handed out to transactions
+     * that may not have committed and can therefore be ahead of anything a reader could have seen.
+     */
+    now: z.number().int(),
+    /**
+     * False when the limit cut the answer short. The watermark is still safe to keep — it names the
+     * point the answer reached — but the reader should ask again immediately rather than assume it is
+     * up to date.
+     */
+    complete: z.boolean()
+});
+
+export type Changes = z.infer<typeof changesSchema>;

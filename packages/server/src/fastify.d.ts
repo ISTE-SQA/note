@@ -23,6 +23,7 @@ import type { SecretStore } from "./containers/secrets.js";
 import type { ContainerService } from "./containers/service.js";
 import type { TreeService } from "./containers/tree.js";
 import type { TrashService } from "./containers/trash.js";
+import type { ChangeFeed } from "./containers/changes.js";
 import type { CrdtService } from "./crdt/service.js";
 import type { Database } from "./db/index.js";
 import type { ExportService } from "./exports/service.js";
@@ -52,6 +53,8 @@ declare module "fastify" {
         treeService: TreeService;
         /** The trash, its listing and the sweep that ends it (ADR 0123). */
         trash: TrashService;
+        /** What changed since a watermark, over the instance's own clock (ADR 0124). */
+        changes: ChangeFeed;
         containerTypes: ContainerTypeRegistry;
         /** Markdown written into a container by the server itself — the agent, a plugin service (ADR 0010). */
         contentWriter: ContentWriter;

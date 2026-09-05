@@ -78,6 +78,26 @@ let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
 let database: LocalDatabase | undefined;
 let projection: Projection | undefined;
+
+/**
+ * Drops a container from the copy — the offline index and the response cache both (ADR 0124).
+ *
+ * The two have to move together. The index is what offline search reads and the cache is what an
+ * offline *open* reads, so forgetting one and not the other leaves either a searchable row that opens
+ * nothing or a body nothing can find. `LocalStore.forget` is an exact path match, so the answers hung
+ * off a container — its paged listings, its text projection, its blobs — are found through
+ * `pathsUnder`, the way `LocalContainers` already does it for a delete made offline.
+ *
+ * Called from two places, which is the whole of the fix: the socket, when the server says a container
+ * has gone, and the walk's sweep, for everything that went while this machine was not listening.
+ */
+function forgetContainer(containerId: string): void {
+    void projection?.forget(containerId).catch(() => undefined);
+    store?.forget(`/api/containers/${containerId}`);
+    for (const path of store?.pathsUnder(`/api/containers/${containerId}/`) ?? []) {
+        store?.forget(path);
+    }
+}
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let backfill: Backfill | undefined;
@@ -314,6 +334,9 @@ function openCopy(account: { id: string; email: string }): void {
         // server and the shell cannot tell the difference from where it stands. This is the only
         // way it ever finds out.
         onChange: (online) => window?.webContents.send("note:server-changed", online),
+        // The live half of ADR 0124: a container deleted while this app is running leaves the copy
+        // now, rather than at whatever full pass next happens to notice it is gone.
+        onContainerGone: (containerId) => forgetContainer(containerId),
         // Kept beside the copy rather than in the session file: it describes what is in the
         // store, and it dies with the store's contents (see `LocalStore.clear`).
         registryVersion: {
@@ -385,6 +408,9 @@ function openCopy(account: { id: string; email: string }): void {
         store,
         documents,
         log,
+        // What the walk's sweep drops. See `forgetContainer`.
+        forget: forgetContainer,
+        known: async () => (await projection?.known()) ?? [],
         // Only the ends of a pass: `report` fires on every request, and a line per request in
         // the log would be the copy's own noise drowning out everything it was copying past.
         onProgress: (progress) => {

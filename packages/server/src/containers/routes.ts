@@ -31,6 +31,8 @@ import {
     setAclRequestSchema,
     shareOverviewSchema,
     setSecretsRequestSchema,
+    changesQuerySchema,
+    changesSchema,
     purgeResultSchema,
     trashPageSchema,
     trashQuerySchema,
@@ -87,6 +89,30 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             schema: { tags: ["containers"], response: { 200: shareOverviewSchema } }
         },
         async (request) => sharing.overview(request.principal!.userId)
+    );
+
+    /**
+     * What has changed since a watermark (ADR 0124).
+     *
+     * Beside `roots`, `shares` and `trash` because it is a static path under `/api/containers/` and
+     * has to be declared where fastify will not read `changes` as an `:id`.
+     *
+     * **It is the answer to a question the desktop copy could not ask.** Its walk re-fetched every
+     * container's document on every pass — 80,000 requests on the development instance to find the
+     * 563 containers that have a document at all — because nothing let it say what it already held.
+     * One number now does: `container.rev` and `crdt_update.seq` draw from the same sequence, so a
+     * reader remembers one watermark and asks one question.
+     *
+     * A reader with no watermark is not served by this and should walk instead: a feed reports what
+     * changed, and "everything there is" is a different question.
+     */
+    routes.get(
+        "/api/containers/changes",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["containers"], querystring: changesQuerySchema, response: { 200: changesSchema } }
+        },
+        async (request) => app.changes.since(request.principal!.userId, request.query.since, request.query.limit)
     );
 
     /**

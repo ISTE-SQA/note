@@ -162,7 +162,21 @@ export interface BackfillOptions {
      * A snapshot is applied into it rather than left in the response cache, because nothing reads
      * that URL: documents reach the shell over the socket, and offline they come from here.
      */
-    documents?: { apply(containerId: string, kind: "content" | "tree", payload: Uint8Array): boolean };
+    documents?: {
+        apply(containerId: string, kind: "content" | "tree", payload: Uint8Array): boolean;
+        /** Whether this peer already holds that document, which is what the clock lets the walk skip. */
+        has(containerId: string, kind: "content" | "tree"): boolean;
+    };
+    /**
+     * Removes a container from the copy — the response cache and the offline index both (ADR 0124).
+     *
+     * The walk is the only thing that can find a **removal**. A change feed reports what changed and a
+     * deleted row is not there to be reported, so what the copy holds and the server no longer has can
+     * only be found by comparing the two — which is what a full pass does at its end.
+     */
+    forget?: (containerId: string) => void;
+    /** Every container the copy currently holds a row for — the other half of {@link forget}. */
+    known?: () => Promise<string[]>;
     log: Logger;
     /**
      * Told whenever the numbers move, which is on every request. Optional, and deliberately not an
@@ -184,6 +198,16 @@ export const completedAtKey = "backfill.completedAt";
 export const walkKey = "backfill.walk";
 
 /**
+ * Where this copy stands on the instance's clock (ADR 0124): the `watermark` of the last change feed
+ * this walk read to the end. Absent means "this copy has never been told", and the answer to that is a
+ * full pass rather than a feed.
+ */
+export const watermarkKey = "backfill.watermark";
+
+/** When a full pass last ran, as opposed to an incremental one. See {@link fullPassEveryMs}. */
+export const fullPassKey = "backfill.fullPass";
+
+/**
  * What this walk copies, as a number that goes up when that changes.
  *
  * A watermark says "a pass finished", and the value of that claim depends entirely on what a pass was
@@ -193,7 +217,7 @@ export const walkKey = "backfill.walk";
  * makes the next launch redo the walk, which is what actually delivers the fix to somebody who already
  * chose "Everything" and already waited once.
  */
-export const walkVersion = 2;
+export const walkVersion = 3;
 
 /**
  * How fast to go against a server that has **not said** what it will take.
@@ -234,6 +258,22 @@ const concurrency = 12;
  * the string is assembled — see ADR 0108.
  */
 const pageSize = 200;
+
+/**
+ * How often a pass walks the whole tree rather than reading the change feed.
+ *
+ * The feed cannot report a **removal** — a deleted row is not there to carry a `rev` — and it can miss
+ * a row whose transaction committed out of sequence order. Both are closed by comparing what the copy
+ * holds against what the server lists, which is a full pass. Once a day is the trade: a container
+ * deleted outright is on the machine for at most that long, against a walk of the whole tree.
+ *
+ * Almost every deletion is a *soft* one since ADR 0123 and those the feed does report, so this is the
+ * backstop rather than the mechanism.
+ */
+const fullPassEveryMs = 24 * 60 * 60 * 1000;
+
+/** How many changes are read from the feed in one request. */
+const changeBatch = 500;
 
 /** How long a copy of a path is trusted before a pass fetches it again. */
 const freshFor = 24 * 60 * 60 * 1000;
@@ -360,10 +400,128 @@ export class Backfill {
 
     // --- the walk ---------------------------------------------------------------------------------
 
+    /**
+     * One pass, of one of two kinds (ADR 0124).
+     *
+     * **Incremental**, when this copy knows where it stands on the instance's clock and a full pass ran
+     * recently: one request asks what has changed since that watermark, and the walk re-asks only for
+     * what it names. A launch on a day when nothing happened costs **two** requests, against the
+     * hundred and thirty thousand it used to cost.
+     *
+     * **Full**, otherwise — no watermark, a feed too long to read in one go, or a day since the last
+     * one. The whole tree, exactly as before, plus the one thing only a full pass can do: notice what
+     * the copy holds that the server no longer lists.
+     */
     private async pass(): Promise<void> {
         // The registry first: it is one request, it is what the shell asks for on every launch, and
         // the outbox reads `deferrable` out of it when there is no server to ask.
         await this.fetch(url("plugins"));
+
+        const incremental = await this.incremental();
+        if (incremental) {
+            return;
+        }
+        await this.full();
+    }
+
+    /**
+     * The cheap pass: what has changed since the watermark, and nothing else.
+     *
+     * Returns false when it declines — no watermark, a feed that ran past its limit, a day since the
+     * last full pass, or no answer at all — and the caller walks instead. Declining is not a failure
+     * and says nothing in the log: the expensive pass is the correct one, it is just not the one worth
+     * doing every launch.
+     */
+    private async incremental(): Promise<boolean> {
+        const watermark = Number(this.options.store.meta(watermarkKey) ?? 0);
+        if (watermark <= 0) {
+            return false;
+        }
+        const lastFull = Date.parse(this.options.store.meta(fullPassKey) ?? "");
+        if (!Number.isFinite(lastFull) || Date.now() - lastFull > fullPassEveryMs) {
+            return false;
+        }
+
+        const feed = await this.live<{
+            rows: { id: string; parentId: string | null; deletedAt: string | null }[];
+            documents: { containerId: string; kind: "content" | "tree" }[];
+            watermark: number;
+            complete: boolean;
+        }>(url("containerChanges", { since: watermark, limit: changeBatch }));
+        if (!feed) {
+            return false;
+        }
+        if (!feed.complete) {
+            // More has happened than one answer carries. Reading it in a loop would work and would be
+            // the wrong shape: a copy that far behind is one a full pass is cheaper and safer for, and
+            // the watermark it writes at the end is the same either way.
+            this.options.log.info({ since: watermark }, "too much has changed for an incremental pass");
+            return false;
+        }
+
+        const gone = feed.rows.filter((row) => row.deletedAt !== null);
+        const live = feed.rows.filter((row) => row.deletedAt === null);
+        // The parents whose listings this invalidates: where a changed container is now, and — for a
+        // container that has gone — where it was, which is the listing that has lost a row.
+        const parents = new Set<string>();
+        for (const row of feed.rows) {
+            if (row.parentId) {
+                parents.add(row.parentId);
+            }
+        }
+
+        for (const row of gone) {
+            this.options.forget?.(row.id);
+        }
+        for (const parent of parents) {
+            if (this.cancelled) {
+                return true;
+            }
+            // Fetched afresh, like every listing: it is the frontier, and a held copy of it is exactly
+            // the staleness this whole mechanism is about.
+            const children = await this.children(parent);
+            this.rows(children);
+        }
+        for (const row of live) {
+            if (this.cancelled) {
+                return true;
+            }
+            await this.fetch(url("containerText", { id: row.id }));
+            await this.blobs(row.id);
+        }
+        for (const document of feed.documents) {
+            if (this.cancelled) {
+                return true;
+            }
+            await this.snapshot(document.containerId, document.kind);
+        }
+
+        this.report({
+            ...this.progressState,
+            containers: feed.rows.length,
+            discovered: feed.rows.length
+        });
+        this.options.store.setMeta(watermarkKey, String(feed.watermark));
+        this.options.log.info(
+            { since: watermark, to: feed.watermark, rows: feed.rows.length, documents: feed.documents.length },
+            "the local copy caught up from the change feed"
+        );
+        return true;
+    }
+
+    private async full(): Promise<void> {
+        /*
+         * **The clock, read before the walk rather than after it** (ADR 0124).
+         *
+         * What this pass is about to copy is the instance as it stands now, so the watermark it earns
+         * is now — and taking it afterwards would silently claim everything that changed *during* the
+         * walk, which is exactly what a pass over a large tree gives other people time to do. Read
+         * first, the worst case is re-reporting a change this pass already picked up.
+         *
+         * `since: 0` because nothing is read out of the answer except `now`; the row that comes back
+         * with it is thrown away, which is cheaper than a route of its own.
+         */
+        const clock = await this.live<{ now: number }>(url("containerChanges", { since: 0, limit: 1 }));
 
         const own = (await this.listing<WalkedContainer[]>(url("containerRoots"))) ?? [];
 
@@ -419,6 +577,43 @@ export class Backfill {
                 this.report({ ...this.progressState, discovered: seen.size });
             }
             level = next;
+        }
+
+        if (this.cancelled) {
+            return;
+        }
+
+        /*
+         * **What the copy holds and the server no longer lists.**
+         *
+         * The one thing only a full pass can do, and the reason there still is one. A change feed
+         * reports what changed, and a container deleted outright is not there to be reported — so a
+         * copy that only ever read the feed would accumulate everything anyone ever deleted, which is
+         * what this one did for as long as it existed: `Projection.forget` was written, correct, and
+         * called by nothing.
+         *
+         * Done at the **end** of a complete pass and not per listing, which matters for a container
+         * that *moved*: it is missing from the listing it left before it turns up in the one it joined,
+         * and a per-listing sweep would drop it and only sometimes put it back. `seen` is every
+         * container the server named anywhere in this pass, so a row absent from all of it is absent
+         * from the instance — or no longer readable by this account, which for a copy is the same
+         * thing.
+         */
+        const known = (await this.options.known?.()) ?? [];
+        let forgotten = 0;
+        for (const id of known) {
+            if (!seen.has(id)) {
+                this.options.forget?.(id);
+                forgotten += 1;
+            }
+        }
+
+        this.options.store.setMeta(fullPassKey, new Date().toISOString());
+        if (clock?.now !== undefined) {
+            this.options.store.setMeta(watermarkKey, String(clock.now));
+        }
+        if (forgotten > 0) {
+            this.options.log.info({ forgotten }, "the local copy dropped containers the server no longer has");
         }
     }
 
@@ -529,11 +724,40 @@ export class Backfill {
             if (this.cancelled) {
                 return;
             }
+            /*
+             * **A document this peer already holds is not asked for again** (ADR 0124), and this one
+             * line is most of what a pass used to cost.
+             *
+             * Measured on the development instance: 54,812 live containers, of which **563** have a
+             * document at all. Every pass asked for a snapshot of every one of them — about eighty
+             * thousand requests, each answered by the server loading a Loro document out of Postgres
+             * and exporting it — to find the handful that had anything in them, because the walk had no
+             * way to say what it already had. A container the peer holds is now brought up to date by
+             * the change feed instead, which names the documents that actually moved.
+             *
+             * A full pass still fetches everything the peer is *missing*, which is what makes a first
+             * copy work and what repairs one that lost a document.
+             */
+            if (documents.has(id, kind)) {
+                this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
+                continue;
+            }
+            await this.snapshot(id, kind);
+        }
+    }
+
+    /** One document, fetched and folded into the peer. See {@link document} for when it is skipped. */
+    private async snapshot(id: string, kind: "content" | "tree"): Promise<void> {
+        const documents = this.options.documents;
+        if (!documents) {
+            return;
+        }
+        {
             // Fetched but not kept: these bytes belong in the peer, and nothing reads this URL back
             // out of the cache. Keeping them too would double the disk cost of every document.
             const answer = await this.request(url("containerCrdt", { id }, { kind }), { keep: false });
             if (!answer) {
-                continue;
+                return;
             }
             if (answer.status !== 200) {
                 /*
@@ -553,7 +777,7 @@ export class Backfill {
                         "the server will not give this copy its documents; containers will open empty offline"
                     );
                 }
-                continue;
+                return;
             }
             try {
                 const { snapshot } = JSON.parse(answer.body.toString("utf8")) as { snapshot?: string };
@@ -574,6 +798,21 @@ export class Backfill {
     private async json<T>(path: string): Promise<T | undefined> {
         const answer = await this.fetch(path);
         return answer && this.parse<T>(answer.body);
+    }
+
+    /**
+     * A question that must reach the server, whose answer is never kept.
+     *
+     * The change feed is the one thing here that a cached copy of is worse than no copy at all: it
+     * says what has happened since a watermark, and a *held* answer to that question is not a stale
+     * version of it, it is a lie with the right shape. {@link json} goes through {@link fetch}, which
+     * answers out of the copy for anything fetched in the last day — so the feed would have been read
+     * from disk on every launch where the watermark had not moved, which is exactly the launch on
+     * which the watermark not moving is the thing being checked.
+     */
+    private async live<T>(path: string): Promise<T | undefined> {
+        const answer = await this.request(path, { keep: false });
+        return answer?.status === 200 ? this.parse<T>(answer.body) : undefined;
     }
 
     private parse<T>(body: Buffer): T | undefined {

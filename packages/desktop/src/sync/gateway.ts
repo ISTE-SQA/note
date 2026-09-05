@@ -97,6 +97,17 @@ export interface GatewayOptions {
      */
     onChange?: (online: boolean) => void;
     /**
+     * Told when the server says a container has gone (ADR 0124), so the copy drops it now rather than
+     * at the next full pass.
+     *
+     * The frame passes through here on its way to the window anyway — the main process is the socket
+     * (ADR 0039), so this is the only place that sees it without the window having to relay it back.
+     * A soft delete is the ordinary case and is the one worth acting on: it is what the sidebar has
+     * just stopped showing, and leaving it searchable offline is how the copy came to hold everything
+     * anyone had ever deleted.
+     */
+    onContainerGone?: (containerId: string) => void;
+    /**
      * Where the plugin registry's version is kept between launches. See {@link SyncGateway.registryVersion}.
      *
      * The socket is the only thing that is ever told this number, which is why it is held here rather
@@ -541,6 +552,13 @@ export class SyncGateway {
             // for the same document would have it reconcile against a version vector that is this
             // process's business rather than its own.
             return;
+        }
+
+        if (parsed.channel === "system" && parsed.type === "containerChanged" && parsed.containerId) {
+            const change = (parsed as { change?: string }).change;
+            if (change === "deleted") {
+                this.options.onContainerGone?.(parsed.containerId);
+            }
         }
 
         this.toWindows(raw);

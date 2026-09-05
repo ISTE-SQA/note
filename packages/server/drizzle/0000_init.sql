@@ -159,7 +159,8 @@ CREATE TABLE "container" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"deleted_at" timestamp with time zone,
-	"deleted_by" uuid
+	"deleted_by" uuid,
+	"rev" bigint DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "crdt_snapshot" (
@@ -494,6 +495,7 @@ CREATE INDEX "container_owner_idx" ON "container" USING btree ("owner_id");--> s
 CREATE INDEX "container_type_idx" ON "container" USING btree ("type");--> statement-breakpoint
 CREATE INDEX "container_deleted_idx" ON "container" USING btree ("deleted_at") WHERE deleted_at is not null;--> statement-breakpoint
 CREATE INDEX "container_trash_idx" ON "container" USING btree ("deleted_by","deleted_at") WHERE deleted_by is not null;--> statement-breakpoint
+CREATE INDEX "container_rev_idx" ON "container" USING btree ("rev");--> statement-breakpoint
 CREATE INDEX "container_link_target_idx" ON "container" USING btree ("link_target_id") WHERE link_target_id is not null;--> statement-breakpoint
 CREATE INDEX "crdt_snapshot_doc_idx" ON "crdt_snapshot" USING btree ("container_id","doc_kind","created_at");--> statement-breakpoint
 CREATE INDEX "crdt_update_doc_seq_idx" ON "crdt_update" USING btree ("container_id","doc_kind","seq");--> statement-breakpoint
@@ -547,3 +549,36 @@ CREATE INDEX "workflow_trigger_due_idx" ON "workflow_trigger" USING btree ("due_
 -- here by hand and must be re-appended if this baseline is ever regenerated.
 ALTER TABLE "container" ALTER COLUMN "sort_key" TYPE text COLLATE "C";--> statement-breakpoint
 ALTER TABLE "view_group" ALTER COLUMN "sort_key" TYPE text COLLATE "C";
+--> statement-breakpoint
+-- --- The instance's clock (ADR 0124) -------------------------------------------------------------
+--
+-- One sequence, drawn on by everything that changes what a copy of this instance would hold, so that
+-- "what has happened since I last looked" is one number rather than one per table. `crdt_update.seq`
+-- was already global and its own comment said why — "so that a reader can ask for everything after
+-- this watermark with one index scan" — and nothing ever asked. This makes `container.rev` the same
+-- kind of number from the same counter, so the two can be compared and stored as one watermark.
+--
+-- Drizzle-kit models neither a sequence's ownership nor a trigger, so like the `COLLATE "C"` above it
+-- neither generates this nor reverts it, and it has to be re-appended if the baseline is regenerated.
+CREATE SEQUENCE IF NOT EXISTS "note_change_seq";--> statement-breakpoint
+-- `crdt_update.seq` keeps its `bigserial` primary key and simply draws from the shared counter. Its
+-- own sequence is left behind rather than dropped: it is harmless, and dropping a serial's sequence
+-- out from under the column it owns is the kind of tidiness that goes wrong on somebody else's
+-- Postgres version.
+ALTER TABLE "crdt_update" ALTER COLUMN "seq" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
+ALTER TABLE "container" ALTER COLUMN "rev" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
+-- **A trigger rather than thirty call sites.** `rev` is only worth reading if it moves on every write
+-- to this table, and more than thirty places update a container — the tree reconciler, the document
+-- projection, each of the four mirrors, the sharing service, the trash. One of them forgetting would
+-- not fail anything; it would make a copy quietly miss that container until something else touched
+-- it, which is the worst shape a bug can have. A `before insert or update` trigger cannot be
+-- forgotten by the next person to add a thirty-first.
+CREATE OR REPLACE FUNCTION "note_container_rev"() RETURNS trigger AS $$
+BEGIN
+    NEW.rev := nextval('note_change_seq');
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;--> statement-breakpoint
+DROP TRIGGER IF EXISTS "container_rev" ON "container";--> statement-breakpoint
+CREATE TRIGGER "container_rev" BEFORE INSERT OR UPDATE ON "container"
+    FOR EACH ROW EXECUTE FUNCTION "note_container_rev"();

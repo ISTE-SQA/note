@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Backfill, completedAtKey, walkKey, walkVersion } from "../src/store/backfill.js";
+import { Backfill, completedAtKey, fullPassKey, walkKey, walkVersion, watermarkKey } from "../src/store/backfill.js";
 
 /**
  * The walk behind "Everything" (ADR 0041).
@@ -24,6 +24,12 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as 
 function server(): Map<string, unknown> {
     return new Map<string, unknown>([
         ["/api/plugins", []],
+        // The clock (ADR 0124). A full pass reads it once, before walking, to learn the watermark it
+        // will store afterwards.
+        [
+            "/api/containers/changes?limit=1&since=0",
+            { rows: [], documents: [], watermark: 0, now: 900, complete: true }
+        ],
         ["/api/containers/roots", [{ id: "root", type: "directory", hasChildren: true }]],
         ["/api/containers/root", { id: "root", type: "directory" }],
         ["/api/containers/root/text", { text: "Home", source: "platform" }],
@@ -63,6 +69,11 @@ interface Harness {
     kept: Map<string, { body: Buffer; fetchedAt: number }>;
     meta: Map<string, string>;
     applied: { id: string; kind: string }[];
+    /** What the local peer already holds, as `"<id>|<kind>"`. See ADR 0124: the walk skips these. */
+    peerHolds: Set<string>;
+    /** What the copy holds a row for, and what the walk's removal sweep dropped. */
+    known: Set<string>;
+    forgotten: string[];
     make(overrides?: { rows?: Map<string, unknown>; status?: (path: string) => number }): Backfill;
 }
 
@@ -71,12 +82,18 @@ function harness(): Harness {
     const kept = new Map<string, { body: Buffer; fetchedAt: number }>();
     const meta = new Map<string, string>();
     const applied: { id: string; kind: string }[] = [];
+    const peerHolds = new Set<string>();
+    const known = new Set<string>();
+    const forgotten: string[] = [];
 
     return {
         asked,
         kept,
         meta,
         applied,
+        peerHolds,
+        known,
+        forgotten,
         make(overrides = {}) {
             const rows = overrides.rows ?? server();
             return new Backfill({
@@ -108,8 +125,14 @@ function harness(): Harness {
                     apply: (id, kind) => {
                         applied.push({ id, kind });
                         return true;
-                    }
+                    },
+                    has: (id, kind) => peerHolds.has(`${id}|${kind}`)
                 },
+                forget: (id) => {
+                    forgotten.push(id);
+                    known.delete(id);
+                },
+                known: async () => [...known],
                 log,
                 sleep: async () => {},
                 burstPerSecond: 1000
@@ -599,5 +622,191 @@ describe("the local copy's walk", () => {
         // Not "paused": the panel has to be able to say what it is waiting for.
         expect(backfill.progress().state).toBe("idle");
         expect(backfill.progress().message).toContain("signed-in window");
+    });
+});
+
+/**
+ * The clock, and the two things it is for (ADR 0124).
+ *
+ * The walk used to ask the server for a snapshot of **every** container's document on every pass —
+ * measured on the development instance, about eighty thousand requests to reach the 563 containers
+ * that have a document at all, each answered by loading a Loro document and exporting it. These are
+ * the tests for not doing that, and for the one thing a change feed can never do.
+ */
+describe("the local copy's clock", () => {
+    it("stores the watermark the server reported before the walk, not after it", async () => {
+        const it_ = harness();
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.meta.get(watermarkKey)).toBe("900");
+        expect(it_.meta.get(fullPassKey)).toBeTruthy();
+    });
+
+    it("does not ask for a document the peer already holds", async () => {
+        const it_ = harness();
+        it_.peerHolds.add("doc|content");
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).not.toContain("/api/containers/doc/crdt?kind=content");
+        // And still asks for the one it does not have, which is what makes a first copy work.
+        expect(it_.asked).toContain("/api/containers/root/crdt?kind=tree");
+    });
+
+    /**
+     * The whole point: a second launch on a quiet day. One request for the feed, and the walk of the
+     * tree does not happen at all.
+     */
+    it("reads the feed instead of walking when nothing has changed", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(fullPassKey, new Date().toISOString());
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [],
+            documents: [],
+            watermark: 900,
+            now: 900,
+            complete: true
+        });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).toEqual(["/api/plugins", "/api/containers/changes?limit=500&since=900"]);
+        expect(it_.asked).not.toContain("/api/containers/roots");
+    });
+
+    it("refreshes only what the feed names", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(fullPassKey, new Date().toISOString());
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [{ id: "doc", parentId: "root", deletedAt: null }],
+            documents: [{ containerId: "doc", kind: "content" }],
+            watermark: 950,
+            now: 950,
+            complete: true
+        });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).toContain("/api/containers/root/children?limit=200");
+        expect(it_.asked).toContain("/api/containers/doc/crdt?kind=content");
+        // The container that did not change is not visited at all.
+        expect(it_.asked).not.toContain("/api/containers/file/text");
+        expect(it_.meta.get(watermarkKey)).toBe("950");
+    });
+
+    it("drops a container the feed says has gone to the trash", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(fullPassKey, new Date().toISOString());
+        it_.known.add("doc");
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [{ id: "doc", parentId: "root", deletedAt: new Date().toISOString() }],
+            documents: [],
+            watermark: 950,
+            now: 950,
+            complete: true
+        });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.forgotten).toContain("doc");
+    });
+
+    /**
+     * The feed is asked of the **server**, never of the copy.
+     *
+     * `fetch` answers out of the copy for anything held and less than a day old, and the feed's URL is
+     * stable while nothing changes — so going through it would have meant reading yesterday's "nothing
+     * has changed" off disk on precisely the launch where that needs checking. Pinned by asking twice
+     * and requiring two requests.
+     */
+    it("asks the server for the feed every time, never the copy", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(fullPassKey, new Date().toISOString());
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [],
+            documents: [],
+            watermark: 900,
+            now: 900,
+            complete: true
+        });
+
+        const first = it_.make({ rows });
+        first.start();
+        await settle(first);
+        const second = it_.make({ rows });
+        second.start();
+        await settle(second);
+
+        const asks = it_.asked.filter((path) => path.startsWith("/api/containers/changes"));
+        expect(asks).toHaveLength(2);
+        // And the answer is not left in the copy for anything else to read either.
+        expect(it_.kept.has("/api/containers/changes?limit=500&since=900")).toBe(false);
+    });
+
+    /** A feed that ran past its limit is not read in a loop; the walk is cheaper and safer. */
+    it("walks instead when too much has changed to report in one answer", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(fullPassKey, new Date().toISOString());
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [],
+            documents: [],
+            watermark: 920,
+            now: 999,
+            complete: false
+        });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).toContain("/api/containers/roots");
+    });
+
+    /**
+     * **The thing a feed can never do.** A container deleted outright is not there to be reported, so
+     * the only way to find it is to notice that the copy holds a row the server no longer lists — which
+     * is what a complete pass does at its end, and what `Projection.forget` was written for and never
+     * called from.
+     */
+    it("drops what the copy holds and the server no longer lists", async () => {
+        const it_ = harness();
+        it_.known.add("doc");
+        it_.known.add("vanished");
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.forgotten).toEqual(["vanished"]);
+    });
+
+    /** And not when the pass was interrupted, where "the server did not name it" means nothing. */
+    it("does not drop anything when the pass was stopped early", async () => {
+        const it_ = harness();
+        it_.known.add("vanished");
+        const backfill = it_.make();
+        backfill.start();
+        backfill.stop();
+        await settle(backfill);
+
+        expect(it_.forgotten).toEqual([]);
     });
 });

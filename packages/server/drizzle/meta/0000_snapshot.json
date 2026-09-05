@@ -1,5 +1,5 @@
 {
-  "id": "70d4a0a9-894e-4896-9004-4644d54eb48d",
+  "id": "67bd46e1-cbb2-4234-ad96-68fb618059e0",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1321,6 +1321,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "rev": {
+          "name": "rev",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {
@@ -1424,6 +1431,21 @@
           ],
           "isUnique": false,
           "where": "deleted_by is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "container_rev_idx": {
+          "name": "container_rev_idx",
+          "columns": [
+            {
+              "expression": "rev",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

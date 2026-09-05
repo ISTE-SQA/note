@@ -38,6 +38,7 @@ import { ContainerService } from "../containers/service.js";
 import { SecretStore } from "../containers/secrets.js";
 import { TreeService } from "../containers/tree.js";
 import { TrashService } from "../containers/trash.js";
+import { ChangeFeed } from "../containers/changes.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { registerExportRoutes } from "../exports/routes.js";
@@ -362,6 +363,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     server.decorate("trash", trash);
+    server.decorate("changes", new ChangeFeed(db, acl));
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);

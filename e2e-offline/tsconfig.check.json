@@ -1,0 +1,11 @@
+{
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"],
+        "composite": false,
+        "declaration": false,
+        "declarationMap": false
+    },
+    "include": ["harness.ts", "offline.spec.ts", "../packages/desktop/src/**/*.ts"]
+}

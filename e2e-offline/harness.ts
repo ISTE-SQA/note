@@ -1,3 +1,11 @@
+/*
+ * **This file is typechecked by `e2e-offline/tsconfig.check.json`, which `npm run typecheck` runs.**
+ *
+ * Playwright transpiles a spec without checking it, so for as long as nothing else looked at this
+ * directory, a harness that had drifted from `main.ts` failed fourteen minutes into a suite instead
+ * of two seconds into a compile — which is how `this.options.peek is not a function` was found. Not
+ * named `tsconfig.json`, so that Playwright's own resolution is left exactly as it was.
+ */
 import {
     createServer,
     request as httpRequest,
@@ -527,30 +535,41 @@ export async function startHarness(): Promise<Harness> {
      */
     let pretendRoots: unknown[] | undefined;
 
+    /**
+     * The two answers this suite substitutes for the server's, whichever door the walk comes through.
+     *
+     * `warm` keeps what it fetches and `peek` does not, and the walk uses both — so the scoping below
+     * has to sit in front of the pair rather than inside one of them. It was inside `warm` alone
+     * while `peek` was a `{ keep: false }` option on it, which is how this harness came to be a third
+     * copy of `main.ts`'s wiring with its own way of being wrong.
+     */
+    const scoped = (path: string): { status: number; body: Buffer } | undefined => {
+        if (pretendRoots && path === "/api/containers/roots") {
+            const body = Buffer.from(JSON.stringify(pretendRoots));
+            local.keep(path, "application/json", body);
+            return { status: 200, body };
+        }
+        /*
+         * And the second frontier the walk has since ADR 0116: what other people have shared.
+         *
+         * Scoped away for the same reason the roots are. The walk seeds itself from both, so a
+         * pass that asked the real server here would copy whatever happens to be shared with
+         * whichever account this suite is signed in as — which on a development instance is
+         * somebody else's fixtures, and turns "this pass copied two containers" into a number
+         * that depends on what a different spec did an hour ago.
+         */
+        if (pretendRoots && path === "/api/containers/shares") {
+            const body = Buffer.from(JSON.stringify({ byMe: [], withMe: [], users: [] }));
+            local.keep(path, "application/json", body);
+            return { status: 200, body };
+        }
+        return undefined;
+    };
+
     // The walk behind "Everything" (ADR 0041), wired exactly as `main.ts` wires it.
     const backfill = new Backfill({
-        warm: async (path, options) => {
-            if (pretendRoots && path === "/api/containers/roots") {
-                const body = Buffer.from(JSON.stringify(pretendRoots));
-                local.keep(path, "application/json", body);
-                return { status: 200, body };
-            }
-            /*
-             * And the second frontier the walk has since ADR 0116: what other people have shared.
-             *
-             * Scoped away for the same reason the roots are. The walk seeds itself from both, so a
-             * pass that asked the real server here would copy whatever happens to be shared with
-             * whichever account this suite is signed in as — which on a development instance is
-             * somebody else's fixtures, and turns "this pass copied two containers" into a number
-             * that depends on what a different spec did an hour ago.
-             */
-            if (pretendRoots && path === "/api/containers/shares") {
-                const body = Buffer.from(JSON.stringify({ byMe: [], withMe: [], users: [] }));
-                local.keep(path, "application/json", body);
-                return { status: 200, body };
-            }
-            return local.warm(path, options);
-        },
+        warm: async (path) => scoped(path) ?? (await local.warm(path)),
+        peek: async (path) => scoped(path) ?? (await local.peek(path)),
         held: (path) => local.held(path),
         keep: (path, contentType, body) => local.keep(path, contentType, body),
         store,
@@ -571,6 +590,8 @@ export async function startHarness(): Promise<Harness> {
     const plugins = new PluginAssets({
         warm: (path) => local.warm(path),
         holds: (path) => local.holds(path),
+        stored: (prefix) => store.pathsUnder(prefix),
+        forget: (path) => store.forget(path),
         registry: () => {
             const held = store.get("/api/plugins");
             if (!held) {

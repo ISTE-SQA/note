@@ -40,6 +40,7 @@ function registry(): ContainerTypeDescriptor[] {
         copyable: true,
         openCapture: false,
         derived: false,
+        deletion: "trash" as const,
         actions: []
     };
     return [

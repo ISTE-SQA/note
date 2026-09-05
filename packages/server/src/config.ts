@@ -61,6 +61,14 @@ const configSchema = z
             .min(60)
             .default(24 * 3600),
         /**
+         * How long a container stays in the trash before the sweep deletes it for good (ADR 0123).
+         *
+         * **There is no "never".** A trash that never empties is a soft delete that never ends, and
+         * this platform has exactly one soft-deleted table on purpose; the minimum is a day so that a
+         * misconfiguration cannot turn "the trash" into "delete immediately, twice as slowly".
+         */
+        TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
+        /**
          * Text extraction over this many bytes is skipped. A 500 MB PDF would hold a worker for
          * minutes to produce a search entry nobody is waiting for.
          */

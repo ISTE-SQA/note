@@ -514,6 +514,29 @@ variable "max_upload_bytes" {
   default     = 268435456 # 256 MiB, the server's own default
 }
 
+variable "trash_retention_days" {
+  description = <<-EOT
+    TRASH_RETENTION_DAYS — how long a deleted container stays in the trash before the sweep deletes
+    it for good (ADR 0123).
+
+    Seven days by default. There is deliberately no "keep it forever": `container.deleted_at` is the
+    only soft delete in the schema, and a trash that never empties is a table that grows without
+    limit and a set of rows every query has to remember to exclude. The minimum the server accepts is
+    one day.
+
+    It is worth choosing rather than inheriting on a deployment where people share folders: a restore
+    is available to anyone who could read what was deleted, so the window is also how long a
+    collaborator has to undo somebody else's tidying.
+  EOT
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.trash_retention_days >= 1 && var.trash_retention_days <= 3650
+    error_message = "trash_retention_days must be between 1 and 3650. There is no 'never'."
+  }
+}
+
 variable "block_internal_routes" {
   description = <<-EOT
     Whether the gateway refuses `/api/internal/` outright. It should: the render service reaches

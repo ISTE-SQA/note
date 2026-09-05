@@ -20,7 +20,9 @@ import type { ContainerTypeDescriptor } from "@/lib/api";
 import {
     actionsFor,
     canContain,
+    deletesImmediately,
     describeType,
+    holdsSecrets,
     isCopyable,
     isDerived,
     isReferencable,
@@ -598,7 +600,65 @@ function renameFromMenu(): void {
     void startRename();
 }
 
+/**
+ * **What a delete has to ask about, and why almost nothing does** (ADR 0123).
+ *
+ * The rule this file already stated in two places, made one rule: *ask when the delete cannot be
+ * undone from here.* {@link leaveShared} is confirmed because getting a share back means asking the
+ * person who gave it; an ordinary delete is not, because the server puts it in the trash and a dialog
+ * on every delete is a dialog nobody reads.
+ *
+ * Three things fall outside that, and they are the whole list:
+ *
+ * - **A type that holds a credential** — a mail account, a wiki, a chat server. The container can be
+ *   restored and the password cannot: it is destroyed when the delete happens rather than when the
+ *   trash is finally emptied, because "deleted" and "the credential is still sealed on the server for
+ *   another week" should not both be true. Signing in again is the cost, and it is said beforehand.
+ * - **A type that deletes outright** — `link` — where there is no trash entry to come back from.
+ * - **A row with something inside it**, which is not about recoverability but about what is being
+ *   agreed to: the agent's own delete already makes this distinction, and for the same reason —
+ *   "Delete “Archive”" and "Delete “Archive” and everything in it" are different questions, and only
+ *   one of them can be answered from the row you are looking at.
+ *
+ * Returned as one question rather than a chain of them, so the keyboard and the menu item cannot
+ * drift apart: {@link deleteSelf} is the only caller of either.
+ */
+function deleteQuestion(): { question: string; description: string; confirmLabel: string } | undefined {
+    const name = title.value || "this";
+    if (deletesImmediately(props.container.type)) {
+        return {
+            question: `Delete “${name}”?`,
+            description:
+                "This is a link — a second name for something that stays where it is. Deleting it " +
+                "removes the name only, and it does not go to the trash.",
+            confirmLabel: "Delete"
+        };
+    }
+    if (holdsSecrets(props.container.type)) {
+        return {
+            question: `Delete “${name}”?`,
+            description:
+                "The stored password is deleted now and cannot be restored — you will have to sign " +
+                "in to this account again. Everything else goes to the trash and can be restored " +
+                "from Settings.",
+            confirmLabel: "Delete account"
+        };
+    }
+    if (props.container.hasChildren) {
+        return {
+            question: `Delete “${name}” and everything inside it?`,
+            description: "It all goes to the trash together, and can be restored from Settings.",
+            confirmLabel: "Delete"
+        };
+    }
+    return undefined;
+}
+
 async function deleteSelf(): Promise<void> {
+    const ask = deleteQuestion();
+    if (ask && !(await requestConfirmation(ask.question, ask))) {
+        return;
+    }
     await removeContainer(props.container.id);
 }
 
@@ -616,8 +676,11 @@ async function deleteSelf(): Promise<void> {
  * the row and not the container it names — the whole reason the shell asks the focused *row* instead
  * of reading `selectedContainerId`, which on a link row is the target.
  *
- * No confirmation, matching the menu item exactly: the server soft-deletes, and asking twice for the
- * keyboard while the mouse deletes on one click would only teach that the two are different actions.
+ * The confirmation — when there is one — is {@link deleteQuestion}'s, and it is the same one the menu
+ * item gets, because both go through {@link deleteSelf}. That was the point of the old note here
+ * ("asking twice for the keyboard while the mouse deletes on one click would only teach that the two
+ * are different actions"), and it still holds: what changed is that *some* deletes now ask, not that
+ * the two doors ask differently.
  */
 const deletable = computed(() => canEdit.value && !derived.value);
 

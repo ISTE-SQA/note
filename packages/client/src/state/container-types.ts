@@ -72,6 +72,27 @@ export function isDerived(type: string | undefined): boolean {
     return describeType(type)?.derived ?? false;
 }
 
+/**
+ * Whether deleting one of these is final — no trash entry, no restore (ADR 0123).
+ *
+ * `link` is the platform's own case and, at the time of writing, the only one: deleting a link
+ * deletes a *name*, and what it named stays where it is, so there is nothing for a trash entry to
+ * hold. What this answers is whether the shell has to **ask first**: the trash is what makes an
+ * ordinary delete safe to do on one click, and a delete with no trash behind it is not.
+ *
+ * An unknown type is not immediate, for the same reason it is not derived — the cautious answer here
+ * is the recoverable one, and a shell that has not loaded the registry must not turn a delete into a
+ * shredder.
+ */
+export function deletesImmediately(type: string | undefined): boolean {
+    return describeType(type)?.deletion === "immediate";
+}
+
+/** Whether deleting one of these destroys a stored credential with it. See `secrets` in the manifest. */
+export function holdsSecrets(type: string | undefined): boolean {
+    return (describeType(type)?.secrets?.length ?? 0) > 0;
+}
+
 /** The types a "New…" menu may offer under a parent of the given type. */
 export function creatableIn(parentType: string): ContainerTypeDescriptor[] {
     return containerTypes.value.filter((descriptor) => descriptor.offered && canContain(parentType, descriptor.type));

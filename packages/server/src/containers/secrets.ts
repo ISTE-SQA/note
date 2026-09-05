@@ -50,6 +50,29 @@ export class SecretStore {
         }
     }
 
+    /**
+     * Destroys every credential held by a set of containers.
+     *
+     * **A secret is never in the trash** (ADR 0123). Deleting a mail account means the password too,
+     * so this runs when the container is trashed rather than when it is finally purged — a week
+     * during which "deleted" and "the credential is still sealed on the server" are both true is not
+     * what the person was told. A restored account comes back needing to be signed into again, which
+     * the confirmation says before any of it happens.
+     *
+     * Not a `set(name, null)` loop: the names are the plugin's and this has to work without knowing
+     * them, including for a plugin that is no longer installed.
+     */
+    async forget(containerIds: readonly string[]): Promise<number> {
+        if (containerIds.length === 0) {
+            return 0;
+        }
+        const removed = await this.db
+            .delete(containerSecrets)
+            .where(inArray(containerSecrets.containerId, [...containerIds]))
+            .returning({ name: containerSecrets.name });
+        return removed.length;
+    }
+
     /** Which names are set. The most a user is ever told about their own stored credentials. */
     async names(containerId: string): Promise<string[]> {
         const rows = await this.db

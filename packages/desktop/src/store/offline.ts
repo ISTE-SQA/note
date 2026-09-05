@@ -173,6 +173,24 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // A mirror pulls from somebody else's system, which is upstream of the server, not of this app.
     containerMirrorCreate: needsServer,
     containerRestoreCreate: needsServer,
+    /*
+     * The trash, all three of it, and `server` is the decision rather than the fallback (ADR 0123).
+     *
+     * The **listing** could be copied and must not be. It is what somebody reaches for when they have
+     * just lost something, and a held copy would answer with the trash as it stood whenever the walk
+     * last ran — offering to restore what has already been purged and, worse, quietly omitting what
+     * was deleted since. An emergency tool that is confidently out of date is worse than one that
+     * says it needs the server.
+     *
+     * The **two destructive ones** may never be `outbox`, which is the whole reason they are routes
+     * of their own rather than a flag on `containerDelete` (which *is* `outbox`, correctly — the trash
+     * is what makes that safe). A permanent delete queued on a plane and replayed on landing cannot be
+     * taken back, and the idempotency ledger that would stop it being applied twice lives in the same
+     * database a restore rewinds (ADR 0122). So they need a server, and the app says so.
+     */
+    containerTrash: needsServer,
+    containerTrashEmpty: needsServer,
+    containerPurgeCreate: needsServer,
     containerSearchCreate: needsServer,
     containerSecrets: needsServer,
     containerSecretsSet: needsServer,

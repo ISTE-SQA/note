@@ -1,5 +1,5 @@
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
@@ -472,6 +472,34 @@ export class BlobService {
             // place, so subtracting one for it would take the count below what the table says.
             await this.settleRefcount(tx, blobId);
         });
+    }
+
+    /**
+     * Drops every reference a set of containers holds and settles the count on each blob that loses
+     * one. What a **hard delete** of those containers has to do first (ADR 0123).
+     *
+     * The `tx` is not a convenience: `blob_reference.container_id` is `on delete cascade`, so deleting
+     * a container row takes its reference rows with it — and `refcount` is a denormalisation this
+     * class maintains in application code, which a cascade does not run. Delete the containers without
+     * this and the count never falls, the collector never sees a candidate, and the objects are billed
+     * forever with nothing left in the database that names their keys. Running it in the caller's
+     * transaction is what makes "dereferenced" and "deleted" one fact rather than two.
+     *
+     * Returns how many blobs had their count settled, which is what the sweep logs.
+     */
+    async dereferenceContainers(tx: Queryable, containerIds: readonly string[]): Promise<number> {
+        if (containerIds.length === 0) {
+            return 0;
+        }
+        const removed = await tx
+            .delete(blobReferences)
+            .where(inArray(blobReferences.containerId, [...containerIds]))
+            .returning({ blobId: blobReferences.blobId });
+        const touched = new Set(removed.map((row) => row.blobId));
+        for (const blobId of touched) {
+            await this.settleRefcount(tx, blobId);
+        }
+        return touched.size;
     }
 
     /** Deletes objects nothing has referenced for longer than the grace period. Returns how many. */

@@ -467,7 +467,10 @@ export function writeOperations(deps: OperationDeps): Operation[] {
             risk: "confirm",
             description:
                 "Move a container to the trash, with everything under it. Recoverable with " +
-                "restore_container. This always asks the user first, in every mode.",
+                "restore_container, but only for as long as the instance keeps its trash — after that " +
+                "it is deleted for good, and you have no way to bring it back or to empty the trash " +
+                "early. A mirrored container (a mail, a wiki page, a chat message) is refused: its " +
+                "plugin decides whether it exists. This always asks the user first, in every mode.",
             args: {
                 type: "object",
                 properties: { containerId: { type: "string" } },

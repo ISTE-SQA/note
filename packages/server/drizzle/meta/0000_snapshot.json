@@ -1,5 +1,5 @@
 {
-  "id": "44cc7604-9670-4abd-9caa-0787644d01b7",
+  "id": "70d4a0a9-894e-4896-9004-4644d54eb48d",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1315,6 +1315,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -1400,6 +1406,28 @@
           "method": "btree",
           "with": {}
         },
+        "container_trash_idx": {
+          "name": "container_trash_idx",
+          "columns": [
+            {
+              "expression": "deleted_by",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "deleted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "deleted_by is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "container_link_target_idx": {
           "name": "container_link_target_idx",
           "columns": [
@@ -1442,6 +1470,19 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "container_deleted_by_user_id_fk": {
+          "name": "container_deleted_by_user_id_fk",
+          "tableFrom": "container",
+          "tableTo": "user",
+          "columnsFrom": [
+            "deleted_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

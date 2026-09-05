@@ -19,6 +19,7 @@ import type {
     ContainerSearchQuery,
     ContainerSearchResponse,
     ContainerSharing,
+    PurgeResult,
     CreatedToken,
     CreateTokenRequest,
     CopyContainerRequest,
@@ -27,6 +28,7 @@ import type {
     CreateExportRequest,
     DesktopReleaseList,
     EmbedCheck,
+    TrashPage,
     ErrorCode,
     ExportJob,
     ForkChatRequest,
@@ -136,6 +138,11 @@ export interface ContainerTypeDescriptor {
      * sits — a mirrored mail, a wiki page, a section of a document. See `state/container-types`.
      */
     derived: boolean;
+    /**
+     * What deleting one of these means (ADR 0123). `trash` is recoverable for the instance's
+     * retention window; `immediate` is not, and the shell confirms before asking for one.
+     */
+    deletion: "trash" | "immediate";
     /**
      * This type is an application over everything beneath it (ADR 0087): opening anything in its
      * subtree opens **it**, and hands it what was asked for to reveal. Where two nest, the
@@ -668,6 +675,37 @@ export class ApiClient {
 
     async restoreContainer(id: string): Promise<Container> {
         return this.request<Container>(url("containerRestoreCreate", { id }), { method: "POST" });
+    }
+
+    // --- the trash (ADR 0123) -----------------------------------------------------------------
+
+    /**
+     * What this account deleted, one entry per delete rather than one per row.
+     *
+     * Never served from the offline copy, and that is a decision rather than an omission: this is what
+     * somebody opens when they have just lost something, and a held copy would offer to restore what
+     * has already been purged while quietly omitting whatever was deleted since it was taken.
+     */
+    async trash(options: { after?: string; limit?: number } = {}): Promise<TrashPage> {
+        const query = new URLSearchParams();
+        if (options.after) {
+            query.set("after", options.after);
+        }
+        if (options.limit !== undefined) {
+            query.set("limit", String(options.limit));
+        }
+        const suffix = query.size > 0 ? `?${query.toString()}` : "";
+        return this.request<TrashPage>(`${url("containerTrash")}${suffix}`);
+    }
+
+    /** Deletes one trash entry for good. There is no undo, and the caller has confirmed. */
+    async purgeContainer(id: string): Promise<PurgeResult> {
+        return this.request<PurgeResult>(url("containerPurgeCreate", { id }), { method: "POST" });
+    }
+
+    /** The same for everything in it. */
+    async emptyTrash(): Promise<PurgeResult> {
+        return this.request<PurgeResult>(url("containerTrashEmpty"), { method: "POST" });
     }
 
     // --- sharing (ADR 0116) -------------------------------------------------------------------

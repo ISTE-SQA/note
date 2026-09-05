@@ -175,6 +175,49 @@ export class TreeService {
         });
     }
 
+    /**
+     * The same, for a whole subtree at once — what the purge needs (ADR 0123).
+     *
+     * Grouped by document and written **once per document**, because a `write` publishes an update to
+     * every subscribed peer and one per row would be five hundred frames for one delete.
+     *
+     * It has to be explicit. {@link reconcile} deliberately *skips* a placement naming a container it
+     * has no row for — that is what a container created by a disconnected peer looks like, and
+     * deleting the node would be the server erasing an edit it merely arrived at out of order — so
+     * nothing will ever clean up after a hard delete on its own. A purge that does not come through
+     * here leaves the node in the document for good: in the backup, and on every desktop peer's
+     * durable copy.
+     *
+     * The rows are read **before** they are deleted, so the caller detaches first and deletes second.
+     * That ordering is the recoverable one: a detach that lands with the delete failing leaves a row
+     * that is still trashed and still purgeable next time round, where a delete that lands with the
+     * detach failing leaves a placement nothing will ever collect.
+     */
+    async forgetMany(containerIds: readonly string[]): Promise<void> {
+        if (containerIds.length === 0) {
+            return;
+        }
+        const byDocument = new Map<string, string[]>();
+        for (const containerId of containerIds) {
+            const docId = await this.documentOf(containerId);
+            if (docId === undefined) {
+                // A root has no node in anybody's document — it *is* the document.
+                continue;
+            }
+            const held = byDocument.get(docId) ?? [];
+            held.push(containerId);
+            byDocument.set(docId, held);
+        }
+        for (const [docId, ids] of byDocument) {
+            await this.write(docId, (tree) => {
+                for (const id of ids) {
+                    tree.detach(id);
+                }
+                return undefined;
+            });
+        }
+    }
+
     // --- document → columns ---------------------------------------------------------------------
 
     /**

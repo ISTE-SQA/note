@@ -11,6 +11,7 @@ import { ref, type Ref } from "vue";
 export const settingsSections = [
     "general",
     "notifications",
+    "trash",
     "offline",
     "vpn",
     "downloads",

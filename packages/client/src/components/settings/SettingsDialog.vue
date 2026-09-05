@@ -8,13 +8,14 @@ import VpnSection from "@/components/settings/VpnSection.vue";
 import NotificationsSection from "@/components/settings/NotificationsSection.vue";
 import PluginsSection from "@/components/settings/PluginsSection.vue";
 import TokensSection from "@/components/settings/TokensSection.vue";
+import TrashSection from "@/components/settings/TrashSection.vue";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
 import { currentUser } from "@/state/auth";
 import { offlineSupported } from "@/lib/offline";
 import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
-import { Bell, HardDrive, KeyRound, MonitorDown, Network, Puzzle, Settings, Shield, User } from "@lucide/vue";
+import { Bell, HardDrive, KeyRound, MonitorDown, Network, Puzzle, Settings, Shield, Trash2, User } from "@lucide/vue";
 import { computed, type Component } from "vue";
 
 /**
@@ -44,6 +45,7 @@ interface SectionEntry {
 const allSections: SectionEntry[] = [
     { key: "general", label: "General", icon: Settings, component: GeneralSection },
     { key: "notifications", label: "Notifications", icon: Bell, component: NotificationsSection },
+    { key: "trash", label: "Trash", icon: Trash2, component: TrashSection },
     { key: "offline", label: "Offline", icon: HardDrive, component: OfflineSection, desktopOnly: true },
     { key: "vpn", label: "VPN", icon: Network, component: VpnSection, desktopOnly: true },
     { key: "downloads", label: "Desktop app", icon: MonitorDown, component: DownloadsSection },

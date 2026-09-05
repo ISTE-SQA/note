@@ -257,11 +257,33 @@ export const containerTypeManifestSchema = z.object({
      * contains}), and it is already answered: a reply drafted into a mirrored thread is exactly the
      * gesture mail is for. A type that holds nothing says so by holding nothing.
      *
-     * It is not enforcement. The mirror renames these containers constantly — that is its job — so
-     * the server cannot refuse a rename without knowing who is asking. This is what the *interface*
-     * offers, and the plugin that owns the type is the thing that keeps it true.
+     * It is **mostly** not enforcement. The mirror renames these containers constantly — that is its
+     * job — so the server cannot refuse a rename without knowing who is asking. This is what the
+     * *interface* offers, and the plugin that owns the type is the thing that keeps it true.
+     *
+     * **Delete is the exception, because there the server does know who is asking** (ADR 0123). A
+     * person may not delete a derived container; the plugin that owns the type may, over its own
+     * service token. Without that, `DELETE /api/containers/:id` was a door to a duplicate the shell
+     * cannot make: a trashed mirror is invisible to the mirror that made it, so the next poll creates
+     * a second one and the trash holds the first for a week.
      */
     derived: z.boolean().default(false),
+    /**
+     * What deleting one of these means, when a **person** asks for it.
+     *
+     * `trash` — the default — puts the container and everything under it in the trash, where it stays
+     * for the instance's retention window and can be restored. `immediate` deletes it outright, with
+     * no way back, and the shell confirms first.
+     *
+     * `immediate` is for a type whose deletion is not the loss of anything: the platform's `link` is
+     * the case it exists for, because a link is a second name for something and deleting the name
+     * leaves the thing where it was.
+     *
+     * It says nothing about a {@link derived} type, which cannot be deleted by a person at all, and
+     * nothing about what happens when a container of this type goes to the trash **with its parent** —
+     * that is collateral and always follows the subject, so a restore can put back what a delete took.
+     */
+    deletion: z.enum(["trash", "immediate"]).default("trash"),
     /**
      * This type is **an application over everything beneath it** (ADR 0087).
      *

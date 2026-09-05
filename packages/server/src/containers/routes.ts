@@ -31,6 +31,9 @@ import {
     setAclRequestSchema,
     shareOverviewSchema,
     setSecretsRequestSchema,
+    purgeResultSchema,
+    trashPageSchema,
+    trashQuerySchema,
     updateContainerRequestSchema,
     writeContainerCrdtRequestSchema,
     writeContainerCrdtResponseSchema,
@@ -59,6 +62,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     const containers = app.containerService;
     const acl = app.aclService;
     const sharing = app.sharing;
+    const trash = app.trash;
 
     routes.get(
         "/api/containers/roots",
@@ -83,6 +87,42 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             schema: { tags: ["containers"], response: { 200: shareOverviewSchema } }
         },
         async (request) => sharing.overview(request.principal!.userId)
+    );
+
+    /**
+     * The trash: what this account deleted, newest first (ADR 0123).
+     *
+     * Registered beside `roots` and `shares` because it is the third listing that cannot be reached by
+     * descending from anywhere — and, more prosaically, because a static path under
+     * `/api/containers/` has to be declared where fastify will not read `trash` as an `:id`.
+     *
+     * **One entry per delete.** A folder of five hundred things is one row here, with the count beside
+     * it, because a list of five hundred rows is not something anybody restores from.
+     */
+    routes.get(
+        "/api/containers/trash",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["containers"], querystring: trashQuerySchema, response: { 200: trashPageSchema } }
+        },
+        async (request) =>
+            trash.list(request.principal!.userId, { after: request.query.after, limit: request.query.limit })
+    );
+
+    /**
+     * Empties it. Everything this account deleted, gone, now.
+     *
+     * `POST` rather than `DELETE /api/containers/trash`: it is not the deletion of a resource called
+     * "trash", it is an operation over a set — and giving it a verb of its own is what stops it from
+     * ever being reached by a client that meant to delete one container and got the URL wrong.
+     */
+    routes.post(
+        "/api/containers/trash/empty",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["containers"], response: { 200: purgeResultSchema } }
+        },
+        async (request) => trash.empty(request.principal!.userId)
     );
 
     routes.get(
@@ -440,6 +480,33 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             await containers.remove(actorOf(request), request.params.id);
             return reply.status(204).send(null);
         }
+    );
+
+    /**
+     * Deletes one trash entry for good.
+     *
+     * **A route of its own rather than `DELETE /api/containers/:id?permanent=true`**, and the reason
+     * is the desktop rather than REST taste. The offline map is a `Record<RouteName, OfflineAnswer>`,
+     * so the answer to "what does this app do with no server" is per **route name**: `containerDelete`
+     * is `outbox`, written into the local copy and sent when there is a server again. A flag on that
+     * route would inherit it, and a permanent delete that replays off a queue is unrecoverable — the
+     * idempotency ledger that would stop it being applied twice is in the same database a restore
+     * rewinds (ADR 0122). This one is `server`, and cannot be pressed on a plane.
+     *
+     * `user` only: a plugin service has no business emptying somebody's trash, and the agent is not
+     * given an operation for it at all.
+     */
+    routes.post(
+        "/api/containers/:id/purge",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: purgeResultSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => trash.purge(request.principal!.userId, request.params.id)
     );
 
     routes.post(

@@ -51,6 +51,11 @@ locals {
     # limits a request body (see max_upload_bytes).
     MAX_UPLOAD_BYTES = tostring(var.max_upload_bytes)
 
+    # How long the trash keeps something before the sweep deletes it for good (ADR 0123). Set here
+    # rather than left to the server's default because it is a policy question — how long a
+    # collaborator has to undo somebody else's tidying — and not a tuning knob.
+    TRASH_RETENTION_DAYS = tostring(var.trash_retention_days)
+
     # LLM_PROVIDER is the one that decides whether any of the rest is consulted. Its own default is
     # `mock`, so leaving it out — which this did — meant a deployment with a gateway URL, a key and a
     # model answering every chat from the canned model instead.

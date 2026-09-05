@@ -2,6 +2,52 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-05, last: the trash ends, and two of the things that make that safe were only found by
+running it.**
+
+Asked for a trash people can restore from, an immediate delete for what makes no sense to restore, **no
+soft delete beyond that**, a week's retention, in Settings, and a confirmation on the deletes that
+warrant one. [ADR 0123](adr/0123-the-trash-is-a-week-long.md); the proposal is
+`docs/proposals/the-trash-is-a-week-long.md`.
+
+**Most of the classification already existed.** The first draft proposed inventing a field for the
+mirrored types; `derived: true` is already declared on all fifteen of them and the shell already
+withholds the delete from those rows. What was missing was the server enforcing it — and the gap was
+reachable: a trashed `mail-folder` is invisible to the mirror that made it, so the next poll creates a
+second one and "restoring" gives two folders with the same IMAP path. It is refused for a **user** and
+allowed for the **plugin that owns the type**, because a mirror deleting a message the remote dropped is
+the mirror doing its job. One genuinely new field, `deletion: "immediate"`, with one user: `link`.
+
+**Deleting a mail account destroys its password now**, not when the trash empties, and the dialog says
+so before it happens.
+
+**Two things this got wrong, and how.** Both were found by measurement, not review.
+
+- **The sweep cannot key on `deleted_by`.** That column says whose trash _listing_ a row belongs in, and
+  the development instance held 21,053 trashed containers with **none** of them carrying it — so the
+  sweep would have collected nothing at all on the one instance it was written for. Worse forward:
+  every delete a plugin service makes leaves it null, so a mirror's delete would have been a soft delete
+  with no end, which is the single thing the design exists to prevent. It collects the top of every
+  trashed _region_ instead.
+- **A purge must rescue anything still alive under it.** A delete marks its whole subtree, so there is
+  ordinarily nothing live under a trashed folder — and this instance had **29,937**, 28,286 of them
+  under one trashed folder called "Tests" left by the e2e suite. They are unreachable in the sidebar and
+  findable by search, so deleting them is not free. Live descendants are lifted to the nearest surviving
+  ancestor now, and past fifty of them the purge refuses by name rather than making a second mess.
+  `move` also learned to refuse a trashed destination, which was the last way into that state.
+
+**The first purge ran against the development instance and cost more than it should have.** 32,504
+containers from 3,971 regions — roughly 15,400 trashed and roughly **17,100 live**, in exactly the state
+the rescue now prevents. The rescue exists because of that number. The database was consistent
+afterwards (no dangling `parent_id` or `root_id`, no orphaned search rows or blob references) and 267
+blobs correctly fell to a zero refcount.
+
+**Verified in a browser as well as in tests.** The subtree confirmation, the credential confirmation on
+the real GreenMail account (cancelled — the account and its secret are untouched), the Settings panel
+showing one entry per delete with its count and "deleted in 7 days", and a restore emptying it. 22
+integration tests, one of which puts the old restore back and shows the row survives anyway now that
+there are two independent guards.
+
 **2026-09-05, last: the backup moved off the API that was pinning the operator, and the operator moved
 too.**
 

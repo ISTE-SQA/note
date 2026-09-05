@@ -22,6 +22,7 @@ import type { SharingService } from "./containers/sharing.js";
 import type { SecretStore } from "./containers/secrets.js";
 import type { ContainerService } from "./containers/service.js";
 import type { TreeService } from "./containers/tree.js";
+import type { TrashService } from "./containers/trash.js";
 import type { CrdtService } from "./crdt/service.js";
 import type { Database } from "./db/index.js";
 import type { ExportService } from "./exports/service.js";
@@ -49,6 +50,8 @@ declare module "fastify" {
         /** Who a container is shared with, and the rules about who may change that (ADR 0116). */
         sharing: SharingService;
         treeService: TreeService;
+        /** The trash, its listing and the sweep that ends it (ADR 0123). */
+        trash: TrashService;
         containerTypes: ContainerTypeRegistry;
         /** Markdown written into a container by the server itself — the agent, a plugin service (ADR 0010). */
         contentWriter: ContentWriter;

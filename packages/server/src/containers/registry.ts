@@ -84,8 +84,28 @@ export interface ContainerTypeDescriptor {
      * sits — a mirrored mail, a wiki page, a section of a document. The shell offers no rename, no
      * appearance, no cut and no delete over one. Declared per type in the manifest, where the
      * reasoning is.
+     *
+     * **Delete is the one part of that the server enforces**, and it enforces it against people
+     * rather than against the type: `ContainerService.remove` refuses a derived container to a user
+     * actor and allows it to the plugin that owns the type, because the mirror deleting a message the
+     * remote server dropped is the mirror doing its job. The manifest's own note that this "is not
+     * enforcement" is about rename, where the server cannot tell a mirror's write from a person's;
+     * for delete it can, because {@link Actor} says which one is asking.
+     *
+     * Trashing one is not a delete of it: a mirrored message goes to the trash with the account above
+     * it, because that is collateral of a delete whose subject was the account.
      */
     derived: boolean;
+    /**
+     * What deleting one of these means when a **person** asks (ADR 0123).
+     *
+     * `trash` is the default and the answer for almost everything. `immediate` deletes outright, with
+     * no trash entry and no way back, and the shell confirms first — which is the whole of what makes
+     * it acceptable. `link` is the built-in case: a link is a second name for something, deleting the
+     * name leaves the thing, and a trash entry for a name is a row that restores a pointer to
+     * wherever its target has got to since.
+     */
+    deletion: "trash" | "immediate";
     /**
      * This type is an application over everything beneath it (ADR 0087): opening anything in its
      * subtree opens **it**, and hands it what was asked for through `reveal`. Declared per type in
@@ -150,6 +170,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: true,
         derived: false,
+        deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -185,6 +206,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: false,
         derived: false,
+        deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -220,6 +242,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // heading above it changes (see `containers/projection.ts`), so a rename typed in the
         // sidebar survives exactly until the next time anybody touches the document.
         derived: true,
+        deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -256,6 +279,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         structural: false,
         // The fence decides it, by the same writer and on the same terms as a section.
         derived: true,
+        deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -290,6 +314,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: false,
         derived: false,
+        deletion: "trash",
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -312,6 +337,11 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: false,
         derived: false,
+        // Deleting a link deletes a **name**, and the thing it named stays where it is — so there is
+        // nothing for a trash entry to hold, and one would be worse than nothing: restoring a name a
+        // week later points it at wherever its target has got to since, which is not where it was.
+        // The shell confirms instead (ADR 0123).
+        deletion: "immediate",
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
@@ -396,6 +426,7 @@ export class ContainerTypeRegistry {
                     requiresConfiguration: declared.requiresConfiguration,
                     structural: declared.structural,
                     derived: declared.derived,
+                    deletion: declared.deletion,
                     textSummarisesChildren: declared.textSummarisesChildren,
                     openCapture: declared.openCapture,
                     crdtSchema: declared.crdt?.schema,

@@ -299,7 +299,24 @@ export const containers = pgTable(
         createdAt,
         updatedAt,
         /** Soft delete: containers go to the trash, and the trash is a view over this column. */
-        deletedAt: timestamp("deleted_at", { withTimezone: true })
+        deletedAt: timestamp("deleted_at", { withTimezone: true }),
+        /**
+         * Who sent it to the trash — and, because it is set on the **subject of the delete only**,
+         * which row that was.
+         *
+         * Deleting a folder marks its whole subtree with `deleted_at` and sets this on the folder
+         * alone, so the trash lists one entry rather than five hundred. `restore` clears it again.
+         *
+         * **It is the listing's key and not the sweep's.** A plugin service's delete leaves it null,
+         * and so does everything deleted before the column existed; the sweep therefore collects the
+         * top of every trashed region instead, and a row with no `deleted_by` is one that ends without
+         * ever having been in anybody's trash panel. See `TrashService.collect`.
+         *
+         * `on delete set null` rather than cascade: an account being removed must not take somebody's
+         * pending trash with it. The entry loses its owner and the retention clock keeps running,
+         * which is the right end for both.
+         */
+        deletedBy: uuid("deleted_by").references(() => users.id, { onDelete: "set null" })
     },
     (table) => [
         index("container_parent_sort_idx").on(table.parentId, table.sortKey),
@@ -310,6 +327,13 @@ export const containers = pgTable(
         index("container_deleted_idx")
             .on(table.deletedAt)
             .where(sql`deleted_at is not null`),
+        // The trash listing: `deleted_by = me`, newest first. Partial, because almost every row is
+        // null — and the **sweep** does not use it, deliberately: it collects the top of every trashed
+        // region rather than every subject, because everything deleted before this column existed has
+        // no subject and neither does anything a plugin service deletes.
+        index("container_trash_idx")
+            .on(table.deletedBy, table.deletedAt)
+            .where(sql`deleted_by is not null`),
         // Read when a container is deleted, to find the links that pointed at it. Also almost all null.
         index("container_link_target_idx")
             .on(table.linkTargetId)

@@ -158,7 +158,8 @@ CREATE TABLE "container" (
 	"config" jsonb,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"deleted_at" timestamp with time zone
+	"deleted_at" timestamp with time zone,
+	"deleted_by" uuid
 );
 --> statement-breakpoint
 CREATE TABLE "crdt_snapshot" (
@@ -446,6 +447,7 @@ ALTER TABLE "container_reference" ADD CONSTRAINT "container_reference_target_con
 ALTER TABLE "container_secret" ADD CONSTRAINT "container_secret_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "container" ADD CONSTRAINT "container_owner_id_user_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "container" ADD CONSTRAINT "container_link_target_id_container_id_fk" FOREIGN KEY ("link_target_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "container" ADD CONSTRAINT "container_deleted_by_user_id_fk" FOREIGN KEY ("deleted_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "crdt_snapshot" ADD CONSTRAINT "crdt_snapshot_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "crdt_update" ADD CONSTRAINT "crdt_update_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "desktop_release" ADD CONSTRAINT "desktop_release_published_by_user_id_fk" FOREIGN KEY ("published_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -491,6 +493,7 @@ CREATE INDEX "container_root_idx" ON "container" USING btree ("root_id");--> sta
 CREATE INDEX "container_owner_idx" ON "container" USING btree ("owner_id");--> statement-breakpoint
 CREATE INDEX "container_type_idx" ON "container" USING btree ("type");--> statement-breakpoint
 CREATE INDEX "container_deleted_idx" ON "container" USING btree ("deleted_at") WHERE deleted_at is not null;--> statement-breakpoint
+CREATE INDEX "container_trash_idx" ON "container" USING btree ("deleted_by","deleted_at") WHERE deleted_by is not null;--> statement-breakpoint
 CREATE INDEX "container_link_target_idx" ON "container" USING btree ("link_target_id") WHERE link_target_id is not null;--> statement-breakpoint
 CREATE INDEX "crdt_snapshot_doc_idx" ON "crdt_snapshot" USING btree ("container_id","doc_kind","created_at");--> statement-breakpoint
 CREATE INDEX "crdt_update_doc_seq_idx" ON "crdt_update" USING btree ("container_id","doc_kind","seq");--> statement-breakpoint

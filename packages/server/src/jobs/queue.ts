@@ -42,6 +42,13 @@ export interface JobPayloads {
     "agent.turn": { turnId: string };
     /** The periodic sweep: questions nobody answered, turns nothing is carrying any more. */
     "agent.tick": Record<string, never>;
+    /**
+     * The retention sweep: trash entries whose week is up, deleted for good (ADR 0123).
+     *
+     * Keyed, like `gc` and for the same reason — several server instances ticking should produce one
+     * sweep rather than one each, and a sweep that is already queued does not need a second.
+     */
+    trash: Record<string, never>;
 }
 
 export type JobName = keyof JobPayloads;
@@ -54,7 +61,8 @@ export const jobNames = [
     "workflow",
     "workflow.tick",
     "agent.turn",
-    "agent.tick"
+    "agent.tick",
+    "trash"
 ] as const satisfies readonly JobName[];
 
 /**

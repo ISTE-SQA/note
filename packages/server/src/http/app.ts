@@ -37,6 +37,7 @@ import { SharingService } from "../containers/sharing.js";
 import { ContainerService } from "../containers/service.js";
 import { SecretStore } from "../containers/secrets.js";
 import { TreeService } from "../containers/tree.js";
+import { TrashService } from "../containers/trash.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { registerExportRoutes } from "../exports/routes.js";
@@ -345,6 +346,22 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     });
     containerService.attachTree(treeService);
     server.decorate("treeService", treeService);
+    // How a hard delete drops the blob references of what it is about to remove (ADR 0123).
+    // `blob_reference.container_id` cascades and `blob.refcount` is maintained in application code, so
+    // without this a purge would leave every attachment's count where it was and its bytes billed
+    // forever with nothing left in the database that names their keys.
+    containerService.attachBlobDereference((tx, ids) => blobService.dereferenceContainers(tx, ids));
+    // The trash and the end of it. Built here because it needs the container service to be complete —
+    // the purge writes the tree document and dereferences blobs, and neither exists until now.
+    const trash = new TrashService({
+        db,
+        acl,
+        containers: containerService,
+        jobs,
+        config,
+        log: server.log
+    });
+    server.decorate("trash", trash);
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);
@@ -493,6 +510,10 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // settle hook the projection does. A process with `WORKERS_ENABLED=false` still enqueues; it just
     // does not consume (the render service is one such process, in reverse).
     blobService.start();
+    // The retention sweep. Same shape as the orphan collector beside it and for the same reasons: a
+    // keyed job off an unreferenced interval, so several instances produce one sweep and a test run
+    // is never held open by it.
+    trash.start();
     const stopIndexing = searchService.start();
     // A container's text is derived from its content, so the moment the content settles the derivation
     // is stale. The same hook already schedules the index; this drops what the index is about to

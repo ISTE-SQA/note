@@ -748,3 +748,56 @@ export const secretValuesSchema = z.object({
 });
 
 export type SecretValues = z.infer<typeof secretValuesSchema>;
+
+// --- the trash ---------------------------------------------------------------------------------------
+
+/**
+ * One entry in the trash: a container somebody deleted, and everything that went with it.
+ *
+ * **One entry per delete, not per row.** Sending a folder of five hundred things to the trash is one
+ * line here, because a list of five hundred lines is not a thing anybody can restore from. `contained`
+ * is how many rows went with it, so the entry can say what restoring would bring back.
+ *
+ * The container itself is included whole rather than summarised: the panel draws the same icon, title
+ * and type badge the sidebar draws, and every one of those is already a function of a `Container`.
+ */
+export const trashEntrySchema = z.object({
+    container: containerSchema,
+    /** How many containers beneath this one went to the trash with it. Zero for a leaf. */
+    contained: z.number().int().min(0),
+    /**
+     * Where it was, as a path of ancestor titles from the root down to the parent — for the person
+     * looking at a list of things they deleted and needing to tell two "Notes" apart.
+     *
+     * Ancestors that have themselves been purged are simply absent, so this is a hint and never a
+     * route: restoring puts a container back where its own parent chain says, not where this says.
+     */
+    path: z.array(z.string()),
+    deletedAt: z.iso.datetime(),
+    /** When the sweep will delete it for good. */
+    purgeAt: z.iso.datetime()
+});
+
+export type TrashEntry = z.infer<typeof trashEntrySchema>;
+
+export const trashQuerySchema = z.object({
+    after: idSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50)
+});
+
+export const trashPageSchema = z.object({
+    items: z.array(trashEntrySchema),
+    nextCursor: idSchema.nullable(),
+    /** The instance's retention window, so the panel can say "7 days" without a second call. */
+    retentionDays: z.number().int().min(1)
+});
+
+export type TrashPage = z.infer<typeof trashPageSchema>;
+
+/** What a purge or an empty did. Counted rather than listed: the ids are gone. */
+export const purgeResultSchema = z.object({
+    /** Containers deleted for good, including everything beneath the ones named. */
+    purged: z.number().int().min(0)
+});
+
+export type PurgeResult = z.infer<typeof purgeResultSchema>;

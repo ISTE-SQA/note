@@ -10,7 +10,7 @@ import type {
     SortDirection,
     UpdateContainerRequest
 } from "@note/protocol";
-import { and, asc, count, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
@@ -33,6 +33,15 @@ import { splitSecrets, type SecretStore } from "./secrets.js";
 
 /** The one type that points somewhere else instead of holding something. See {@link linkTarget}. */
 const linkType = "link";
+
+/**
+ * How many live containers a purge will lift out of the way before refusing to run at all.
+ *
+ * A delete marks its whole subtree, so finding anything alive under one is already an anomaly and a
+ * handful of them is a thing to repair quietly. A vast number of them is a thing to be told about:
+ * see {@link ContainerService.purgeSubtree}.
+ */
+const rescueLimit = 50;
 
 /**
  * A listing filter on the title a reader actually **sees**.
@@ -125,6 +134,20 @@ export class ContainerService {
 
     attachTree(tree: TreeService): void {
         this.tree = tree;
+    }
+
+    /**
+     * How {@link purgeSubtree} drops the blob references of what it is about to delete.
+     *
+     * Attached rather than injected for the same reason as the tree: `BlobService` is built after
+     * this one and needs the ACL guard this one shares. Absent — the unit suites — a purge still
+     * deletes the rows, and the reference rows go with them by cascade; the count they leave behind
+     * is the reason a running server always attaches this.
+     */
+    private dereferenceBlobs: ((tx: Queryable, containerIds: readonly string[]) => Promise<number>) | undefined;
+
+    attachBlobDereference(dereference: (tx: Queryable, containerIds: readonly string[]) => Promise<number>): void {
+        this.dereferenceBlobs = dereference;
     }
 
     /**
@@ -607,6 +630,16 @@ export class ContainerService {
             if (parent.id === container.id) {
                 throw badRequest("A container cannot contain itself");
             }
+            /*
+             * **Into the trash is not a move.** `create` has always refused a trashed parent and the
+             * tree reconciler refuses a peer's placement under one ("the parent is in the trash"), but
+             * this did not — so the one remaining way to put a live container inside a deleted one was
+             * to drag it there. What that produces is a row nothing lists and the sweep eventually
+             * finds: invisible in the sidebar, still findable by search, and on a timer.
+             */
+            if (parent.deletedAt !== null) {
+                throw conflict("That folder is in the trash. Restore it first.");
+            }
             const ancestry = await tx.execute<{ id: string }>(sql`
                 with recursive chain as (
                     select id, parent_id from ${containers} where id = ${parent.id}
@@ -735,9 +768,8 @@ export class ContainerService {
         this.copyContent = copy;
     }
 
-    /** Soft delete: the container goes to the trash, and so does everything beneath it. */
     /**
-     * Sends a subtree to the trash.
+     * Sends a subtree to the trash — or, for the two classes that have no trash, deletes it (ADR 0123).
      *
      * **The document first, then the columns** — the order `move` already keeps, and for the same
      * reason. The columns used to be written first, and a settle of the tree document landing in
@@ -746,10 +778,51 @@ export class ContainerService {
      * back null a millisecond after a 204. Written this way round, a settle in the gap finds the
      * document deleted and the row not, and marks the row — the same thing the SQL below is about
      * to do — so the two directions can only ever agree.
+     *
+     * ### What a person may not delete, and what a service may
+     *
+     * A **derived** type is one whose existence is somebody else's decision: a mirrored mail, a wiki
+     * page, a section of a document. The shell has always withheld the delete from those rows; the
+     * server has not, and the gap was a duplicate the UI cannot make. Trashing a `mail-folder` hides
+     * it from the mirror that made it — `iterateChildren` and `by-type` both filter the trash — so the
+     * next poll creates a second one while the first sits in the trash for a week, and "restoring" it
+     * produces two folders with the same IMAP path.
+     *
+     * So a **user actor** is refused, and a **service actor** is not: the mirror deleting a message
+     * the remote server dropped is the mirror doing its job, and `AclService.resolveService` has
+     * already checked that the type is one this plugin owns. The manifest's note that `derived` "is
+     * not enforcement" is about *rename*, where the server cannot tell a mirror's write from a
+     * person's. Here it can, because {@link Actor} says which is asking.
+     *
+     * ### Immediate, and what the subject is
+     *
+     * A type declaring `deletion: "immediate"` — `link`, in the platform's own registry — is deleted
+     * outright rather than trashed, because there would be nothing for a trash entry to hold.
+     *
+     * Both rules are asked of the **subject** of the call and never of what goes with it. A mirrored
+     * message cannot be deleted; it goes to the trash without complaint when the account above it
+     * does, exactly as the links pointing *into* a deleted subtree do, because a restore has to be
+     * able to put back what a delete took.
      */
     async remove(actor: Actor, containerId: string): Promise<void> {
         await this.acl.requireActor(actor, containerId, "edit");
         const row = await this.row(containerId);
+        const descriptor = await this.types.describeType(row.type).catch(() => undefined);
+        const byUser = typeof actor === "string";
+
+        if (byUser && descriptor?.derived) {
+            throw badRequest(
+                `A ${row.type} is not yours to delete: ${descriptor.pluginId} decides whether it exists. ` +
+                    "Delete what it is mirrored under instead."
+            );
+        }
+
+        if (byUser && descriptor?.deletion === "immediate") {
+            const purged = await this.purgeSubtree(containerId);
+            this.log.info({ containerId, type: row.type, purged }, "deleted a container outright");
+            return;
+        }
+
         const deletedAt = row.deletedAt ?? new Date();
         await this.tree?.setDeleted(containerId, deletedAt);
         // Cast rather than bound as a Date: a raw `sql` template has no column type to infer from,
@@ -769,28 +842,282 @@ export class ContainerService {
                 union select id from ${containers} where link_target_id in (select id from subtree)
             ) and deleted_at is null
         `);
+
+        // **The subject, and only the subject.** `deleted_by` is what makes the trash a list of
+        // deletes rather than a list of rows: trashing a folder of five hundred things is one entry,
+        // and the sweep has one row to walk per delete. A service's delete leaves it null — nobody
+        // pressed anything, there is no person's trash for it to appear in, and the sweep collects it
+        // on the same clock as everything else.
+        await this.db
+            .update(containers)
+            .set({ deletedBy: byUser ? actor : null })
+            .where(eq(containers.id, containerId));
+
+        // **A secret is never in the trash** (ADR 0123). A person deleting a mail account means the
+        // password too, and a week of "deleted" during which the credential is still sealed on the
+        // server is not what they were told. The container comes back if it is restored; the account
+        // has to be signed into again, and the dialog says so before any of this runs.
+        await this.forgetSecrets(containerId);
+
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
     }
 
-    /** Takes a subtree out of the trash. The document first, for the reason {@link remove} gives. */
+    /**
+     * Takes a subtree out of the trash. The document first, for the reason {@link remove} gives.
+     *
+     * **A restore climbs to make a home, and descends only as far as this delete reached** (ADR 0123).
+     * Both halves were wrong before, and both were only latent while nothing ever purged.
+     *
+     * **Down, bounded by the timestamp.** `remove` marks a subtree `and deleted_at is null`, so a
+     * child already in the trash keeps its own, earlier stamp; this used to clear the whole subtree
+     * unconditionally. Trash a page on Monday, trash its folder on Wednesday, restore the folder on
+     * Thursday, and Monday's page came back too — a delete undone by a restore of something else,
+     * with nothing anywhere saying it would happen. Only rows stamped with *this* delete come back.
+     *
+     * **Up, by reparenting rather than by reviving.** This never touched ancestors, so restoring a
+     * page whose folder was still in the trash produced a live row under a trashed parent — the exact
+     * state `TreeService.refuses` calls "the parent is in the trash", where every peer placement for
+     * it is reverted, and which sits inside a region that is on a timer. So a restore whose parent is
+     * gone attaches to the nearest **live** ancestor, and to the owner's root if there is none.
+     *
+     * {@link purgeSubtree}'s rescue is the second half of that and would save such a row anyway.
+     * Neither makes the other redundant: the rescue cannot put a restored container back where the
+     * person expected it, and the reparent cannot help a live row that something else put under a
+     * trashed parent — of which there were 29,937 on the development instance.
+     *
+     * Reviving the ancestors instead was the other candidate and is worse in a way that matters: an
+     * ancestor is a trash *entry*, and clearing it would leave its other five hundred children marked
+     * `deleted_at` with no subject left to sweep them — a soft delete with no end, which is the one
+     * thing this whole design exists to avoid.
+     */
     async restore(actor: Actor, containerId: string): Promise<Container> {
         const permission = await this.acl.requireActor(actor, containerId, "edit");
+        const before = await this.row(containerId);
+        if (before.deletedAt === null) {
+            return toDto(before, permission, await this.hasChildren(containerId));
+        }
+
+        // Asked *before* anything is written, so a restore that cannot be placed changes nothing and
+        // says what to do instead, rather than half-happening and leaving the tree to the reconciler.
+        const home = await this.homeForRestore(before);
+        if (home !== null && home !== before.parentId) {
+            const parent = await this.row(home);
+            await this.types.assertCreatableIn(before.type, parent.type);
+        }
+
         await this.tree?.setDeleted(containerId, null);
+        const deletedAt = before.deletedAt.toISOString();
         await this.db.execute(sql`
+            with recursive subtree as (
+                select id, deleted_at from ${containers} where id = ${containerId}
+                union all
+                select c.id, c.deleted_at from ${containers} c join subtree on c.parent_id = subtree.id
+            ),
+            restoring as (
+                select id from subtree where deleted_at = ${deletedAt}::timestamptz
+            )
+            update ${containers} set deleted_at = null, deleted_by = null, updated_at = now()
+            where id in (
+                select id from restoring
+                union select id from ${containers} where link_target_id in (select id from restoring)
+            )
+        `);
+
+        if (home !== null && home !== before.parentId) {
+            this.log.info(
+                { containerId, was: before.parentId, now: home },
+                "restored a container to the nearest live ancestor; where it was is gone"
+            );
+            return this.move(actor, containerId, { parentId: home });
+        }
+
+        const row = await this.row(containerId);
+        this.emit({ containerId, parentId: row.parentId, change: "restored" });
+        return toDto(row, permission, await this.hasChildren(containerId));
+    }
+
+    /**
+     * Where a restored container can actually go: its own parent if that is alive, otherwise the
+     * nearest ancestor that is, otherwise the owner's root.
+     *
+     * `null` for a root, which has no parent and needs no home.
+     */
+    private async homeForRestore(row: ContainerRow): Promise<string | null> {
+        if (row.parentId === null) {
+            return null;
+        }
+        let candidate: string | null = row.parentId;
+        const seen = new Set<string>([row.id]);
+        while (candidate !== null && !seen.has(candidate)) {
+            seen.add(candidate);
+            const [ancestor] = await this.db
+                .select({ id: containers.id, parentId: containers.parentId, deletedAt: containers.deletedAt })
+                .from(containers)
+                .where(eq(containers.id, candidate))
+                .limit(1);
+            if (!ancestor) {
+                break;
+            }
+            if (ancestor.deletedAt === null) {
+                return ancestor.id;
+            }
+            candidate = ancestor.parentId;
+        }
+        const root = await this.ensureUserRoot(row.ownerId);
+        return root.id;
+    }
+
+    /**
+     * Deletes a subtree for good, and everything the database hangs off it.
+     *
+     * The one destructive path in this class. Called by {@link remove} for an `immediate` type, and by
+     * `TrashService` for a purge and for the retention sweep; there is no other way to remove a
+     * container row, which is what makes this the one place to audit.
+     *
+     * ### Three things the schema will do to a naive `delete`, and the order they force
+     *
+     * **The tree document never forgets by itself.** `TreeService.reconcile` skips a placement naming
+     * a container it has no row for, on purpose, so nothing will ever clean up after this — hence
+     * {@link TreeService.forgetMany}, and hence it running **first**. A detach that lands with the
+     * delete failing leaves a row that is still trashed and still purgeable next time; a delete that
+     * lands with the detach failing leaves a node in every peer's copy of the document for good.
+     *
+     * **`blob_reference.container_id` cascades and `blob.refcount` does not.** The count is an
+     * application-maintained denormalisation, recomputed by `BlobService.settleRefcount` and by
+     * nothing else, so a cascade silently drops the reference and leaves the count where it was: no
+     * candidate for the orphan collector, ever, and the objects billed forever with nothing left in
+     * the database that names their keys. The dereference is therefore in the **same transaction** as
+     * the delete — outside it, a failure between the two would let the collector take the bytes of a
+     * container that is still restorable.
+     *
+     * **`parent_id` has no foreign key**, deliberately (the tree document is the authority), so
+     * nothing cascades along the tree and the subtree has to be walked here.
+     *
+     * `link_target_id` *is* `on delete cascade`, so purging a target deletes live links that point at
+     * it — possibly in another account's tree. Those are collected up front rather than left to the
+     * cascade, so they are detached from **their** documents too and their owners' sidebars hear about
+     * it. Embeds (`container_reference`) also cascade, and the embedding document keeps its node: it
+     * draws as a missing embed, which is what it is.
+     */
+    async purgeSubtree(containerId: string): Promise<number> {
+        const subject = await this.row(containerId);
+
+        /*
+         * **The walk stops at anything still alive**, which is the difference between deleting a
+         * subtree and deleting whatever happens to be under one.
+         *
+         * A delete marks its whole subtree, so in the ordinary case there is nothing live in here and
+         * this changes nothing. It is not the only case. Measured on the development instance while
+         * this was being written: 29,937 **live** containers sitting under a trashed parent, 28,286 of
+         * them under one trashed folder called "Tests" — reachable by id and findable by search, so
+         * not "already gone" in any sense that would make deleting them free. A purge that walked
+         * past them would have been a silent hard delete of live rows, on a timer, and its own log
+         * line would have said "purged the trash".
+         *
+         * So a live descendant is **rescued** rather than deleted — lifted to the nearest surviving
+         * ancestor, exactly as `DocumentProjection` rescues the children of a section it is about to
+         * remove. Anything trashed *below* a rescued row goes up with it and becomes the top of its
+         * own trashed region, which the sweep collects on its own clock.
+         *
+         * `depth = 0 or deleted_at is not null` is the whole of it: descend from the subject whatever
+         * state it is in — an `immediate` delete's subject is alive by definition — and thereafter only
+         * through rows that are in the trash.
+         */
+        const rows = await this.db.execute<{ id: string; parent_id: string | null; live: boolean }>(sql`
+            with recursive subtree as (
+                select id, parent_id, deleted_at, 0 as depth from ${containers} where id = ${containerId}
+                union all
+                select c.id, c.parent_id, c.deleted_at, subtree.depth + 1
+                from ${containers} c
+                join subtree on c.parent_id = subtree.id
+                where subtree.depth = 0 or subtree.deleted_at is not null
+            )
+            select id, parent_id, (depth > 0 and deleted_at is null) as live from subtree
+        `);
+
+        const doomed = rows.filter((row) => !row.live);
+        const rescued = rows.filter((row) => row.live);
+        if (doomed.length === 0) {
+            return 0;
+        }
+
+        if (rescued.length > rescueLimit) {
+            /*
+             * **Beyond a certain size a rescue is not a repair, it is a second accident.** Lifting
+             * tens of thousands of containers into somebody's root would take a very long time, write
+             * a tree document per row, and leave a sidebar nobody can use — to fix a state that should
+             * not exist. The development instance had one such folder with 28,286 live containers
+             * under it, left by the end-to-end suite.
+             *
+             * So: refuse, loudly, by name, and leave everything exactly as it is. The entry stays in
+             * the trash and is offered again on the next sweep, which is the right kind of stuck —
+             * visible, repeatable, and waiting for somebody to decide what those containers are.
+             */
+            this.log.error(
+                { containerId, live: rescued.length, limit: rescueLimit },
+                "refusing to purge: too many live containers are underneath something in the trash"
+            );
+            return 0;
+        }
+
+        if (rescued.length > 0) {
+            const home = (await this.homeForRestore(subject)) ?? subject.rootId;
+            this.log.warn(
+                { containerId, rescued: rescued.length, home },
+                "a purge found live containers under something in the trash and moved them out rather than deleting them"
+            );
+            for (const row of rescued) {
+                // One at a time and through the ordinary machinery, so the tree document and the sort
+                // keys are written the way any other move writes them. This is a rare path; it does
+                // not need to be a fast one.
+                await this.move(subject.ownerId, row.id, { parentId: home }).catch((error: unknown) => {
+                    this.log.error({ err: error, containerId: row.id }, "could not rescue a live container");
+                });
+            }
+        }
+
+        // The links that point at what is going. `link_target_id` is `on delete cascade`, so these
+        // would be deleted by the database whether or not they were named here — collecting them is
+        // what lets them be detached from **their** documents and announced to their own owners.
+        const doomedIds = doomed.map((row) => row.id);
+        const links = await this.db
+            .select({ id: containers.id, parentId: containers.parentId })
+            .from(containers)
+            .where(and(inArray(containers.linkTargetId, doomedIds), notInArray(containers.id, doomedIds)));
+
+        const ids = [...doomedIds, ...links.map((link) => link.id)];
+        await this.tree?.forgetMany(ids);
+        await this.db.transaction(async (tx) => {
+            await this.dereferenceBlobs?.(tx, ids);
+            await tx.delete(containers).where(inArray(containers.id, ids));
+        });
+
+        for (const row of doomed) {
+            this.emit({ containerId: row.id, parentId: row.parent_id, change: "deleted" });
+        }
+        for (const link of links) {
+            this.emit({ containerId: link.id, parentId: link.parentId, change: "deleted" });
+        }
+        return ids.length;
+    }
+
+    /** Destroys the credentials held anywhere under a container. See {@link SecretStore.forget}. */
+    private async forgetSecrets(containerId: string): Promise<void> {
+        if (!this.secrets) {
+            return;
+        }
+        const rows = await this.db.execute<{ id: string }>(sql`
             with recursive subtree as (
                 select id from ${containers} where id = ${containerId}
                 union all
                 select c.id from ${containers} c join subtree on c.parent_id = subtree.id
             )
-            update ${containers} set deleted_at = null, updated_at = now()
-            where id in (
-                select id from subtree
-                union select id from ${containers} where link_target_id in (select id from subtree)
-            )
+            select id from subtree
         `);
-        const row = await this.row(containerId);
-        this.emit({ containerId, parentId: row.parentId, change: "restored" });
-        return toDto(row, permission, await this.hasChildren(containerId));
+        const forgotten = await this.secrets.forget(rows.map((row) => row.id));
+        if (forgotten > 0) {
+            this.log.info({ containerId, forgotten }, "destroyed the credentials of a container being deleted");
+        }
     }
 
     /** The keyset cursor, which must be a child of the page being listed. See {@link children}. */

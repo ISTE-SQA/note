@@ -191,10 +191,15 @@ watch(
         <div class="flex min-h-0 min-w-0 flex-1">
             <!-- Toggled from the rail's mark, from Mod+B (§6.1) and from the divider beside it.
                  `v-if` rather than a width transition: the tree is a live subscription, and a hidden
-                 sidebar should not keep reacting to changes nobody can see. -->
+                 sidebar should not keep reacting to changes nobody can see.
+
+                 `py-1.5` is the rail's own vertical inset, restated here because the two columns are
+                 read as one piece of furniture: without it the first section's header sat on the top
+                 edge of the window and the last row was cut off by the bottom one, a centimetre from
+                 tiles that are visibly inset at both ends. -->
             <aside
                 v-if="sidebarVisible"
-                class="flex shrink-0 flex-col"
+                class="flex shrink-0 flex-col py-1.5"
                 :style="{ width: `${sidebarWidth}px` }"
                 data-testid="shell-sidebar"
             >

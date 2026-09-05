@@ -93,37 +93,42 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
         /** The tool's own output, verbatim, for the expanded row. */
         detail: z.string().max(100_000).default(""),
         seconds: z.number().nonnegative().optional()
-    }),
-    /**
-     * **Legacy.** The last row of a turn that did something (ADR 0074), withdrawn by ADR 0091.
-     *
-     * Nothing writes one any more and nothing draws one. The kind stays in the union because chats
-     * written while it existed hold these rows in `chat_node.steps`, and a discriminated union that
-     * has lost a member does not parse them — the transcript would fail to load rather than quietly
-     * skip a row. `ChatMessage.vue` filters them out.
-     *
-     * Removing it means a migration over every stored turn, which is the day this can go.
-     */
-    z.object({
-        kind: z.literal("settled"),
-        /** One sentence, past tense: "Filed the three invoices under Accounts and renamed two". */
-        summary: z.string().max(2000).default(""),
-        /** What the turn did not finish, in the model's own words, or empty. */
-        left: z.string().max(2000).default(""),
-        touched: z
-            .array(
-                z.object({
-                    containerId: idSchema,
-                    title: z.string().max(400).default(""),
-                    how: z.enum(["created", "changed", "read"])
-                })
-            )
-            .max(50)
-            .default([])
     })
 ]);
 
 export type ChatStep = z.infer<typeof chatStepSchema>;
+
+/**
+ * A node's timeline: the steps this build understands, and no others.
+ *
+ * **A row is dropped; the message is not.** The obvious spelling — `z.array(chatStepSchema)` — makes
+ * one unrecognised row fail the array, which fails the node, and a node that does not validate is a
+ * node the reader has nothing to show. So a single step of a kind the reader has never heard of
+ * costs **the whole message**: the question, the answer, and the link to the document it was written
+ * into, gone with nothing anywhere saying why.
+ *
+ * The store already knew this. `chat-document.ts`'s `stepsByNode` has always parsed each row on its
+ * own and skipped what did not fit, so reading a transcript out of the CRDT was never at risk — and
+ * that is why removing the withdrawn `settled` kind (ADR 0074, withdrawn by ADR 0091) needed no
+ * migration over stored turns, despite the comment that sat on that union member for a fortnight
+ * saying it did.
+ *
+ * The **wire** did not know it. A node reaches a browser through `chatEventSchema`'s `accepted`,
+ * `done`, `parked`, `resumed` and `error` frames and through the transcript response, all of which
+ * parse with this schema — and there the strict array was the live risk, in the direction that will
+ * matter from here on. A step kind added later is written by a server into frames that older readers
+ * parse: a desktop app on a cached shell, a browser that has not reloaded. Under the strict array
+ * such a reader loses the conversation. Under this one it loses a row of a rail and is told the rest.
+ */
+export const chatStepsSchema = z
+    .array(z.unknown())
+    .default([])
+    .transform((steps) =>
+        steps.flatMap((step) => {
+            const parsed = chatStepSchema.safeParse(step);
+            return parsed.success ? [parsed.data] : [];
+        })
+    );
 
 /**
  * `running` and `awaiting` are states of a turn that has not settled yet (ADR 0049).
@@ -148,7 +153,7 @@ export const chatNodeSchema = z.object({
     role: z.enum(chatRoles),
     /** Markdown. The prompt as typed, or the answer as the model wrote it. */
     content: z.string().max(1_000_000).default(""),
-    steps: z.array(chatStepSchema).default([]),
+    steps: chatStepsSchema,
     status: z.enum(chatNodeStatuses).default("done"),
     /** Which model answered. Null on user turns and on turns from before a model was recorded. */
     model: z.string().max(200).nullable().default(null),

@@ -250,7 +250,9 @@ describe("a turn is durable", () => {
 
         const node = await transcript(chat.containerId);
         expect(node.content).toBe("made it");
-        expect(node.steps.some((step) => step.kind === "settled")).toBe(false);
+        // No epilogue row of any kind. `settled` is not in the union any more (2026-09-05), so this
+        // asks the question the union can still express: the turn ends at its answer.
+        expect(node.steps.map((step) => step.kind)).not.toContain("settled");
         // The folder was still made: the turn is unchanged, only its epilogue is gone.
         const made = (await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false })).items.find(
             (child) => child.title === `${prefix} settled`

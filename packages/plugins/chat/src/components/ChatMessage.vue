@@ -86,12 +86,14 @@ const answer = computed(() => (props.turn.streaming ? asFarAsItIsWritten(body.va
 /**
  * The timeline rows.
  *
- * `settled` steps are filtered out and nothing draws them any more (ADR 0091 withdraws ADR 0074). The
- * kind stays in the protocol so that chats written while it existed still parse; this is what keeps
- * one of those old rows from falling through to the tool branch below and being drawn as a call that
- * never happened.
+ * Every step the node has. This used to filter `settled` out (ADR 0091 withdraws ADR 0074), because
+ * the kind stayed in the protocol union so that chats written while it existed still parsed and an
+ * old row would otherwise have fallen through to the tool branch below and been drawn as a call that
+ * never happened. The kind is gone from the union as of 2026-09-05 and `chatStepsSchema` drops a row
+ * it does not recognise, so there is nothing left here to filter: an old `settled` row never reaches
+ * this component.
  */
-const thinkingSteps = computed(() => node.value.steps.filter((step) => step.kind !== "settled"));
+const thinkingSteps = computed(() => node.value.steps);
 
 /**
  * The trailing row for a round that is under way and has produced nothing yet.

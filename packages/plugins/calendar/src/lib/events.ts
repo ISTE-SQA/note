@@ -29,6 +29,15 @@ export interface CalendarEntry {
      * the render, and it is what "skip this one" writes into `EXDATE`.
      */
     occurrence?: string;
+    /**
+     * For a **series**: the `RECURRENCE-ID` of every occurrence somebody has changed, so the rule does
+     * not also produce them (ADR 0119).
+     *
+     * The replacements are entries of their own in the same list — containers filed under the series
+     * — so this is one half of a pair, and the half that has to travel with the series is this one:
+     * every reader that expands a rule needs it, and there are three of them.
+     */
+    exceptions?: readonly string[];
 }
 
 export interface CalendarEntries {
@@ -111,9 +120,61 @@ export async function loadEntries(
         }
     }
 
-    const expanded = window ? expandEntries(entries, window) : entries;
+    const withExceptions = await withOverrides(containers, entries);
+    const expanded = window ? expandEntries(withExceptions, window) : withExceptions;
     expanded.sort(compareEvents);
     return { entries: expanded, truncated };
+}
+
+/**
+ * Reads each series' changed occurrences — the `calendar-event` children of a `calendar-event` — and
+ * hands back the list with them in it and every series told which of its occurrences they cover.
+ *
+ * **One request per repeating series, and none for anything else.** That is the whole cost of the
+ * feature at read time, and it is bounded by how many series a calendar has rather than by how many
+ * entries it has: a calendar of four hundred appointments with three standups in it makes three of
+ * these. They go out together, because they do not depend on each other and a month's view waiting
+ * for them one after another is the sort of thing that makes a calendar feel slow.
+ *
+ * A series that has none — every series, until somebody moves an occurrence — costs one request that
+ * answers with an empty page. That is the price of the exceptions being *under* the series, which is
+ * what makes a grant on the series reach them (ADR 0118), and it is the right trade: the alternative
+ * puts the replacement outside the thing that was shared.
+ */
+async function withOverrides(
+    containers: ContainerApi,
+    entries: readonly CalendarEntry[]
+): Promise<CalendarEntry[]> {
+    const series = entries.filter((entry) => entry.fields.recurrence);
+    if (series.length === 0) {
+        return [...entries];
+    }
+    const found = new Map<string, CalendarEntry[]>(
+        await Promise.all(
+            series.map(async (entry): Promise<[string, CalendarEntry[]]> => {
+                try {
+                    const children = (await pagesOf(containers, entry.container.id))
+                        .filter((child) => child.type === eventType)
+                        .map(toEntry)
+                        .filter((child) => child.fields.recurrenceId);
+                    return [entry.container.id, children];
+                } catch {
+                    // A series whose children cannot be read is a series drawn by its rule alone,
+                    // which is what it looked like before this existed. Refusing to draw the month
+                    // because one exception list is unreachable would be the worse answer.
+                    return [entry.container.id, []];
+                }
+            })
+        )
+    );
+
+    const out: CalendarEntry[] = [];
+    for (const entry of entries) {
+        const overrides = found.get(entry.container.id) ?? [];
+        out.push(overrides.length > 0 ? { ...entry, exceptions: overrides.map((o) => o.fields.recurrenceId) } : entry);
+        out.push(...overrides);
+    }
+    return out;
 }
 
 /**
@@ -135,7 +196,7 @@ function expandEntries(entries: readonly CalendarEntry[], window: Window): Calen
             out.push(entry);
             continue;
         }
-        for (const fields of occurrencesIn(entry.fields, from, to)) {
+        for (const fields of occurrencesIn(entry.fields, from, to, entry.exceptions)) {
             out.push({ ...entry, fields, occurrence: fields.start });
         }
     }
@@ -193,7 +254,7 @@ export function toEntry(container: Container): CalendarEntry {
 
 /** The entries covering one day, in the order a column or a cell draws them. */
 export function entriesOn(entries: readonly CalendarEntry[], day: Date): CalendarEntry[] {
-    return entries.filter((entry) => occursOn(entry.fields, day));
+    return entries.filter((entry) => occursOn(entry.fields, day, entry.exceptions));
 }
 
 /**
@@ -218,7 +279,7 @@ export function calendarToText(
         // window is the wrong half of the appointment (ADR 0071).
         .flatMap((entry) =>
             entry.fields.recurrence
-                ? occurrencesIn(entry.fields, from, to).map((fields) => ({ ...entry, fields }))
+                ? occurrencesIn(entry.fields, from, to, entry.exceptions).map((fields) => ({ ...entry, fields }))
                 : [entry]
         )
         .filter((entry) => {

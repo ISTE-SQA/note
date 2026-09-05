@@ -304,3 +304,220 @@ test.describe("an event opens as a card", () => {
         expect(struck, "the title of a cancelled event is struck through").toBe("line-through");
     });
 });
+
+/**
+ * One occurrence of a series, changed (ADR 0119).
+ *
+ * Here rather than in a unit test because the whole feature is a **gesture on a chip that does not
+ * exist as a container**: a right-click on one of the dates a rule produced, an item that mints a
+ * second event under the series, and a month grid that has to stop drawing the occurrence the rule
+ * says is there and start drawing the one that replaced it. `series.test.ts` pins the arithmetic; the
+ * only thing that can answer whether the chip under the pointer was the right one is a browser.
+ *
+ * The dates are computed from today so the fixture is always in a month the grid can be paged to, and
+ * the paging is counted rather than read off a heading — a probe that looked for a month's name in a
+ * title element that does not exist measured a month five months past its own fixture and reported
+ * every placement as wrong.
+ */
+test.describe("a repeating event, one occurrence at a time", () => {
+    test.beforeAll(async () => {
+        const { api, token } = await adminApi();
+        for (const name of ["calendar", "directory"]) {
+            const response = await api.post("/api/plugins", {
+                headers: { authorization: `Bearer ${token}` },
+                data: { url: `${pluginOrigin}/${name}` }
+            });
+            expect(response.ok(), `installing the ${name} plugin returned ${response.status()}`).toBeTruthy();
+        }
+        await testsRootId({ api, token });
+        await api.dispose();
+    });
+
+    /** The first Thursday of next month at 10:00, local — one month forward, wholly inside one grid. */
+    function firstThursday(): Date {
+        const now = new Date();
+        const day = new Date(now.getFullYear(), now.getMonth() + 1, 1, 10, 0, 0, 0);
+        while (day.getDay() !== 4) {
+            day.setDate(day.getDate() + 1);
+        }
+        return day;
+    }
+
+    /**
+     * Pages the grid onto the fixture's month by counting, never by reading a heading.
+     *
+     * `"Next"` exactly: the date field's own popover has a **"Next month"** button, and a loose match
+     * would page the wrong control the moment an editor is open behind the grid.
+     */
+    async function toNextMonth(page: Page): Promise<void> {
+        await shown(page).getByRole("button", { name: "Next", exact: true }).click();
+        await expect(shown(page).locator("[data-day]").first()).toBeVisible();
+        await page.waitForTimeout(700);
+    }
+
+    /**
+     * Which day each chip is drawn on, by geometry.
+     *
+     * A month chip lives in the grid's lane layer rather than inside the cell, so no walk up the tree
+     * finds a `[data-day]`; the cells carry the day as a timestamp and the chip's left edge inside one
+     * of them is the answer — which is also what the reader's eye is doing.
+     */
+    async function daysDrawn(page: Page, title: string): Promise<string[]> {
+        const cells = await shown(page)
+            .locator("[data-day]")
+            .evaluateAll((nodes) =>
+                nodes.map((node) => {
+                    const box = node.getBoundingClientRect();
+                    return {
+                        day: Number((node as HTMLElement).dataset.day),
+                        x: box.x,
+                        y: box.y,
+                        right: box.right,
+                        bottom: box.bottom
+                    };
+                })
+            );
+        const chips = await shown(page)
+            .getByText(title)
+            .evaluateAll((nodes) =>
+                nodes.map((node) => {
+                    const box = node.getBoundingClientRect();
+                    return { x: box.x + 2, y: box.y + box.height / 2 };
+                })
+            );
+        return chips
+            .map((chip) => cells.find((c) => chip.x >= c.x && chip.x < c.right && chip.y >= c.y && chip.y < c.bottom))
+            .filter((cell): cell is NonNullable<typeof cell> => Boolean(cell))
+            .map((cell) => {
+                const at = new Date(cell.day);
+                return `${at.getFullYear()}-${`${at.getMonth() + 1}`.padStart(2, "0")}-${`${at.getDate()}`.padStart(2, "0")}`;
+            });
+    }
+
+    const asDay = (at: Date): string =>
+        `${at.getFullYear()}-${`${at.getMonth() + 1}`.padStart(2, "0")}-${`${at.getDate()}`.padStart(2, "0")}`;
+
+    test("changes one occurrence of a series, and leaves the others where the rule put them", async ({ page }) => {
+        const first = firstThursday();
+        const second = new Date(first.getTime() + 7 * 86_400_000);
+        const title = `Standup ${Date.now()}`;
+        const { calendar, event } = await seed(`Series ${Date.now()}`, title, {
+            start: first.toISOString(),
+            end: new Date(first.getTime() + 3_600_000).toISOString(),
+            recurrence: "FREQ=WEEKLY;BYDAY=TH"
+        });
+
+        await signIn(page);
+        await page.goto(`/c/${calendar}`);
+        await expect(shown(page).locator("[data-day]").first()).toBeVisible({ timeout: 15_000 });
+        await toNextMonth(page);
+
+        const before = await daysDrawn(page, title);
+        expect(before, "the rule draws every Thursday of the month").toContain(asDay(first));
+        expect(before).toContain(asDay(second));
+
+        // The gesture: the second Thursday's chip, and the item that is only ever offered on an
+        // occurrence — a container that does not exist until this is pressed.
+        await shown(page).getByText(title).nth(1).click({ button: "right" });
+        await expect(page.getByRole("menuitem", { name: "Open the series" })).toBeVisible();
+        await page.getByRole("menuitem", { name: "Change just this one" }).click();
+
+        // It opens on the exception, which says what it is and offers no repeat control: a rule here
+        // would be a series inside a series.
+        await expect(shown(page).getByTestId("event-occurrence-note")).toBeVisible({ timeout: 15_000 });
+        await expect(shown(page).getByText("Repeats", { exact: true })).toHaveCount(0);
+
+        /*
+         * **Filed under the series**, which is the decision this feature turns on: a grant reaches
+         * everything under the container it is attached to (ADR 0118), so an exception filed as a
+         * sibling would be outside a share of the meeting it belongs to.
+         */
+        const { api, token } = await adminApi();
+        const auth = { authorization: `Bearer ${token}` };
+        const children = await (await api.get(`/api/containers/${event}/children?limit=20`, { headers: auth })).json();
+        const exception = (children.items as { id: string; type: string; config: Record<string, unknown> }[]).find(
+            (child) => child.type === "calendar-event"
+        );
+        expect(exception, "the exception is a child of the series").toBeDefined();
+        expect(exception!.config.recurrenceId, "and it names the occurrence it replaces").toBe(second.toISOString());
+
+        // Moved to the Friday afternoon. Through the API rather than the form: the gesture under test
+        // is the menu item that made this container, and editing an event's fields is a thing the card
+        // test above already drives with the mouse.
+        const moved = new Date(second.getTime() + 86_400_000 + 5 * 3_600_000);
+        await api.patch(`/api/containers/${exception!.id}`, {
+            headers: auth,
+            data: {
+                config: {
+                    ...exception!.config,
+                    start: moved.toISOString(),
+                    end: new Date(moved.getTime() + 3_600_000).toISOString()
+                }
+            }
+        });
+        await api.dispose();
+
+        await page.goto(`/c/${calendar}`);
+        await expect(shown(page).locator("[data-day]").first()).toBeVisible({ timeout: 15_000 });
+        await toNextMonth(page);
+
+        const after = await daysDrawn(page, title);
+        // The whole feature, stated three ways: the rule no longer produces that Thursday, the
+        // replacement is drawn where it was moved to, and every other occurrence is untouched.
+        expect(after, "the occurrence that moved is not still on its Thursday").not.toContain(asDay(second));
+        expect(after, "it is drawn on the day it was moved to").toContain(
+            asDay(new Date(second.getTime() + 86_400_000))
+        );
+
+        expect(after, "the first Thursday is where it always was").toContain(asDay(first));
+        expect(after, "and so is the one after the exception").toContain(
+            asDay(new Date(first.getTime() + 14 * 86_400_000))
+        );
+    });
+
+    test("splits a series at an occurrence, and draws each day exactly once", async ({ page }) => {
+        const first = firstThursday();
+        const seam = new Date(first.getTime() + 14 * 86_400_000);
+        const title = `Review ${Date.now()}`;
+        const { calendar, event } = await seed(`Split ${Date.now()}`, title, {
+            start: first.toISOString(),
+            end: new Date(first.getTime() + 3_600_000).toISOString(),
+            recurrence: "FREQ=WEEKLY;BYDAY=TH"
+        });
+
+        await signIn(page);
+        await page.goto(`/c/${calendar}`);
+        await expect(shown(page).locator("[data-day]").first()).toBeVisible({ timeout: 15_000 });
+        await toNextMonth(page);
+
+        const drawn = await daysDrawn(page, title);
+        await shown(page)
+            .getByText(title)
+            .nth(drawn.indexOf(asDay(seam)))
+            .click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Change this and all following" }).click();
+        await page.waitForTimeout(2000);
+
+        const { api, token } = await adminApi();
+        const master = await api.get(`/api/containers/${event}`, {
+            headers: { authorization: `Bearer ${token}` }
+        });
+        const config = (await master.json()).config as Record<string, string>;
+        await api.dispose();
+
+        // The master is stopped before the seam rather than deleted, and it keeps counting the way it
+        // counted: this rule had no `COUNT`, so it gets an `UNTIL`.
+        expect(config.recurrence).toContain("UNTIL=");
+
+        await page.goto(`/c/${calendar}`);
+        await expect(shown(page).locator("[data-day]").first()).toBeVisible({ timeout: 15_000 });
+        await toNextMonth(page);
+
+        const after = await daysDrawn(page, title);
+        // Two series now cover what one covered. The risk in writing them in that order is that both
+        // draw the seam for a moment, so the assertion is that nothing is drawn twice.
+        expect(new Set(after).size, `every day drawn once: ${after.join(", ")}`).toBe(after.length);
+        expect(after).toContain(asDay(first));
+        expect(after).toContain(asDay(seam));
+    });
+});

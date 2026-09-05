@@ -157,3 +157,4 @@ Nothing outstanding.
 | [0116](0116-a-share-is-the-owners-to-give.md)                              | A share is the owner's to give, and ownership does not move                               | accepted   |
 | [0117](0117-a-link-is-read-with-the-readers-eyes.md)                       | A link is read with the reader's eyes, and an account's configuration is its owner's      | accepted   |
 | [0118](0118-inheritance-does-not-break.md)                                 | Inheritance does not break; a shared folder shares everything under it                    | accepted   |
+| [0119](0119-a-changed-occurrence-lives-under-its-series.md)                | A changed occurrence of a series is an event filed under it                               | accepted   |

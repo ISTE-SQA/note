@@ -16,6 +16,8 @@ import type { Container } from "@note/protocol";
  */
 
 export const periodType = "calendar-period";
+/** Repeated here rather than imported from `events.ts`, which imports this file. */
+const eventType = "calendar-event";
 
 export interface Period {
     /** `month` is absent on a year folder. Months are 0-based, as `Date` has them. */
@@ -145,7 +147,7 @@ export async function fileFor(
  */
 export async function calendarOf(containers: ContainerApi, container: Container): Promise<Container | null> {
     let current = container;
-    for (let step = 0; step < 4; step += 1) {
+    for (let step = 0; step < 5; step += 1) {
         if (!current.parentId) {
             return null;
         }
@@ -153,7 +155,12 @@ export async function calendarOf(containers: ContainerApi, container: Container)
         if (parent.type === "calendar") {
             return parent;
         }
-        if (parent.type !== periodType) {
+        // A changed occurrence is filed under the series it belongs to (ADR 0119), so the walk is one
+        // step longer than the folders alone would make it: exception → series → month → year →
+        // calendar. Without this an override could not find its own calendar, and everything that
+        // asks — filing, the invitation path, the day view's "which calendar am I in" — answered
+        // `null` and quietly did nothing.
+        if (parent.type !== periodType && parent.type !== eventType) {
             return null;
         }
         current = parent;
@@ -178,6 +185,15 @@ export async function refile(
     if (!calendar) {
         // A loose event, or one somewhere this plugin did not put it. Leaving it alone is the honest
         // answer: filing it would move a container out of a place somebody chose.
+        return;
+    }
+    if (fields.recurrenceId) {
+        /*
+         * A changed occurrence lives under its series and nowhere else (ADR 0119). Filing it by month
+         * would move it out from under the thing it belongs to — which is not tidying, it is the
+         * container leaving the grant that covered it (ADR 0118) and the series losing the exception
+         * that told it not to draw that Thursday.
+         */
         return;
     }
     const target = fields.recurrence

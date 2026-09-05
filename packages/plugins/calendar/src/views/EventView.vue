@@ -20,6 +20,7 @@ import {
 } from "../lib/invitations";
 import { weekStartsOn as weekStartFor } from "../lib/locale";
 import { refile } from "../lib/periods";
+import { isOverride, movedFrom } from "../lib/series";
 import {
     endsAt,
     eventConfig,
@@ -448,6 +449,33 @@ async function cancelEvent(): Promise<void> {
 }
 
 const summary = computed(() => formatWhen(fields.value, locale));
+
+/** Whether this event is one changed occurrence of a series rather than an appointment of its own. */
+const override = computed(() => isOverride(fields.value));
+
+/**
+ * What the banner says, which is **the scope of an edit** first and the history second.
+ *
+ * The first version of this said "one occurrence of a repeating event, changed" on an exception that
+ * had just been made and was still identical to the occurrence it replaced — true of the container
+ * and false of everything on the screen under it. What a person opening this needs to know is that
+ * typing here moves one Thursday and not all of them; where it used to be is worth a clause only once
+ * it has actually moved.
+ */
+const occurrenceNote = computed(() => {
+    const moved = movedFrom(fields.value, locale);
+    return moved
+        ? `One occurrence of a repeating event, moved from ${moved}. Changes here are about this one.`
+        : "One occurrence of a repeating event. Changes here are about this one, not the series.";
+});
+/** The series it belongs to: its parent, which is where an exception is filed and only there. */
+const seriesId = computed(() => (override.value ? props.ctx.container.value.parentId : null));
+
+function openSeries(): void {
+    if (seriesId.value) {
+        props.ctx.ui.open(seriesId.value, { exact: true });
+    }
+}
 </script>
 
 <template>
@@ -476,6 +504,19 @@ const summary = computed(() => formatWhen(fields.value, locale));
             />
 
             <p class="m-0 text-[0.8125rem] text-muted-foreground">{{ summary }}</p>
+
+            <!-- One occurrence of a series, changed (ADR 0119). Said here because everything below is
+             about this occurrence alone and nothing about it says so: the fields look exactly like an
+             ordinary appointment's, and somebody editing the time of a standup has a right to know
+             whether they are moving one of them or all of them. -->
+            <p
+                v-if="override"
+                class="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted px-2.5 py-1.5 text-[0.8125rem] text-muted-foreground"
+                data-testid="event-occurrence-note"
+            >
+                <span class="flex-1">{{ occurrenceNote }}</span>
+                <Button v-if="seriesId" size="sm" variant="outline" @click="openSeries">Open the series</Button>
+            </p>
 
             <!-- The event was called off. Said once, at the top, because everything below it is now a
              description of something that is not happening. -->
@@ -592,8 +633,11 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 </div>
 
                 <!-- How often, which is a property of the event rather than of any one occurrence:
-                 editing this edits the series (ADR 0071). -->
-                <Field class="flex flex-col gap-1 text-[0.75rem]">
+                 editing this edits the series (ADR 0071). Absent on an exception, which *is* one
+                 occurrence (ADR 0119): a rule written here would make a series inside a series, and
+                 every occurrence it produced would be an appointment nothing else in the product can
+                 explain. -->
+                <Field v-if="!override" class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel>Repeats</FieldLabel>
                     <RepeatField
                         v-model="fields.recurrence"

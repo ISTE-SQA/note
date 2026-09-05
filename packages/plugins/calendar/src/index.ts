@@ -16,18 +16,23 @@ import {
     refile,
     type Period
 } from "./lib/periods.js";
-import { findEventInText, looksLikeIcs, parseIcs, writeIcs, type ParsedEvent } from "./lib/ics.js";
+import { findEventInText, looksLikeIcs, parseIcs, writeIcs, type IcsEvent, type ParsedEvent } from "./lib/ics.js";
 import {
+    addDays,
     compareEvents,
     eventConfig,
     eventToText,
     formatDay,
     formatWhen,
     isDateOnly,
+    localMidnightOf,
     movedToToday,
+    occurrenceKey,
+    occurrencesIn,
     readEvent,
     type EventFields
 } from "./lib/model.js";
+import { overrideFields } from "./lib/series.js";
 import "./style.css";
 import { applyResponseArgs, createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
 import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
@@ -119,8 +124,15 @@ const calendar: ContainerTypeImpl = {
              * The readers handle loose entries either way, so nothing is broken until this is run.
              */
             async run(ctx: ContainerContext) {
+                /*
+                 * A **repeating** event is deliberately loose (ADR 0071): `loadEntries` reads only the
+                 * months a view asks for, so a weekly meeting filed under the month it began in
+                 * disappears from every month after that one. This action used to file them anyway —
+                 * it read every loose event and moved it — which is the one gesture in the product
+                 * that could make a standup vanish, and it said "Filed 12 entries" while doing it.
+                 */
                 const loose = (await allChildren(ctx.containers, ctx.containerId)).filter(
-                    (child) => child.type === eventType
+                    (child) => child.type === eventType && !readEvent(child.config).recurrence
                 );
                 if (loose.length === 0) {
                     ctx.ui.toast("Everything is filed already");
@@ -221,11 +233,18 @@ const calendar: ContainerTypeImpl = {
                 // Filed under its year and month like anything the views make. A caller reaching
                 // this from a mail or from the agent has no idea the folders exist, and should not
                 // have to: "put this in that calendar" is the whole of what it asked for.
+                //
+                // **Unless it repeats**, in which case loose in the calendar is where it belongs and
+                // `refile` has always said so — a rule is not an event in March. An invitation to a
+                // weekly meeting arriving by mail went into March's folder and was drawn in March
+                // alone, which looked exactly like an import that had lost most of the series.
                 let parentId = calendarId;
-                try {
-                    parentId = await fileFor(ctx.containers, calendarId, periodOf(fields), ctx.platform.locale);
-                } catch (error) {
-                    ctx.log.warn("could not file the entry under its month", { error: String(error) });
+                if (!fields.recurrence) {
+                    try {
+                        parentId = await fileFor(ctx.containers, calendarId, periodOf(fields), ctx.platform.locale);
+                    } catch (error) {
+                        ctx.log.warn("could not file the entry under its month", { error: String(error) });
+                    }
                 }
 
                 const container = await ctx.containers.create({
@@ -271,9 +290,25 @@ const calendar: ContainerTypeImpl = {
                     return { applied: "nothing" };
                 }
 
-                const event = await eventFor(ctx, parsed.uid);
-                if (!event || event.permission === "view") {
+                const series = await eventFor(ctx, parsed.uid);
+                if (!series || series.permission === "view") {
                     return { applied: "nothing" };
+                }
+                if (parsed.recurrenceRange === "THISANDFUTURE") {
+                    // Read, reported, and not obeyed — `ParsedEvent.recurrenceRange` says why. The
+                    // occurrence itself is still applied below, which is the part that is certainly
+                    // right.
+                    ctx.log.warn("a RANGE=THISANDFUTURE was applied to one occurrence only", { uid: parsed.uid });
+                }
+                /*
+                 * **Which component the message is about** (ADR 0119). A `REPLY` or a `CANCEL` that
+                 * carries a `RECURRENCE-ID` is about one occurrence, and applying it to the series is
+                 * the difference between "Tuesday the 12th is off" and "the standup is off" — which
+                 * is what this did until an exception was a thing that could exist.
+                 */
+                const event = await componentFor(ctx, series, parsed);
+                if (!event) {
+                    return { applied: "nothing", containerId: series.id };
                 }
                 const fields = readEvent(event.config);
 
@@ -352,7 +387,15 @@ const calendar: ContainerTypeImpl = {
                 if (events.length === 0 && typeof input.text === "string") {
                     const found = findEventInText(input.text);
                     if (found) {
-                        events.push({ title: "", fields: found, method: "", uid: "", sequence: 0, attendees: [] });
+                        events.push({
+                            title: "",
+                            fields: found,
+                            method: "",
+                            uid: "",
+                            recurrenceRange: "",
+                            sequence: 0,
+                            attendees: []
+                        });
                     }
                 }
 
@@ -384,6 +427,104 @@ const calendar: ContainerTypeImpl = {
         }
     ]
 };
+
+/**
+ * The changed occurrences of the series in `ctx`, as components an export can carry.
+ *
+ * Their notes are fetched too — an exception is usually the occurrence that had something to say
+ * about it, and "moved to Friday, see the agenda" with the agenda missing is the half of it nobody
+ * needed. There are only ever a handful of these; a series with a hundred exceptions is a series
+ * somebody should have split.
+ */
+async function exceptionsOf(ctx: ContainerContext): Promise<IcsEvent[]> {
+    let children: Container[];
+    try {
+        children = await allChildren(ctx.containers, ctx.containerId);
+    } catch {
+        // An export that loses the exceptions is wrong; an export that fails is useless. The first is
+        // recoverable by the reader noticing, and it is what the file said before this existed.
+        return [];
+    }
+    const out: IcsEvent[] = [];
+    for (const child of children) {
+        if (child.type !== eventType) {
+            continue;
+        }
+        const fields = readEvent(child.config);
+        if (!fields.recurrenceId) {
+            continue;
+        }
+        const notes = fields.notesId ? await proseText(ctx, fields.notesId) : "";
+        out.push({
+            title: child.title || "Untitled event",
+            fields,
+            ...(notes.trim() ? { description: notes.trim() } : {}),
+            sequence: fields.sequence
+        });
+    }
+    return out;
+}
+
+/**
+ * The container a `REPLY` or `CANCEL` is about: the series, or the one occurrence it names (ADR 0119).
+ *
+ * **It may have to make one.** "The organizer has cancelled the 12th" arrives as a `CANCEL` with a
+ * `RECURRENCE-ID` and nothing of ours to hang it on, and the only way to record it is an exception
+ * that says that occurrence is off — so the message creates the container it is about. That is a
+ * write in response to a mail, which is worth being careful about, and two things bound it:
+ *
+ * - **the rule has to produce the occurrence.** A stamp the series never generates is a message about
+ *   a meeting that does not exist, and it answers `undefined` rather than minting an appointment
+ *   somebody's calendar never had. Matched on the minute, like every other stamp from another client;
+ * - **the guard is the platform's.** This runs as the user against a container they may already edit
+ *   (checked by the caller), and `contains` allows exactly this shape.
+ *
+ * Answers the series unchanged for a message with no `RECURRENCE-ID`, which is nearly all of them.
+ */
+async function componentFor(
+    ctx: ContainerContext,
+    series: Container,
+    parsed: ParsedEvent
+): Promise<Container | undefined> {
+    const stamp = parsed.fields.recurrenceId;
+    const fields = readEvent(series.config);
+    if (!stamp || !fields.recurrence) {
+        return series;
+    }
+
+    const wanted = occurrenceKey(stamp, fields.allDay);
+    const children = await allChildren(ctx.containers, series.id);
+    const existing = children.find((child) => {
+        if (child.type !== eventType) {
+            return false;
+        }
+        const child_ = readEvent(child.config);
+        return Boolean(child_.recurrenceId) && occurrenceKey(child_.recurrenceId, fields.allDay) === wanted;
+    });
+    if (existing) {
+        return existing;
+    }
+
+    const at = isDateOnly(stamp) ? localMidnightOf(stamp) : new Date(stamp);
+    if (Number.isNaN(at.getTime())) {
+        return undefined;
+    }
+    // A day either side, because an all-day series is expanded in days and a timed one in instants,
+    // and one window that covers both is simpler than two that each cover one.
+    const occurrence = occurrencesIn(fields, addDays(at, -1), addDays(at, 1)).find(
+        (candidate) => occurrenceKey(candidate.start, fields.allDay) === wanted
+    );
+    if (!occurrence) {
+        return undefined;
+    }
+
+    return await ctx.containers.create({
+        type: eventType,
+        parentId: series.id,
+        title: series.title || "Untitled event",
+        config: eventConfig(overrideFields({ series: fields, occurrence, seriesUid: parsed.uid }))
+    });
+}
 
 /**
  * The event an invitation *is*, when it is one of ours and the reader may see it.
@@ -557,14 +698,33 @@ const event: ContainerTypeImpl = {
         const notes = entry.fields.notesId ? await proseText(ctx, entry.fields.notesId) : "";
         const user = ctx.platform.user;
         const organizer = entry.fields.organizer ?? { name: user.displayName, address: user.email };
+
+        /*
+         * **A series goes out with its exceptions in it** (ADR 0119), which is the difference between
+         * an export that is true and one that is confidently wrong. A weekly meeting with one
+         * occurrence moved, written as its rule alone, tells the reader's calendar the meeting is on
+         * the Thursday — on a day everybody involved knows it is on the Friday — and nothing at
+         * either end can detect that, because the file is well-formed and says something definite.
+         *
+         * **An exception exported on its own is exported as an appointment**, with its own id for a
+         * `UID` and no `RECURRENCE-ID`. This is `PUBLISH`: "here is an appointment", which is what
+         * dropping one occurrence into a message means. The alternative — a component that says it
+         * replaces an occurrence of a series the reader has never been sent — is a fragment, and what
+         * clients do with an orphan `RECURRENCE-ID` ranges from ignoring it to filing an appointment
+         * at the *original* time. Neither is what the sender meant.
+         */
+        const exceptions = entry.fields.recurrence ? await exceptionsOf(ctx) : [];
+        const fields = entry.fields.recurrenceId ? { ...entry.fields, recurrenceId: "" } : entry.fields;
+
         const ics = writeIcs({
-            uid: entry.fields.uid || ctx.containerId,
+            uid: fields.uid && !entry.fields.recurrenceId ? fields.uid : ctx.containerId,
             title: entry.title || "Untitled event",
-            fields: entry.fields,
+            fields,
             ...(notes.trim() ? { description: notes.trim() } : {}),
             ...(organizer.address ? { organizer } : {}),
             method: "PUBLISH",
-            sequence: entry.fields.sequence,
+            sequence: fields.sequence,
+            ...(exceptions.length > 0 ? { overrides: exceptions } : {}),
             now: new Date()
         });
         return new Blob([ics], { type: TEXT_CALENDAR });

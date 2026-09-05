@@ -302,17 +302,31 @@ is no such event, there is nothing to apply.`
             type: "calendar-event",
             name: "Event",
             icon: "calendar-clock",
-            creatableIn: ["calendar", "calendar-period"],
+            /*
+             * `calendar-event` is in its own `creatableIn` because one occurrence of a series that
+             * happens differently is an event filed **under** that series (ADR 0119) — and the
+             * platform checks both ends of that rule, so leaving either out makes the exception
+             * impossible to create rather than merely undocumented.
+             */
+            creatableIn: ["calendar", "calendar-period", "calendar-event"],
             /**
-             * One document: the notes (ADR 0024).
+             * One document — the notes (ADR 0024) — and the occurrences of a series that differ.
              *
              * This used to be a leaf, because an event's fields are configuration and the notes were
              * a line of characters in with them. They are the one part of an appointment that is
              * prose, though — an agenda, a list of what to bring, a link to the paper being
              * discussed — so they are a page now, filed under the event and visible in the tree once
-             * there is something on it. `document` and nothing else: an event is not a folder.
+             * there is something on it.
+             *
+             * **And a changed occurrence, for a reason that is about sharing rather than about
+             * tidiness.** A grant reaches everything under the container it is attached to and
+             * nothing stops it (ADR 0118), so an exception filed here is shared exactly when the
+             * series is, moves with it and is deleted with it. Filed as a sibling — under the month,
+             * where its date says it belongs — it would be outside the grant somebody made on the
+             * series, and a person who was shared a repeating meeting would see the occurrence at its
+             * old time for ever.
              */
-            contains: ["document"],
+            contains: ["document", "calendar-event"],
             structural: false,
             // An event is a natural thing to link to from the document that is about it.
             referencable: true,

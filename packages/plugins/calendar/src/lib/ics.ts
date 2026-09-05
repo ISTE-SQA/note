@@ -3,6 +3,7 @@ import {
     emptyFields,
     formatDay,
     isDateOnly,
+    localMidnightOf,
     readPartstat,
     type EventFields,
     type Partstat
@@ -40,6 +41,17 @@ export interface ParsedEvent {
     method: string;
     /** The `UID`, verbatim. What matches a reply or a cancellation to the event it is about. */
     uid: string;
+    /**
+     * `RECURRENCE-ID;RANGE=THISANDFUTURE`, when the sender meant this occurrence **and every one
+     * after it** rather than this one alone (RFC 5545 §3.2.13).
+     *
+     * Read and reported rather than obeyed. Obeying it means splitting a series we do not own — a new
+     * `UID` for the tail, which the organizer has never heard of and will overwrite with their next
+     * update. The occurrence itself is applied, which is the part that is certainly right, and the
+     * caller logs that the range was dropped. It is the least-implemented corner of 5545 and almost
+     * nothing sends it; a wrong guess here would be silent and permanent.
+     */
+    recurrenceRange: "" | "THISANDFUTURE";
     sequence: number;
     /** Everybody the invitation names, and what each of them has said. */
     attendees: { name: string; address: string; partstat: Partstat | "" }[];
@@ -70,6 +82,7 @@ export function parseIcs(text: string): ParsedEvent[] {
         fields: { ...emptyFields, invitees: [], exdates: [] },
         method: "",
         uid: "",
+        recurrenceRange: "",
         sequence: 0,
         attendees: []
     });
@@ -158,6 +171,23 @@ export function parseIcs(text: string): ParsedEvent[] {
             case "STATUS":
                 current.fields.status = line.value.trim().toUpperCase() === "CANCELLED" ? "CANCELLED" : "";
                 break;
+            case "RECURRENCE-ID": {
+                /*
+                 * The occurrence this component **replaces**, which is what makes a second `VEVENT`
+                 * under one `UID` an exception rather than a duplicate. Read through the same
+                 * `parseStamp` as `DTSTART`, so a zoned `RECURRENCE-ID;TZID=Europe/Berlin` names the
+                 * same instant our own expansion produced — matching them as text would fail on every
+                 * invitation from a client that writes its own zone.
+                 */
+                const parsed = parseStamp(line);
+                if (parsed) {
+                    current.fields.recurrenceId = parsed.value;
+                }
+                if ((line.params.RANGE ?? "").toUpperCase() === "THISANDFUTURE") {
+                    current.recurrenceRange = "THISANDFUTURE";
+                }
+                break;
+            }
             case "RRULE":
                 // Verbatim, whatever it says. `recurrence.ts` decides what it can expand, and what it
                 // cannot expand it still writes back out unchanged.
@@ -516,10 +546,19 @@ export function writeIcs(input: {
      * it. A `REPLY` quotes the sequence it is answering.
      */
     sequence?: number;
+    /**
+     * The occurrences of this series that happen differently — one extra `VEVENT` each, same `UID`,
+     * with a `RECURRENCE-ID` naming the occurrence it replaces (ADR 0119).
+     *
+     * This is what makes an exported series **true**. Without it a meeting moved from the Thursday to
+     * the Friday goes out as a rule that still says Thursday, and the reader's calendar is wrong in a
+     * way nothing on either end can detect. Ignored for a `REPLY` — an answer is about one component,
+     * and the one it is about is the master here.
+     */
+    overrides?: IcsEvent[];
     /** Stamped by the caller, so this stays a pure function and a test can pin it. */
     now: Date;
 }): string {
-    const { fields } = input;
     const method = input.method ?? "REQUEST";
     const lines = [
         "BEGIN:VCALENDAR",
@@ -527,12 +566,76 @@ export function writeIcs(input: {
         "PRODID:-//Note//Calendar//EN",
         "CALSCALE:GREGORIAN",
         `METHOD:${method}`,
+        ...eventBlock({
+            uid: input.uid,
+            title: input.title,
+            fields: input.fields,
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.organizer === undefined ? {} : { organizer: input.organizer }),
+            ...(input.attendees === undefined ? {} : { attendees: input.attendees }),
+            sequence: input.sequence,
+            method,
+            now: input.now
+        })
+    ];
+    for (const override of method === "REPLY" ? [] : (input.overrides ?? [])) {
+        lines.push(
+            ...eventBlock({
+                // **Their `UID`, not one of their own.** An exception is the same meeting as the
+                // series; a component with its own id beside it is a second appointment on the
+                // reader's calendar rather than a correction to the first.
+                uid: input.uid,
+                ...override,
+                ...(input.organizer === undefined ? {} : { organizer: input.organizer }),
+                method,
+                now: input.now
+            })
+        );
+    }
+    lines.push("END:VCALENDAR");
+    return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+/** One component of an iCalendar: the appointment itself, or one occurrence of it that differs. */
+export interface IcsEvent {
+    title: string;
+    fields: EventFields;
+    description?: string;
+    attendees?: { name: string; address: string; partstat?: Partstat }[];
+    /** Its own, because an exception is versioned separately from the series it belongs to. */
+    sequence?: number;
+}
+
+/** `BEGIN:VEVENT` … `END:VEVENT`, unfolded. Everything above decides *which* components there are. */
+function eventBlock(
+    input: IcsEvent & {
+        uid: string;
+        organizer?: { name: string; address: string };
+        method: "REQUEST" | "REPLY" | "CANCEL" | "PUBLISH";
+        now: Date;
+    }
+): string[] {
+    const { fields, method } = input;
+    const lines = [
         "BEGIN:VEVENT",
         `UID:${escapeText(input.uid)}`,
         `DTSTAMP:${stampUtc(input.now)}`,
         `SEQUENCE:${Math.max(input.sequence ?? 0, 0)}`,
         `SUMMARY:${escapeText(input.title)}`
     ];
+    if (fields.recurrenceId) {
+        /*
+         * Written in the same form as the series' `DTSTART`, because that is what it names: an
+         * all-day series' occurrences are days, and a `RECURRENCE-ID` with a time in it would match
+         * none of them. No `RANGE` — this component is about this occurrence, which is the only thing
+         * this plugin ever means by it.
+         */
+        lines.push(
+            isDateOnly(fields.recurrenceId) || fields.allDay
+                ? `RECURRENCE-ID;VALUE=DATE:${compactDay(fields.recurrenceId.slice(0, 10))}`
+                : `RECURRENCE-ID:${stampUtc(new Date(fields.recurrenceId))}`
+        );
+    }
     if (method === "CANCEL" || fields.status === "CANCELLED") {
         // Both, because clients read one or the other: the method says what this message is, and
         // `STATUS` says what the event has become for anybody who files the message rather than
@@ -586,8 +689,8 @@ export function writeIcs(input: {
                 `${method === "REQUEST" ? ";RSVP=TRUE" : ""}:mailto:${attendee.address}`
         );
     }
-    lines.push("END:VEVENT", "END:VCALENDAR");
-    return lines.map(fold).join("\r\n") + "\r\n";
+    lines.push("END:VEVENT");
+    return lines;
 }
 
 /** `YYYYMMDDTHHMMSSZ`. */
@@ -601,11 +704,6 @@ function stampUtc(date: Date): string {
 /** `YYYY-MM-DD` → `YYYYMMDD`, which is what `VALUE=DATE` wants. */
 function compactDay(value: string): string {
     return value.replace(/-/g, "");
-}
-
-function localMidnightOf(day: string): Date {
-    const [year, month, date] = day.split("-").map(Number);
-    return new Date(year, (month ?? 1) - 1, date ?? 1);
 }
 
 function escapeText(value: string): string {

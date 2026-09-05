@@ -62,6 +62,19 @@ export interface EventFields {
      */
     exdates: string[];
     /**
+     * The occurrence this event **replaces**, when it is one changed occurrence of a series
+     * (iCalendar's `RECURRENCE-ID`) — and empty for everything else.
+     *
+     * The occurrence's **original** start, as `occurrenceStamp` writes it: the moment the rule put it
+     * at, not the moment it was moved to. That is the whole point of the value — a meeting moved from
+     * Thursday to Friday is still the answer to "what happened to Thursday", and storing where it
+     * ended up would lose the question it answers the second time somebody moves it.
+     *
+     * An event carrying one is a child of the series it belongs to, which is what makes a grant on
+     * the series reach it (ADR 0118), and it never carries a rule of its own.
+     */
+    recurrenceId: string;
+    /**
      * The iCalendar `UID`, when this event came from somebody else's invitation.
      *
      * Empty for an event made here, whose `UID` is its container id (`ics.ts`). It matters for
@@ -171,6 +184,7 @@ export const emptyFields: EventFields = {
     invitees: [],
     recurrence: "",
     exdates: [],
+    recurrenceId: "",
     uid: "",
     organizer: null,
     myPartstat: "",
@@ -229,6 +243,7 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         invitees: readInvitees(raw.invitees),
         recurrence: string(raw.recurrence),
         exdates: Array.isArray(raw.exdates) ? raw.exdates.filter((entry): entry is string => typeof entry === "string") : [],
+        recurrenceId: string(raw.recurrenceId),
         uid: string(raw.uid),
         organizer: readOrganizer(raw.organizer),
         myPartstat: readPartstat(raw.myPartstat),
@@ -316,6 +331,7 @@ export function eventConfig(fields: EventFields): Record<string, unknown> {
         invitees: fields.invitees,
         recurrence: fields.recurrence,
         exdates: fields.exdates,
+        recurrenceId: fields.recurrenceId,
         uid: fields.uid,
         organizer: fields.organizer,
         myPartstat: fields.myPartstat,
@@ -369,18 +385,26 @@ function endIsAfterStart(start: string, end: string, allDay: boolean): boolean {
  * the person reading it is, and an event stored as a date has no time zone of its own to honour.
  */
 export function startsAt(fields: EventFields): Date {
-    return fields.allDay || isDateOnly(fields.start) ? localMidnight(fields.start) : new Date(fields.start);
+    return fields.allDay || isDateOnly(fields.start) ? localMidnightOf(fields.start) : new Date(fields.start);
 }
 
 /** When it ends. All-day: local midnight *after* the last day, so a one-day event covers its day. */
 export function endsAt(fields: EventFields): Date {
     if (fields.allDay || isDateOnly(fields.end)) {
-        return addDays(localMidnight(fields.end || fields.start), 1);
+        return addDays(localMidnightOf(fields.end || fields.start), 1);
     }
     return new Date(fields.end || fields.start);
 }
 
-function localMidnight(day: string): Date {
+/**
+ * `YYYY-MM-DD` at midnight **where the reader is**, which is what a day means in a calendar.
+ *
+ * Exported because three files need exactly this and two of them had grown their own copy: `ics.ts`
+ * for `DTEND`'s exclusive last day, and `series.ts` for ordering a bare day against an instant. Never
+ * `new Date("2026-08-20")`, which is UTC midnight and therefore the previous day for everybody west
+ * of it.
+ */
+export function localMidnightOf(day: string): Date {
     const [year, month, date] = day.split("-").map((part) => Number(part));
     return new Date(year, (month ?? 1) - 1, date ?? 1, 0, 0, 0, 0);
 }
@@ -479,8 +503,20 @@ export function monthGrid(anchor: Date, weekStartsOn: number): Date[][] {
  * back.
  *
  * An occurrence named by `EXDATE` is not returned at all. A cancelled series returns nothing.
+ *
+ * **`except` is the occurrences somebody has changed** — a list of `RECURRENCE-ID` stamps whose
+ * replacements are drawn from containers of their own, so the rule must not also produce them here.
+ * It is a parameter rather than an `EXDATE` because the two are different things to every other
+ * client: an `EXDATE` says the meeting does not happen that day, and an override says it happens
+ * differently. Writing one as the other is what makes an exception disappear in Outlook instead of
+ * moving (ADR 0119).
  */
-export function occurrencesIn(fields: EventFields, from: Date, to: Date): EventFields[] {
+export function occurrencesIn(
+    fields: EventFields,
+    from: Date,
+    to: Date,
+    except: readonly string[] = []
+): EventFields[] {
     if (!fields.recurrence) {
         return startsAt(fields).getTime() < to.getTime() && endsAt(fields).getTime() > from.getTime() ? [fields] : [];
     }
@@ -496,10 +532,12 @@ export function occurrencesIn(fields: EventFields, from: Date, to: Date): EventF
     // Widened by the event's own length: an occurrence that began before the window may still be
     // running inside it, and a two-day event is not absent from its second day.
     const reach = new Date(from.getTime() - span);
-    const skipped = new Set(fields.exdates.map((entry) => exdateKey(entry, fields.allDay)));
+    const skipped = new Set(
+        [...fields.exdates, ...except].map((entry) => occurrenceKey(entry, fields.allDay))
+    );
 
     return expand(rule, seed, reach, to)
-        .filter((occurrence) => !skipped.has(exdateKey(occurrenceStamp(occurrence, fields.allDay), fields.allDay)))
+        .filter((occurrence) => !skipped.has(occurrenceKey(occurrenceStamp(occurrence, fields.allDay), fields.allDay)))
         .filter((occurrence) => occurrence.getTime() + span > from.getTime())
         .map((occurrence) => occurrenceOf(fields, occurrence, span));
 }
@@ -522,7 +560,7 @@ export function occurrenceOf(fields: EventFields, start: Date, span: number): Ev
     return { ...once, start: start.toISOString(), end: new Date(start.getTime() + span).toISOString() };
 }
 
-/** How one occurrence is named in `EXDATE` and in a URL: a day for an all-day series, else an instant. */
+/** How one occurrence is named in `EXDATE`, in `RECURRENCE-ID` and in a URL: a day for an all-day series, else an instant. */
 export function occurrenceStamp(start: Date, allDay: boolean): string {
     return allDay ? formatDay(start) : start.toISOString();
 }
@@ -530,11 +568,16 @@ export function occurrenceStamp(start: Date, allDay: boolean): string {
 /**
  * Compares exception dates loosely on purpose.
  *
- * Other clients write `EXDATE` in whatever form they wrote `DTSTART` — floating, zoned, UTC — and
- * two of them for the same occurrence differ in the seconds field alone. Matching on the minute is
- * what makes an exception from Outlook actually skip the meeting it names.
+ * Other clients write `EXDATE` and `RECURRENCE-ID` in whatever form they wrote `DTSTART` — floating,
+ * zoned, UTC — and two of them for the same occurrence differ in the seconds field alone. Matching on
+ * the minute is what makes an exception from Outlook actually skip the meeting it names, and what
+ * makes their override of a meeting land on the occurrence it replaces rather than beside it.
+ *
+ * Exported because the same comparison decides three things now: which occurrences the rule may
+ * produce, which override belongs to the occurrence under the cursor, and which overrides a series
+ * split takes with it.
  */
-function exdateKey(value: string, allDay: boolean): string {
+export function occurrenceKey(value: string, allDay: boolean): string {
     if (allDay || isDateOnly(value)) {
         return value.slice(0, 10);
     }
@@ -550,9 +593,9 @@ function exdateKey(value: string, allDay: boolean): string {
  * Recurrence-aware, so a caller holding an unexpanded series — the reveal path, a search hit — gets
  * the right answer without having to expand it first.
  */
-export function occursOn(fields: EventFields, day: Date): boolean {
+export function occursOn(fields: EventFields, day: Date, except: readonly string[] = []): boolean {
     if (fields.recurrence) {
-        return occurrencesIn(fields, startOfDay(day), addDays(startOfDay(day), 1)).length > 0;
+        return occurrencesIn(fields, startOfDay(day), addDays(startOfDay(day), 1), except).length > 0;
     }
     return coversDay(fields, day);
 }
@@ -777,6 +820,21 @@ export function formatWhen(fields: EventFields, locale: string): string {
 }
 
 /**
+ * The occurrence an exception replaces, as fields: where the rule had put it, for as long as this one
+ * lasts. Only ever formatted — nothing is stored from it.
+ */
+function atOriginalTime(fields: EventFields): EventFields {
+    if (fields.allDay || isDateOnly(fields.recurrenceId)) {
+        const days = Math.round((endsAt(fields).getTime() - startsAt(fields).getTime()) / 86_400_000) - 1;
+        const from = localMidnightOf(fields.recurrenceId.slice(0, 10));
+        return { ...fields, start: formatDay(from), end: formatDay(addDays(from, Math.max(days, 0))) };
+    }
+    const span = Math.max(endsAt(fields).getTime() - startsAt(fields).getTime(), 0);
+    const from = new Date(fields.recurrenceId);
+    return { ...fields, start: from.toISOString(), end: new Date(from.getTime() + span).toISOString() };
+}
+
+/**
  * The text projection of one event (§5) — what the agent reads and what an export prints.
  *
  * Every line is labelled, because this is read without the layout that would otherwise say what a
@@ -784,6 +842,17 @@ export function formatWhen(fields: EventFields, locale: string): string {
  */
 export function eventToText(title: string, fields: EventFields, locale: string): string {
     const lines = [title || "Untitled event", `When: ${formatWhen(fields, locale)}`];
+    if (fields.recurrenceId) {
+        /*
+         * Which occurrence this is, and that it is one at all (ADR 0119).
+         *
+         * Without it the projection of a changed occurrence is word for word the projection of an
+         * ordinary appointment with the same title, so the index holds two identical-looking rows for
+         * one meeting and a reader — a person searching, or the agent answering "when is the
+         * standup" — has no way to tell which of them is the exception or what it is an exception to.
+         */
+        lines.push(`Instead of: ${formatWhen(atOriginalTime(fields), locale)}`);
+    }
     if (fields.location) {
         lines.push(`Where: ${fields.location}`);
     }

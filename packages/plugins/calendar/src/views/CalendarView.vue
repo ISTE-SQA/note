@@ -32,6 +32,7 @@ import {
     type EventFields
 } from "../lib/model";
 import { invitedAlready, sendOutcome, sendPending, tellInvitees } from "../lib/invitations";
+import { isOverride, overrideFields, splitPlan } from "../lib/series";
 import { fileFor, periodOf, refile } from "../lib/periods";
 import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
@@ -639,14 +640,41 @@ const menuItems = computed<MenuItem[]>(() => {
         return [];
     }
     if (request.target.kind === "event") {
+        const entry = request.target.entry;
+
+        /*
+         * A chip that **is** a changed occurrence (ADR 0119): a container of its own, filed under the
+         * series. Its items are about the pair — this one, and the series it came out of — because
+         * every one of them is otherwise ambiguous. "Delete" in particular: deleting the container
+         * alone puts the occurrence back at the rule's time, which is a restore and not a delete, so
+         * the two are separate items that say which they are.
+         */
+        if (isOverride(entry.fields)) {
+            return [
+                { id: "open", label: "Open" },
+                { id: "open-series", label: "Open the series" },
+                { id: "restore", label: "Put it back in the series", disabled: !canEdit.value },
+                { id: "skip-override", label: "Skip this one", danger: true, disabled: !canEdit.value }
+            ];
+        }
+
         // A chip for one occurrence of a repeating event is a chip for a *series* (ADR 0071), and
         // three of these items would otherwise quietly mean something else: "delete" would take the
         // whole series, "move to today" would move all of it, and "duplicate" would make a second
-        // series. So the series says so, and gains the one thing only an occurrence can be asked:
-        // not to happen.
-        if (request.target.entry.occurrence) {
+        // series. So the series says so, and gains the things only an occurrence can be asked: to
+        // happen differently, to be the start of a change from here on, or not to happen.
+        if (entry.occurrence) {
             return [
                 { id: "open", label: "Open the series" },
+                { id: "change-one", label: "Change just this one", disabled: !canEdit.value },
+                {
+                    id: "change-following",
+                    label: "Change this and all following",
+                    // A split writes a second series with a `UID` of its own, which is a new meeting.
+                    // Doing that to a meeting somebody else called would be a fork of *their* series
+                    // that their next update overwrites — so it is offered only for ours.
+                    disabled: !canEdit.value || Boolean(readEvent(entry.container.config).organizer)
+                },
                 { id: "skip", label: "Skip this one", disabled: !canEdit.value },
                 { id: "duplicate", label: "Copy this one out", disabled: !canEdit.value },
                 { id: "delete", label: "Delete the series", danger: true, disabled: !canEdit.value }
@@ -656,7 +684,7 @@ const menuItems = computed<MenuItem[]>(() => {
         // says so rather than deleting quietly and leaving everybody holding a meeting that no longer
         // exists — which is what this menu did, and it is the one place a calendar can lie to other
         // people's calendars. Deleting is still what happens to an event nobody was told about.
-        const told = invitedAlready(request.target.entry.fields).length > 0;
+        const told = invitedAlready(entry.fields).length > 0;
         return [
             { id: "open", label: "Open" },
             { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
@@ -707,6 +735,19 @@ async function act(id: string, request: MenuRequest): Promise<void> {
                     });
                 }
                 await load();
+            } else if (id === "open-series" && entry.container.parentId) {
+                props.ctx.ui.open(entry.container.parentId, { exact: true });
+            } else if (id === "change-one") {
+                await changeOne(entry);
+            } else if (id === "change-following") {
+                await changeFollowing(entry);
+            } else if (id === "restore") {
+                // The container goes and the rule takes the occurrence back at the time it always
+                // said. Nothing is written to the series: it never knew the occurrence had moved.
+                await props.ctx.containers.remove(entry.container.id);
+                await load();
+            } else if (id === "skip-override") {
+                await skipOverride(entry);
             } else if (id === "duplicate") {
                 // A copy of *this* occurrence, and only of it: duplicating a series into a second
                 // series is not what anybody means by the word, and it is two standups for ever.
@@ -759,6 +800,114 @@ async function act(id: string, request: MenuRequest): Promise<void> {
     } catch (error) {
         props.ctx.ui.toast("That did not work", { kind: "error", description: String(error) });
     }
+}
+
+/**
+ * "Change just this one": mints the exception and opens it (ADR 0119).
+ *
+ * The exception is created rather than the editor being opened on a copy, because there is no editor
+ * that could hold an unsaved one — `EventView` writes as you type. So the gesture is the whole
+ * commitment: a container that says "this occurrence, differently", identical to the occurrence until
+ * somebody changes something. Identical on purpose: an exception that changed nothing is invisible in
+ * every view and in every export, so a person who opens one and thinks better of it has broken
+ * nothing, and "put it back in the series" is one item away.
+ */
+async function changeOne(entry: CalendarEntry): Promise<void> {
+    const series = readEvent(entry.container.config);
+    const fields = overrideFields({
+        series,
+        occurrence: entry.fields,
+        // The identity every other client matches by. An event of ours has no `UID` of its own and
+        // borrows its container id — the *series'* id, which is what the exception has to quote.
+        seriesUid: series.uid || entry.container.id
+    });
+    const created = await props.ctx.containers.create({
+        type: "calendar-event",
+        parentId: entry.container.id,
+        title: entry.title,
+        config: eventConfig(fields)
+    });
+    await load();
+    props.ctx.ui.open(created.id, { exact: true });
+}
+
+/**
+ * "Change this and all following": the series is stopped before this occurrence and a second one
+ * begins at it (ADR 0119).
+ *
+ * **Written in the order that is safe to interrupt.** The tail is created first, then the exceptions
+ * after the seam are moved under it, and only then is the master truncated. A failure anywhere leaves
+ * occurrences drawn twice, which is visible and reversible; the other order loses them, which is
+ * neither.
+ */
+async function changeFollowing(entry: CalendarEntry): Promise<void> {
+    const series = readEvent(entry.container.config);
+    const at = startsAt(entry.fields);
+    const plan = splitPlan({
+        series,
+        occurrence: entry.fields,
+        at,
+        overrides: entry.exceptions ?? [],
+        now: new Date()
+    });
+    if (!plan) {
+        props.ctx.ui.toast("This is where the series starts", {
+            description: "Changing it from here is changing the whole series — open it and edit it."
+        });
+        return;
+    }
+
+    const parentId = entry.container.parentId ?? props.ctx.containerId;
+    const tail = await props.ctx.containers.create({
+        type: "calendar-event",
+        parentId,
+        title: entry.title,
+        config: eventConfig(plan.tail)
+    });
+
+    // The exceptions after the seam belong to the new series now. They keep their stamps — a
+    // `RECURRENCE-ID` is a moment, not a position — so all that changes is which series they hang
+    // under, which is also what keeps them inside the grant that covers it (ADR 0118).
+    for (const stamp of plan.moved) {
+        const override = overrideAt(entry.container.id, stamp);
+        if (override) {
+            await props.ctx.containers.move(override.container.id, { parentId: tail.id });
+        }
+    }
+
+    await props.ctx.containers.update(entry.container.id, { config: eventConfig(plan.master) });
+    await load();
+    props.ctx.ui.open(tail.id, { exact: true });
+}
+
+/**
+ * "Skip this one" on an occurrence that had already been changed: the exception goes **and** the
+ * series is told not to draw that day.
+ *
+ * Both, because either alone is wrong. Deleting the container alone brings the occurrence back at the
+ * rule's time — the meeting people were told had moved, reappearing where it used to be. Writing the
+ * `EXDATE` alone leaves an exception for an occurrence the series no longer has, which is a component
+ * every other client will either draw as a stray appointment or discard.
+ */
+async function skipOverride(entry: CalendarEntry): Promise<void> {
+    const seriesId = entry.container.parentId;
+    const series = seriesId ? entries.value.find((row) => row.container.id === seriesId) : undefined;
+    if (series) {
+        const fields = readEvent(series.container.config);
+        const stamp = entry.fields.recurrenceId;
+        if (!fields.exdates.includes(stamp)) {
+            await props.ctx.containers.update(series.container.id, {
+                config: eventConfig({ ...fields, exdates: [...fields.exdates, stamp] })
+            });
+        }
+    }
+    await props.ctx.containers.remove(entry.container.id);
+    await load();
+}
+
+/** The exception under `seriesId` that replaces `stamp`, out of what this view has already loaded. */
+function overrideAt(seriesId: string, stamp: string): CalendarEntry | undefined {
+    return entries.value.find((row) => row.container.parentId === seriesId && row.fields.recurrenceId === stamp);
 }
 
 /**

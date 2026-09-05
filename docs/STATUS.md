@@ -450,6 +450,12 @@ files, 671 tests green after the two fixes below; `test:offline` and `test:deskt
 merged stack; and a chat opened in a browser draws, takes a message, and still shows it after a
 reload — the transcript is coming back over `sync` from `chat@1`.
 
+**The `.sql` itself was deleted on 2026-09-05**, after checking that the dev database has neither
+`chat` nor `chat_message` nor the three enums it drops: it was a one-off for one database, it had run,
+and a script that must never be run against a fresh database is not a thing to leave lying in
+`docs/adr/` beside the records. `git show 615e0dce:docs/adr/0110-chat-document-live-migration.sql` if
+another instance ever needs it.
+
 - **A `ready` blob whose object the store has lost made every later upload of that file a 500**, for
   ever. Two blob integration tests had been red on this machine since 2026-08-28 on exactly that:
   fixed test bytes whose objects vanished from rustfs while their rows stayed `ready` with
@@ -11192,3 +11198,69 @@ means an extra request on every open of the ordinary case.
 **"Can comment" is gone from the dialog.** The level still exists in the ladder and is still enforced
 where a row already carries it; nothing in the product has comments, so offering it was offering a
 choice between "can look" and "can look".
+
+## 2026-09-05 — one occurrence of a series, changed
+
+[ADR 0119](adr/0119-a-changed-occurrence-lives-under-its-series.md). Since ADR 0071 an occurrence
+could be **skipped** and nothing else; "the standup is at 14:00 this Thursday, in the other room" had
+no representation, and what people did instead was skip the occurrence and make an unrelated
+appointment beside it — the meeting invited to twice, under two identities.
+
+**A changed occurrence is a `calendar-event` filed under the series**, carrying the original start of
+the occurrence it replaces in `config.recurrenceId`. Where it is filed is the whole decision and it is
+a sharing one: under its month, where its date says it belongs, it would sit outside a grant on the
+series (ADR 0118 — a grant reaches everything _under_ the container it is attached to), so anybody the
+meeting was shared with would go on seeing the occurrence at its old time, with nothing at either end
+able to detect it. Under the series, one grant covers both, a delete cascades, a move carries it, and
+`contains`/`creatableIn` on `calendar-event` name `calendar-event` at both ends because the platform
+checks both.
+
+**The occurrence is subtracted by the exception's existence, never by an `EXDATE`.** They mean
+different things — "does not happen" against "happens differently" — and a series carrying both for
+one date has that occurrence removed in every other client with the replacement left orphaned.
+`occurrencesIn` takes an `except` list beside the `exdates` it already had. The one place both are
+written is "skip this one" _on_ an exception, where the occurrence really does stop happening.
+
+**Both gestures.** "Change just this one" mints the exception and opens it. "Change this and all
+following" is a real split: the master stops a second before the seam (`UNTIL` is inclusive, and
+iCalendar stamps have no milliseconds, so a millisecond before rounds back onto the occurrence), a
+`COUNT` is divided rather than copied, the tail gets its own `UID` and sequence 0 — two series under
+one `UID` is the second superseding the first in every calendar that receives them — and the
+exceptions after the seam move under it keeping their stamps. Written in the order that is safe to
+interrupt: create the tail, move the exceptions, then truncate the master, so a failure leaves days
+drawn twice rather than lost. Offered only for a meeting we organise: a fork of somebody else's series
+is a local invention their next update overwrites.
+
+**The iCalendar half was broken in both directions and one of them was silent.** `parseIcs` ignored
+`RECURRENCE-ID` entirely, so a `CANCEL` for one occurrence was applied to the **series** — an
+organizer calling off a single Thursday cancelled the whole standup here. It now lands on the
+occurrence, creating the exception if we have none, bounded by requiring that the series' own rule
+produce that occurrence. `writeIcs` emits `RECURRENCE-ID` and takes `overrides`, so a series exports
+as one calendar with its exceptions in it: without that, a weekly meeting with one occurrence moved
+goes out as a rule that still says Thursday, well-formed and wrong, through the same
+`exportFormats`/`toExportBytes` path an event embedded in a mail is delivered by (ADR 0114). An
+exception exported **alone** goes as an appointment with its own `UID` and no `RECURRENCE-ID` — an
+export is `PUBLISH`, and an orphan exception is a fragment. `RANGE=THISANDFUTURE` is read, logged and
+not obeyed.
+
+**Two older bugs, both about where a repeating event is filed.** `calendar.organise` ("File loose
+entries") filed _every_ loose event under its month, repeating ones included — and ADR 0071 files a
+series loose on purpose, because `loadEntries` reads only the months a view asks for, so a weekly
+meeting filed under the month it began in disappears from every month after that one. It was the one
+gesture in the product that could make a standup vanish, and it said "Filed 12 entries" while doing
+it. `calendar.createEvent` filed the same way, so a series arriving by mail was drawn in one month.
+
+**Verified in a browser** (`scratchpad/occurrence.mjs`), which is where the two probe bugs worth
+repeating turned up. Paging to the fixture's month by looking for its name in a title element that
+does not exist clicked "next" six times a round and measured a month **five months** past the fixture,
+reporting every placement as wrong; and a month chip is drawn in the grid's **lane layer** rather than
+inside its day cell, so walking up from the chip to a `[data-day]` finds nothing and answers `?` for
+every one — the measurement has to be geometric. With both fixed: October 2026 draws Thursdays 1, 15,
+22 and 29 at 10:00, the 8th is empty, Friday the 9th has the moved one at 15:00, and after a split no
+day is drawn twice. Two e2e tests in `e2e/calendar.spec.ts` assert exactly that, and 18 unit tests in
+`test/series.test.ts` pin the arithmetic.
+
+**And the banner's first wording was wrong in a way only the screenshot showed**: "one occurrence of a
+repeating event, changed" on an exception that had just been minted and was still identical to the
+occurrence it replaced. What a person opening one needs to know is the **scope of an edit** — typing
+here moves one Thursday — with where it used to be as a clause only once it has actually moved.

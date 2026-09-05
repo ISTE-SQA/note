@@ -26,11 +26,8 @@ import type { Session } from "../session.js";
  * - `documents/<id>.md` — the same document as text. **What survives if this software does not**,
  *   which is the whole reason the same document is written twice.
  * - `blobs/<blobId>` and `blobs.json` — the files. A `file` container without its bytes is a name.
- * - `manifest.json` — counts, the server it came from, whose copy it was, and a digest per file.
- *
- * There is one format and no version field: the feature had never been used when ADR 0120 rewrote
- * what it writes, so there is no older directory to be compatible with, and a version nothing branches
- * on is a claim nobody has ever checked.
+ * - `manifest.json` — the format version, counts, the server it came from, whose copy it was, and a
+ *   digest per file.
  *
  * ### And what a check is for
  *
@@ -38,6 +35,23 @@ import type { Session } from "../session.js";
  * loads every document, and reports what it could not — which is the only way to find out that a key
  * changed or a file was truncated *before* the day it matters.
  */
+
+/**
+ * The format {@link Snapshots.write} produces, and the only one {@link Snapshots.read} accepts.
+ *
+ * **One, not two.** What ADR 0120 replaced had never been used — the buttons are desktop-only and
+ * gated on an OS keyring, and the restore those directories fed could carry neither a document nor a
+ * file nor a wiki's address — so there is no older shape to be compatible with and this is the first
+ * format there has been.
+ *
+ * The number is here for the *next* change rather than the last one, and it earns its place by being
+ * checked: a reader that meets a version it does not know refuses, so a directory written by a newer
+ * installation is a sentence rather than a restore that quietly drops whatever the new version added.
+ */
+export const snapshotVersion = 1;
+
+/** A directory that cannot be read as a snapshot, with the reason in words somebody can act on. */
+export class UnreadableSnapshot extends Error {}
 
 export interface SnapshotResult {
     directory: string;
@@ -92,6 +106,7 @@ export interface StoredBlob {
 }
 
 interface ManifestFile {
+    version: number;
     /** The account the copy belonged to. See {@link StoredContainer.ownerId}. */
     account: string | null;
     files: Record<string, string>;
@@ -231,6 +246,7 @@ export class Snapshots {
             "manifest.json",
             JSON.stringify(
                 {
+                    version: snapshotVersion,
                     // Deliberately not a timestamp made up here: the caller passes the moment in, so a
                     // snapshot written by a test is reproducible.
                     server: this.session.serverUrl() ?? null,
@@ -330,6 +346,12 @@ export class Snapshots {
         account: string | null;
     } {
         const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8")) as ManifestFile;
+        if (manifest.version !== snapshotVersion) {
+            throw new UnreadableSnapshot(
+                `That snapshot is version ${manifest.version ?? "unknown"}, and this app reads version ` +
+                    `${snapshotVersion}. A newer version of Note wrote it.`
+            );
+        }
         const damaged: string[] = [];
         for (const [relative, digest] of Object.entries(manifest.files)) {
             try {

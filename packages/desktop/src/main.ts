@@ -15,7 +15,7 @@ import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
-import { Snapshots } from "./store/snapshot.js";
+import { Snapshots, UnreadableSnapshot } from "./store/snapshot.js";
 import { restore, type RestoreProgress } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
@@ -717,10 +717,15 @@ function registerHandlers(): void {
             try {
                 read = Snapshots.read(chosen.filePaths[0]);
             } catch (error) {
-                log.warn({ err: error, directory: chosen.filePaths[0] }, "that folder is not a snapshot");
+                log.warn({ err: error, directory: chosen.filePaths[0] }, "that folder could not be read");
                 return {
                     ok: false,
-                    message: "That folder is not a snapshot. Choose the one a snapshot was written into."
+                    // A snapshot this app is too old to read already says so in words; anything else
+                    // is a folder that is not one, and the useful answer is which folder to pick.
+                    message:
+                        error instanceof UnreadableSnapshot
+                            ? error.message
+                            : "That folder is not a snapshot. Choose the one a snapshot was written into."
                 };
             }
             /*

@@ -124,9 +124,11 @@ Three things worth stating plainly:
   in, so everything is restored as `content`. The only other role is `export`, and exports are not in
   a copy: they are made on demand and belong to the job that asked.
 
-**There is one snapshot format and no version field.** The obvious move was to write `version: 2` and
-keep reading the old shape, and it would have been ceremony: the buttons are desktop-only, they are
-gated on an OS keyring, and nothing had ever written a directory that anybody kept — the restore they
-fed could not carry a document, a file or a wiki's address, so a "compatible" read of one would
-recover a tree of names and call it a recovery. The format is therefore simply this, and a directory
-that is not one is refused rather than half-read.
+**The snapshot format is version 1, and what came before it is not version 0.** Writing `version: 2`
+and keeping a reader for the old shape would have been ceremony: the buttons are desktop-only, they
+are gated on an OS keyring, and nothing had ever written a directory anybody kept — the restore those
+fed could carry neither a document nor a file nor a wiki's address, so a "compatible" read of one
+would recover a tree of names and call it a recovery. This is therefore the first format there has
+been, and the number is written for the **next** change rather than the last one. It earns its place
+by being checked: a version this app does not know is refused, in a sentence that says so, and so is
+a directory that is not a snapshot at all — the two are different mistakes and get different answers.

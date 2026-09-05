@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { Session } from "../src/session.js";
 import { loadKey, Sealer } from "../src/store/crypto.js";
-import { Snapshots, type StoredContainer } from "../src/store/snapshot.js";
+import { Snapshots, snapshotVersion, UnreadableSnapshot, type StoredContainer } from "../src/store/snapshot.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { restore } from "../src/sync/restore.js";
@@ -230,6 +230,26 @@ describe("writing a snapshot", () => {
                 contentType: "text/plain"
             })
         ]);
+    });
+
+    /**
+     * The number is written for the next change, and earns its place by being checked: a directory
+     * from a newer installation is a sentence rather than a restore that silently drops whatever
+     * that version added.
+     */
+    it("says which format it is, and refuses one it does not know", () => {
+        const out = join(dir, "snapshot");
+        snapshots.write(out);
+
+        const manifest = join(out, "manifest.json");
+        expect(JSON.parse(readFileSync(manifest, "utf8")).version).toBe(snapshotVersion);
+
+        writeFileSync(
+            manifest,
+            JSON.stringify({ ...JSON.parse(readFileSync(manifest, "utf8")), version: snapshotVersion + 1 })
+        );
+        expect(() => Snapshots.read(out)).toThrow(UnreadableSnapshot);
+        expect(() => Snapshots.read(out)).toThrow(/version 2, and this app reads version 1/);
     });
 
     it("can be read back, and says which files no longer match what was written", () => {

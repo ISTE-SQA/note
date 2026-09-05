@@ -132,3 +132,48 @@ state`, an **empty** `app` database created beside the restored `note` one, and 
   nothing, which would fail loudly. It points at a real empty database, and a migrate Job aimed there
   would build the schema in it and bring the instance up blank with every row present and
   unreferenced.
+
+## Amendment, 2026-09-05: the plugin, and why the in-tree field was not a tolerable place to stand
+
+The consequence above said `barmanObjectStore` was "what 1.27 supports without a second cluster-wide
+component", and treated migrating to the Barman Cloud plugin as a later problem gated on an operator
+upgrade. That had the dependency backwards, and the version arithmetic was worse than it looked.
+
+**1.28 is not the future.** The operator's own admission warning says the in-tree integration "will be
+completely removed in CloudNativePG 1.28.0", which reads like a deadline and is a fact about the past:
+1.30.0 is current, and 1.27's last patch was 1.27.4 in April 2026 — five months before this was
+written, with no 1.27.5 since. So the deployment was pinned to an operator line that is out of
+support, receiving no fixes, and **the thing pinning it was the backup configuration**. The one
+component whose entire purpose is to still work on the worst day was holding the cluster on a control
+plane that no longer gets security patches. Deferring that until after a production deploy would have
+meant doing the migration under a database with real data in it, to escape a problem that was already
+present.
+
+So: **the plugin now**, and the operator with it.
+
+- An `ObjectStore` resource (`barmancloud.cnpg.io/v1`) holds what `spec.backup.barmanObjectStore` held.
+  **Retention moves onto it** — that is the only non-mechanical part of the translation, and leaving
+  it on the Cluster gives an archive with no retention while the configuration appears to name one.
+- The `Cluster` names that store in `plugins`, with `isWALArchiver: true`, which is what makes this
+  plugin own `archive_command`. Exactly one plugin may claim it.
+- `ScheduledBackup` needs `method: plugin` and `pluginConfiguration`. Without them it silently keeps
+  defaulting to the in-tree method, which the Cluster no longer has — the Backup fails rather than
+  falling back, and it fails on an object nobody watches.
+- `externalClusters` — the recovery path — takes a `plugin:` block naming the same `ObjectStore`
+  instead of repeating the destination inline, with `serverName` moving in beside it.
+- Two cluster-wide prerequisites join the CNPG operator in the README: **cert-manager**, which is how
+  the operator and the plugin authenticate to each other over CNPG-I, and the plugin itself, which
+  must be installed in the operator's own namespace.
+
+**The archive is continuous across the switch, which was the thing to prove.** Measured: segments
+`…2E` through `…33` were written by the in-tree implementation and `…34` by the plugin, into one
+unbroken sequence under the same `note-pg/wals/` prefix, with the same base backup still sitting
+beside them. Then the whole rehearsal again from the far side — a row written after the migration,
+archived by the plugin, restored out of `note-pg-restored` and read back — followed by the operator
+upgrade to **1.30.0**, after which `ContinuousArchiving` stayed true, a forced segment archived
+cleanly, and the application still answered.
+
+The plugin is pinned at `v0.14.0` rather than the newest. It is pre-1.0 and releases about monthly;
+`v0.15.0` was two days old when this was written. That is the reasoning behind `.npmrc`'s cooldown
+applied to a cluster component, and it matters more here than in the dependency tree, because this is
+the piece that is read exactly once, on the day everything else has already gone wrong.

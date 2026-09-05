@@ -51,35 +51,23 @@ locals {
 
   # Spliced into the Cluster in data-services.tf. Empty when backups are off, so the Cluster is
   # exactly what it was before this file existed — and, importantly, so turning them off removes the
-  # archive destination rather than leaving Postgres archiving into nowhere.
+  # archiver from the plugin list rather than leaving Postgres archiving into nowhere.
+  #
+  # **The plugin, not `spec.backup.barmanObjectStore`.** The in-tree integration is deprecated from
+  # CloudNativePG 1.26 and the operator says on every apply that it "will be completely removed in
+  # CloudNativePG 1.28.0" — which is not a future problem: 1.28 shipped in 2025, 1.30 is current, and
+  # 1.27's last patch was 1.27.4 in April 2026. Building on the in-tree field therefore pinned this
+  # deployment to an operator line that is out of support and cannot be upgraded, which is a strange
+  # place to put the one component whose job is to still work on the worst day.
+  #
+  # `isWALArchiver` is what makes this plugin the one that owns `archive_command`; exactly one plugin
+  # may claim it.
   postgres_backup_spec = var.enable_backups ? {
-    backup = {
-      # How long the operator keeps base backups and the WAL that belongs to them. Deleting a base
-      # backup without its WAL, or the reverse, leaves an archive that cannot restore anything; this
-      # is the one knob that keeps the two in step.
-      retentionPolicy = var.backup_retention
-
-      barmanObjectStore = {
-        destinationPath = "s3://${var.backup_bucket}/postgres"
-        endpointURL     = local.backup_endpoint
-
-        s3Credentials = {
-          accessKeyId = {
-            name = kubernetes_secret.backup.metadata[0].name
-            key  = "ACCESS_KEY_ID"
-          }
-          secretAccessKey = {
-            name = kubernetes_secret.backup.metadata[0].name
-            key  = "SECRET_ACCESS_KEY"
-          }
-        }
-
-        # gzip rather than the faster snappy: this archive is written once and read on the worst day
-        # anybody has, so the axis to optimise is how much of it fits, not how quickly it is made.
-        wal  = { compression = "gzip", maxParallel = 2 }
-        data = { compression = "gzip", jobs = 1 }
-      }
-    }
+    plugins = [{
+      name          = "barman-cloud.cloudnative-pg.io"
+      isWALArchiver = true
+      parameters    = { barmanObjectName = kubectl_manifest.object_store[0].name }
+    }]
   } : {}
 }
 
@@ -193,6 +181,55 @@ resource "kubernetes_job_v1" "ensure_backup_bucket" {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Where the archive lives, as its own resource.
+#
+# A direct translation of what `spec.backup.barmanObjectStore` used to hold, with one thing moved:
+# **retention belongs to the store now**, not to the Cluster. That is the single non-mechanical part
+# of the migration, and leaving it behind on the Cluster is how an archive ends up with no retention
+# at all while the configuration still appears to name one.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubectl_manifest" "object_store" {
+  count = var.enable_backups ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "barmancloud.cnpg.io/v1"
+    kind       = "ObjectStore"
+    metadata = {
+      name      = "note-backups"
+      namespace = local.namespace
+      labels    = local.labels
+    }
+    spec = {
+      retentionPolicy = var.backup_retention
+
+      configuration = {
+        destinationPath = "s3://${var.backup_bucket}/postgres"
+        endpointURL     = local.backup_endpoint
+
+        s3Credentials = {
+          accessKeyId = {
+            name = kubernetes_secret.backup.metadata[0].name
+            key  = "ACCESS_KEY_ID"
+          }
+          secretAccessKey = {
+            name = kubernetes_secret.backup.metadata[0].name
+            key  = "SECRET_ACCESS_KEY"
+          }
+        }
+
+        # gzip rather than the faster snappy: this archive is written once and read on the worst day
+        # anybody has, so the axis to optimise is how much of it fits, not how quickly it is made.
+        wal  = { compression = "gzip", maxParallel = 2 }
+        data = { compression = "gzip", jobs = 1 }
+      }
+    }
+  })
+
+  depends_on = [kubernetes_job_v1.ensure_backup_bucket]
+}
+
+# ---------------------------------------------------------------------------------------------
 # The base backup, on a schedule. WAL is archived continuously by the Cluster spec above; this is
 # what gives that WAL something to replay onto.
 # ---------------------------------------------------------------------------------------------
@@ -221,6 +258,12 @@ resource "kubectl_manifest" "postgres_scheduled_backup" {
 
       backupOwnerReference = "self"
       cluster              = { name = "note-pg" }
+
+      # Without these two a ScheduledBackup still defaults to the in-tree method, which no longer
+      # exists on this Cluster — the backup fails rather than falling back, and the failure is on the
+      # Backup object rather than anywhere anybody watches.
+      method              = "plugin"
+      pluginConfiguration = { name = "barman-cloud.cloudnative-pg.io" }
     }
   })
 

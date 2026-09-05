@@ -2,6 +2,41 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-05, last: the backup moved off the API that was pinning the operator, and the operator moved
+too.**
+
+Asked why the CNPG 1.28 deprecation was being left for later, and the honest answer was that the
+version arithmetic had not been done. Doing it: the operator's warning says `barmanObjectStore` "will
+be completely removed in CloudNativePG **1.28.0**", which reads as a deadline and is a fact about the
+past. **1.30.0 is current.** 1.27's last patch was 1.27.4, in April 2026, five months ago and none
+since. So the deployment was running an out-of-support operator, and the reason it could not be
+upgraded was the backup configuration — the one component whose entire job is to still work on the
+worst day was holding the cluster on a control plane that gets no more fixes. Deferring would have
+meant doing the migration later, under a database with real data in it, to escape a problem that was
+already present.
+
+**Migrated to the Barman Cloud plugin.** An `ObjectStore` (`barmancloud.cnpg.io/v1`) holds what
+`spec.backup.barmanObjectStore` held; the Cluster names it in `plugins` with `isWALArchiver: true`;
+the ScheduledBackup takes `method: plugin` and `pluginConfiguration`; `externalClusters` takes a
+`plugin:` block with `serverName` inside it. **Retention moves onto the ObjectStore** — the one
+non-mechanical part of the translation, and leaving it on the Cluster gives an archive with no
+retention while the configuration still appears to name one. cert-manager (v1.21.1) and the plugin
+(v0.14.0) join the operator as cluster-wide prerequisites in the README; the plugin must live in the
+operator's namespace and needs CNPG ≥ 1.26.
+
+**Continuity was the thing to prove, and it was measured.** Segments `…2E` through `…33` were written
+by the in-tree implementation and `…34` by the plugin, into one unbroken sequence under the same
+`note-pg/wals/` prefix with the same base backup beside them. Then the whole rehearsal again from the
+far side: a marker written after the switch, archived by the plugin, restored out of
+`note-pg-restored`, read back — with row counts, `datcollversion` and `pg_trgm` checked and the
+application's own `-app` secret answering a trigram query. Then the operator to **1.30.0**, after
+which `ContinuousArchiving` stayed true, a forced segment archived cleanly, and `/api/health` still
+answered 200.
+
+**`v0.14.0` rather than the newest plugin**, which was two days old. It is pre-1.0 and releases about
+monthly, and this is the piece that is read exactly once, on the day everything else has already gone
+wrong — `.npmrc`'s cooldown reasoning, applied to a cluster component.
+
 **2026-09-05, after that: the backup was rehearsed on the real cluster, and the rehearsal found a
 fault in its own runbook.**
 

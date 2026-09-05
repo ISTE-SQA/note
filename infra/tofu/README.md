@@ -78,11 +78,31 @@ server and everything else to the client.
 - **The Gateway API CRDs and an implementation**, installed once per cluster — see
   [Publishing it](#publishing-it) below, which is the section to read before the first apply.
 - **The CloudNativePG operator**, installed once per cluster, not by this configuration:
+
   ```
   kubectl apply --server-side -f \
-    https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.27/releases/cnpg-1.27.0.yaml
+    https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.0.yaml
   kubectl -n cnpg-system rollout status deploy/cnpg-controller-manager
   ```
+
+- **cert-manager and the Barman Cloud plugin**, also once per cluster, because backups go through the
+  plugin rather than the operator's in-tree Barman support (below, and ADR 0122). cert-manager is not
+  optional decoration — the plugin's `Certificate` and `Issuer` are how the operator and the plugin
+  authenticate to each other over CNPG-I:
+
+  ```
+  kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml
+  kubectl -n cert-manager rollout status deploy/cert-manager-webhook
+
+  kubectl apply -f https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.14.0/manifest.yaml
+  kubectl -n cnpg-system rollout status deploy/barman-cloud
+  ```
+
+  The plugin **must** live in the operator's namespace (`cnpg-system`) and needs CloudNativePG 1.26
+  or newer. `v0.14.0` rather than the newest: the plugin is pre-1.0 and releases roughly monthly, and
+  this is the component whose job is to still work on the worst day — the same reasoning as
+  `.npmrc`'s cooldown, applied to a cluster component.
+
 - The container runtime must accept the registry. Over plain HTTP that is explicit configuration —
   on k3s, `/etc/rancher/k3s/registries.yaml` on **every node**, followed by a `k3s` restart:
   ```yaml
@@ -347,6 +367,12 @@ its own, and the two drifted the moment a backend was added.
   one workload that most needed restarting, rustfs, would have been the only one that did not, and
   the plan would not have mentioned it. Measured: the same annotation with a literal value diffs.
 
+- **The in-tree `barmanObjectStore` was a dead end, and pinned the operator.** Backups were first
+  built on `spec.backup.barmanObjectStore`, which CloudNativePG deprecated in 1.26 and removed in
+  **1.28.0** — and 1.28 is not the future: 1.30 is current and 1.27's last patch was 1.27.4 in April 2026. So the deployment was standing on an API that no supported operator has, which meant it could
+  not take an operator upgrade at all: the component whose entire job is to still work on the worst
+  day was the one holding the cluster on an unsupported control plane. It is the Barman Cloud
+  **plugin** now (ADR 0122), and the operator is 1.30.
 - **The object store's credentials defaulted to the development pair.** `s3_access_key_id` and
   `s3_secret_access_key` were `noteaccess` and `notesecret` — `infra/docker-compose.yaml`'s values,
   published in this repository — and `terraform.tfvars.example` said "everything without a default is
@@ -425,8 +451,13 @@ containers directory 540 MB on the development box before anyone looked.
 On by default (`enable_backups`), and `backup.tf` is the whole of it. ADR 0122 has the reasoning; this
 is what an operator needs.
 
-**Postgres is continuous.** A base backup on `backup_schedule` (02:30 daily) with WAL archived between
-them, so recovery is to any point in time within `backup_retention` (30 days). It carries the CRDT
+**Postgres is continuous, through the Barman Cloud plugin.** An `ObjectStore` resource says where the
+archive lives and how long it is kept; the `Cluster` names that store in its `plugins` list with
+`isWALArchiver: true`, which is what makes the plugin own `archive_command`. A base backup runs on
+`backup_schedule` (02:30 daily) with WAL archived between them, so recovery is to any point in time
+within `backup_retention` (30 days). **Retention is the `ObjectStore`'s**, not the Cluster's — that is
+the one non-mechanical difference from the in-tree configuration, and leaving it behind on the Cluster
+gives an archive with no retention while the configuration still appears to name one. It carries the CRDT
 history too — `crdt_update.payload` and `crdt_snapshot.payload` are `bytea` columns, so there is no
 separate CRDT backup and no way for rows and documents to be restored to different moments.
 
@@ -504,26 +535,31 @@ So the first step is not a command:
          # recoveryTarget: { targetTime: "2026-09-05 14:00:00.00000+02" }
      externalClusters:
        - name: note-pg
-         barmanObjectStore:
-           destinationPath: s3://note-backups/postgres
-           endpointURL: http://note-rustfs.note.svc.cluster.local:9000
-           s3Credentials:
-             accessKeyId: { name: note-backup, key: ACCESS_KEY_ID }
-             secretAccessKey: { name: note-backup, key: SECRET_ACCESS_KEY }
-           wal: { compression: gzip }
+         # The plugin form. Under the in-tree integration this was an inline `barmanObjectStore:`
+         # block repeating the destination and the credentials; it now points at the ObjectStore
+         # that already describes them, and `serverName` moves in beside it.
+         plugin:
+           name: barman-cloud.cloudnative-pg.io
+           parameters:
+             barmanObjectName: note-backups
+             serverName: note-pg
    ```
 
    The same manifest with a throwaway name is also how the restore is **rehearsed**, which is the
    thing that actually has to be practised: CNPG reports a `Backup` as `completed` on the basis of its
    own upload, which says nothing about whether Postgres can start from it.
 
-   **Done once, on 2026-09-05, against this configuration** — the archive written by `note-pg`,
-   restored into `note-pg-restored`, checked and deleted. What it proved, in the order the checks
-   matter: a row written _after_ the base backup came back (so WAL is replayed, not just the tarball
-   unpacked); `container` had the same six rows as the live database; `datcollversion` was identical
-   at `153.14` and `pg_trgm 1.6` was present; and connecting **as the application**, with the
-   generated `-app` secret, reached `note` as `note` and answered a real trigram query. Repeat it
-   after anything that touches `backup.tf`, the operand image or the object store.
+   **Done twice on 2026-09-05 against this configuration** — once on the in-tree implementation, and
+   again after the migration to the plugin, which is what proved the migration rather than assuming
+   it. Each run restored the archive written by `note-pg` into `note-pg-restored`, checked it, and
+   deleted it. What they proved, in the order the checks matter: a row written _after_ the base
+   backup came back (so WAL is replayed, not just the tarball unpacked — and on the second run that
+   row was written after the switch, so the WAL in question was archived by the plugin);
+   `container` had the same six rows as the live database; `datcollversion` was identical at
+   `153.14` and `pg_trgm 1.6` was present; and connecting **as the application**, with the generated
+   `-app` secret, reached `note` as `note` and answered a real trigram query. Repeat it after
+   anything that touches `backup.tf`, the plugin, the operator, the operand image or the object
+   store.
 
    **Check the collation version before trusting a restored database.** A recovery bootstrap does not
    run `initdb` — the collation comes out of the base backup, and this database records the ICU

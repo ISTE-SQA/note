@@ -10,6 +10,10 @@ locals {
   redis_url    = "redis://note-redis.${local.namespace}.svc.cluster.local:6379"
   s3_endpoint  = "http://note-rustfs.${local.namespace}.svc.cluster.local:9000"
 
+  # Set, or generated. See the resources in secrets.tf for why generating is the default.
+  s3_access_key_id     = var.s3_access_key_id != "" ? var.s3_access_key_id : random_password.s3_access_key_id.result
+  s3_secret_access_key = var.s3_secret_access_key != "" ? var.s3_secret_access_key : random_password.s3_secret_access_key.result
+
   # Everything that needs a database: the server itself and the bootstrap jobs.
   data_env = {
     NODE_ENV     = "production"

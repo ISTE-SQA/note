@@ -331,16 +331,31 @@ variable "s3_bucket" {
   default = "note"
 }
 
+# Empty generates one (secrets.tf). These used to default to `noteaccess` and `notesecret` — the
+# development compose file's values, published in the repository — which is what an instance got
+# unless somebody thought to override two variables nothing asked them for.
 variable "s3_access_key_id" {
-  type      = string
-  sensitive = true
-  default   = "noteaccess"
+  description = "S3_ACCESS_KEY_ID, and rustfs's root access key. Empty generates one, which is right whenever this deployment hosts its own object storage. Set it to reach storage it does not host."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  validation {
+    condition     = !contains(["noteaccess", "notesecret"], var.s3_access_key_id)
+    error_message = "s3_access_key_id is the development value from infra/docker-compose.yaml, which is published in this repository. Leave it empty to generate one."
+  }
 }
 
 variable "s3_secret_access_key" {
-  type      = string
-  sensitive = true
-  default   = "notesecret"
+  description = "S3_SECRET_ACCESS_KEY, and rustfs's root secret key. Empty generates one. Set it only alongside s3_access_key_id."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  validation {
+    condition     = !contains(["noteaccess", "notesecret"], var.s3_secret_access_key)
+    error_message = "s3_secret_access_key is the development value from infra/docker-compose.yaml, which is published in this repository. Leave it empty to generate one."
+  }
 }
 
 # ---------------------------------------------------------------------------------------------

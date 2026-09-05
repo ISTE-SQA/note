@@ -33,6 +33,17 @@ output "gateway" {
   }
 }
 
+output "s3_credentials" {
+  description = "The object store's credentials, generated unless s3_access_key_id was set. Nothing outside the cluster needs them; this is here so that reaching the bucket by hand does not mean reading a Secret. `tofu output -json s3_credentials`."
+  sensitive   = true
+  value = {
+    access_key_id     = local.s3_access_key_id
+    secret_access_key = local.s3_secret_access_key
+    bucket            = var.s3_bucket
+    endpoint          = local.s3_endpoint
+  }
+}
+
 output "plugin_services" {
   description = "The plugin backends that are running, and the in-cluster address each manifest names."
   value = {

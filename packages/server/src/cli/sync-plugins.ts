@@ -56,11 +56,43 @@ const firstParty = [
     "literature",
     "mail",
     "mediawiki",
-    "probe",
     "rocketchat",
     "table",
     "workflow"
 ];
+
+/**
+ * The two fixtures, which are **not** first-party plugins and must never reach a real instance.
+ *
+ * `probe` reaches for an external origin and ships `* { color: red !important }` on purpose, so that
+ * the end-to-end suite can prove the two isolation claims in Note.md §2.4 against something that
+ * fights back; `disposable` is one container type drawing one line, so that "this plugin is
+ * disabled" is a sentence a test can read on screen. Both say so in their own manifests, and
+ * `probe`'s has said "must never be installed on a real instance" since it was written.
+ *
+ * It said it to nobody. This list was one list, `probe` was in it, and the deployment's
+ * `note-plugins-sync-*` Job runs this file — so every instance the OpenTofu configuration has ever
+ * brought up installed the hostile fixture as its fourteenth plugin, offered its container type in
+ * the creation menu, and let it make its blocked cross-origin request on every mount. The CSP and
+ * the shadow root held, which is why nothing ever looked wrong.
+ *
+ * Installed when `NODE_ENV` is `development`, or on `--fixtures` for a test instance that runs as
+ * something else. The end-to-end suite does not rely on either: `e2e/global-setup.ts` carries its
+ * own list and installs what it needs itself.
+ */
+const fixtures = ["disposable", "probe"];
+
+/**
+ * Whether this run installs the fixtures.
+ *
+ * `NODE_ENV` rather than a flag as the default, because the failure this guards against is somebody
+ * *not* passing something: the deployment's Job runs this file with no arguments at all, and an
+ * opt-out would have had to be remembered in `jobs.tf` for ever. `--fixtures` is for a test instance
+ * that runs as `test` or `production` and wants them anyway.
+ */
+function installFixtures(config: ReturnType<typeof loadConfig>): boolean {
+    return config.NODE_ENV === "development" || process.argv.includes("--fixtures");
+}
 
 async function main(): Promise<void> {
     const config = loadConfig();
@@ -83,8 +115,13 @@ async function main(): Promise<void> {
         }
     }
 
+    // A fixture already installed is still refreshed by the loop above — taking one away from an
+    // instance that has it is `DELETE /api/plugins/:id`, deliberately, because this file's job is to
+    // keep builds in step and removing a container type from under its containers is not that.
+    const wanted = [...firstParty, ...(installFixtures(config) ? fixtures : [])];
+
     const known = new Set(installed.map((plugin) => plugin.id));
-    for (const name of firstParty) {
+    for (const name of wanted) {
         const url = `${origin}/${name}`;
         if (installed.some((plugin) => plugin.url === url)) {
             continue;

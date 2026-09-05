@@ -6,6 +6,26 @@ resource "random_password" "render_service_token" {
   special = false
 }
 
+# rustfs's root credentials, and the server's credentials for it — one pair, read from the same
+# Secret by both, and by nothing outside the cluster. Generated for the same reason as the token
+# above, and for one more: these two carried `noteaccess` / `notesecret` as their **defaults**, the
+# values in `infra/docker-compose.yaml`, while `terraform.tfvars.example` said "everything without a
+# default is required" and did not mention them. Nothing prompted for them and nothing complained, so
+# the natural path through this configuration was a deployment whose object storage had the
+# credentials that are published in the repository.
+#
+# `s3_access_key_id` and `s3_secret_access_key` are still there and still win when set — an instance
+# pointed at object storage it does not host has credentials rather than generating them.
+resource "random_password" "s3_access_key_id" {
+  length  = 24
+  special = false
+}
+
+resource "random_password" "s3_secret_access_key" {
+  length  = 48
+  special = false
+}
+
 resource "kubernetes_secret" "app" {
   metadata {
     name      = "note-app"
@@ -16,8 +36,8 @@ resource "kubernetes_secret" "app" {
   data = merge(
     {
       AUTH_SECRET          = var.auth_secret
-      S3_ACCESS_KEY_ID     = var.s3_access_key_id
-      S3_SECRET_ACCESS_KEY = var.s3_secret_access_key
+      S3_ACCESS_KEY_ID     = local.s3_access_key_id
+      S3_SECRET_ACCESS_KEY = local.s3_secret_access_key
       RENDER_SERVICE_TOKEN = random_password.render_service_token.result
     },
     # Left out entirely rather than set empty: the server's own rule is that an absent SECRETS_KEY

@@ -6,25 +6,33 @@ images are built on the machine running `tofu apply` and pushed straight in.
 
 ## What gets deployed
 
-| Workload             | Image           | Notes                                                  |
-| -------------------- | --------------- | ------------------------------------------------------ |
-| `note-server`        | `server`        | Fastify API and the WebSocket gateway                  |
-| `note-client`        | `client`        | the shell, static files behind nginx                   |
-| `note-plugin-origin` | `plugin-origin` | all fourteen plugin bundles — **not published**, below |
-| `note-svc-*`         | `plugin-<name>` | eight plugin backends, an image each                   |
-| `note-render`        | `render`        | export renderer; carries a Chromium, optional          |
-| `note-registry`      | `registry:2`    | the registry the four images above are pushed to       |
-| `note-pg`            | CloudNativePG   | a `Cluster`, not a StatefulSet of ours                 |
-| `note-redis`         | `redis:8`       | WS fan-out bus and the BullMQ queues                   |
-| `note-rustfs`        | `rustfs`        | S3-compatible object storage                           |
+| Workload             | Image           | Notes                                            |
+| -------------------- | --------------- | ------------------------------------------------ |
+| `note-server`        | `server`        | Fastify API and the WebSocket gateway            |
+| `note-client`        | `client`        | the shell, static files behind nginx             |
+| `note-plugin-origin` | `plugin-origin` | every plugin bundle — **not published**, below   |
+| `note-svc-*`         | `plugin-<name>` | eight plugin backends, an image each             |
+| `note-render`        | `render`        | export renderer; carries a Chromium, optional    |
+| `note-registry`      | `registry:2`    | the registry the four images above are pushed to |
+| `note-pg`            | CloudNativePG   | a `Cluster`, not a StatefulSet of ours           |
+| `note-redis`         | `redis:8`       | WS fan-out bus and the BullMQ queues             |
+| `note-rustfs`        | `rustfs`        | S3-compatible object storage                     |
 
-Fourteen plugins are built and installed; eight of them have a backend that runs as a Deployment of
+**Thirteen** plugins are installed; eight of them have a backend that runs as a Deployment of
 its own. Four of those mirror or fetch from an external system (`mail`, `rocketchat`, `mediawiki`,
 `literature`) and do nothing until somebody configures an account; four are text-projection services
 (`table`, `excalidraw`, `calendar`, `hylimo`) and are what makes `GET /api/containers/:id/text`
 answer for their types — turn one off and the agent and the search index see a container of that type
-as its title and nothing more (ADR 0036). `chat`, `workflow`, `directory`, `document`, `file` and
-`probe` are frontend-only: they draw a type the platform itself owns, or one that needs no server.
+as its title and nothing more (ADR 0036). `chat`, `workflow`, `directory`, `document` and `file` are
+frontend-only: they draw a type the platform itself owns, or one that needs no server.
+
+The origin **serves** two more, and the sync job does not install them: `probe` and `disposable` are
+end-to-end fixtures. `probe` exists to be hostile — it reaches for an external origin and ships
+`* { color: red !important }`, so that `connect-src 'self'` and the shadow root are proved against
+something that fights back — and its manifest has always said it must never be installed on a real
+instance. Until 2026-09-05 it was in the same list as the other thirteen and every deployed instance
+installed it. The guard is `NODE_ENV` in `sync-plugins.ts`, so this configuration cannot reintroduce
+it by forgetting a flag; `--fixtures` is the way back in for a test instance that wants them.
 
 ### What they cost
 
@@ -233,7 +241,7 @@ refuse to re-run:
    an avatar — as a 500 whose cause (`NoSuchBucket: The specified bucket does not exist`) appears only
    in the server's log.
 1. **`note-migrate-*`** — Drizzle migrations, once, rather than racing replicas against each other.
-2. **`note-plugins-sync-*`** — installs the fourteen first-party plugins and re-points every
+2. **`note-plugins-sync-*`** — installs the thirteen first-party plugins and re-points every
    installed one at the build just pushed. **This is not optional on a redeploy.** A plugin build content-hashes
    its entry, so a rebuild without a sync leaves the registry asking for `index-<oldhash>.js`; the
    platform 404s and every container of that type breaks while the sidebar keeps working.
@@ -304,6 +312,18 @@ its own, and the two drifted the moment a backend was added.
   differently from every database the tests ran against.
 - **`/api/internal/` is not published at all**, and the pod-network allowlist that used to guard it
   never worked on k3s. See [Publishing it](#publishing-it).
+- **The object store's credentials defaulted to the development pair.** `s3_access_key_id` and
+  `s3_secret_access_key` were `noteaccess` and `notesecret` — `infra/docker-compose.yaml`'s values,
+  published in this repository — and `terraform.tfvars.example` said "everything without a default is
+  required" and did not list them, so nothing ever asked. They are generated now, like the render
+  service token, and the old values fail the plan by name. `tofu output -json s3_credentials` reads
+  them back.
+- **The hostile fixture was installed on every instance.** `probe` reaches for an external origin and
+  ships `* { color: red !important }` on purpose, and its manifest says it must never be installed on
+  a real instance — but it was in `sync-plugins.ts`'s one list of first-party plugins, which the
+  `note-plugins-sync-*` Job runs. Nothing looked wrong, because the CSP and the shadow root are
+  exactly what it exists to fail against. It is behind `NODE_ENV` now, and this configuration's Jobs
+  run as `production`.
 - **`ENCRYPTION_KEY` is not a variable the server reads.** `SecretBox` reads `SECRETS_KEY`; the
   config schema declares `ENCRYPTION_KEY` and no code consults it. An instance that set it was still
   deriving the sealing key from `AUTH_SECRET` and had no way to find out. The variable here is

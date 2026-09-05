@@ -111,6 +111,13 @@ their next update overwrites.
   meeting is on the Thursday on a day everybody involved knows it is on the Friday, and the file is
   well-formed, so nothing at either end can detect it. An event embedded in a mail is delivered
   through exactly this path (ADR 0114).
+- **An invitation to a series carries them too, and for the same reason.** `writeIcs` has exactly two
+  production callers — `toExportBytes` (the export contract, ADR 0114) and `invitationFor`/`replyFor`
+  (the invitation senders) — and a series going out of either without its exceptions describes a
+  meeting at a time everybody involved knows it is not at. `exceptionsOf` is the one reader both use;
+  the senders skip it for a `CANCEL` because that is a request saved, and `writeIcs` itself drops
+  overrides for a `CANCEL` or a `REPLY` because that is what those messages mean. The rule lives in
+  the writer: a caller may hand them in regardless, and the method decides.
 - An exception **exported alone** is exported as an appointment — its own id for a `UID`, no
   `RECURRENCE-ID`. An export is `PUBLISH`, "here is an appointment", and a component claiming to
   replace an occurrence of a series the reader was never sent is a fragment whose treatment ranges

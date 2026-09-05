@@ -243,3 +243,66 @@ describe("what an export writes, as opposed to an invitation", () => {
         expect(ics).toContain("STATUS:CANCELLED");
     });
 });
+
+/**
+ * An invitation to a **series** has to describe the series (ADR 0119).
+ *
+ * The same failure as an export without its exceptions, on the other producer: a rule alone tells the
+ * recipient's calendar the meeting is on the Thursday it was moved off, in a message that is
+ * well-formed, so neither end can detect it. `invitationFor` reads the exceptions and hands them to
+ * the same `writeIcs`; these pin what that has to produce, without a container in sight.
+ */
+describe("a series on the wire", () => {
+    const series = readEvent({
+        start: "2026-08-06T08:00:00.000Z",
+        end: "2026-08-06T08:15:00.000Z",
+        recurrence: "FREQ=WEEKLY;BYDAY=TH"
+    });
+    const moved = {
+        title: "Standup",
+        fields: readEvent({
+            start: "2026-08-21T13:00:00.000Z",
+            end: "2026-08-21T13:15:00.000Z",
+            recurrenceId: "2026-08-20T08:00:00.000Z",
+            uid: "standup@note.test"
+        })
+    };
+
+    it("carries the changed occurrences in a request", () => {
+        const ics = writeIcs({
+            uid: "standup@note.test",
+            title: "Standup",
+            fields: series,
+            method: "REQUEST",
+            overrides: [moved],
+            attendees: [{ name: "Ada", address: "ada@example.com" }],
+            now
+        });
+
+        const components = parseIcs(ics);
+        expect(components).toHaveLength(2);
+        // One meeting, two components: the second corrects an occurrence of the first rather than
+        // adding a second standup on the Friday.
+        expect(components.every((one) => one.uid === "standup@note.test")).toBe(true);
+        expect(new Date(components[1]!.fields.recurrenceId).toISOString()).toBe("2026-08-20T08:00:00.000Z");
+        // The guest list is on the master, where an invitation puts it; the exception is a correction
+        // and does not re-ask everybody.
+        expect(components[0]!.attendees).toHaveLength(1);
+    });
+
+    it("leaves them out of a cancellation, which takes the series with it", () => {
+        const ics = writeIcs({
+            uid: "standup@note.test",
+            title: "Standup",
+            fields: series,
+            method: "CANCEL",
+            overrides: [moved],
+            now
+        });
+
+        // Cancelling the master under that `UID` cancels the whole series (RFC 5546). Listing the
+        // exceptions would be components the recipient has to reconcile against a meeting that is over.
+        expect(parseIcs(ics)).toHaveLength(1);
+        expect(unfold(ics)).toContain("STATUS:CANCELLED");
+    });
+});

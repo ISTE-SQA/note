@@ -16,7 +16,7 @@ import {
     refile,
     type Period
 } from "./lib/periods.js";
-import { findEventInText, looksLikeIcs, parseIcs, writeIcs, type IcsEvent, type ParsedEvent } from "./lib/ics.js";
+import { findEventInText, looksLikeIcs, parseIcs, writeIcs, type ParsedEvent } from "./lib/ics.js";
 import {
     addDays,
     compareEvents,
@@ -32,6 +32,7 @@ import {
     readEvent,
     type EventFields
 } from "./lib/model.js";
+import { exceptionsOf } from "./lib/exceptions.js";
 import { overrideFields } from "./lib/series.js";
 import "./style.css";
 import { applyResponseArgs, createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
@@ -429,43 +430,6 @@ const calendar: ContainerTypeImpl = {
 };
 
 /**
- * The changed occurrences of the series in `ctx`, as components an export can carry.
- *
- * Their notes are fetched too — an exception is usually the occurrence that had something to say
- * about it, and "moved to Friday, see the agenda" with the agenda missing is the half of it nobody
- * needed. There are only ever a handful of these; a series with a hundred exceptions is a series
- * somebody should have split.
- */
-async function exceptionsOf(ctx: ContainerContext): Promise<IcsEvent[]> {
-    let children: Container[];
-    try {
-        children = await allChildren(ctx.containers, ctx.containerId);
-    } catch {
-        // An export that loses the exceptions is wrong; an export that fails is useless. The first is
-        // recoverable by the reader noticing, and it is what the file said before this existed.
-        return [];
-    }
-    const out: IcsEvent[] = [];
-    for (const child of children) {
-        if (child.type !== eventType) {
-            continue;
-        }
-        const fields = readEvent(child.config);
-        if (!fields.recurrenceId) {
-            continue;
-        }
-        const notes = fields.notesId ? await proseText(ctx, fields.notesId) : "";
-        out.push({
-            title: child.title || "Untitled event",
-            fields,
-            ...(notes.trim() ? { description: notes.trim() } : {}),
-            sequence: fields.sequence
-        });
-    }
-    return out;
-}
-
-/**
  * The container a `REPLY` or `CANCEL` is about: the series, or the one occurrence it names (ADR 0119).
  *
  * **It may have to make one.** "The organizer has cancelled the 12th" arrives as a `CANCEL` with a
@@ -713,7 +677,7 @@ const event: ContainerTypeImpl = {
          * clients do with an orphan `RECURRENCE-ID` ranges from ignoring it to filing an appointment
          * at the *original* time. Neither is what the sender meant.
          */
-        const exceptions = entry.fields.recurrence ? await exceptionsOf(ctx) : [];
+        const exceptions = entry.fields.recurrence ? await exceptionsOf(ctx, ctx.containerId) : [];
         const fields = entry.fields.recurrenceId ? { ...entry.fields, recurrenceId: "" } : entry.fields;
 
         const ics = writeIcs({

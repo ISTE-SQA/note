@@ -550,10 +550,15 @@ export function writeIcs(input: {
      * The occurrences of this series that happen differently — one extra `VEVENT` each, same `UID`,
      * with a `RECURRENCE-ID` naming the occurrence it replaces (ADR 0119).
      *
-     * This is what makes an exported series **true**. Without it a meeting moved from the Thursday to
-     * the Friday goes out as a rule that still says Thursday, and the reader's calendar is wrong in a
-     * way nothing on either end can detect. Ignored for a `REPLY` — an answer is about one component,
-     * and the one it is about is the master here.
+     * This is what makes an exported or invited series **true**. Without them a meeting moved from the
+     * Thursday to the Friday goes out as a rule that still says Thursday, and the reader's calendar is
+     * wrong in a way nothing on either end can detect.
+     *
+     * **Written for a `REQUEST` and a `PUBLISH`, never for a `REPLY` or a `CANCEL`**, and the rule is
+     * here rather than at the call sites because it is about what those messages mean: a reply answers
+     * one component, and cancelling the master under a `UID` takes the whole series with it (RFC
+     * 5546), so listing the exceptions is components the recipient must reconcile against a meeting
+     * that is over. A caller may hand them in regardless; this decides.
      */
     overrides?: IcsEvent[];
     /** Stamped by the caller, so this stays a pure function and a test can pin it. */
@@ -578,7 +583,7 @@ export function writeIcs(input: {
             now: input.now
         })
     ];
-    for (const override of method === "REPLY" ? [] : (input.overrides ?? [])) {
+    for (const override of method === "REQUEST" || method === "PUBLISH" ? (input.overrides ?? []) : []) {
         lines.push(
             ...eventBlock({
                 // **Their `UID`, not one of their own.** An exception is the same meeting as the

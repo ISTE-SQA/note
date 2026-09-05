@@ -11243,6 +11243,16 @@ exception exported **alone** goes as an appointment with its own `UID` and no `R
 export is `PUBLISH`, and an orphan exception is a fragment. `RANGE=THISANDFUTURE` is read, logged and
 not obeyed.
 
+**And the same for an invitation**, which is the half the first pass missed. `writeIcs` has exactly
+two production callers — `toExportBytes` and the invitation senders — and fixing only the first left
+an invitation to a series describing a rule that still said Thursday: the identical failure, on the
+other producer, found by asking where `writeIcs` is called rather than by a test. `exceptionsOf` is
+now the one reader both use. Where the rule about _which methods_ carry them lives moved too, and a
+test is what moved it: the first version put "not for a `CANCEL`" in `invitationFor`, so a caller
+passing overrides to `writeIcs` with `METHOD:CANCEL` still got them. It belongs to the writer — a
+`REPLY` answers one component and a `CANCEL` of the master takes the series with it — so `writeIcs`
+decides and a caller may hand them in regardless.
+
 **Two older bugs, both about where a repeating event is filed.** `calendar.organise` ("File loose
 entries") filed _every_ loose event under its month, repeating ones included — and ADR 0071 files a
 series loose on purpose, because `loadEntries` reads only the months a view asks for, so a weekly

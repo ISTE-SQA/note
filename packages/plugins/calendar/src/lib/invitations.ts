@@ -6,7 +6,8 @@ import type {
     SendInvitationArgs,
     SendInvitationResult
 } from "@note/plugin-api";
-import { writeIcs } from "./ics.js";
+import { exceptionsOf } from "./exceptions.js";
+import { writeIcs, type IcsEvent } from "./ics.js";
 
 /**
  * Asking people to come (§7.9), from the calendar's side.
@@ -157,6 +158,19 @@ export function invitationFor(input: {
      * that will drift.
      */
     method?: "REQUEST" | "CANCEL";
+    /**
+     * The series' changed occurrences (ADR 0119), for a `REQUEST` about a series that has any.
+     *
+     * **An invitation to a series has to describe the series**, and a rule alone does not once one of
+     * its occurrences has moved: the recipient's calendar draws the meeting on the Thursday it was
+     * moved off, and neither end can tell. Same failure as an export without them, and the same fix —
+     * extra components under the same `UID`, which is what every other client sends.
+     *
+     * What a `CANCEL` does with them is `writeIcs`'s rule, not this one's — it drops them, because
+     * cancelling the master under that `UID` takes the whole series with it (RFC 5546). The senders
+     * still skip *reading* them for a cancellation, which is a request saved rather than a rule.
+     */
+    overrides?: IcsEvent[];
 }): ContactInvitation {
     const { ctx, fields, invitees } = input;
     const user = ctx.platform.user;
@@ -181,6 +195,7 @@ export function invitationFor(input: {
             organizer,
             method,
             sequence: fields.sequence,
+            ...(input.overrides?.length ? { overrides: input.overrides } : {}),
             // Only the ones with a mail address: an `ATTENDEE` is a `mailto:` in iCalendar, and a chat
             // handle written into one would be an address that bounces at every client that reads it.
             attendees: invitees
@@ -362,6 +377,7 @@ export async function sendPending(input: {
         fields,
         invitees: fields.invitees,
         now: input.now ?? new Date(),
+        overrides: await seriesExceptions(input.ctx, fields, input.containerId),
         ...(input.containerId ? { containerId: input.containerId } : {})
     });
 
@@ -473,6 +489,9 @@ export async function tellInvitees(input: {
         invitees: fields.invitees,
         now,
         method: input.method,
+        ...(input.method === "REQUEST"
+            ? { overrides: await seriesExceptions(input.ctx, fields, input.containerId) }
+            : {}),
         ...(input.containerId ? { containerId: input.containerId } : {})
     });
 
@@ -506,6 +525,23 @@ export async function tellInvitees(input: {
         await input.persist(fields);
     }
     return { fields, sent, failed };
+}
+
+/**
+ * The exceptions to send with a series, and nothing for anything else.
+ *
+ * Asked only when there is a rule: an event that happens once has no exceptions, and an exception has
+ * none of its own — so the common case costs no request at all.
+ */
+async function seriesExceptions(
+    ctx: ContainerContext,
+    fields: EventFields,
+    containerId?: string
+): Promise<IcsEvent[]> {
+    if (!fields.recurrence) {
+        return [];
+    }
+    return await exceptionsOf(ctx, containerId ?? ctx.containerId);
 }
 
 /** Whether the event has moved since an invitation went out, which is when a resend is worth offering. */

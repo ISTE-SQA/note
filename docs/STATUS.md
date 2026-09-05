@@ -2,6 +2,72 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-05, last: a pre-production pass — the fixtures, the credentials, the hop count, and backups.**
+
+A read of the tree against "what has to be true before the first production deploy", and then the
+items it turned up. Six things, of which two were live faults, two were configuration that shipped
+the development answer, one was a dead variable that read as a promise, and one was M11.3.
+
+**The hop count was the unsafe mode, not the safe one.** `npm audit fix` took fastify to 5.12.1 and
+the build stopped compiling, because 5.12.1 removes `number` from `trustProxy`'s type. The reason it
+was removed is the finding: a hop count **cannot validate the immediate peer**
+(GHSA-3m5p-2c4r-xxw2). `config.ts` had a long comment arguing that skipping a known number of hops
+reads the `X-Forwarded-For` entry only our own gateway could have appended — and it does not follow,
+because nothing in a count asks who connected. Anything reaching the server pod directly, which on
+Kubernetes' flat pod network is every other pod, could send its own `X-Forwarded-For` and have it
+skipped back through identically. The deployment ran `TRUST_PROXY_HOPS = 1`. It is `TRUSTED_PROXIES`
+now — a list of addresses or CIDR blocks, `pod_cidr` in the cluster — and the old name is _refused_
+at startup rather than ignored, because silently dropping it would key every address-keyed limit on
+the gateway's own address and give the world one bucket.
+
+**The hostile fixture shipped to every deployed instance.** `probe` reaches for an external origin
+and ships `* { color: red !important }` on purpose, so that `connect-src 'self'` and the shadow root
+are proved against something that fights back, and its manifest has said "must never be installed on
+a real instance" since it was written. It said it to nobody: `sync-plugins.ts` had one list, probe
+was in it, and the deployment's `note-plugins-sync` Job runs that file. Nothing ever looked wrong,
+because the CSP and the shadow root are exactly what it exists to fail against. Fixtures are their
+own list now, behind `NODE_ENV`; the e2e suite was never affected, having always carried its own.
+
+**The object store's credentials were `noteaccess` / `notesecret`** — `infra/docker-compose.yaml`'s
+values, published in this repository — as tofu _defaults_, while `terraform.tfvars.example` opened
+with "everything without a default is required" and did not mention them. Generated now, like the
+render service token and for the same reason; the old pair fails the plan by name. **Note for an
+existing instance:** applying this rotates rustfs's root credentials, and the plan says so.
+
+**`ENCRYPTION_KEY` is gone.** The config schema declared it and no code has ever read it, so the one
+thing it looked like a promise of — `.env.example`'s "32 bytes, base64. Used for CRDT blobs and
+attachment payloads" — was wrong twice: an instance that set it was deriving from `AUTH_SECRET` and
+had no way to find out, and neither CRDT blobs nor attachment payloads are encrypted here at all.
+`SECRETS_KEY` is documented in its place, and D3 in `Note.md` now says which half of "volume +
+column-level" this platform implements and which is the deployment's.
+
+**Two legacy shapes went, and one stayed.** The withdrawn `settled` chat step (ADR 0074/0091) is out
+of the protocol union — and the note that sat on it saying removal "means a migration over every
+stored turn" was wrong about which half was at risk. `chat-document.ts` has always parsed steps row
+by row, so the store never cared; the **wire** did, because `z.array(chatStepSchema)` fails the whole
+array on one bad element, which fails the node, which is the entire message. `chatStepsSchema` keeps
+what it recognises, which matters forward rather than back. `setAclRequestSchema` was narrowed to
+`shareableLevels` — no behaviour change, `SharingService` has always refused an unshareable level,
+but the schema is the OpenAPI and advertised four levels where two are taken (ADR 0116 amended, and
+its "view, comment and edit are offered" sentence corrected: `comment` never was). The calendar's
+`notes`-as-characters field was **checked and kept** — it is not legacy, it is where an invitation's
+`DESCRIPTION` still arrives.
+
+**And backups exist** (ADR 0122, PLAN.md M11.3). The design note is that "CRDT snapshot integrity"
+had no ordering problem in it — the oplog is `bytea` in the same database — and that a restore is
+**not a rollback**: peers heal the server forward on reconnect, which also means a delete does not
+stay deleted and the desktop outbox replays. Blob half verified against the running cluster; the
+Postgres half is written and unrehearsed, and is now PLAN.md item 35.
+
+**Two things a next session should know.** `npm audit --omit=dev` is down to nodemailer alone, whose
+fix is a semver major published 2026-09-04 — inside the two-day cooldown, so it is not installable
+until 2026-09-06; the six advisories are checked one by one against `mail/service/imap.ts` in a
+comment there, and five concern options that file never sets. And **folding a migration into
+`0000_init.sql` stops being safe at the first deployment**: drizzle's migrator compares the journal's
+`when` against the last applied `created_at` and never compares the hash it stores, so an edited
+baseline is a migration the database believes it has run — `Migrations applied.`, Job green, column
+absent. CLAUDE.md §5 has it.
+
 **2026-09-05, later: inheritance no longer breaks, and `container.inherit_acl` is gone.**
 
 The flag stopped a permission walk climbing past a container — the private pocket inside a shared

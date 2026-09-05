@@ -241,6 +241,16 @@ refuse to re-run:
    an avatar — as a 500 whose cause (`NoSuchBucket: The specified bucket does not exist`) appears only
    in the server's log.
 1. **`note-migrate-*`** — Drizzle migrations, once, rather than racing replicas against each other.
+
+   **From the first real deployment onward, a schema change is a new file.** This repository's
+   practice has been to fold every change into `drizzle/0000_init.sql` and rewrite the ledger, which
+   is right while the only database that has run the schema is the development one. It is wrong the
+   moment this Job has succeeded somewhere you cannot drop: the migrator compares the journal's
+   `when` against the last applied `created_at` and never compares the recorded hash, so an edited
+   baseline under an unchanged `when` is a migration the database believes it has already run. The
+   Job goes green, the schema does not move, and the first query naming the new column is the
+   symptom. `0001_*.sql` with a later `when` is the only form that runs. See CLAUDE.md.
+
 2. **`note-plugins-sync-*`** — installs the thirteen first-party plugins and re-points every
    installed one at the build just pushed. **This is not optional on a redeploy.** A plugin build content-hashes
    its entry, so a rebuild without a sync leaves the registry asking for `index-<oldhash>.js`; the

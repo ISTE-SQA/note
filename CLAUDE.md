@@ -157,6 +157,32 @@ npm run check                # everything above except test:desktop; the stand-i
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
 
+### A schema change is folded into the baseline — until an instance exists that you cannot drop
+
+`packages/server/drizzle` is **one `.sql` file and one snapshot**, on purpose. A schema change is
+generated, applied to the running instance with `npm run db:migrate` so the dev stack keeps working,
+and then folded into `0000_init.sql` by hand; the dev ledger is rewritten and the result is proved by
+migrating a throwaway database from the folded baseline and diffing `information_schema` against the
+live one. Six ADRs say "folded into the baseline, as every schema change here is" — 0099, 0110, 0114
+and 0118 among them.
+
+**The premise is that only the development instance on this box has ever run this schema**, so the
+migration history is history nobody needs. A production instance ends that premise on the day it
+applies, and folding then stops being tidy and becomes silent data loss.
+
+Silent, and not loud, which is why it needs saying here rather than being left to whoever finds out.
+`drizzle-orm`'s Postgres migrator compares the journal's `when` against `created_at` of the last row
+in `drizzle.__drizzle_migrations` — **it records a hash and never compares one**
+(`pg-core/dialect.js`, `Number(lastDbMigration.created_at) < migration.folderMillis`). So editing
+`0000_init.sql` in place, with the journal's `when` unchanged, is a migration the database believes
+it has already run. `npm run db:migrate` prints `Migrations applied.` and applies nothing; the
+deployment's `note-migrate-*` Job goes green; the column is not there, and the first query naming it
+is where you find out.
+
+So, once there is a deployed instance: **add `0001_*.sql`, do not fold.** A new file with a `when`
+above the baseline's is the only form the migrator will run. Fold only while every database that has
+seen this schema is one you are willing to drop and recreate.
+
 ### The stack costs about 4 GB, and it used to cost 22
 
 **Nothing in the stack watches a bundle any more.** `scripts/builds.mjs` holds inotify watches and

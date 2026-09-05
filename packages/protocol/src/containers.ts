@@ -19,6 +19,28 @@ export function permissionAtLeast(actual: PermissionLevel | undefined, required:
 }
 
 /**
+ * The levels a share may be given, which is **not** every level that exists.
+ *
+ * `admin` is missing on purpose. A share travels down the containment tree and confers the level it
+ * names on everything under it, and `admin` is the one level that reads as authority over the thing
+ * rather than access to it — so an `admin` grant is the shape somebody would reach for when they
+ * meant "let them run this folder", and would then be surprised by what it does not do. Ownership is
+ * what runs a subtree, ownership never changes hands (§3.5).
+ *
+ * `comment` is missing for a plainer reason: **there are no comments yet.** The level exists in the
+ * ladder (`permissionLevels`) and is enforced wherever it appears, but nothing in the product reads
+ * or writes a comment, so offering it would be offering a choice between "can look" and "can look" —
+ * and the person who picked it would reasonably expect the other one to have refused something. It
+ * comes back here the day commenting does, and nothing else has to change for that.
+ *
+ * Rows written before either of those exist and are still read back and enforced: {@link
+ * aclGrantSchema} knows about every level, and the dialog shows a grant it did not make — `admin`,
+ * `comment` — as what it is rather than pretending it is not there.
+ */
+export const shareableLevels = ["view", "edit"] as const;
+export type ShareableLevel = (typeof shareableLevels)[number];
+
+/**
  * How a container is being asked to appear. `full` is a tab, `embed` is inside somebody else's page,
  * `sidebar` is a listing — and `reference` is the odd one out: a badge naming the container, which
  * the **shell** draws itself. A plugin is never asked to render it, because what a reference looks
@@ -360,7 +382,8 @@ export type ContainerAcl = z.infer<typeof containerAclSchema>;
 
 /**
  * Grants that may be **written**. Reading them back uses {@link aclGrantSchema}, which still knows
- * about groups, because rows written before this narrowing may exist and the dialog has to show them.
+ * about groups and about every level, because rows written before these narrowings may exist and the
+ * dialog has to show them.
  *
  * `user` only, on purpose. `subject_type` has had a `group` member since the first migration and no
  * resolver has ever looked at one: `resolve`, `resolveRoots`, `resolveChildren` and `filterReadable`
@@ -369,6 +392,18 @@ export type ContainerAcl = z.infer<typeof containerAclSchema>;
  * effect. It failed closed, which is the right direction, but it left two things disagreeing about
  * who has access and made "implement groups" a change that would silently switch on every grant
  * written in the meantime. Until a resolver knows what a group is, this refuses to record one.
+ *
+ * **`level` says the same thing the service does.** This accepted every member of `permissionLevels`
+ * and left the narrowing to `SharingService.replaceGrants`, which has always answered 400 for a level
+ * a share may not carry. Nothing was reachable that should not have been — the point is that the
+ * schema is the wire contract and the source of the OpenAPI, so advertising four levels where two are
+ * taken made this document disagree with the system it describes. The refusal is at the edge now, in
+ * the same place and shape as `subjectType`'s.
+ *
+ * The two it excludes are excluded for different reasons, both in {@link shareableLevels}: `comment`
+ * means nothing while no part of the product reads or writes a comment, and `admin` is the rung the
+ * platform computes for an **owner** (`acl.ts`, `row.owns ? "admin" : undefined`), so a grant naming
+ * it would confer what ownership does — the one thing ADR 0116 settled a share may never do.
  */
 export const setAclRequestSchema = z.object({
     /** The complete list, which is what a save is: whoever is not in it stops reaching the container. */
@@ -376,7 +411,7 @@ export const setAclRequestSchema = z.object({
         z.object({
             subjectType: z.literal("user"),
             subjectId: idSchema,
-            level: z.enum(permissionLevels)
+            level: z.enum(shareableLevels)
         })
     )
 });
@@ -406,28 +441,6 @@ export const projectedContainerTypes = ["document.section", "document.code"] as 
 export function isProjectedType(type: string | undefined): boolean {
     return (projectedContainerTypes as readonly string[]).includes(type ?? "");
 }
-
-/**
- * The levels a share may be given, which is **not** every level that exists.
- *
- * `admin` is missing on purpose. A share travels down the containment tree and confers the level it
- * names on everything under it, and `admin` is the one level that reads as authority over the thing
- * rather than access to it — so an `admin` grant is the shape somebody would reach for when they
- * meant "let them run this folder", and would then be surprised by what it does not do. Ownership is
- * what runs a subtree, ownership never changes hands (§3.5).
- *
- * `comment` is missing for a plainer reason: **there are no comments yet.** The level exists in the
- * ladder (`permissionLevels`) and is enforced wherever it appears, but nothing in the product reads
- * or writes a comment, so offering it would be offering a choice between "can look" and "can look" —
- * and the person who picked it would reasonably expect the other one to have refused something. It
- * comes back here the day commenting does, and nothing else has to change for that.
- *
- * Rows written before either of those exist and are still read back and enforced: {@link
- * aclGrantSchema} knows about every level, and the dialog shows a grant it did not make — `admin`,
- * `comment` — as what it is rather than pretending it is not there.
- */
-export const shareableLevels = ["view", "edit"] as const;
-export type ShareableLevel = (typeof shareableLevels)[number];
 
 /**
  * One person's access to one container, as the sharing dialog lists it.

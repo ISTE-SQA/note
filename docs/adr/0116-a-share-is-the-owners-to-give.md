@@ -94,3 +94,30 @@ ancestor too.
 - The favourites, the Shared section and the marks in the tree are all drawn from the one overview
   call, so a share made in another window reaches every open sidebar through `aclChanged` — the event
   the ACL write has always emitted, and which until now nothing but the sync hub listened to.
+
+## Amendment, 2026-09-05: `comment` was never offered either
+
+The paragraph above says "`view`, `comment` and `edit` are offered; `admin` is not." Two of those
+three were true. `shareableLevels` has been `["view", "edit"]` since this shipped, and the dialog has
+never listed `comment`: there are no comments in the product, so the level is a `view` whose holder
+has been told it is more. The sharing audit of 2026-09-05 recorded the disagreement (PLAN.md §13.2,
+group **D**, item 34) as a documentation fault rather than a behaviour one, and that is what it was —
+`SharingService.replaceGrants` has always refused an unshareable level with a 400, and
+`sharing.integration.test.ts` › _refuses a level a share may not carry_ has always asserted it for
+both `admin` and `comment`.
+
+What changed with the sentence is where that constraint is stated. `setAclRequestSchema` validated
+`level` against the whole ladder and left the narrowing to the service, so the wire contract — and
+the OpenAPI generated from it — advertised four levels where two are accepted. It is
+`z.enum(shareableLevels)` now, which is the same narrowing `subjectType` already had beside it and
+for the same reason: a schema that describes more than the service will take is a document that
+disagrees with the system. No behaviour moves, and the status code does not either; the refusal is
+simply made at the edge rather than three calls in.
+
+Reading is unchanged. `aclGrantSchema` still knows every level, rows written before this are still
+read back and enforced, and the dialog still shows an `admin` or `comment` grant it did not make
+rather than pretending it is not there.
+
+Both levels remain in `permissionLevels`, and `admin` is not vestigial: it is what `acl.ts` answers
+for a container's owner (`row.owns ? "admin" : undefined`), which is why the ladder keeps a rung
+above `edit` even though no grant may name it.

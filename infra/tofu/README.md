@@ -475,6 +475,13 @@ So the first step is not a command:
      bootstrap:
        recovery:
          source: note-pg
+         # Both of these, and neither is optional. `database` defaults to `app` and `owner`
+         # defaults to `database` — so leaving them out gives a restored cluster whose `-app`
+         # secret names a database called `app` that does not exist in the restored data, with
+         # the real one sitting there untouched under its own name. Nothing errors; the
+         # connection string just points at nothing.
+         database: note
+         owner: note
          # recoveryTarget: { targetTime: "2026-09-05 14:00:00.00000+02" }
      externalClusters:
        - name: note-pg
@@ -490,6 +497,25 @@ So the first step is not a command:
    The same manifest with a throwaway name is also how the restore is **rehearsed**, which is the
    thing that actually has to be practised: CNPG reports a `Backup` as `completed` on the basis of its
    own upload, which says nothing about whether Postgres can start from it.
+
+   **Check the collation version before trusting a restored database.** A recovery bootstrap does not
+   run `initdb` — the collation comes out of the base backup, and this database records the ICU
+   version it was built against (`select datcollversion from pg_database where datname='note'` answers
+   `153.14` today). Restore it under an operand image carrying a different ICU and PostgreSQL says so
+   once, as a `WARNING` at connection time, and then carries on serving **text indexes built to the
+   old collation's ordering**. For this schema that is not cosmetic: `search_document`'s GIN indexes
+   and the `pg_trgm` indexes ADR 0067's typo tolerance rests on are exactly the objects affected, and
+   the symptom is a search that quietly misses rows rather than an error. After any restore:
+
+   ```
+   psql -c "select datcollversion from pg_database where datname='note'"
+   psql -c "\dx"                                    # pg_trgm must be there; ADR 0067 needs it
+   psql -c "REINDEX DATABASE note"                   # if the version moved
+   psql -c "ALTER DATABASE note REFRESH COLLATION VERSION"
+   ```
+
+   Pinning `postgres_image` to an exact patch, which this configuration already does, is what keeps
+   that from happening by surprise — and is a reason not to bump it casually.
 
 2. **Then the blobs**, in that order. A `blob` row without its bytes is a download that fails; bytes
    without a row are invisible and cost only storage, so the gap is spent on the harmless side.

@@ -705,7 +705,24 @@ function registerHandlers(): void {
                 // would put somebody's whole instance in the wrong place.
                 return { ok: false, message: "Sign in to the server you are restoring into first." };
             }
-            const read = Snapshots.read(chosen.filePaths[0]);
+            /*
+             * A folder that is not a snapshot is refused, in a sentence.
+             *
+             * "Restore this" on the wrong directory is a likely mistake — the parent of the one that
+             * was meant, most often — and reading one is three files that must all be there. Left to
+             * throw, the renderer's own catch reported it as "The desktop app did not answer", which
+             * names neither what happened nor what to do about it.
+             */
+            let read: ReturnType<typeof Snapshots.read>;
+            try {
+                read = Snapshots.read(chosen.filePaths[0]);
+            } catch (error) {
+                log.warn({ err: error, directory: chosen.filePaths[0] }, "that folder is not a snapshot");
+                return {
+                    ok: false,
+                    message: "That folder is not a snapshot. Choose the one a snapshot was written into."
+                };
+            }
             /*
              * The documents, into this machine's peer, **before** anything is pushed (ADR 0120).
              *

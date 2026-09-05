@@ -124,6 +124,9 @@ Three things worth stating plainly:
   in, so everything is restored as `content`. The only other role is `export`, and exports are not in
   a copy: they are made on demand and belong to the job that asked.
 
-The snapshot format is versioned (`manifest.json`, `version: 2`) and reading is backwards
-compatible: a version 1 directory has no `blobs.json` and no configuration, and restores exactly as
-it did before.
+**There is one snapshot format and no version field.** The obvious move was to write `version: 2` and
+keep reading the old shape, and it would have been ceremony: the buttons are desktop-only, they are
+gated on an OS keyring, and nothing had ever written a directory that anybody kept — the restore they
+fed could not carry a document, a file or a wiki's address, so a "compatible" read of one would
+recover a tree of names and call it a recovery. The format is therefore simply this, and a directory
+that is not one is refused rather than half-read.

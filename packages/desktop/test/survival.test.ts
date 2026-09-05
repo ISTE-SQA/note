@@ -40,6 +40,19 @@ const blobId = "01a00000-0000-7000-8000-000000000b0b";
 const me = "01a00000-0000-7000-8000-000000000001";
 const somebodyElse = "01a00000-0000-7000-8000-000000000002";
 
+/** A container as a snapshot holds one, for the tests that build a copy by hand. */
+const row = (fields: Partial<StoredContainer> & Pick<StoredContainer, "id" | "type">): StoredContainer => ({
+    title: "",
+    icon: null,
+    parentId: null,
+    updatedAt: "2026-08-19T10:00:00.000Z",
+    config: null,
+    linkTo: null,
+    color: null,
+    ownerId: null,
+    ...fields
+});
+
 let dir: string;
 let session: Session;
 let store: LocalStore;
@@ -510,16 +523,7 @@ describe("restoring into a fresh installation", () => {
 
     it("puts a container whose parent is not in the copy under the new root", async () => {
         // As if only the page had ever been seen: its parent is a container this machine never held.
-        await push([
-            {
-                id: pageId,
-                type: "document",
-                title: "Notes",
-                icon: null,
-                parentId: "01a0-never-seen",
-                updatedAt: "2026-08-19T10:00:00.000Z"
-            }
-        ]);
+        await push([row({ id: pageId, type: "document", title: "Notes", parentId: "01a0-never-seen" })]);
 
         expect(server.created[0]?.parentId).toBe("01a0-new-root");
     });
@@ -532,8 +536,8 @@ describe("restoring into a fresh installation", () => {
         const a = "01a00000-0000-7000-8000-000000000a0a";
         const b = "01a00000-0000-7000-8000-000000000b0c";
         const result = await push([
-            { id: a, type: "directory", title: "A", icon: null, parentId: b, updatedAt: "2026-08-19T10:00:00.000Z" },
-            { id: b, type: "directory", title: "B", icon: null, parentId: a, updatedAt: "2026-08-19T10:00:00.000Z" }
+            row({ id: a, type: "directory", title: "A", parentId: b }),
+            row({ id: b, type: "directory", title: "B", parentId: a })
         ]);
 
         expect(result.created).toBe(2);

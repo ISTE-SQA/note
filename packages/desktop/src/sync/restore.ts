@@ -140,11 +140,8 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
                         parentId,
                         title: container.title,
                         icon: container.icon,
-                        // Null rather than absent for both: the schema defaults them, and being
-                        // explicit is what makes a snapshot written before ADR 0120 restore the same
-                        // way it always did rather than differently.
-                        config: container.config ?? null,
-                        linkTo: container.linkTo ?? null
+                        config: container.config,
+                        linkTo: container.linkTo
                     })
                 })
             );
@@ -162,7 +159,7 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
             }
 
             present.add(container.id);
-            if (options.account && container.ownerId && container.ownerId !== options.account) {
+            if (options.account && container.ownerId !== null && container.ownerId !== options.account) {
                 progress.inherited += 1;
             }
             // Not part of `create`, and not worth a route of its own: a colour is set on the handful

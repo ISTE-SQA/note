@@ -26,7 +26,11 @@ import type { Session } from "../session.js";
  * - `documents/<id>.md` — the same document as text. **What survives if this software does not**,
  *   which is the whole reason the same document is written twice.
  * - `blobs/<blobId>` and `blobs.json` — the files. A `file` container without its bytes is a name.
- * - `manifest.json` — counts, the server it came from, the format version, and a digest per file.
+ * - `manifest.json` — counts, the server it came from, whose copy it was, and a digest per file.
+ *
+ * There is one format and no version field: the feature had never been used when ADR 0120 rewrote
+ * what it writes, so there is no older directory to be compatible with, and a version nothing branches
+ * on is a claim nobody has ever checked.
  *
  * ### And what a check is for
  *
@@ -34,14 +38,6 @@ import type { Session } from "../session.js";
  * loads every document, and reports what it could not — which is the only way to find out that a key
  * changed or a file was truncated *before* the day it matters.
  */
-
-/**
- * The format this writes. Read by nothing yet, and written so that the day something has to tell the
- * two apart, the fact is on the disk rather than inferred from which keys happen to be present.
- *
- * 1. Containers, documents. 2. Configuration, links, colours, owners, blobs (ADR 0120).
- */
-export const snapshotVersion = 2;
 
 export interface SnapshotResult {
     directory: string;
@@ -67,21 +63,21 @@ export interface StoredContainer {
     updatedAt: string;
     /**
      * What the container is *for* — a wiki's address, an appointment's start and end, a mirrored
-     * page's upstream id (ADR 0120).
+     * page's upstream id (ADR 0120). `null` where the type has none.
      *
-     * Optional because a snapshot written before ADR 0120 has none, and because the platform strips
-     * every credential out of it before it is ever answered to anybody (ADR 0010): what is here is
-     * the half a person would otherwise have to remember, never the half they have to retype.
+     * The platform strips every credential out of it before it is ever answered to anybody
+     * (ADR 0010), so what is here is the half a person would otherwise have to remember and never
+     * the half they have to retype.
      */
-    config?: Record<string, unknown> | null;
+    config: Record<string, unknown> | null;
     /** Set on a link: the container it is a second name for. Without it a link cannot be made. */
-    linkTo?: string | null;
-    color?: string | null;
+    linkTo: string | null;
+    color: string | null;
     /**
      * Who owned it on the old server. Kept so a restore can *say* how much of what it just pushed
      * was somebody else's, which is a thing the person doing it should be told rather than discover.
      */
-    ownerId?: string | null;
+    ownerId: string | null;
 }
 
 /** One file, as the snapshot holds it. `file` is filled in by {@link Snapshots.read}. */
@@ -96,8 +92,8 @@ export interface StoredBlob {
 }
 
 interface ManifestFile {
-    version?: number;
-    account?: string | null;
+    /** The account the copy belonged to. See {@link StoredContainer.ownerId}. */
+    account: string | null;
     files: Record<string, string>;
 }
 
@@ -235,7 +231,6 @@ export class Snapshots {
             "manifest.json",
             JSON.stringify(
                 {
-                    version: snapshotVersion,
                     // Deliberately not a timestamp made up here: the caller passes the moment in, so a
                     // snapshot written by a test is reproducible.
                     server: this.session.serverUrl() ?? null,
@@ -349,20 +344,14 @@ export class Snapshots {
             }
         }
         const containers = JSON.parse(readFileSync(join(directory, "containers.json"), "utf8")) as StoredContainer[];
+        const blobs = (JSON.parse(readFileSync(join(directory, "blobs.json"), "utf8")) as StoredBlob[])
+            .map((row) => ({ ...row, file: join(directory, "blobs", row.id) }))
+            // A row whose bytes are damaged or missing is not offered to the restore: uploading them
+            // would fail the platform's digest check anyway, and the manifest has already said which
+            // file it was.
+            .filter((row) => !damaged.includes(`blobs/${row.id}`) && existsSync(row.file));
 
-        // Absent in a snapshot written before ADR 0120, which restores exactly as it always did.
-        let blobs: StoredBlob[] = [];
-        const list = join(directory, "blobs.json");
-        if (existsSync(list)) {
-            const rows = JSON.parse(readFileSync(list, "utf8")) as StoredBlob[];
-            blobs = rows
-                .map((row) => ({ ...row, file: join(directory, "blobs", row.id) }))
-                // A row whose bytes are damaged or missing is not offered to the restore: uploading
-                // them would fail the platform's digest check anyway, and the manifest has already
-                // said which file it was.
-                .filter((row) => !damaged.includes(`blobs/${row.id}`) && existsSync(row.file));
-        }
-        return { containers, blobs, damaged, account: manifest.account ?? null };
+        return { containers, blobs, damaged, account: manifest.account };
     }
 }
 

@@ -1175,13 +1175,31 @@ export class LocalOrigin {
      * `undefined` when there is nothing to ask with or nowhere to ask — no bearer yet, no server, or
      * a policy that keeps nothing. The caller reads that as "not now" rather than as a failure.
      *
-     * `keep: false` fetches without storing, for the one answer the walk wants the *bytes* of rather
-     * than the response: a CRDT snapshot goes into the local peer, and nothing ever reads
-     * `/api/containers/:id/crdt` out of the cache — the shell asks for documents over the socket. Kept
-     * as well it would be a second copy of every document on the instance, base64 and a third larger
-     * than the one that is actually read.
+     * Storing is the difference between this and {@link peek}, and it is a whole method rather than a
+     * flag because it spent a release as one. `warm(path, { keep: false })` was wired into the walk as
+     * `warm: (path) => attachedTo.warm(path)`, which drops the second argument, typechecks — a
+     * narrower function is assignable — and silently kept every answer the caller had asked it not to.
+     * An argument that can be forgotten was forgotten; a method that must be supplied cannot be.
      */
-    async warm(path: string, options?: { keep?: boolean }): Promise<WarmedResponse | undefined> {
+    async warm(path: string): Promise<WarmedResponse | undefined> {
+        return this.fetchUpstream(path, true);
+    }
+
+    /**
+     * The same fetch, kept by nobody.
+     *
+     * For the two answers the walk wants the *bytes* of rather than the response. A CRDT snapshot
+     * goes into the local peer, and nothing ever reads `/api/containers/:id/crdt` out of the cache —
+     * the shell asks for documents over the socket — so kept as well it would be a second copy of
+     * every document on the instance, base64 and a third larger than the one that is actually read.
+     * The change feed is worse than that: a held answer to "what has changed since" is not a stale
+     * version of the truth, it is a lie with the right shape.
+     */
+    async peek(path: string): Promise<WarmedResponse | undefined> {
+        return this.fetchUpstream(path, false);
+    }
+
+    private async fetchUpstream(path: string, keep: boolean): Promise<WarmedResponse | undefined> {
         const store = this.options.store;
         const remote = this.options.session.serverUrl();
         const bearer = this.bearer;
@@ -1241,7 +1259,7 @@ export class LocalOrigin {
 
         const body = Buffer.concat(chunks);
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
-        if (options?.keep !== false) {
+        if (keep) {
             try {
                 store.put(cacheKey(path), { status: 200, contentType, body });
             } catch (error) {

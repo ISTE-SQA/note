@@ -224,7 +224,7 @@ export class OfflineContainers {
             });
         }
         this.store.forget(`/api/containers/${containerId}`);
-        for (const path of this.store.pathsUnder(`/api/containers/${containerId}/children`)) {
+        for (const path of this.store.pagesOf(`/api/containers/${containerId}/children`)) {
             this.store.forget(path);
         }
         if (existing?.parentId) {
@@ -331,7 +331,7 @@ export class OfflineContainers {
     /** Every stored page of one container's children, in the order they were fetched. */
     private pagesOf(parentId: string): { path: string; items: OfflineContainer[]; nextCursor: unknown }[] {
         const pages = [];
-        for (const path of this.store.pathsUnder(`/api/containers/${parentId}/children`)) {
+        for (const path of this.store.pagesOf(`/api/containers/${parentId}/children`)) {
             const held = this.store.get(path);
             if (!held) {
                 continue;

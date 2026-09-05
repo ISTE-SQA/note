@@ -21,6 +21,7 @@ import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { Updater } from "./updater.js";
+import { forgetContainer as forgetOne } from "./store/forget.js";
 import { createWindow, preloadPath } from "./window.js";
 import { tunnelBinary } from "./vpn/binary.js";
 import { VpnRoute } from "./vpn/tunnel.js";
@@ -79,25 +80,11 @@ let search: LocalSearch | undefined;
 let database: LocalDatabase | undefined;
 let projection: Projection | undefined;
 
-/**
- * Drops a container from the copy — the offline index and the response cache both (ADR 0124).
- *
- * The two have to move together. The index is what offline search reads and the cache is what an
- * offline *open* reads, so forgetting one and not the other leaves either a searchable row that opens
- * nothing or a body nothing can find. `LocalStore.forget` is an exact path match, so the answers hung
- * off a container — its paged listings, its text projection, its blobs — are found through
- * `pathsUnder`, the way `LocalContainers` already does it for a delete made offline.
- *
- * Called from two places, which is the whole of the fix: the socket, when the server says a container
- * has gone, and the walk's sweep, for everything that went while this machine was not listening.
- */
+/** {@link forgetOne}, against this process's copy. See `store/forget.ts` for what it drops and why. */
 function forgetContainer(containerId: string): void {
-    void projection?.forget(containerId).catch(() => undefined);
-    store?.forget(`/api/containers/${containerId}`);
-    for (const path of store?.pathsUnder(`/api/containers/${containerId}/`) ?? []) {
-        store?.forget(path);
-    }
+    forgetOne(containerId, store, projection);
 }
+
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let backfill: Backfill | undefined;
@@ -403,6 +390,8 @@ function openCopy(account: { id: string; email: string }): void {
     const attachedTo = origin;
     backfill = new Backfill({
         warm: (path) => attachedTo.warm(path),
+        // Not `warm` with a flag: see `LocalOrigin.peek` for the release that flag spent being dropped.
+        peek: (path) => attachedTo.peek(path),
         held: (path) => attachedTo.held(path),
         keep: (path, contentType, body) => attachedTo.keep(path, contentType, body),
         store,
@@ -472,6 +461,11 @@ function openCopy(account: { id: string; email: string }): void {
     pluginAssets = new PluginAssets({
         warm: (path) => attachedTo.warm(path),
         holds: (path) => attachedTo.holds(path),
+        // What the prune reads and writes. The store is the only thing that knows which files of a
+        // bundle are still here after five upgrades; the registry is the only thing that knows which
+        // of them are still wanted.
+        stored: (prefix) => openedStore.pathsUnder(prefix),
+        forget: (path) => openedStore.forget(path),
         registry: () => readRegistry(openedStore),
         // The socket is told when the plugins change, so nothing here has to go and look.
         version: () => gateway?.registryVersion,

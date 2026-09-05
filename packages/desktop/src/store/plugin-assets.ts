@@ -68,6 +68,10 @@ export interface PluginAssetsOptions {
     warm(path: string): Promise<WarmedResponse | undefined>;
     /** Whether the copy already holds a path, without unsealing what it holds. */
     holds(path: string): boolean;
+    /** Every path the copy holds below a prefix. See {@link PluginAssets.prune}. */
+    stored(prefix: string): string[];
+    /** Drops one stored path. See {@link PluginAssets.prune}. */
+    forget(path: string): void;
     /** The registry, read from the copy when there is no server to ask. */
     registry(): RegistryRow[] | undefined;
     /**
@@ -169,7 +173,7 @@ export class PluginAssets {
             return;
         }
 
-        const { wanted, undeclared } = this.wantedFiles(rows);
+        const { wanted, undeclared, complete } = this.wantedFiles(rows);
         const missing = wanted.filter((path) => !this.options.holds(path));
         const checkedAt = new Date().toISOString();
         this.progressState = {
@@ -183,6 +187,9 @@ export class PluginAssets {
                 !online && { message: "The rest needs the server. It carries on when there is one." })
         };
         if (missing.length === 0) {
+            if (online) {
+                this.prune(wanted, complete);
+            }
             this.remember(wanted.length, undeclared);
             return;
         }
@@ -225,6 +232,7 @@ export class PluginAssets {
         }
 
         if (failed === 0) {
+            this.prune(wanted, complete);
             this.remember(wanted.length, undeclared);
         }
         this.progressState = {
@@ -248,8 +256,9 @@ export class PluginAssets {
      * file the shell asks for by name and having it is the difference between a plugin that half
      * works offline and one that does not appear at all.
      */
-    private wantedFiles(rows: RegistryRow[]): { wanted: string[]; undeclared: number } {
+    private wantedFiles(rows: RegistryRow[]): { wanted: string[]; undeclared: number; complete: string[] } {
         const wanted = new Set<string>();
+        const complete: string[] = [];
         let undeclared = 0;
         for (const row of rows) {
             const frontend = row.enabled ? row.manifest?.frontend : undefined;
@@ -261,12 +270,49 @@ export class PluginAssets {
                 // Built before the build declared its files, or built by somebody else. Nothing can
                 // be promised about the rest of its bundle, so the count says so out loud.
                 undeclared += 1;
+            } else {
+                // This one's manifest is the whole truth about its bundle, which is the only footing
+                // from which {@link prune} may call a file superseded.
+                complete.push(row.id);
             }
             for (const file of [frontend.entry, ...declared]) {
                 wanted.add(assetPath(row.id, file));
             }
         }
-        return { wanted: [...wanted], undeclared };
+        return { wanted: [...wanted], undeclared, complete };
+    }
+
+    /**
+     * **The generation before this one, which nothing else will ever remove.**
+     *
+     * A bundler content-hashes what it emits, so an upgraded plugin does not overwrite its files — it
+     * arrives as a hundred and twenty *new* paths beside the hundred and twenty that are now dead.
+     * Nothing here used to drop those, and `LocalStore.enforce` is told in as many words to skip
+     * plugin assets when it evicts, on the grounds that a bundle is small and finite. One is. Six
+     * are not: a copy measured on 2026-09-06 held 226 MB where its account's actual content came to
+     * 46 MB, and the difference was five superseded generations of the same fifteen plugins.
+     *
+     * Only ever run on a pass that reached the server and lost nothing, and only for a plugin whose
+     * manifest named its files. Offline the registry is this machine's own stale copy, a pass that
+     * failed part way has an incomplete idea of what it wants, and a plugin that declares nothing has
+     * no list to be absent from — in all three, "not wanted" would mean "not known about". A plugin
+     * that has been disabled or removed keeps its files for the same reason: it is no longer in the
+     * registry to declare anything, and its bundle is one upgrade rather than a growing pile.
+     */
+    private prune(wanted: string[], complete: string[]): void {
+        const keep = new Set(wanted);
+        let dropped = 0;
+        for (const id of complete) {
+            for (const path of this.options.stored(assetPrefix(id))) {
+                if (!keep.has(path)) {
+                    this.options.forget(path);
+                    dropped += 1;
+                }
+            }
+        }
+        if (dropped > 0) {
+            this.options.log.info({ dropped }, "the local copy dropped plugin files the registry no longer names");
+        }
     }
 
     /**
@@ -353,5 +399,17 @@ export class PluginAssets {
 
 /** `/api/plugins/:id/assets/...`, the one door a plugin's bundle is ever fetched through (§2.3). */
 function assetPath(pluginId: string, file: string): string {
-    return `/api/plugins/${encodeURIComponent(pluginId)}/assets${file}`;
+    return `${assetPrefix(pluginId)}${file}`;
+}
+
+/**
+ * Everything one plugin's bundle is stored below, which is what {@link PluginAssets.prune} sweeps.
+ *
+ * No trailing slash, because a declared file carries its own leading one and the two must join into
+ * exactly the string {@link assetPath} has always produced — a prefix that does not match what is
+ * stored is a prune that finds nothing and a re-fetch of every file. The `/` before `assets` is what
+ * keeps one plugin from matching another whose id it is a prefix of.
+ */
+function assetPrefix(pluginId: string): string {
+    return `/api/plugins/${encodeURIComponent(pluginId)}/assets`;
 }

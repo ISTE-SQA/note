@@ -77,6 +77,19 @@ interface Harness {
     make(overrides?: { rows?: Map<string, unknown>; status?: (path: string) => number }): Backfill;
 }
 
+/**
+ * Both doors, one implementation.
+ *
+ * The walk fetches through `warm` (kept) and `peek` (not kept), and a test about pacing, a rate
+ * limit or a missing credential cares about neither distinction — but it must still supply both, and
+ * that is the point: while this was one method with a `keep` flag, main.ts's `(path) => warm(path)`
+ * dropped the flag and every harness here went on honouring it. A missing method does not compile
+ * away quietly.
+ */
+function fetching<T>(answer: (path: string) => T): { warm: (path: string) => T; peek: (path: string) => T } {
+    return { warm: answer, peek: answer };
+}
+
 function harness(): Harness {
     const asked: string[] = [];
     const kept = new Map<string, { body: Buffer; fetchedAt: number }>();
@@ -96,25 +109,29 @@ function harness(): Harness {
         forgotten,
         make(overrides = {}) {
             const rows = overrides.rows ?? server();
+            const answer = (path: string, keep: boolean) => {
+                asked.push(path);
+                const status = overrides.status?.(path);
+                if (status && status !== 200) {
+                    return { status, body: Buffer.from("{}") };
+                }
+                if (!rows.has(path)) {
+                    return { status: 404, body: Buffer.from("{}") };
+                }
+                const value = rows.get(path);
+                const body = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
+                if (keep) {
+                    kept.set(path, { body, fetchedAt: Date.now() });
+                }
+                return { status: 200, body };
+            };
             return new Backfill({
-                warm: async (path, options) => {
-                    asked.push(path);
-                    const status = overrides.status?.(path);
-                    if (status && status !== 200) {
-                        return { status, body: Buffer.from("{}") };
-                    }
-                    if (!rows.has(path)) {
-                        return { status: 404, body: Buffer.from("{}") };
-                    }
-                    const value = rows.get(path);
-                    const body = Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
-                    // As `LocalOrigin.warm` does: an answer the caller asked not to keep is fetched
-                    // and handed back, and no row is written for it.
-                    if (options?.keep !== false) {
-                        kept.set(path, { body, fetchedAt: Date.now() });
-                    }
-                    return { status: 200, body };
-                },
+                warm: async (path) => answer(path, true),
+                // `LocalOrigin.peek`: fetched, handed back, and no row written for it. A method of its
+                // own precisely so that a harness cannot be more faithful than the wiring — which is
+                // what happened while this was `warm(path, { keep: false })` and main.ts's arrow took
+                // one argument.
+                peek: async (path) => answer(path, false),
                 held: (path) => kept.get(path),
                 keep: (path, _contentType, body) => void kept.set(path, { body, fetchedAt: Date.now() }),
                 store: {
@@ -424,7 +441,7 @@ describe("the local copy's walk", () => {
         const waits: number[] = [];
         let limited = false;
         const backfill = new Backfill({
-            warm: async (path) => {
+            ...fetching(async (path) => {
                 it_.asked.push(path);
                 if (path === "/api/containers/roots" && !limited) {
                     limited = true;
@@ -438,7 +455,7 @@ describe("the local copy's walk", () => {
                           status: 200,
                           body: Buffer.from(typeof value === "string" ? value : JSON.stringify(value))
                       };
-            },
+            }),
             held: () => undefined,
             keep: () => {},
             store: { meta: () => undefined, setMeta: () => {} },
@@ -466,7 +483,7 @@ describe("the local copy's walk", () => {
         const rows = server();
         let remaining = 30;
         const backfill = new Backfill({
-            warm: async (path) => {
+            ...fetching(async (path) => {
                 remaining -= 1;
                 const value = rows.get(path);
                 return {
@@ -476,7 +493,7 @@ describe("the local copy's walk", () => {
                     ),
                     rate: { limit: 200, remaining, resetSeconds: 45 }
                 };
-            },
+            }),
             held: () => undefined,
             keep: () => {},
             store: { meta: () => undefined, setMeta: () => {} },
@@ -507,7 +524,7 @@ describe("the local copy's walk", () => {
         const walkAgainst = async (limit: number): Promise<void> => {
             const rows = server();
             const backfill = new Backfill({
-                warm: async (path) => {
+                ...fetching(async (path) => {
                     const value = rows.get(path);
                     return {
                         status: 200,
@@ -517,7 +534,7 @@ describe("the local copy's walk", () => {
                         // Never near the reserve, so the only thing shaping the pace is the gap.
                         rate: { limit, remaining: limit, resetSeconds: 60 }
                     };
-                },
+                }),
                 held: () => undefined,
                 keep: () => {},
                 store: { meta: () => undefined, setMeta: () => {} },
@@ -559,7 +576,7 @@ describe("the local copy's walk", () => {
             const gaps: number[] = [];
             const rows = server();
             const backfill = new Backfill({
-                warm: async (path) => {
+                ...fetching(async (path) => {
                     const value = rows.get(path);
                     return {
                         status: 200,
@@ -568,7 +585,7 @@ describe("the local copy's walk", () => {
                         ),
                         rate: { limit, remaining: limit, resetSeconds: 60 }
                     };
-                },
+                }),
                 held: () => undefined,
                 keep: () => {},
                 store: { meta: () => undefined, setMeta: () => {} },
@@ -608,7 +625,7 @@ describe("the local copy's walk", () => {
      */
     it("stands down when there is no credential yet", async () => {
         const backfill = new Backfill({
-            warm: async () => undefined,
+            ...fetching(async () => undefined),
             held: () => undefined,
             keep: () => {},
             store: { meta: () => undefined, setMeta: () => expect.unreachable("no watermark without a pass") },

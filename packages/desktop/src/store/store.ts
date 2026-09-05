@@ -50,6 +50,20 @@ function pluginAsset(path: string): boolean {
     return /^\/api\/plugins\/[^/]+\/assets\//.test(path);
 }
 
+/** Where a blob body is kept. See {@link LocalStore.blobsFor}. */
+const blobPrefix = "/api/blobs/";
+
+/**
+ * The first string that sorts after every string beginning with `prefix`.
+ *
+ * What turns "begins with" into a range the primary-key index can answer: everything from `prefix`
+ * up to, but not including, `prefix` with its last character stepped on by one. Paths are ASCII and
+ * a prefix is never empty, so there is no case this has to be clever about.
+ */
+function ceiling(prefix: string): string {
+    return prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+}
+
 export interface CachedResponse {
     status: number;
     contentType: string;
@@ -170,17 +184,57 @@ export class LocalStore {
     }
 
     /**
-     * Every stored path beginning with a prefix, in insertion order.
+     * One answer and its other pages: `path`, and every `path?query` stored beside it.
      *
-     * For the one caller that has to find a *set* of related answers rather than one: a container's
+     * For the caller that has to find a *set* of related answers rather than one: a container's
      * children listing is paged, so it is stored under `/children`, `/children?after=…`, and so on,
      * and a structural change made offline has to amend whichever page holds the row. Deliberately
      * not a `get` — it returns paths, and the bodies are still sealed until somebody asks for one.
+     *
+     * **This was called `pathsUnder`, and the name is what broke `forgetContainer`.** It reads like a
+     * prefix match and is not one: the `like` is `path?%`, and `?` is a literal in `like` — only `%`
+     * and `_` are wildcards — so `/api/containers/<id>/` matched nothing at all and a forgotten
+     * container kept its listing, its projection, its blob list and its snapshot. Renamed to say what
+     * it does, with {@link pathsUnder} below now doing what the other caller meant.
+     */
+    pagesOf(path: string): string[] {
+        const rows = this.db
+            .prepare("select path from response where path = ? or path like ? order by rowid")
+            .all(path, `${path}?%`) as { path: string }[];
+        return rows.map((row) => row.path);
+    }
+
+    /**
+     * Every stored path beginning with a prefix, in insertion order.
+     *
+     * A range over the primary key rather than a `like`, for two reasons. It uses the index, which
+     * matters because the sweep at the end of a full pass calls this once per container the server no
+     * longer has — a scan of the whole table each time is a launch spent deleting. And it needs no
+     * escaping: a `like` pattern would have to quote `%` and `_`, and a path is somebody else's id.
      */
     pathsUnder(prefix: string): string[] {
         const rows = this.db
-            .prepare("select path from response where path = ? or path like ? order by rowid")
-            .all(prefix, `${prefix}?%`) as { path: string }[];
+            .prepare("select path from response where path >= ? and path < ? order by rowid")
+            .all(prefix, ceiling(prefix)) as { path: string }[];
+        return rows.map((row) => row.path);
+    }
+
+    /**
+     * The blob bodies fetched **for one container**, which live nowhere near it.
+     *
+     * A blob is stored under `/api/blobs/<blob>/content?containerId=<container>` — the URL the shell
+     * builds, `containerId` and all — so it is not below `/api/containers/<id>/` and the sweep above
+     * cannot reach it. Left behind, a deleted image keeps its pixels on this machine for ever, which
+     * is the one kind of row where "forgotten" has to mean the bytes as well as the answer.
+     *
+     * Keyed by the container rather than the blob on purpose: the same blob referenced by two
+     * containers is two rows here, and deleting one leaves the other's copy where it is, which is
+     * refcounting done by the only means a cache has.
+     */
+    blobsFor(containerId: string): string[] {
+        const rows = this.db
+            .prepare("select path from response where path >= ? and path < ? and instr(path, ?) > 0 order by rowid")
+            .all(blobPrefix, ceiling(blobPrefix), `containerId=${containerId}`) as { path: string }[];
         return rows.map((row) => row.path);
     }
 

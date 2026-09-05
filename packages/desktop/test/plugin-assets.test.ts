@@ -33,7 +33,7 @@ const box = {
 };
 
 /** One plugin that code-splits and one that does not, which is the shape of the real registry. */
-const registryRows = [
+const freshRegistry = () => [
     {
         id: "dev.note.document",
         enabled: true,
@@ -53,6 +53,9 @@ const registryRows = [
         manifest: { frontend: { entry: "/assets/off-eeee5555.js", files: ["/assets/off-eeee5555.js"] } }
     }
 ];
+
+/** What the fixture server is answering `/api/plugins` with, so a test can stage an upgrade. */
+let registryRows = freshRegistry();
 
 let upstream: Server | undefined;
 let upstreamUrl: string;
@@ -77,6 +80,7 @@ beforeEach(async () => {
     limiting = false;
     asked = [];
     announced = 100;
+    registryRows = freshRegistry();
     upstream = createServer((request, response) => {
         if (!answering) {
             request.socket.destroy();
@@ -133,6 +137,8 @@ function pass(registry: () => typeof registryRows | undefined = () => undefined)
     return new PluginAssets({
         warm: (path) => origin.warm(path),
         holds: (path) => origin.holds(path),
+        stored: (prefix) => store.pathsUnder(prefix),
+        forget: (path) => store.forget(path),
         registry,
         version: () => announced,
         watermark: {
@@ -282,6 +288,104 @@ describe("copying the plugins' code", () => {
         store.clear();
         const later = pass();
         await later.run();
+
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
+    });
+
+    /**
+     * **The 180 MB.**
+     *
+     * A bundler content-hashes what it emits, so an upgraded plugin does not overwrite its files: it
+     * arrives as new paths beside the old ones, and until this pruned them nothing ever did —
+     * `LocalStore.enforce` is told in as many words to skip plugin assets when it evicts. A copy
+     * measured on 2026-09-06 held 226 MB against 46 MB of its account's actual content, and the
+     * difference was five superseded generations of the same fifteen bundles.
+     */
+    it("drops the generation an upgrade replaced", async () => {
+        await plugins.run();
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
+
+        // The document plugin is rebuilt: same files, new hashes, and one chunk gone entirely.
+        registryRows[0].manifest!.frontend = {
+            entry: "/assets/index-9999zzzz.js",
+            css: ["/assets/style-8888yyyy.css"],
+            files: ["/assets/index-9999zzzz.js", "/assets/style-8888yyyy.css"]
+        };
+        announced = 101;
+        await pass().run();
+
+        for (const dead of ["index-aaaa1111.js", "rust-bbbb2222.js", "style-cccc3333.css"]) {
+            expect({ dead, held: store.has(`/api/plugins/dev.note.document/assets/assets/${dead}`) }).toEqual({
+                dead,
+                held: false
+            });
+        }
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/index-9999zzzz.js")).toBe(true);
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/style-8888yyyy.css")).toBe(true);
+    });
+
+    /**
+     * A plugin that declares nothing has no list for a file to be absent from, so "not wanted" would
+     * mean "not known about" — and what is here for it arrived because the browser lazily asked for
+     * it, which is the only evidence anything has that it is needed.
+     */
+    it("leaves the files of a plugin that declares none of them", async () => {
+        await plugins.run();
+        // The shell fetched a chunk `probe` never named, the way a lazy import does.
+        store.put("/api/plugins/dev.note.probe/assets/assets/lazy-1234.js", {
+            status: 200,
+            contentType: "text/javascript",
+            body: Buffer.from("// lazy")
+        });
+
+        announced = 101;
+        await pass().run();
+
+        expect(store.has("/api/plugins/dev.note.probe/assets/assets/lazy-1234.js")).toBe(true);
+    });
+
+    /**
+     * Offline the registry is this machine's own stale copy. Pruning against it would delete the
+     * bundle of every plugin installed since it was written — exactly when there is no server to
+     * fetch them back from.
+     */
+    it("prunes nothing on a pass that could not reach the server", async () => {
+        await plugins.run();
+        answering = false;
+        announced = 101;
+
+        // The copy's own registry, one version behind: it declares `document`'s bundle as it was
+        // *before* the chunk this machine has, so a prune against it would take a live file.
+        const stale = [
+            {
+                id: "dev.note.document",
+                enabled: true,
+                manifest: {
+                    frontend: {
+                        entry: "/assets/index-aaaa1111.js",
+                        files: ["/assets/index-aaaa1111.js"]
+                    }
+                }
+            }
+        ] as typeof registryRows;
+        await pass(() => stale).run();
+
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
+    });
+
+    /**
+     * A pass that lost files part way has an incomplete idea of what it wants, and the ones it did
+     * not manage to fetch are indistinguishable from ones it was not asked for.
+     */
+    it("prunes nothing on a pass that lost files part way", async () => {
+        await plugins.run();
+        registryRows[0].manifest!.frontend = {
+            entry: "/assets/index-9999zzzz.js",
+            files: ["/assets/index-9999zzzz.js"]
+        };
+        announced = 101;
+        limiting = true;
+        await pass().run();
 
         expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
     });

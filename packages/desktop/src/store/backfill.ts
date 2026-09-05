@@ -149,7 +149,13 @@ export interface BackfillOptions {
      * `keep: false` for the answers the walk wants the bytes of rather than the response — the CRDT
      * snapshots, which go into the peer and are never read back out of the cache.
      */
-    warm(path: string, options?: { keep?: boolean }): Promise<WarmedAnswer | undefined>;
+    warm(path: string): Promise<WarmedAnswer | undefined>;
+    /**
+     * Fetches one path and **keeps nothing**, for an answer this wants the bytes of rather than the
+     * response. Its own method rather than an option on {@link warm}, because as an option it was
+     * dropped by the wiring for a whole release — see `LocalOrigin.peek`.
+     */
+    peek(path: string): Promise<WarmedAnswer | undefined>;
     /** Keeps a body the walk already has, under the URL a client would have fetched it from. */
     keep(path: string, contentType: string, body: Buffer): void;
     /** What the copy holds for a path, so the walk can skip fetching what it already has. */
@@ -755,7 +761,7 @@ export class Backfill {
         {
             // Fetched but not kept: these bytes belong in the peer, and nothing reads this URL back
             // out of the cache. Keeping them too would double the disk cost of every document.
-            const answer = await this.request(url("containerCrdt", { id }, { kind }), { keep: false });
+            const answer = await this.request(url("containerCrdt", { id }, { kind }), false);
             if (!answer) {
                 return;
             }
@@ -811,7 +817,7 @@ export class Backfill {
      * which the watermark not moving is the thing being checked.
      */
     private async live<T>(path: string): Promise<T | undefined> {
-        const answer = await this.request(path, { keep: false });
+        const answer = await this.request(path, false);
         return answer?.status === 200 ? this.parse<T>(answer.body) : undefined;
     }
 
@@ -895,12 +901,9 @@ export class Backfill {
      * here as an indistinguishable "nothing". Whether a status is worth acting on is the caller's
      * question, and {@link fetch} above is where the "not 200 means nothing" rule now lives.
      */
-    private async request(
-        path: string,
-        options?: { keep?: boolean }
-    ): Promise<{ status: number; body: Buffer } | undefined> {
+    private async request(path: string, keep = true): Promise<{ status: number; body: Buffer } | undefined> {
         await this.pace();
-        const answer = await this.options.warm(path, options);
+        const answer = keep ? await this.options.warm(path) : await this.options.peek(path);
         this.spent(answer);
         this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
         if (!answer) {
@@ -918,7 +921,7 @@ export class Backfill {
                 return undefined;
             }
             await this.pace();
-            const again = await this.options.warm(path, options);
+            const again = keep ? await this.options.warm(path) : await this.options.peek(path);
             this.spent(again);
             this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
             return again;

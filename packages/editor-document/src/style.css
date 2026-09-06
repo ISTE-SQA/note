@@ -1297,11 +1297,24 @@
     background-color: var(--cm-note-peer, currentColor);
 }
 
+/*
+ * The name on somebody's caret, lifted clear of the line it is on — but never further than the
+ * editor can actually show. `--name-room` is what `presence.ts` measured between the caret and the
+ * top of `.cm-scroller`, which is the one thing that clips this: in a chat room's composer that is
+ * ten pixels for a label fourteen tall, and an unconditional lift put the top of the name through
+ * the border. `min()` means a page is unaffected and a one-line box gets the name flush with its
+ * top edge instead.
+ *
+ * `z-index` because the label is the one part of a caret that overlaps its neighbours: two people on
+ * the same line are two bars a few pixels apart, and without this the second one's bar is drawn over
+ * the first one's name.
+ */
 .loro-cursor::after {
     content: var(--name, "");
     position: absolute;
-    top: -1.25em;
+    top: calc(-1 * min(1.25em, var(--name-room, 1.25em)));
     left: -1px;
+    z-index: 1;
     white-space: nowrap;
     font-size: 0.7rem;
     line-height: 1.2;

@@ -139,10 +139,32 @@ function caretMarker(view: EditorView, position: number, caret: RemoteCaret): La
             coords.left - baseLeft,
             coords.top - baseTop,
             coords.bottom - coords.top,
+            roomAbove(view, rect, coords.top),
             caret.name,
             caret.colorClass
         )
     ];
+}
+
+/**
+ * How far the name on this caret may be lifted before it is cut off.
+ *
+ * **`.cm-scroller` is the only thing that clips it**, and in a composer that is a hard edge a few
+ * pixels above the first line: measured in a chat room's box, ten pixels of room for a label
+ * fourteen tall, so the top of somebody's name was sliced off by the border. Above that there is
+ * nothing clipping until the pane — but the label cannot escape the scroller, because the only
+ * position that ignores an overflow ancestor is `fixed`, and a fixed label would stand still while
+ * the editor scrolled under it. A layer is re-measured when the *viewport* changes, not on every
+ * scroll, so it would be visibly wrong for whole gestures at a time. Being drawn a little lower is a
+ * much smaller price than being drawn in the wrong place.
+ *
+ * So the lift is capped at what there is, and `style.css` takes the smaller of this and the height it
+ * wants. A tall editor is unaffected; a one-line box gets the name flush with its top edge instead of
+ * through it.
+ */
+function roomAbove(view: EditorView, scroller: DOMRect, caretTop: number): number {
+    // `clientTop` is the scroller's own border, which clips as surely as the padding box does.
+    return Math.max(0, caretTop - (scroller.top + view.scrollDOM.clientTop));
 }
 
 /** The caret itself: a two-pixel bar, with the person's name on it (`style.css` draws both). */
@@ -151,6 +173,7 @@ class CaretMarker implements LayerMarker {
         private readonly left: number,
         private readonly top: number,
         private readonly height: number,
+        private readonly room: number,
         private readonly name: string,
         private readonly colorClass: string
     ) {}
@@ -160,6 +183,7 @@ class CaretMarker implements LayerMarker {
             this.left === other.left &&
             this.top === other.top &&
             this.height === other.height &&
+            this.room === other.room &&
             this.name === other.name &&
             this.colorClass === other.colorClass
         );
@@ -184,6 +208,7 @@ class CaretMarker implements LayerMarker {
         // `JSON.stringify` rather than a template: `content` takes a CSS string, and a name with an
         // apostrophe or a quote in it would otherwise be a syntax error that drops the label.
         element.style.setProperty("--name", JSON.stringify(this.name));
+        element.style.setProperty("--name-room", `${Math.round(this.room)}px`);
     }
 }
 

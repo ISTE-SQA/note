@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
     adminApi,
     adminEmail,
+    adminName,
     adminPassword,
     createContainer,
     expandRow,
@@ -2186,5 +2187,101 @@ test.describe("the shell", () => {
         await expect(editor).toBeVisible({ timeout: 20_000 });
         await expect(editor).toContainText(said, { timeout: 20_000 });
         await expect(live.locator("[data-slot=composer-placeholder]")).toHaveCount(0);
+    });
+
+    /**
+     * And somebody else's name on that caret fits inside the box it is in.
+     *
+     * The name is drawn above the caret, and `.cm-scroller` is the only thing that clips it — which is
+     * nothing at all on a page and a hard edge a few pixels up in a composer. Measured in a chat
+     * room's one-line box: ten pixels of room for a label fourteen tall, so the top of the name was
+     * sliced off by the border and it read as a rendering bug rather than as a name.
+     *
+     * The document editor is the one component behind every writing surface in the product, so the
+     * tight case is not an edge case — it is a chat message, a mail reply and a table cell. This is
+     * the tightest of them, and the assertion is geometric because that is the only thing that can
+     * fail: the label is visible, has the right text and the right colour whether or not its top is
+     * through the border.
+     */
+    test("keeps a colleague's name inside the box their caret is in", async ({ browser }) => {
+        test.setTimeout(90_000);
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const roomTitle = `caret-room-${stamp}`;
+
+        const server = await createContainer(admin, fixtureParent, "rocketchat-server", `Chat ${stamp}`);
+        const group = await seedWithConfig("rocketchat-group", server, "Channels", { group: "channels" });
+        const room = await seedWithConfig("rocketchat-channel", group, roomTitle, {
+            channelId: `rid-${stamp}`,
+            kind: "c",
+            reachedStart: true
+        });
+        // Seeded, so both windows find the same box already open rather than racing to make one.
+        const draft = await seedWithConfig("rocketchat-draft", room, "Draft message", { threadId: "", draft: true });
+        await writeContent(draft, "test does this work");
+
+        const first = await browser.newContext();
+        const second = await browser.newContext();
+        const pageOne = await first.newPage();
+        const pageTwo = await second.newPage();
+
+        async function openTheRoom(page: Page): Promise<void> {
+            await signIn(page);
+            await openFixtures(page, `Chat ${stamp}`);
+            await expandRow(page, `Chat ${stamp}`);
+            await expandRow(page, "Channels");
+            await row(page, roomTitle).dblclick();
+            const live = page.locator("[data-testid=layout-instance][data-visible]");
+            await expect(live.locator("[data-slot=chat-conversation]")).toBeVisible({ timeout: 20_000 });
+            await expect(live.locator("[data-slot=note-editor] .cm-content").first()).toBeVisible({
+                timeout: 20_000
+            });
+        }
+
+        try {
+            await openTheRoom(pageOne);
+            await openTheRoom(pageTwo);
+
+            // One window puts its caret on the composer's only line, which is the tight case: there is
+            // no line above it, only the box's own padding.
+            const composerOne = pageOne
+                .locator("[data-testid=layout-instance][data-visible] [data-slot=note-editor] .cm-content")
+                .first();
+            await composerOne.locator(".cm-line").first().click();
+            await pageOne.keyboard.press("End");
+
+            const caret = pageTwo
+                .locator("[data-testid=layout-instance][data-visible] [data-slot=note-editor] .loro-cursor")
+                .first();
+            await expect(caret).toBeVisible({ timeout: 20_000 });
+
+            /**
+             * How far the label's top edge is *above* the top of the box that clips it. Zero or less
+             * is the whole assertion; before the lift was capped this was 4.
+             *
+             * The label is a pseudo-element and has no box of its own to ask for, so it is measured
+             * the way it is drawn: the caret's rectangle, plus the `top` the stylesheet resolved.
+             */
+            const overshoot = async (): Promise<number> =>
+                caret.evaluate((node) => {
+                    const scroller = node.parentElement!.closest(".cm-scroller")!;
+                    const clip = scroller.getBoundingClientRect().top + scroller.clientTop;
+                    const labelTop =
+                        node.getBoundingClientRect().top + parseFloat(getComputedStyle(node, "::after").top);
+                    return Math.round(clip - labelTop);
+                });
+            await expect.poll(overshoot, { timeout: 20_000 }).toBeLessThanOrEqual(0);
+
+            // And it is a name, not an empty tag that would pass the measurement above trivially.
+            await expect
+                .poll(
+                    async () => caret.evaluate((node) => getComputedStyle(node, "::after").getPropertyValue("content")),
+                    { timeout: 20_000 }
+                )
+                .toBe(`"${adminName}"`);
+        } finally {
+            await first.close();
+            await second.close();
+        }
     });
 });

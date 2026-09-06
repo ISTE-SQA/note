@@ -1106,10 +1106,31 @@ test("copies a container made after the last pass, and opens it with no server",
         });
         expect(written.status).toBe(200);
 
-        // The next pass. It has to fetch the listing again to see any of that — this is the number
-        // that was two, over a bar that said it had finished.
-        const after = await harness.copyEverything(roots);
-        expect(after.containers).toBe(3);
+        /*
+         * **Wait out the feed's settle window before asking for the next pass.**
+         *
+         * The change feed will not let a watermark past anything younger than
+         * `CHANGE_SETTLE_SECONDS` — two on the dev stack, sixty in production — because a transaction
+         * can take a lower sequence number than one that commits before it, and without that margin a
+         * reader could step over a change nothing would mention again (ADR 0125). A test that writes
+         * and syncs in the same second is simply faster than the server is willing to be sure, and the
+         * only honest fix is to be slower than it. Not a `waitForTimeout` on a hunch: this number is
+         * the setting, plus room.
+         */
+        await page.waitForTimeout(4_000);
+
+        /*
+         * The next pass, which since ADR 0125 reads the change feed rather than walking the tree.
+         *
+         * So `containers` is no longer a count of this fixture: the feed is instance-wide and
+         * ACL-filtered, and this account can read a development instance's worth of other things that
+         * also changed. It used to be `toBe(3)` — the number that was wrongly two, over a bar that said
+         * it had finished — and asserting an exact count now would be asserting how busy the box is.
+         * What the test is actually about is below, offline: the row is in the tree and the words are
+         * in the page.
+         */
+        const after = await harness.catchUp(roots);
+        expect(after.containers).toBeGreaterThanOrEqual(1);
         expect(after.documents).toBeGreaterThanOrEqual(1);
 
         await harness.goOffline();

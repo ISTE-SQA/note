@@ -161,6 +161,8 @@ export interface Harness {
      * browser uncopied and blank offline until the copy aged out a day later.
      */
     copyEverything: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
+    /** A pass that keeps its watermark and reads the change feed. See the implementation. */
+    catchUp: (from: Record<string, unknown>[]) => Promise<{ containers: number; documents: number }>;
     /**
      * The bearer the courier drains the outbox with.
      *
@@ -672,6 +674,20 @@ export async function startHarness(): Promise<Harness> {
         },
         gateway,
         copyEverything: async (from) => {
+            /*
+             * **A first copy, every time**, which is what this method has always meant.
+             *
+             * Since ADR 0125 a pass holding a watermark reads the change feed and never walks — so
+             * without this, the *second* spec in a file inherits the first one's watermark, reads a
+             * feed scoped to nothing in particular, and reports zero containers for a fixture it was
+             * asked to copy. The store outlives a spec; the copy this method describes does not.
+             *
+             * `catchUp` below is the other half: the pass that deliberately keeps its watermark, which
+             * is what a real second launch does.
+             */
+            store.setMeta("backfill.watermark", "0");
+            store.setMeta("backfill.walk", "0");
+            store.setMeta("backfill.shares", "");
             pretendRoots = from;
             // Seeded as well as answered. The walk reads the server for this now, so the seed is not
             // what scopes the pass any more — but the *shell* has already cached the instance's real
@@ -690,6 +706,33 @@ export async function startHarness(): Promise<Harness> {
                 const progress = backfill.progress();
                 if (progress.state !== "done") {
                     throw new Error(`the copy did not finish: ${JSON.stringify(progress)}`);
+                }
+                return { containers: progress.containers, documents: progress.documents };
+            } finally {
+                pretendRoots = undefined;
+            }
+        },
+        /**
+         * A pass that keeps where it stands: the change feed, which is what every launch after the
+         * first one does (ADR 0125).
+         *
+         * Scoped the same way — a share list of nothing — but the feed itself is instance-wide and
+         * ACL-filtered, so its counts are about the instance and not about the fixture. What a spec
+         * can assert after this is what ended up in the copy, not how much of it there was.
+         */
+        catchUp: async (from) => {
+            pretendRoots = from;
+            try {
+                backfill.start();
+                for (let i = 0; i < 600; i += 1) {
+                    if (backfill.progress().state !== "running") {
+                        break;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                const progress = backfill.progress();
+                if (progress.state !== "done") {
+                    throw new Error(`the copy did not catch up: ${JSON.stringify(progress)}`);
                 }
                 return { containers: progress.containers, documents: progress.documents };
             } finally {

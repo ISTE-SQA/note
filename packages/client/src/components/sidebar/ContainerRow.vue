@@ -100,7 +100,7 @@ import {
     springLoaded
 } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
-import { GUIDE_OFFSET, INDENT } from "./flatten";
+import { GUIDE_OFFSET, INDENT, ROW_GAP } from "./flatten";
 
 /**
  * One line of the hierarchical sidebar (Note.md §6.2).
@@ -1191,10 +1191,16 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     @dragleave="onDragLeave"
                     @drop="onDrop"
                 >
+                    <!--
+                        `ROW_GAP`, so that "after this row" and "before the next one" — the same
+                        insertion point, reached from either side of one 2px gap — draw one line in
+                        one place. See `DropLine`.
+                    -->
                     <DropLine
                         v-if="dropPosition === 'before' || dropPosition === 'after'"
                         orientation="horizontal"
                         :side="dropPosition === 'before' ? 'start' : 'end'"
+                        :gap="ROW_GAP"
                     />
 
                     <!--

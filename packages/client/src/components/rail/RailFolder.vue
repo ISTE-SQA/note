@@ -31,6 +31,13 @@ import { FolderOpen, Pencil, Ungroup } from "@lucide/vue";
 import { computed, ref } from "vue";
 
 /**
+ * The `gap-1` between two tiles in the rail's column (`SideRail.vue`), which the insertion line has to
+ * be centred on: "before this tile" and "after the one above" are one place, and a line drawn against
+ * a tile's own edge puts them 4px apart. See `DropLine`.
+ */
+const RAIL_GAP = 4;
+
+/**
  * A folder of view groups in the rail — Discord's server folders, and for the same reason: a rail is
  * one column, and past about eight workspaces the one you want is below the fold.
  *
@@ -224,6 +231,7 @@ function unfold(): void {
                         v-if="side === 'before' || side === 'after'"
                         orientation="horizontal"
                         :side="side === 'before' ? 'start' : 'end'"
+                        :gap="RAIL_GAP"
                     />
                     <!-- Open, the box says so with one glyph: the grid below it is the contents now. -->
                     <FolderOpen v-if="isOpen" class="size-5" />

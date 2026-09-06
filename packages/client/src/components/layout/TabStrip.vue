@@ -36,6 +36,12 @@ import { Compass, CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
+ * The `gap-1` between two tabs in the strip below, which the insertion line has to be centred on:
+ * "before this tab" and "after the one to its left" are one place. See `DropLine`.
+ */
+const TAB_GAP = 4;
+
+/**
  * One pane's tab strip (Note.md §6.3).
  *
  * The behaviours worth naming, all of them VS Code's:
@@ -414,7 +420,7 @@ function onDrop(event: DragEvent): void {
                             @dragover.stop="onDragOverTab($event, tab)"
                             @drop.stop="onDrop"
                         >
-                            <DropLine v-if="lineFor(tab)" orientation="vertical" :side="lineFor(tab)!" />
+                            <DropLine v-if="lineFor(tab)" orientation="vertical" :side="lineFor(tab)!" :gap="TAB_GAP" />
 
                             <component :is="iconOf(tab)" class="size-4 shrink-0" />
                             <span class="truncate" :class="tab.preview && 'italic'">{{ titleOf(tab) }}</span>

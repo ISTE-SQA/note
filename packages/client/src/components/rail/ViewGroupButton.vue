@@ -47,6 +47,13 @@ import type { ViewGroup } from "@note/protocol";
 import { computed, ref } from "vue";
 
 /**
+ * The `gap-1` between two tiles in the rail's column (`SideRail.vue`), which the insertion line has to
+ * be centred on: "before this tile" and "after the one above" are one place, and a line drawn against
+ * a tile's own edge puts them 4px apart. See `DropLine`.
+ */
+const RAIL_GAP = 4;
+
+/**
  * One view group on the side rail (Note.md §6.1).
  *
  * The spec asks for two highlights, not one: the **current** group — the one whose layout is on screen
@@ -329,6 +336,7 @@ function chooseIcon(name: string | null): void {
                     v-if="side === 'before' || side === 'after'"
                     orientation="horizontal"
                     :side="side === 'before' ? 'start' : 'end'"
+                    :gap="RAIL_GAP"
                 />
                 <!-- The colour rides on the glyph, or on the letter when there is no glyph — which
                      is the case it helps most, since every untitled-icon tile is otherwise grey. It

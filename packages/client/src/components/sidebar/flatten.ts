@@ -37,6 +37,16 @@ import { childrenOf, expanded, hasMoreChildren, loadingChildren, rowKey, type Tr
  * change here.
  */
 export const ROW_HEIGHT = 34;
+/** How tall a row's own box is — `h-8` on the row `ContainerRow` draws. The stride less the gap. */
+export const ROW_BODY = 32;
+/**
+ * The space between one row's box and the next one's.
+ *
+ * It is what the drop line has to be centred on: "after this row" and "before the next one" are one
+ * insertion point reached from either side of this gap, and a line parked on a row's own edge draws
+ * them 2px apart. See `DropLine`.
+ */
+export const ROW_GAP = ROW_HEIGHT - ROW_BODY;
 /** What one level of nesting costs across: `ml-3.5` + the guide rule + `pl-1.5` on the old boxes. */
 export const INDENT = 21;
 /** How far into its level a guide rule falls — the centre of the chevron that opens it. */

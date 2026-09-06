@@ -337,9 +337,9 @@ export const containers = pgTable(
          * watermark that is a time is a watermark that quietly skips whatever landed inside its own
          * resolution. A sequence has neither problem.
          *
-         * **What it cannot do is report a removal.** A hard-deleted row is not there to have a `rev`,
-         * so "everything since N" can never mention it — see ADR 0124 on why the copy still needs a
-         * periodic full pass, and why the trash is what makes that rare.
+         * **What it cannot do is report a removal**, because a hard-deleted row is not there to have a
+         * `rev`. That is what {@link containerRemovals} is for (ADR 0125): the one thing a copy could
+         * not learn from this number, written down beside it on the same clock.
          */
         rev: bigint("rev", { mode: "number" }).notNull().default(0)
     },
@@ -391,6 +391,62 @@ export const containerReferences = pgTable(
     (table) => [
         index("container_reference_source_idx").on(table.sourceContainerId),
         index("container_reference_target_idx").on(table.targetContainerId)
+    ]
+);
+
+/**
+ * **What `container.rev` cannot say: that a container is gone** (ADR 0125).
+ *
+ * A feed over a table can only report rows that are in it. A hard-deleted container is not, so
+ * "everything since watermark N" could never mention it, and for one release the copy compensated by
+ * walking the whole instance once a day — which is O(n) forever, on an instance whose whole premise is
+ * that most containers are kept indefinitely and never touched again.
+ *
+ * This is that one missing fact, written down on the same clock. A reader asks one question against
+ * one number and learns both what changed and what went, so nothing has to be rediscovered by
+ * enumeration.
+ *
+ * ### Two columns, and why not three
+ *
+ * **Kept forever**, so every byte is a byte per deletion for the life of the instance. `rev` is the
+ * primary key because it is unique by construction and the index it needs is the index it is read by;
+ * a separate `id` would be sixteen bytes to say nothing. There is no timestamp: `rev` already orders
+ * these against every other change, and a date would be a second, worse clock. There is no title,
+ * type or parent — a tombstone that carried them would be a copy of the row it is replacing, and the
+ * reader already holds all of that; all it needs is permission to forget it.
+ *
+ * **No foreign key on `container_id`.** The container is gone; that is the entire content of the
+ * statement. A reference would be unsatisfiable by definition.
+ *
+ * ### What is not in here
+ *
+ * A share being revoked also takes a subtree out of somebody's view, and it is deliberately *not*
+ * recorded here: it is not a removal, it is a change of who may see something, and the reader learns
+ * it by comparing `/api/containers/shares` against what it holds — one request, and no row per person
+ * per revocation for ever. ADR 0125 has the reasoning and the one case neither mechanism covers.
+ */
+export const containerRemovals = pgTable(
+    "container_removal",
+    {
+        /**
+         * Drawn from `note_change_seq`, like `container.rev` — the `nextval` default is in the
+         * hand-written tail of `drizzle/0000_init.sql`, because drizzle-kit does not model a sequence.
+         */
+        rev: bigint("rev", { mode: "number" }).primaryKey().notNull().default(0),
+        containerId: uuid("container_id").notNull(),
+        /**
+         * **Not a second clock, and not for reading back.** `rev` orders these; this exists so the
+         * feed can tell a *settled* removal from one whose transaction may still be in flight, which
+         * is the whole of what stops a watermark stepping over a removal nobody will mention again
+         * (ADR 0125). `container.updated_at` and `crdt_update.created_at` do the same job for the
+         * other two sides; this table needed one of its own because the row it speaks for is gone.
+         */
+        createdAt
+    },
+    (table) => [
+        // Not for the feed — that reads by `rev`, which is the primary key — but for the writer, which
+        // asks whether it has already buried this id before adding a second stone.
+        index("container_removal_container_idx").on(table.containerId)
     ]
 );
 

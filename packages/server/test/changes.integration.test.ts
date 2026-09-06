@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
-import type { ChangeFeed } from "../src/containers/changes.js";
+import { ChangeFeed } from "../src/containers/changes.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -43,6 +43,9 @@ beforeAll(async () => {
         NODE_ENV: "test",
         LOG_LEVEL: "silent",
         AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        // No settle window: these create a row and read the feed in the same tick, and the window is
+        // there for transactions that straddle each other rather than for anything a test does.
+        CHANGE_SETTLE_SECONDS: "0",
         DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
     } as NodeJS.ProcessEnv);
 
@@ -68,7 +71,10 @@ beforeAll(async () => {
 afterAll(async () => {
     if (db) {
         const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        // Tombstones outlive the rows by design, so this suite's have to be named before they are.
+        const removalIds = sql`(select id from container where owner_id in ${ids})`;
         await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from container_removal where container_id in ${removalIds}`);
         await db.execute(sql`delete from session where user_id in ${ids}`);
         await db.execute(sql`delete from identity where user_id in ${ids}`);
         await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
@@ -150,12 +156,15 @@ describe("the feed", () => {
     });
 
     /**
-     * The limit of the whole mechanism, pinned so nobody builds on the wrong belief. A row deleted
-     * outright is not there to carry a `rev`, so no feed can mention it — which is why the walk still
-     * does a full pass, and why the trash matters: it turns almost every deletion into a *reportable*
-     * one.
+     * **What used to be the limit of the whole mechanism** (ADR 0125).
+     *
+     * A row deleted outright is not there to carry a `rev`, so no query over the table can mention
+     * it — and for one release the reader compensated by walking the whole instance once a day, which
+     * is O(n) for ever on a platform where most containers are written once and kept. The removals
+     * log is the missing half: the transaction that destroys a row writes a tombstone on the same
+     * clock, so `removed` carries what `rows` cannot.
      */
-    it("cannot report a container that was deleted outright", async () => {
+    it("reports a container that was deleted outright", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const gone = await folder(root.id, "purged");
         await service.remove(owner.id, gone.id);
@@ -163,7 +172,82 @@ describe("the feed", () => {
         await service.purgeSubtree(gone.id);
 
         const changes = await feed.since(owner.id, before, 500);
+        // Not in `rows` — there is no row — and that is exactly why there is a second list.
         expect(changes.rows.map((row) => row.id)).not.toContain(gone.id);
+        expect(changes.removed).toContain(gone.id);
+    });
+
+    /** Every id the purge took, not only the one that was asked for. */
+    it("reports a whole destroyed subtree, not just its top", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const top = await folder(root.id, "region");
+        const middle = await folder(top.id, "middle");
+        const leaf = await folder(middle.id, "leaf");
+        await service.remove(owner.id, top.id);
+        const before = await feed.now();
+        await service.purgeSubtree(top.id);
+
+        const changes = await feed.since(owner.id, before, 500);
+        expect(changes.removed.sort()).toEqual([top.id, middle.id, leaf.id].sort());
+    });
+
+    /**
+     * A tombstone is written **inside** the transaction that deletes, so there is no instant in which
+     * the row is gone and the record of it going is not. A reader landing in that instant would
+     * advance its watermark past a removal nothing would ever mention again — and with no full pass
+     * left, "never again" is literal.
+     */
+    it("writes the tombstone and destroys the row in one transaction", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const gone = await folder(root.id, "atomic");
+        await service.remove(owner.id, gone.id);
+        await service.purgeSubtree(gone.id);
+
+        const rows = await db.execute<{ same: boolean }>(sql`
+            select (select count(*) from container where id = ${gone.id}) = 0
+               and (select count(*) from container_removal where container_id = ${gone.id}) = 1 as same
+        `);
+        expect(rows[0]?.same).toBe(true);
+    });
+
+    /**
+     * The tombstone's number comes from the same counter as everything else, which is what lets a
+     * reader keep one watermark for three tables.
+     */
+    it("numbers a removal on the same clock as a change", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const gone = await folder(root.id, "numbered");
+        const madeAt = await revOf(gone.id);
+        await service.remove(owner.id, gone.id);
+        await service.purgeSubtree(gone.id);
+
+        const rows = await db.execute<{ rev: string }>(sql`
+            select rev from container_removal where container_id = ${gone.id}
+        `);
+        expect(Number(rows[0]?.rev)).toBeGreaterThan(madeAt);
+    });
+
+    /**
+     * **The settle window** (ADR 0125), which is what makes losing the full pass safe.
+     *
+     * A transaction can take a lower number than one that commits before it, so a watermark that ran
+     * to the newest committed row could step over a change — or a removal — that had not landed yet.
+     * With a window, the answer stops short of anything too young to be sure of. This suite runs with
+     * it switched off, so it is proved here with a feed that has one.
+     */
+    it("holds the watermark short of changes too young to be sure of", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const before = await feed.now();
+        const fresh = await folder(root.id, "just now");
+
+        const patient = new ChangeFeed(db, app.server.aclService, 3600);
+        const answer = await patient.since(owner.id, before, 500);
+
+        expect(answer.rows.map((row) => row.id)).not.toContain(fresh.id);
+        expect(answer.watermark).toBeLessThan(await revOf(fresh.id));
+        // And it is not "incomplete": nothing was cut short by the limit, and a reader that looped on
+        // this would spin until the window passed.
+        expect(answer.complete).toBe(true);
     });
 
     it("reports a document that changed, by container and kind", async () => {

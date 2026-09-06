@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Backfill, completedAtKey, fullPassKey, walkKey, walkVersion, watermarkKey } from "../src/store/backfill.js";
+import { Backfill, completedAtKey, sharesKey, walkKey, walkVersion, watermarkKey } from "../src/store/backfill.js";
 
 /**
  * The walk behind "Everything" (ADR 0041).
@@ -72,6 +72,7 @@ interface Harness {
     /** What the local peer already holds, as `"<id>|<kind>"`. See ADR 0124: the walk skips these. */
     peerHolds: Set<string>;
     /** What the copy holds a row for, and what the walk's removal sweep dropped. */
+    /** What the copy believes it holds. Ids of the form `parent/child` make a subtree. */
     known: Set<string>;
     forgotten: string[];
     make(overrides?: { rows?: Map<string, unknown>; status?: (path: string) => number }): Backfill;
@@ -107,6 +108,20 @@ function harness(): Harness {
         peerHolds,
         known,
         forgotten,
+        /**
+         * Forgets where this copy stood, so the next pass walks the tree again.
+         *
+         * Since ADR 0125 the instance is walked **once per copy** — a pass that holds a watermark reads
+         * the change feed and nothing else. The tests below are about the walk itself: that it reads
+         * its listings from the server rather than from its own copy, that it resumes, that it takes a
+         * refusal at its word. The only real situation in which that code runs twice is an interrupted
+         * first copy, and this is how a test says so.
+         */
+        freshCopy() {
+            meta.delete(watermarkKey);
+            meta.delete(walkKey);
+            meta.delete(sharesKey);
+        },
         make(overrides = {}) {
             const rows = overrides.rows ?? server();
             const answer = (path: string, keep: boolean) => {
@@ -149,7 +164,9 @@ function harness(): Harness {
                     forgotten.push(id);
                     known.delete(id);
                 },
-                known: async () => [...known],
+                // The copy's own idea of a subtree, for the one disappearance that is not a removal:
+                // a share withdrawn leaves every row where it was and only stops it being readable.
+                descendants: async (id) => [id, ...[...known].filter((child) => child.startsWith(`${id}/`))],
                 log,
                 sleep: async () => {},
                 burstPerSecond: 1000
@@ -301,6 +318,7 @@ describe("the local copy's walk", () => {
 
         const asked = it_.asked.length;
         it_.asked.length = 0;
+        it_.freshCopy();
         const second = it_.make();
         second.start();
         await settle(second);
@@ -353,6 +371,7 @@ describe("the local copy's walk", () => {
         });
 
         it_.asked.length = 0;
+        it_.freshCopy();
         const second = it_.make({ rows });
         second.start();
         await settle(second);
@@ -377,6 +396,7 @@ describe("the local copy's walk", () => {
         await settle(first);
 
         // The root's listing now fails the way an unreachable server fails, mid-pass.
+        it_.freshCopy();
         const second = it_.make({ rows, status: (path) => (path.endsWith("/children?limit=200") ? 500 : 200) });
         second.start();
         await settle(second);
@@ -398,6 +418,7 @@ describe("the local copy's walk", () => {
         first.start();
         await settle(first);
 
+        it_.freshCopy();
         const second = it_.make({
             rows,
             status: (path) => (path === "/api/containers/root/children?limit=200" ? 404 : 200)
@@ -429,6 +450,7 @@ describe("the local copy's walk", () => {
             ],
             nextCursor: null
         });
+        it_.freshCopy();
         const second = it_.make({ rows });
         second.start();
         await settle(second);
@@ -658,7 +680,8 @@ describe("the local copy's clock", () => {
         await settle(backfill);
 
         expect(it_.meta.get(watermarkKey)).toBe("900");
-        expect(it_.meta.get(fullPassKey)).toBeTruthy();
+        // And what was shared at the time, so the next pass does not read every share as new.
+        expect(it_.meta.get(sharesKey)).toBe("[]");
     });
 
     it("does not ask for a document the peer already holds", async () => {
@@ -680,11 +703,12 @@ describe("the local copy's clock", () => {
     it("reads the feed instead of walking when nothing has changed", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
-        it_.meta.set(fullPassKey, new Date().toISOString());
+        it_.meta.set(walkKey, String(walkVersion));
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
             rows: [],
             documents: [],
+            removed: [],
             watermark: 900,
             now: 900,
             complete: true
@@ -694,18 +718,25 @@ describe("the local copy's clock", () => {
         backfill.start();
         await settle(backfill);
 
-        expect(it_.asked).toEqual(["/api/plugins", "/api/containers/changes?limit=500&since=900"]);
+        // Three requests on a quiet day: the registry, the feed, and the one question no feed can
+        // answer — what is shared with me now, against what was shared last time (ADR 0125).
+        expect(it_.asked).toEqual([
+            "/api/plugins",
+            "/api/containers/changes?limit=500&since=900",
+            "/api/containers/shares"
+        ]);
         expect(it_.asked).not.toContain("/api/containers/roots");
     });
 
     it("refreshes only what the feed names", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
-        it_.meta.set(fullPassKey, new Date().toISOString());
+        it_.meta.set(walkKey, String(walkVersion));
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
             rows: [{ id: "doc", parentId: "root", deletedAt: null }],
             documents: [{ containerId: "doc", kind: "content" }],
+            removed: [],
             watermark: 950,
             now: 950,
             complete: true
@@ -725,12 +756,13 @@ describe("the local copy's clock", () => {
     it("drops a container the feed says has gone to the trash", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
-        it_.meta.set(fullPassKey, new Date().toISOString());
+        it_.meta.set(walkKey, String(walkVersion));
         it_.known.add("doc");
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
             rows: [{ id: "doc", parentId: "root", deletedAt: new Date().toISOString() }],
             documents: [],
+            removed: [],
             watermark: 950,
             now: 950,
             complete: true
@@ -754,11 +786,12 @@ describe("the local copy's clock", () => {
     it("asks the server for the feed every time, never the copy", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
-        it_.meta.set(fullPassKey, new Date().toISOString());
+        it_.meta.set(walkKey, String(walkVersion));
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
             rows: [],
             documents: [],
+            removed: [],
             watermark: 900,
             now: 900,
             complete: true
@@ -777,53 +810,226 @@ describe("the local copy's clock", () => {
         expect(it_.kept.has("/api/containers/changes?limit=500&since=900")).toBe(false);
     });
 
-    /** A feed that ran past its limit is not read in a loop; the walk is cheaper and safer. */
-    it("walks instead when too much has changed to report in one answer", async () => {
+    /**
+     * **Pages, rather than falling back to a walk** (ADR 0125).
+     *
+     * This test used to assert the opposite, and asserting the opposite is what made the copy O(n): a
+     * machine that had been off long enough for five hundred things to change re-listed the entire
+     * instance to catch up on them. Paging costs one request per five hundred changes and leaves a
+     * real watermark behind after each.
+     */
+    it("pages the feed instead of walking when one answer is not enough", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
-        it_.meta.set(fullPassKey, new Date().toISOString());
+        it_.meta.set(walkKey, String(walkVersion));
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
             rows: [],
             documents: [],
+            removed: ["first"],
             watermark: 920,
             now: 999,
             complete: false
+        });
+        rows.set("/api/containers/changes?limit=500&since=920", {
+            rows: [],
+            documents: [],
+            removed: ["second"],
+            watermark: 999,
+            now: 999,
+            complete: true
         });
 
         const backfill = it_.make({ rows });
         backfill.start();
         await settle(backfill);
 
-        expect(it_.asked).toContain("/api/containers/roots");
+        expect(it_.asked).not.toContain("/api/containers/roots");
+        expect(it_.asked).toContain("/api/containers/changes?limit=500&since=920");
+        expect(it_.forgotten).toEqual(["first", "second"]);
+        expect(it_.meta.get(watermarkKey)).toBe("999");
+    });
+
+    /** And it stops rather than looping for ever against a server that never says it is done. */
+    it("leaves the rest for the next pass rather than paging without end", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        const rows = server();
+        // Always more, and the watermark always moves: the shape of a copy a month behind.
+        const feed = {
+            get(path: string) {
+                const at = /since=(\d+)/.exec(path)?.[1];
+                if (at === undefined) {
+                    return rows.get(path);
+                }
+                return { rows: [], documents: [], removed: [], watermark: Number(at) + 10, now: 1e9, complete: false };
+            },
+            set: rows.set.bind(rows),
+            has: (path: string) => path.startsWith("/api/containers/changes") || rows.has(path)
+        } as unknown as typeof rows;
+
+        const backfill = it_.make({ rows: feed });
+        backfill.start();
+        await settle(backfill);
+
+        const asks = it_.asked.filter((path) => path.startsWith("/api/containers/changes"));
+        expect(asks).toHaveLength(100);
+        // A hundred pages further on, not back at the beginning.
+        expect(it_.meta.get(watermarkKey)).toBe("1900");
     });
 
     /**
-     * **The thing a feed can never do.** A container deleted outright is not there to be reported, so
-     * the only way to find it is to notice that the copy holds a row the server no longer lists — which
-     * is what a complete pass does at its end, and what `Projection.forget` was written for and never
-     * called from.
+     * **The thing a feed could not do, and now can** (ADR 0125).
+     *
+     * A container deleted outright is not there to carry a `rev`, so for one release the only way to
+     * find it was to notice that the copy held a row the server no longer listed — a diff against a
+     * listing of the whole instance, every day, for ever. The server now writes a tombstone in the
+     * transaction that destroys the row, and the copy is simply told.
      */
-    it("drops what the copy holds and the server no longer lists", async () => {
+    it("drops what the feed says was destroyed", async () => {
         const it_ = harness();
-        it_.known.add("doc");
-        it_.known.add("vanished");
-        const backfill = it_.make();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [],
+            documents: [],
+            removed: ["vanished"],
+            watermark: 950,
+            now: 950,
+            complete: true
+        });
+
+        const backfill = it_.make({ rows });
         backfill.start();
         await settle(backfill);
 
         expect(it_.forgotten).toEqual(["vanished"]);
+        expect(it_.asked).not.toContain("/api/containers/roots");
     });
 
-    /** And not when the pass was interrupted, where "the server did not name it" means nothing. */
-    it("does not drop anything when the pass was stopped early", async () => {
+    /**
+     * **A share that was withdrawn**, which is the one disappearance no feed can report (ADR 0125).
+     *
+     * Nothing was destroyed: every row is still in the sharer's tree, exactly as it was, so there is
+     * no tombstone and no `rev` that moved. All that changed is that this account may no longer read
+     * it — and the only party in a position to notice is this one, by asking what it may read now.
+     */
+    it("drops a subtree that is no longer shared with this account", async () => {
         const it_ = harness();
-        it_.known.add("vanished");
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        it_.meta.set(sharesKey, JSON.stringify(["theirs"]));
+        it_.known.add("theirs");
+        it_.known.add("theirs/inside");
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [],
+            documents: [],
+            removed: [],
+            watermark: 900,
+            now: 900,
+            complete: true
+        });
+        // The share is simply not in the answer any more.
+        rows.set("/api/containers/shares", { byMe: [], withMe: [], users: [] });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        // The whole subtree, not only the root that was named.
+        expect(it_.forgotten).toEqual(["theirs", "theirs/inside"]);
+        expect(it_.meta.get(sharesKey)).toBe("[]");
+    });
+
+    /**
+     * And the other direction: a subtree that has just become readable is walked.
+     *
+     * No feed page can carry it. The rows were changed while this account could not read them, so the
+     * feed filtered them out at the time and will never mention them again — a share is the one thing
+     * that makes old rows newly relevant, and the only answer to that is to go and fetch them.
+     */
+    it("walks a subtree that has just been shared with this account", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        it_.meta.set(sharesKey, "[]");
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [],
+            documents: [],
+            removed: [],
+            watermark: 900,
+            now: 900,
+            complete: true
+        });
+        rows.set("/api/containers/shares", {
+            byMe: [],
+            withMe: [{ id: "theirs", type: "directory", hasChildren: true }],
+            users: []
+        });
+        rows.set("/api/containers/theirs/children?limit=200", {
+            items: [{ id: "inside", type: "document", hasChildren: false }],
+            nextCursor: null
+        });
+        rows.set("/api/containers/theirs/text", { text: "shared", source: "platform" });
+        rows.set("/api/containers/theirs/blobs", []);
+        rows.set("/api/containers/theirs/crdt?kind=tree", { snapshot: "", schema: null });
+        rows.set("/api/containers/inside/children?limit=200", { items: [], nextCursor: null });
+        rows.set("/api/containers/inside/text", { text: "inside", source: "platform" });
+        rows.set("/api/containers/inside/blobs", []);
+        rows.set("/api/containers/inside/crdt?kind=content", { snapshot: "", schema: null });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        // Down into it, not just the row it was named by — and still no walk of this account's tree.
+        expect(it_.kept.has("/api/containers/inside")).toBe(true);
+        expect(it_.asked).toContain("/api/containers/theirs/children?limit=200");
+        expect(it_.asked).not.toContain("/api/containers/roots");
+        expect(it_.meta.get(sharesKey)).toBe(JSON.stringify(["theirs"]));
+    });
+
+    /**
+     * A watermark is a claim about a walk, and a walk that swept badly leaves junk no later pass will
+     * ever look for again — because no later pass enumerates anything.
+     *
+     * Measured on 2026-09-06: a copy 226 MB against 46 MB of its account's actual content. Reading an
+     * older walk's watermark as absent is what stops that surviving the upgrade for ever.
+     */
+    it("copies again from the top when the watermark predates this walk", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion - 1));
+
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).toContain("/api/containers/roots");
+        expect(it_.asked).not.toContain("/api/containers/changes?limit=500&since=900");
+    });
+
+    /**
+     * A stopped pass writes no watermark, so the next one starts where this one did.
+     *
+     * The old version of this test guarded a sweep — "the server did not name it" means nothing in a
+     * pass that stopped half way. There is no sweep now, and the invariant that replaced it is the one
+     * worth pinning: an interrupted first copy must not leave behind a watermark claiming it finished,
+     * or every later pass reads the feed over a copy that holds a fraction of the instance.
+     */
+    it("claims no watermark from a pass that was stopped early", async () => {
+        const it_ = harness();
         const backfill = it_.make();
         backfill.start();
         backfill.stop();
         await settle(backfill);
 
         expect(it_.forgotten).toEqual([]);
+        expect(it_.meta.get(watermarkKey)).toBeUndefined();
+        expect(it_.meta.get(sharesKey)).toBeUndefined();
     });
 });

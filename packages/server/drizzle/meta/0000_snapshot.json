@@ -1140,6 +1140,55 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.container_removal": {
+      "name": "container_removal",
+      "schema": "",
+      "columns": {
+        "rev": {
+          "name": "rev",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 0
+        },
+        "container_id": {
+          "name": "container_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "container_removal_container_idx": {
+          "name": "container_removal_container_idx",
+          "columns": [
+            {
+              "expression": "container_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.container_secret": {
       "name": "container_secret",
       "schema": "",

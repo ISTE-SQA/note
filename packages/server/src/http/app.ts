@@ -363,7 +363,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     server.decorate("trash", trash);
-    server.decorate("changes", new ChangeFeed(db, acl));
+    server.decorate("changes", new ChangeFeed(db, acl, config.CHANGE_SETTLE_SECONDS));
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);

@@ -69,6 +69,24 @@ const configSchema = z
          */
         TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(7),
         /**
+         * How long a change is left alone before the change feed will let a watermark past it
+         * (ADR 0125).
+         *
+         * The clock is a sequence, and a sequence has gaps that can commit out of order: a
+         * transaction can take `rev = 100` and commit after one that took 101, so a reader that
+         * stored 101 would never see 100. While the desktop copy also walked the whole instance once
+         * a day that was a self-healing imprecision; without that walk it is permanent, and for a
+         * *removal* permanent means a copy keeps a container that no longer exists for ever.
+         *
+         * So it has to exceed the longest transaction that writes containers. A minute is far past
+         * anything this platform does on a request, and the cost of being generous is only that a
+         * background copy is at most a minute behind — which nobody can perceive.
+         *
+         * **Zero is for tests**, which create a row and read the feed in the same tick. The dev stack
+         * sets a couple of seconds, so the mechanism is exercised rather than switched off.
+         */
+        CHANGE_SETTLE_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
+        /**
          * Text extraction over this many bytes is skipped. A 500 MB PDF would hold a worker for
          * minutes to produce a search entry nobody is waiting for.
          */

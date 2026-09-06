@@ -176,13 +176,20 @@ export interface BackfillOptions {
     /**
      * Removes a container from the copy — the response cache and the offline index both (ADR 0124).
      *
-     * The walk is the only thing that can find a **removal**. A change feed reports what changed and a
-     * deleted row is not there to be reported, so what the copy holds and the server no longer has can
-     * only be found by comparing the two — which is what a full pass does at its end.
+     * Fed by the change feed's `removed` since ADR 0125. It used to be fed by a diff at the end of a
+     * full pass, for the reason that diff existed: a feed over a table cannot report a row that has
+     * been deleted out of it. The server now writes a tombstone when it destroys one, so a removal is
+     * something this copy is *told* rather than something it has to enumerate the instance to notice.
      */
     forget?: (containerId: string) => void;
-    /** Every container the copy currently holds a row for — the other half of {@link forget}. */
-    known?: () => Promise<string[]>;
+    /**
+     * One container and everything under it, as the copy understands the tree.
+     *
+     * Only for a share that was withdrawn, which is the one disappearance that is not a removal: the
+     * rows still exist, they are simply no longer readable here, so there is no tombstone and the copy
+     * has to work the subtree out for itself. Bounded by what was shared.
+     */
+    descendants?: (containerId: string) => Promise<string[]>;
     log: Logger;
     /**
      * Told whenever the numbers move, which is on every request. Optional, and deliberately not an
@@ -205,13 +212,20 @@ export const walkKey = "backfill.walk";
 
 /**
  * Where this copy stands on the instance's clock (ADR 0124): the `watermark` of the last change feed
- * this walk read to the end. Absent means "this copy has never been told", and the answer to that is a
- * full pass rather than a feed.
+ * this walk read to the end. Absent means "this copy has never been told", and the answer to *that* is
+ * the one walk of the tree that remains.
  */
 export const watermarkKey = "backfill.watermark";
 
-/** When a full pass last ran, as opposed to an incremental one. See {@link fullPassEveryMs}. */
-export const fullPassKey = "backfill.fullPass";
+/**
+ * The ids currently shared with this account, as of the last pass.
+ *
+ * A share is the one thing that changes what this copy may hold without changing any row: granted, a
+ * subtree appears out of somebody else's tree; withdrawn, it stops being readable while every row of
+ * it still exists, so no tombstone is written and nothing on the feed will ever mention it. One
+ * request per pass, compared against this, is the whole mechanism (ADR 0125).
+ */
+export const sharesKey = "backfill.shares";
 
 /**
  * What this walk copies, as a number that goes up when that changes.
@@ -223,7 +237,7 @@ export const fullPassKey = "backfill.fullPass";
  * makes the next launch redo the walk, which is what actually delivers the fix to somebody who already
  * chose "Everything" and already waited once.
  */
-export const walkVersion = 3;
+export const walkVersion = 4;
 
 /**
  * How fast to go against a server that has **not said** what it will take.
@@ -265,21 +279,23 @@ const concurrency = 12;
  */
 const pageSize = 200;
 
-/**
- * How often a pass walks the whole tree rather than reading the change feed.
- *
- * The feed cannot report a **removal** — a deleted row is not there to carry a `rev` — and it can miss
- * a row whose transaction committed out of sequence order. Both are closed by comparing what the copy
- * holds against what the server lists, which is a full pass. Once a day is the trade: a container
- * deleted outright is on the machine for at most that long, against a walk of the whole tree.
- *
- * Almost every deletion is a *soft* one since ADR 0123 and those the feed does report, so this is the
- * backstop rather than the mechanism.
- */
-const fullPassEveryMs = 24 * 60 * 60 * 1000;
-
 /** How many changes are read from the feed in one request. */
 const changeBatch = 500;
+
+/**
+ * How many feed pages one pass will read before leaving the rest for the next.
+ *
+ * There is no longer a "too far behind, walk instead" rule — that rule *was* the O(n), and on an
+ * instance where most containers are written once and kept for ever it fired for a copy that was a
+ * few thousand changes stale and re-listed tens of thousands of rows to catch up on them. Paging is
+ * strictly cheaper: the work is proportional to what changed, and a machine that has been off for a
+ * month pays for a month of changes rather than for the whole instance.
+ *
+ * The cap is only so that one pass ends. Whatever is left is the next pass's first page, and the
+ * watermark in between is real — five hundred thousand changes is a hundred pages, and after them the
+ * copy is a hundred pages further on rather than back where it started.
+ */
+const maxFeedPages = 100;
 
 /** How long a copy of a path is trusted before a pass fetches it again. */
 const freshFor = 24 * 60 * 60 * 1000;
@@ -407,64 +423,111 @@ export class Backfill {
     // --- the walk ---------------------------------------------------------------------------------
 
     /**
-     * One pass, of one of two kinds (ADR 0124).
+     * One pass (ADR 0124, ADR 0125).
      *
-     * **Incremental**, when this copy knows where it stands on the instance's clock and a full pass ran
-     * recently: one request asks what has changed since that watermark, and the walk re-asks only for
-     * what it names. A launch on a day when nothing happened costs **two** requests, against the
-     * hundred and thirty thousand it used to cost.
+     * **The instance is walked exactly once, ever** — on the launch where this copy has no watermark
+     * and therefore holds nothing to be brought up to date. After that every pass reads the change
+     * feed: what changed, and what was destroyed. A launch on a day when nothing happened costs three
+     * requests, and a launch after a month away costs one page per five hundred changes.
      *
-     * **Full**, otherwise — no watermark, a feed too long to read in one go, or a day since the last
-     * one. The whole tree, exactly as before, plus the one thing only a full pass can do: notice what
-     * the copy holds that the server no longer lists.
+     * That is the whole of the redesign in ADR 0125. Before it there was a second, unconditional walk
+     * every twenty-four hours, and a rule that fell back to one whenever more than five hundred things
+     * had changed — both there to find deletions the feed could not report. The server now reports
+     * them, so both are gone, and with them the assumption that a copy of an instance costs a pass
+     * over the instance. On a platform whose premise is that most containers are written once and kept
+     * indefinitely, that assumption was the entire cost.
      */
     private async pass(): Promise<void> {
         // The registry first: it is one request, it is what the shell asks for on every launch, and
         // the outbox reads `deferrable` out of it when there is no server to ask.
         await this.fetch(url("plugins"));
 
-        const incremental = await this.incremental();
-        if (incremental) {
+        if (this.standing() > 0) {
+            await this.catchUp();
             return;
         }
-        await this.full();
+        await this.initial();
     }
 
     /**
-     * The cheap pass: what has changed since the watermark, and nothing else.
+     * Every pass after the first: what has changed since the watermark, and what has gone.
      *
-     * Returns false when it declines — no watermark, a feed that ran past its limit, a day since the
-     * last full pass, or no answer at all — and the caller walks instead. Declining is not a failure
-     * and says nothing in the log: the expensive pass is the correct one, it is just not the one worth
-     * doing every launch.
+     * Pages until the server says it is complete, rather than giving up and walking. That giving-up
+     * rule is what ADR 0125 removed: it turned "a lot has changed" into "re-list the whole instance",
+     * which on a tree of tens of thousands of rarely-touched containers is the most expensive possible
+     * answer to a cheap question.
      */
-    private async incremental(): Promise<boolean> {
-        const watermark = Number(this.options.store.meta(watermarkKey) ?? 0);
-        if (watermark <= 0) {
-            return false;
-        }
-        const lastFull = Date.parse(this.options.store.meta(fullPassKey) ?? "");
-        if (!Number.isFinite(lastFull) || Date.now() - lastFull > fullPassEveryMs) {
-            return false;
+    private async catchUp(): Promise<void> {
+        let pages = 0;
+        let rows = 0;
+        let removed = 0;
+        const since = this.standing();
+
+        for (; pages < maxFeedPages && !this.cancelled; pages += 1) {
+            const watermark = Number(this.options.store.meta(watermarkKey) ?? 0);
+            const feed = await this.live<{
+                rows: { id: string; parentId: string | null; deletedAt: string | null }[];
+                documents: { containerId: string; kind: "content" | "tree" }[];
+                removed: string[];
+                watermark: number;
+                complete: boolean;
+            }>(url("containerChanges", { since: watermark, limit: changeBatch }));
+            if (!feed) {
+                // No answer at all: no bearer, no server, or a refusal. Not a failure and not a reason
+                // to walk — the watermark stands, and the next pass asks the same question.
+                return;
+            }
+            rows += feed.rows.length;
+            removed += feed.removed.length;
+            await this.apply(feed);
+            /*
+             * **The watermark is written per page, not at the end.**
+             *
+             * A pass that is interrupted half way through a month of changes has still made a month's
+             * worth of progress minus one page, and the next one starts from there. Written after
+             * `apply`, so a crash between them costs a repeat rather than a gap — every one of those
+             * operations is idempotent, and the copy would rather do a page twice than never.
+             */
+            this.options.store.setMeta(watermarkKey, String(feed.watermark));
+            if (feed.complete) {
+                pages += 1;
+                break;
+            }
         }
 
-        const feed = await this.live<{
-            rows: { id: string; parentId: string | null; deletedAt: string | null }[];
-            documents: { containerId: string; kind: "content" | "tree" }[];
-            watermark: number;
-            complete: boolean;
-        }>(url("containerChanges", { since: watermark, limit: changeBatch }));
-        if (!feed) {
-            return false;
-        }
-        if (!feed.complete) {
-            // More has happened than one answer carries. Reading it in a loop would work and would be
-            // the wrong shape: a copy that far behind is one a full pass is cheaper and safer for, and
-            // the watermark it writes at the end is the same either way.
-            this.options.log.info({ since: watermark }, "too much has changed for an incremental pass");
-            return false;
-        }
+        // The one disappearance the feed cannot report, and the only request this adds to a quiet pass.
+        const shares = await this.reconcileShares();
 
+        this.report({ ...this.progressState, containers: rows, discovered: rows });
+        this.options.log.info(
+            { since, to: this.options.store.meta(watermarkKey), pages, rows, removed, shares },
+            "the local copy caught up from the change feed"
+        );
+    }
+
+    /**
+     * Where this copy stands, or `0` if that cannot be trusted.
+     *
+     * A watermark is a claim that everything below it is already here, and the claim is only as good
+     * as the pass that made it. A copy written by walk 3 or earlier was maintained by a sweep that
+     * deleted one row in five of everything it forgot, and by a full pass that no longer exists to
+     * repair it — so its watermark is read as absent and the copy is made again from the top. That is
+     * a one-off cost on upgrade, and the alternative is a copy that carries its old junk for ever
+     * because nothing will ever enumerate it again.
+     */
+    private standing(): number {
+        if (Number(this.options.store.meta(walkKey) ?? 0) < walkVersion) {
+            return 0;
+        }
+        return Number(this.options.store.meta(watermarkKey) ?? 0);
+    }
+
+    /** One page of the feed, applied to the copy. */
+    private async apply(feed: {
+        rows: { id: string; parentId: string | null; deletedAt: string | null }[];
+        documents: { containerId: string; kind: "content" | "tree" }[];
+        removed: string[];
+    }): Promise<void> {
         const gone = feed.rows.filter((row) => row.deletedAt !== null);
         const live = feed.rows.filter((row) => row.deletedAt === null);
         // The parents whose listings this invalidates: where a changed container is now, and — for a
@@ -476,12 +539,24 @@ export class Backfill {
             }
         }
 
+        /*
+         * **Destroyed, and merely in the trash, are both forgotten here — and they are not the same.**
+         *
+         * `removed` is a tombstone: the row is gone from the instance and is never coming back, which
+         * is what this copy could not be told before ADR 0125. A row with `deletedAt` set is in the
+         * trash and could be restored, and is dropped from the copy anyway because the copy is what
+         * this account can *open* — a restore bumps `rev`, so it arrives on a later feed as an
+         * ordinary change and is copied back.
+         */
+        for (const id of feed.removed) {
+            this.options.forget?.(id);
+        }
         for (const row of gone) {
             this.options.forget?.(row.id);
         }
         for (const parent of parents) {
             if (this.cancelled) {
-                return true;
+                return;
             }
             // Fetched afresh, like every listing: it is the frontier, and a held copy of it is exactly
             // the staleness this whole mechanism is about.
@@ -490,32 +565,84 @@ export class Backfill {
         }
         for (const row of live) {
             if (this.cancelled) {
-                return true;
+                return;
             }
             await this.fetch(url("containerText", { id: row.id }));
             await this.blobs(row.id);
         }
         for (const document of feed.documents) {
             if (this.cancelled) {
-                return true;
+                return;
             }
             await this.snapshot(document.containerId, document.kind);
         }
-
-        this.report({
-            ...this.progressState,
-            containers: feed.rows.length,
-            discovered: feed.rows.length
-        });
-        this.options.store.setMeta(watermarkKey, String(feed.watermark));
-        this.options.log.info(
-            { since: watermark, to: feed.watermark, rows: feed.rows.length, documents: feed.documents.length },
-            "the local copy caught up from the change feed"
-        );
-        return true;
     }
 
-    private async full(): Promise<void> {
+    /**
+     * What other people have shared, against what they had shared last time.
+     *
+     * The one hole the removals log does not fill. A withdrawn share destroys nothing — every row is
+     * still there, in the sharer's tree, exactly as it was — so there is no tombstone and no `rev` that
+     * moved. All that changed is that this account may no longer read it, and the only party that can
+     * notice is this one, by asking what it may read now and comparing.
+     *
+     * One request, and a set difference against a line in `meta`. A share that has appeared is walked,
+     * because its subtree lives in a tree this copy has never been able to list and no feed page will
+     * carry rows it could not read at the time. A share that has gone takes its subtree out of the copy.
+     */
+    private async reconcileShares(): Promise<{ gained: number; lost: number }> {
+        const answer = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
+        if (!answer) {
+            return { gained: 0, lost: 0 };
+        }
+        const now = (answer.withMe ?? []).map((container) => container.id);
+        const before = new Set(this.parseShares(this.options.store.meta(sharesKey)));
+        const current = new Set(now);
+
+        const lost = [...before].filter((id) => !current.has(id));
+        for (const id of lost) {
+            if (this.cancelled) {
+                return { gained: 0, lost: 0 };
+            }
+            // Deepest first is not needed — `forget` is per id and order-free — but the subtree has to
+            // be read *before* anything is forgotten, or the parent links it walks are already gone.
+            const subtree = (await this.options.descendants?.(id)) ?? [id];
+            for (const child of subtree) {
+                this.options.forget?.(child);
+            }
+        }
+
+        const gained = (answer.withMe ?? []).filter((container) => !before.has(container.id));
+        if (gained.length > 0) {
+            this.rows(gained);
+            await this.walkFrom(gained);
+        }
+
+        this.options.store.setMeta(sharesKey, JSON.stringify(now));
+        return { gained: gained.length, lost: lost.length };
+    }
+
+    private parseShares(value: string | undefined): string[] {
+        if (!value) {
+            return [];
+        }
+        try {
+            const parsed = JSON.parse(value) as unknown;
+            return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+        } catch {
+            return [];
+        }
+    }
+
+    /**
+     * The first copy, and the only walk of the tree that remains (ADR 0125).
+     *
+     * A feed says what *changed*; a machine holding nothing needs what there *is*, and no watermark
+     * can express that. So this runs exactly once per copy — on the launch where `meta` has no
+     * watermark — and every pass after it is a feed read. Thrown-away copies and a changed account
+     * come back through here too, which is right: those are new copies.
+     */
+    private async initial(): Promise<void> {
         /*
          * **The clock, read before the walk rather than after it** (ADR 0124).
          *
@@ -553,17 +680,41 @@ export class Backfill {
 
         const roots = [...own, ...shared];
         this.rows(roots);
-        const seen = new Set(roots.map((container) => container.id));
-        this.report({ ...this.progressState, discovered: seen.size });
+        await this.walkFrom(roots);
+
+        if (this.cancelled) {
+            return;
+        }
 
         /*
-         * A level of the tree at a time, in chunks that go out together.
+         * **Written last, and both together.**
          *
-         * Breadth-first and level-parallel rather than a worker pool over one queue: a level is
-         * naturally wide in any real tree, so the concurrency is used without a shared frontier to
-         * synchronise, and the order stays the order somebody would recognise — the top of their
-         * sidebar is copied first.
+         * The watermark is what turns every later pass into a feed read, and the share list is what
+         * the next pass compares against — a copy that recorded the first without the second would
+         * treat every share it just walked as newly granted and walk them all again.
          */
+        this.options.store.setMeta(sharesKey, JSON.stringify((shares?.withMe ?? []).map((row) => row.id)));
+        if (clock?.now !== undefined) {
+            this.options.store.setMeta(watermarkKey, String(clock.now));
+        }
+    }
+
+    /**
+     * Walks down from a set of containers, copying each and discovering the next level.
+     *
+     * A level of the tree at a time, in chunks that go out together. Breadth-first and level-parallel
+     * rather than a worker pool over one queue: a level is naturally wide in any real tree, so the
+     * concurrency is used without a shared frontier to synchronise, and the order stays the order
+     * somebody would recognise — the top of their sidebar is copied first.
+     *
+     * Two callers, and they are the only two things that ever need a subtree rather than a change:
+     * {@link initial}, for a copy that holds nothing, and {@link reconcileShares}, for a subtree that
+     * has just become readable and whose rows no feed page could have carried.
+     */
+    private async walkFrom(roots: WalkedContainer[]): Promise<void> {
+        const seen = new Set(roots.map((container) => container.id));
+        this.report({ ...this.progressState, discovered: this.progressState.discovered + seen.size });
+
         let level = roots;
         while (level.length > 0 && !this.cancelled) {
             const next: WalkedContainer[] = [];
@@ -583,43 +734,6 @@ export class Backfill {
                 this.report({ ...this.progressState, discovered: seen.size });
             }
             level = next;
-        }
-
-        if (this.cancelled) {
-            return;
-        }
-
-        /*
-         * **What the copy holds and the server no longer lists.**
-         *
-         * The one thing only a full pass can do, and the reason there still is one. A change feed
-         * reports what changed, and a container deleted outright is not there to be reported — so a
-         * copy that only ever read the feed would accumulate everything anyone ever deleted, which is
-         * what this one did for as long as it existed: `Projection.forget` was written, correct, and
-         * called by nothing.
-         *
-         * Done at the **end** of a complete pass and not per listing, which matters for a container
-         * that *moved*: it is missing from the listing it left before it turns up in the one it joined,
-         * and a per-listing sweep would drop it and only sometimes put it back. `seen` is every
-         * container the server named anywhere in this pass, so a row absent from all of it is absent
-         * from the instance — or no longer readable by this account, which for a copy is the same
-         * thing.
-         */
-        const known = (await this.options.known?.()) ?? [];
-        let forgotten = 0;
-        for (const id of known) {
-            if (!seen.has(id)) {
-                this.options.forget?.(id);
-                forgotten += 1;
-            }
-        }
-
-        this.options.store.setMeta(fullPassKey, new Date().toISOString());
-        if (clock?.now !== undefined) {
-            this.options.store.setMeta(watermarkKey, String(clock.now));
-        }
-        if (forgotten > 0) {
-            this.options.log.info({ forgotten }, "the local copy dropped containers the server no longer has");
         }
     }
 

@@ -125,9 +125,28 @@ export class Projection {
         await this.flushing;
     }
 
-    /** Every container this copy holds a row for. What the walk's removal sweep compares against. */
-    async known(): Promise<string[]> {
-        const rows = await this.db.query<{ id: string }>("select id from container");
+    /**
+     * One container and everything under it, as this copy understands the tree.
+     *
+     * For the one thing the change feed cannot say: a share that was withdrawn (ADR 0125). The server
+     * reports a *removal* when a row is destroyed, but a subtree that merely stopped being readable is
+     * still there — so the copy is told the root of it and has to work out the rest from what it holds.
+     *
+     * **This replaced `known()`**, which returned every id in the copy so that a full pass could diff
+     * it against everything the server listed. That diff was the reason a pass had to enumerate the
+     * instance at all; with removals on the feed, the only question left is a bounded one about one
+     * subtree.
+     */
+    async descendants(containerId: string): Promise<string[]> {
+        const rows = await this.db.query<{ id: string }>(
+            `with recursive subtree(id) as (
+                 select id from container where id = $1
+                 union
+                 select c.id from container c join subtree on c.parent_id = subtree.id
+             )
+             select id from subtree`,
+            [containerId]
+        );
         return rows.map((row) => row.id);
     }
 

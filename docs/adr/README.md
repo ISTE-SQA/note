@@ -160,3 +160,7 @@ Nothing outstanding.
 | [0119](0119-a-changed-occurrence-lives-under-its-series.md)                | A changed occurrence of a series is an event filed under it                               | accepted   |
 | [0120](0120-a-restore-carries-what-a-container-is.md)                      | A restore carries a container's configuration, documents and files, at the server's pace  | accepted   |
 | [0121](0121-a-stored-config-is-not-text.md)                                | A stored config is compared structurally, not as text                                     | accepted   |
+| [0122](0122-a-restore-is-a-merge-not-a-rollback.md)                        | A restore is a merge, not a rollback                                                      | accepted   |
+| [0123](0123-the-trash-is-a-week-long.md)                                   | The trash is a week long, and then the row is gone                                        | accepted   |
+| [0124](0124-one-clock-and-what-it-cannot-tell-you.md)                      | One clock for the instance, and the one thing it cannot tell you                          | accepted   |
+| [0125](0125-a-copy-is-not-a-census.md)                                     | A copy is not a census: removals are reported, never enumerated                           | accepted   |

@@ -123,6 +123,12 @@ CREATE TABLE "chat_turn" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "container_removal" (
+	"rev" bigint PRIMARY KEY DEFAULT 0 NOT NULL,
+	"container_id" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "container_reference" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"source_container_id" uuid NOT NULL,
@@ -487,6 +493,7 @@ CREATE INDEX "blob_refcount_idx" ON "blob" USING btree ("refcount");--> statemen
 CREATE INDEX "blob_status_idx" ON "blob" USING btree ("status");--> statement-breakpoint
 CREATE UNIQUE INDEX "chat_turn_chat_idx" ON "chat_turn" USING btree ("chat_id");--> statement-breakpoint
 CREATE INDEX "chat_turn_user_idx" ON "chat_turn" USING btree ("user_id","started_at");--> statement-breakpoint
+CREATE INDEX "container_removal_container_idx" ON "container_removal" USING btree ("container_id");--> statement-breakpoint
 CREATE INDEX "container_reference_source_idx" ON "container_reference" USING btree ("source_container_id");--> statement-breakpoint
 CREATE INDEX "container_reference_target_idx" ON "container_reference" USING btree ("target_container_id");--> statement-breakpoint
 CREATE INDEX "container_parent_sort_idx" ON "container" USING btree ("parent_id","sort_key");--> statement-breakpoint
@@ -567,15 +574,25 @@ CREATE SEQUENCE IF NOT EXISTS "note_change_seq";--> statement-breakpoint
 -- Postgres version.
 ALTER TABLE "crdt_update" ALTER COLUMN "seq" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
 ALTER TABLE "container" ALTER COLUMN "rev" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
+-- The removals log draws from the same counter (ADR 0125), so a reader compares one number against
+-- three tables: a container that changed, a document that changed, and a container that is gone.
+ALTER TABLE "container_removal" ALTER COLUMN "rev" SET DEFAULT nextval('note_change_seq');--> statement-breakpoint
 -- **A trigger rather than thirty call sites.** `rev` is only worth reading if it moves on every write
 -- to this table, and more than thirty places update a container — the tree reconciler, the document
 -- projection, each of the four mirrors, the sharing service, the trash. One of them forgetting would
 -- not fail anything; it would make a copy quietly miss that container until something else touched
 -- it, which is the worst shape a bug can have. A `before insert or update` trigger cannot be
 -- forgotten by the next person to add a thirty-first.
+-- **`updated_at` moves with it, in the same trigger.** They are two halves of one statement — this row
+-- changed, here is where in the order, here is when — and a reader that removed its periodic full pass
+-- (ADR 0125) needs them to agree: the feed will not advance a watermark past changes younger than a
+-- settle margin, and it reads that margin off `updated_at`. A writer that bumped `rev` while leaving
+-- `updated_at` at some older value would look settled the instant it was written, which is the one
+-- shape that reopens the gap the margin exists to close. Setting both here means no writer can.
 CREATE OR REPLACE FUNCTION "note_container_rev"() RETURNS trigger AS $$
 BEGIN
     NEW.rev := nextval('note_change_seq');
+    NEW.updated_at := now();
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;--> statement-breakpoint

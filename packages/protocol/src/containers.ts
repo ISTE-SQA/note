@@ -832,24 +832,32 @@ export type DocumentChange = z.infer<typeof documentChangeSchema>;
 export const changesQuerySchema = z.object({
     /**
      * The watermark from the last answer. `0` — the default — means "I have nothing", and the honest
-     * answer to that is not this route: a reader with no watermark has to walk, because a feed can
-     * only report what changed and not what there is.
+     * answer to that is still not this route: a feed says what *changed*, and a reader holding nothing
+     * needs what there *is*. That first copy is the one walk that remains (ADR 0125).
      */
     since: z.coerce.number().int().min(0).default(0),
     limit: z.coerce.number().int().min(1).max(1000).default(500)
 });
 
 /**
- * What has changed on this instance since a watermark, as far as this account may see it (ADR 0124).
+ * What has changed on this instance since a watermark, as far as this account may see it (ADR 0124,
+ * ADR 0125).
  *
- * **It reports changes, never removals.** A row that has been deleted outright is not there to carry a
- * `rev`, so no query over the table can mention it. Soft deletes are reported — `deletedAt` is set and
- * the row is still there — and the trash is what makes that almost every deletion; the rest is what
- * the periodic full pass is for.
+ * **Changes and removals both.** A row deleted outright is not there to carry a `rev`, so the first
+ * version of this could not mention one and the reader compensated by walking the whole instance once
+ * a day. `removed` is that missing half, read from the removals log written by the one transaction
+ * that destroys containers — so a reader that keeps one number never has to enumerate what is left in
+ * order to find out what is not.
  */
 export const changesSchema = z.object({
     rows: z.array(containerChangeSchema),
     documents: z.array(documentChangeSchema),
+    /**
+     * Containers that no longer exist. Ids only — there is nothing left to describe — and **not
+     * filtered by permission**, because there is no row left to check one against. A reader acts on
+     * the ones it holds and ignores the rest; ADR 0125 §"What this discloses" is the reasoning.
+     */
+    removed: z.array(idSchema),
     /** Pass this back as `since`. It never moves past what this answer actually covers. */
     watermark: z.number().int(),
     /**
@@ -862,9 +870,11 @@ export const changesSchema = z.object({
      */
     now: z.number().int(),
     /**
-     * False when the limit cut the answer short. The watermark is still safe to keep — it names the
-     * point the answer reached — but the reader should ask again immediately rather than assume it is
-     * up to date.
+     * False when the **limit** cut the answer short, and the reader should ask again straight away.
+     *
+     * Not set by the settle window: an answer that stops a minute short of the present is up to date
+     * as far as anyone can be sure, and a reader that looped on that would spin until the window
+     * passed. See `ChangeFeed` on why the watermark holds back at all.
      */
     complete: z.boolean()
 });

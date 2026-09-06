@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, correction: a roving tab stop needs a row that exists.**
+
+"Arrow keys now work, but Tab no longer works." Both halves true, and the cause is the pair of changes
+below meeting the virtual list.
+
+One row per section carries `tabindex="0"`. Scroll the tree and that row is unmounted, so the section
+carried **no** tab stop — and the chevrons had just been taken out of the tab order (which is what
+stopped Tab ringing the icon), so there was nothing left in the whole tree to tab to. Measured on a
+scrolled sidebar: **thirty Tab presses reached no row at all.**
+
+`tabStop` is now a _preference_, and the answer is clamped to the rendered window: the row last
+focused while it is in view, otherwise the first row in view. Better on its own terms as well — Tab
+enters the tree at the top of what you are looking at, not at a row eight hundred lines above it. The
+list shortening under it falls out of the same clamp, so the watcher for that goes.
+
+**What this cost, stated plainly:** it was introduced and shipped in the same afternoon because the
+browser check for the keyboard work started from a row that had been _clicked_, which sets the tab
+stop as a side effect. A check that starts from a fresh load and walks Tab from the top of the
+document is the one that finds this, and it is now an e2e test — the count of `tabindex="0"` rows
+inside `container-tree`, before and after scrolling.
+
 **2026-09-06, then: the tree has the keyboard it was already claiming to have.**
 
 "The focus ring is now only around the icon, which looks incredibly weird with tab navigation. I want

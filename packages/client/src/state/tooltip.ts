@@ -57,10 +57,24 @@ let owner: HTMLElement | undefined;
 export function attachTooltip(
     element: HTMLElement,
     label: string | Ref<string>,
-    options: { side?: TooltipSide } = {}
+    options: {
+        side?: TooltipSide;
+        /**
+         * Whether a keyboard focus opens the tooltip **at once**, which is the default and is right
+         * for a control Tab arrives at: one stop, one label, and you asked for it by tabbing there.
+         *
+         * It is wrong for a row in a list somebody is *walking through*. Arrowing down a tree is
+         * travelling, not inspecting, and an instant tooltip on every row it passes flashes a label
+         * over the row above at every keystroke. Those rows pass `false` and get the same delay the
+         * pointer already gets, so pausing on one still shows a clipped title and walking past does
+         * not — which is the rule ADR 0109 states for the pointer, applied to the other hand.
+         */
+        instantOnFocus?: boolean;
+    } = {}
 ): () => void {
     const read = (): string => (typeof label === "string" ? label : label.value);
     const side = options.side ?? "top";
+    const instantOnFocus = options.instantOnFocus ?? true;
 
     const open = (immediate: boolean): void => openTip(element, read, side, immediate);
     const close = (): void => closeTip(element);
@@ -71,7 +85,7 @@ export function attachTooltip(
         // is noise — you know what it does, you did it — and one that appears because a dialog gave
         // the focus back on its way out has nothing left that would ever close it. See `lib/gesture`.
         if (focusWasWalkedHere() && (event.target as HTMLElement).matches(":focus-visible")) {
-            open(true);
+            open(instantOnFocus);
         }
     };
 
@@ -301,7 +315,15 @@ export const vTooltip: Directive<HTMLElement, string | undefined> = {
             return;
         }
         const label = ref(binding.value);
-        attached.set(element, { label, dispose: attachTooltip(element, label, { side: binding.arg as TooltipSide }) });
+        attached.set(element, {
+            label,
+            dispose: attachTooltip(element, label, {
+                side: binding.arg as TooltipSide,
+                // `v-tooltip.delayed` — for a row in a list the keyboard walks through. See
+                // `attachTooltip`'s `instantOnFocus`.
+                instantOnFocus: !binding.modifiers.delayed
+            })
+        });
     },
     updated(element, binding) {
         const entry = attached.get(element);

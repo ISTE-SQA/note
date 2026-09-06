@@ -14,6 +14,7 @@ import {
 import type { LabelColor } from "@note/protocol";
 import { api } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
+import { focusWasWalkedHere } from "@note/ui/lib/gesture";
 import { Input } from "@note/ui/input";
 import { Skeleton } from "@note/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
@@ -150,6 +151,15 @@ const props = defineProps<{
      * favourites is an ordering of somebody's shortcuts rather than a move in the containment tree.
      */
     scope?: TreeScope;
+    /**
+     * Whether this is the row Tab enters the section at — the roving tab stop, owned by `SidebarRows`
+     * because only the list knows which row was last focused.
+     *
+     * Exactly one row per section has it. A tree with a stop on every row would be two hundred tab
+     * presses to get past, which is why the rows were unfocusable to begin with; the answer is one
+     * stop and the arrow keys inside it, not none.
+     */
+    tabStop?: boolean;
 }>();
 
 const scope = computed<TreeScope>(() => props.scope ?? "tree");
@@ -739,28 +749,32 @@ const deletable = computed(() => canEdit.value && !derived.value);
  * way past and delete the container somebody was in the middle of naming.
  */
 /**
- * **Whether the focus arrived by pointer**, which is the whole of whether this row draws a ring.
+ * **Whether the keyboard walked the focus here**, which is the whole of whether this row draws a ring.
  *
- * `:focus-visible` is meant to answer that and, for a row already focused by a click, it does not:
- * Chrome re-evaluates it the instant a **bare modifier** goes down — its heuristic is "was the last
- * input keyboard-like", and a lone Shift is — so a row clicked with the mouse grew a 1px inset ring
- * the moment Shift was pressed, and kept it after Shift was released. Measured 2026-09-06: no ring
- * after the click, `box-shadow: … 0 0 0 1px inset` in the brand colour while Shift was held, and the
- * same afterwards.
+ * `:focus-visible` is meant to answer that and does not: Chrome re-evaluates it the instant a **bare
+ * modifier** goes down — its heuristic is "was the last input keyboard-like", and a lone Shift is — so
+ * a row clicked with the mouse grew a 1px inset ring the moment Shift was pressed and kept it after
+ * Shift came up. Measured 2026-09-06: no ring after the click, `box-shadow: … 0 0 0 1px inset` in the
+ * brand colour while Shift was held, and the same afterwards.
  *
  * Which would be a small thing if the ring were not **the same blue as the drop indicator** — `--ring`
- * is `var(--brand)` — so what it actually reads as is the sidebar offering a drop that nobody asked
- * for, on a row nothing is being dragged to. Shift is not an idle keystroke here either: it is half of
- * the range selection, so the ring appeared during the one gesture it was most confusing during.
+ * is `var(--brand)` — so what it reads as is the sidebar offering a drop nobody asked for, on a row
+ * nothing is being dragged to. And Shift is not an idle keystroke here: it is half of the range
+ * selection, so the ring appeared during the one gesture it was most confusing during.
  *
- * The row therefore remembers how it was focused instead of asking the browser to re-derive it.
- * `pointerLeftRecently` is the same window-level `pointerdown` clock the rename box uses, and
- * `focusin` runs immediately after the press that caused it.
+ * {@link focusWasWalkedHere} is the shell's existing answer to this exact question (ADR 0109): true
+ * only when the last thing the user did was press a key that *moves the focus* — Tab, the arrows,
+ * Home/End. A press is not one, and neither is any other key, so the focus an overlay hands back on
+ * its way out does not count either.
+ *
+ * A clock over the last pointer press was the first attempt and is not good enough: Tab out of a row
+ * and straight back in, within a third of a second of the click that focused it, is a walked focus
+ * that would draw nothing.
  */
-const focusedByPointer = ref(false);
+const focusWalkedHere = ref(false);
 
 function onFocusIn(): void {
-    focusedByPointer.value = pointerLeftRecently();
+    focusWalkedHere.value = focusWasWalkedHere();
     if (renaming.value) {
         return;
     }
@@ -1280,23 +1294,27 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
         <ContextMenu>
             <ContextMenuTrigger as-child>
                 <!--
-                    `tabindex="-1"` is what puts the *row* under the keyboard when it is clicked. A
+                    A focusable row is what puts the *row* under the keyboard when it is clicked. A
                     row was unfocusable, so a click landed on the nearest thing that was — the tree's
-                    scroll viewport — and `Delete` had a sidebar to act on but no row. Not `0`: the
-                    tree is not in the tab order yet, and one stop per row would be two hundred.
+                    scroll viewport — and `Delete` had a sidebar to act on but no row.
+
+                    `0` for exactly one row per section and `-1` for the rest: the roving tab stop
+                    (see {@link tabStop}). One stop per row would be two hundred tab presses to cross
+                    the sidebar, and none at all is what made Tab land on the chevrons instead — a
+                    focus ring around the icon, on a widget calling itself a tree.
 
                     The ring is inset because the row is drawn inside a scroll box that clips it: an
                     outset ring on the first row is cut off along the top edge and reads as the row
                     being cropped rather than as focus.
                 -->
                 <div
-                    v-tooltip="title"
+                    v-tooltip.delayed="title"
                     data-slot="container-row"
-                    tabindex="-1"
+                    :tabindex="tabStop ? 0 : -1"
                     class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
                     :class="[
-                        // Only for a focus the keyboard actually moved here — see `focusedByPointer`.
-                        !focusedByPointer && 'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
+                        // Only for a focus the keyboard actually walked here — see `focusWalkedHere`.
+                        focusWalkedHere && 'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
                         (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset',
@@ -1380,6 +1398,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         <button
                             v-if="expandable"
                             type="button"
+                            tabindex="-1"
                             class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out before:absolute before:-inset-y-2 before:-left-2 before:content-[''] hover:text-foreground"
                             :class="badged ? 'translate-x-5 before:-right-2' : 'before:-right-7'"
                             :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"

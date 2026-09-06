@@ -1,9 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
-import { containersById, loadMoreChildren, type TreeScope } from "@/state/containers";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import {
+    containersById,
+    expanded,
+    isExpandable,
+    loadMoreChildren,
+    rowKey,
+    toggleExpanded,
+    type TreeScope
+} from "@/state/containers";
 import ContainerRow from "./ContainerRow.vue";
 import { ROW_HEIGHT, type FlatRow } from "./flatten";
-import { publishRows } from "./selection";
+import { anchorAt, markRange, publishRows } from "./selection";
 
 /**
  * A window over a flat list of tree rows — the virtualisation, and nothing else.
@@ -50,6 +58,7 @@ const range = computed(() => {
 const windowed = computed(() =>
     props.rows.slice(range.value.first, range.value.last).map((row, offset) => ({
         row,
+        index: range.value.first + offset,
         top: (range.value.first + offset) * ROW_HEIGHT
     }))
 );
@@ -101,6 +110,205 @@ watch(
     { immediate: true }
 );
 
+/* --- the keyboard ------------------------------------------------------------------------------- */
+
+/**
+ * **This is where a tree's keyboard lives, because this is the only thing that knows where a row is.**
+ *
+ * The rows say `role="tree"`, `aria-level`, `aria-posinset` and `aria-setsize` — the whole vocabulary
+ * of a tree widget — and answered none of the keys that vocabulary promises. Tab did not even reach a
+ * row: a row was `tabindex="-1"` and the chevron beside it is a real `<button>`, so tabbing through
+ * the sidebar landed on one chevron after another and drew a focus ring **around the icon**.
+ *
+ * Two things follow, and the second is why this cannot live in `ContainerRow`:
+ *
+ * - **The rows are a roving tab stop.** One row in this section carries `tabindex="0"` — the one last
+ *   focused, the first otherwise — and the chevron leaves the tab order entirely. So Tab enters the
+ *   section once, at the row you were last on, and Tab again leaves it.
+ * - **A row that is not on screen does not exist.** The list is virtualised, so "focus the next row"
+ *   is not a DOM operation: the next row has to be brought into the window first, which means
+ *   scrolling by index, letting the window re-render, and only then looking the element up. A row
+ *   cannot do that for its neighbour, because its neighbour is what may be missing.
+ */
+
+/** Which row Tab enters this section at. Moves to whatever was last focused, as a roving tab stop. */
+const tabStop = ref(0);
+
+/** The rows a person can land on: a placeholder line and a group heading are not among them. */
+function isFocusable(index: number): boolean {
+    return props.rows[index]?.kind === "row";
+}
+
+function step(from: number, direction: 1 | -1): number {
+    for (let index = from + direction; index >= 0 && index < props.rows.length; index += direction) {
+        if (isFocusable(index)) {
+            return index;
+        }
+    }
+    return from;
+}
+
+function edge(direction: 1 | -1): number {
+    const from = direction === 1 ? -1 : props.rows.length;
+    return step(from, direction);
+}
+
+/**
+ * Brings a row into the rendered window and puts the focus on it.
+ *
+ * The scroll is arithmetic rather than `scrollIntoView`, because the element to scroll to is exactly
+ * what does not exist yet. `readViewport` is called by hand afterwards so the window recomputes in
+ * this tick rather than on the browser's scroll event, which arrives too late to render before the
+ * focus is asked for.
+ */
+async function focusRow(index: number): Promise<void> {
+    if (!isFocusable(index)) {
+        return;
+    }
+    tabStop.value = index;
+    const element = viewport.value;
+    if (element) {
+        // A row's worth of margin either side, so an arrow key never parks a row flush against the
+        // edge — which reads as "and that is the last one" when there are forty more below it.
+        const top = index * ROW_HEIGHT - ROW_HEIGHT;
+        const bottom = (index + 1) * ROW_HEIGHT + ROW_HEIGHT;
+        if (top < element.scrollTop) {
+            element.scrollTop = Math.max(0, top);
+        } else if (bottom > element.scrollTop + element.clientHeight) {
+            element.scrollTop = bottom - element.clientHeight;
+        }
+        readViewport();
+    }
+    await nextTick();
+    host.value?.querySelector<HTMLElement>(`[data-row-index="${index}"] [data-slot=container-row]`)?.focus();
+}
+
+/** The container a row is *about*, which for a link is what it points at. */
+function subjectOf(row: FlatRow): { id: string; expandable: boolean } | undefined {
+    if (row.kind !== "row") {
+        return undefined;
+    }
+    const linkTo = row.container.linkTo;
+    const subject = (linkTo ? containersById.get(linkTo) : undefined) ?? row.container;
+    return { id: subject.id, expandable: isExpandable(subject) };
+}
+
+function isOpen(row: FlatRow): boolean {
+    return row.kind === "row" && expanded.has(rowKey(props.scope, row.container.id));
+}
+
+function toggle(row: FlatRow): void {
+    if (row.kind !== "row") {
+        return;
+    }
+    toggleExpanded(rowKey(props.scope, row.container.id), row.container.linkTo ?? row.container.id);
+}
+
+/**
+ * The tree's keys, on the list rather than on each row: every one of them is about a row *other* than
+ * the one the key was pressed on.
+ *
+ * `Home`/`End` and the arrows are the ARIA tree pattern. `Shift` with an arrow extends the marked run
+ * the way it does with a click, and an arrow on its own makes the row it lands on a selection of one —
+ * which is what makes the pair work at all, since a range is measured from an anchor somebody set.
+ *
+ * **Moving is not opening.** An arrow key walks the tree and leaves the panes alone; `Enter` is what
+ * opens what a row names, and it does it by clicking the row so that there is one answer to "what does
+ * opening this do" rather than two.
+ */
+function onKeydown(event: KeyboardEvent): void {
+    const cell = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-row-index]");
+    const from = Number(cell?.dataset.rowIndex ?? "-1");
+    if (from < 0 || !isFocusable(from)) {
+        return;
+    }
+    const row = props.rows[from]!;
+    const subject = subjectOf(row);
+
+    const go = (to: number): void => {
+        if (to === from) {
+            return;
+        }
+        const landing = props.rows[to];
+        if (landing?.kind !== "row") {
+            return;
+        }
+        if (event.shiftKey) {
+            markRange(props.scope, landing.container.id);
+        } else {
+            anchorAt(props.scope, landing.container.id);
+        }
+        void focusRow(to);
+    };
+
+    switch (event.key) {
+        case "ArrowDown":
+            go(step(from, 1));
+            break;
+        case "ArrowUp":
+            go(step(from, -1));
+            break;
+        case "Home":
+            go(edge(1));
+            break;
+        case "End":
+            go(edge(-1));
+            break;
+        case "ArrowRight":
+            // Shut and expandable: open it. Already open: step into it, which is the row below.
+            if (subject?.expandable && !isOpen(row)) {
+                toggle(row);
+            } else if (isOpen(row)) {
+                go(step(from, 1));
+            }
+            break;
+        case "ArrowLeft":
+            // Open: shut it. Shut: step out to the level above, which is the nearest row less deep.
+            if (isOpen(row)) {
+                toggle(row);
+            } else {
+                for (let index = from - 1; index >= 0; index -= 1) {
+                    const above = props.rows[index];
+                    if (above?.kind === "row" && above.depth < row.depth) {
+                        go(index);
+                        break;
+                    }
+                }
+            }
+            break;
+        case "Enter":
+            cell?.querySelector<HTMLElement>("[data-slot=container-row]")?.click();
+            break;
+        default:
+            return;
+    }
+    // Only for a key this actually answered: the default above returns before here, so Escape still
+    // reaches the tree and a plugin's own chord is never eaten on the way past.
+    event.preventDefault();
+    event.stopPropagation();
+}
+
+/** A click on a row moves the tab stop too, so Tab comes back to where the mouse last was. */
+function onFocusIn(event: FocusEvent): void {
+    const index = Number(
+        (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-row-index]")?.dataset.rowIndex ?? "-1"
+    );
+    if (index >= 0 && isFocusable(index)) {
+        tabStop.value = index;
+    }
+}
+
+// The list shortens under it — a level collapsed, a container deleted — and a tab stop past the end
+// would leave the section with no way in at all.
+watch(
+    () => props.rows.length,
+    (length) => {
+        if (tabStop.value >= length || !isFocusable(tabStop.value)) {
+            tabStop.value = edge(1);
+        }
+    }
+);
+
 function readViewport(): void {
     const element = viewport.value;
     if (element) {
@@ -139,11 +347,17 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
         scrollbar is honest, and each rendered row sits at its index. Everything below the visible run
         costs an object in an array rather than a component.
     -->
-    <div ref="host" class="relative" :style="{ height: `${totalHeight}px` }">
+    <div ref="host" class="relative" :style="{ height: `${totalHeight}px` }" @keydown="onKeydown" @focusin="onFocusIn">
+        <!--
+            `data-row-index` is how a key press finds out which row it happened on. The row itself
+            cannot say: the same container is two rows when a link names it, so its id is not an
+            answer, and the index is what every one of these keys is arithmetic about anyway.
+        -->
         <div
             v-for="entry in windowed"
             :key="entry.row.key"
             class="absolute inset-x-0"
+            :data-row-index="entry.index"
             :style="{ top: `${entry.top}px` }"
         >
             <!-- A row this component does not know how to draw is the section's own — the person a
@@ -156,6 +370,7 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
                 :position="entry.row.position"
                 :siblings="entry.row.siblings"
                 :scope="scope"
+                :tab-stop="entry.index === tabStop"
             />
             <ContainerRow
                 v-else-if="containersById.get(entry.row.parentId)"

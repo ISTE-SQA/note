@@ -379,6 +379,69 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
     });
 
+    test("walks the tree with the keyboard, and rings the row rather than the icon", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const box = `Box ${stamp}`;
+        const leaf = `Leaf ${stamp}`;
+        const after = `After ${stamp}`;
+        const root = await testsRootId(admin);
+        const boxId = await createContainer(admin, root, "directory", box);
+        const made = [boxId, await createContainer(admin, root, "document", after)];
+        await createContainer(admin, boxId, "document", leaf);
+
+        await signIn(page);
+        await expand(page, testsRoot, box);
+
+        /**
+         * The rows say `role="tree"` and `aria-level`, so these are the keys that vocabulary promises.
+         * Before this they did nothing at all, and Tab did not even reach a row: the row was
+         * unfocusable and the chevron beside it is a real button, so tabbing drew a ring **around the
+         * icon**.
+         */
+        const focused = () => page.locator("[data-slot=container-row]:focus");
+        const ringOf = async (locator: Locator): Promise<string> =>
+            locator.evaluate((node) => getComputedStyle(node).boxShadow);
+
+        await row(page, box).click();
+        await expect(row(page, box)).toBeFocused();
+
+        // Out of the tree and back: the stop is the row last used, and a walked-to focus rings.
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        await expect(row(page, box)).toBeFocused();
+        expect(await ringOf(row(page, box))).not.toBe("none");
+
+        // Right opens the folder; Right again steps into it; Left comes back out and shuts it.
+        await page.keyboard.press("ArrowRight");
+        await expect(page.getByRole("treeitem", { name: box, exact: true })).toHaveAttribute("aria-expanded", "true");
+        await page.keyboard.press("ArrowRight");
+        await expect(row(page, leaf)).toBeFocused();
+        await page.keyboard.press("ArrowLeft");
+        await expect(row(page, box)).toBeFocused();
+        await page.keyboard.press("ArrowLeft");
+        await expect(page.getByRole("treeitem", { name: box, exact: true })).toHaveAttribute("aria-expanded", "false");
+
+        // Down and up walk the level, and the ring stays on the row the whole way.
+        await page.keyboard.press("ArrowDown");
+        await expect(row(page, after)).toBeFocused();
+        expect(await ringOf(focused())).not.toBe("none");
+        await page.keyboard.press("ArrowUp");
+        await expect(row(page, box)).toBeFocused();
+
+        // Shift extends the run, the way it does with a click.
+        await page.keyboard.press("Shift+ArrowDown");
+        for (const name of [box, after]) {
+            await expect(page.getByRole("treeitem", { name, exact: true })).toHaveAttribute("aria-selected", "true");
+        }
+
+        for (const id of made) {
+            await admin.api.delete(`/api/containers/${id}`, { headers: { authorization: `Bearer ${admin.token}` } });
+        }
+        await admin.api.dispose();
+    });
+
     test("expands a structural container instead of opening it", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);

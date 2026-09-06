@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import { containersById, loadMoreChildren, type TreeScope } from "@/state/containers";
 import ContainerRow from "./ContainerRow.vue";
 import { ROW_HEIGHT, type FlatRow } from "./flatten";
+import { publishRows } from "./selection";
 
 /**
  * A window over a flat list of tree rows — the virtualisation, and nothing else.
@@ -55,6 +56,28 @@ const windowed = computed(() =>
 
 /** The full height the rows would occupy, so the scrollbar means what it says. */
 const totalHeight = computed(() => props.rows.length * ROW_HEIGHT);
+
+/**
+ * What this section is drawing, told to {@link publishRows} so a Shift-click has an order to measure a
+ * range against.
+ *
+ * The **whole** list rather than the window: a range routinely spans rows that have been scrolled out
+ * of the DOM, and a virtual list that published only what it had mounted would draw the range as far
+ * as the overscan and stop. Container rows only — a "loading…" line is not something anybody can mark.
+ *
+ * Cleared on unmount, so a collapsed section stops answering for rows it is no longer showing.
+ */
+watch(
+    () => props.rows,
+    (rows) => {
+        publishRows(
+            props.scope,
+            rows.filter((row) => row.kind === "row").map((row) => row.container.id)
+        );
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => publishRows(props.scope, []));
 
 /**
  * Fetches the next page of a level whose end is in sight.

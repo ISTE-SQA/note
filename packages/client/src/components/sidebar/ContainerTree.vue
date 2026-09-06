@@ -47,6 +47,7 @@ import { creatableTypes, createInto } from "./create";
 import { ensureIcons, typeIcon } from "./icons";
 import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
+import { clearMarks, markedCount } from "./selection";
 
 /**
  * The hierarchical sidebar (Note.md §6.2).
@@ -105,6 +106,24 @@ const rowsElement = useTemplateRef<HTMLElement>("rowsElement");
  * be {@link ROW_HEIGHT} tall, placeholders included, or the rows after it are drawn in the wrong place.
  */
 const rows = computed<FlatRow[]>(() => flattenTree(topLevel.value));
+
+/**
+ * **Clicking the empty space below the rows drops the selection.**
+ *
+ * That space is the rest of the top-level directory (see the note on the template), so a click in it
+ * is a click on no row — which everywhere else in the product means "never mind". Escape means the
+ * same thing and is bound beside it; the rows are focusable, so a keystroke on one reaches this.
+ *
+ * The guard is what keeps it from firing on every click in the tree: this is on the rows' container
+ * and the rows are inside it, so a click on a row bubbles here a moment after that row has decided
+ * what the click meant. `currentTarget` is the only thing that tells the two apart — a row's click
+ * lands on the row and reaches here on the way up, and a click in the empty space *starts* here.
+ */
+function clearMarksOnEmptySpace(event: MouseEvent): void {
+    if (event.target === event.currentTarget && markedCount.value > 0) {
+        clearMarks();
+    }
+}
 
 // Set up here rather than beside the template ref above: the watcher inside runs immediately, and
 // what it reads is `rows`. Declared after it, that is a temporal dead zone away from a crash.
@@ -422,6 +441,8 @@ async function onDrop(event: DragEvent): Promise<void> {
                             @dragover="onDragOver"
                             @dragleave="onDragLeave"
                             @drop="onDrop"
+                            @click="clearMarksOnEmptySpace"
+                            @keydown.escape="clearMarks"
                         >
                             <template v-if="topLevelPending">
                                 <div v-for="placeholder in 3" :key="placeholder" class="flex h-8 items-center px-2">

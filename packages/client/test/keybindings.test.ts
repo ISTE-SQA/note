@@ -348,6 +348,13 @@ class FakeTarget implements EventTarget {
         return true;
     }
 
+    /** Feeds the capture-phase `pointerdown` listener — a click, as far as the key layer is concerned. */
+    pointerdown(): void {
+        for (const entry of this.listeners.filter((candidate) => candidate.type === "pointerdown")) {
+            entry.listener({} as unknown as Event);
+        }
+    }
+
     /** Feeds the capture-phase keydown listener the way the window would. */
     keydown(event: KeyboardEventLike): { defaultPrevented: boolean; propagationStopped: boolean } {
         const record = { defaultPrevented: false, propagationStopped: false };
@@ -391,6 +398,33 @@ describe("installKeybindings", () => {
         expect(ran).toEqual(["palette"]);
         expect(second.defaultPrevented).toBe(true);
         expect(second.propagationStopped).toBe(true);
+
+        uninstall();
+    });
+
+    it("does not read a Shift-click and the next Shift-click as a double-tap", () => {
+        /*
+         * The sidebar's range selection is Shift-click, Shift-click — two bare Shift presses well
+         * inside the 400ms window, with a mouse press between them that the key layer cannot see. It
+         * opened the command palette in the middle of selecting a run of rows, which is why the
+         * pointer listener exists.
+         */
+        const target = new FakeTarget();
+        const uninstall = installKeybindings(target);
+        const ran: string[] = [];
+        registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", run: () => ran.push("palette") }));
+
+        target.keydown(press("Shift", { at: 0 }));
+        target.pointerdown();
+        target.keydown(press("Shift", { at: 100 }));
+        target.pointerdown();
+
+        expect(ran).toEqual([]);
+
+        // And the tap itself still works when it really is two taps.
+        target.keydown(press("Shift", { at: 200 }));
+        target.keydown(press("Shift", { at: 300 }));
+        expect(ran).toEqual(["palette"]);
 
         uninstall();
     });

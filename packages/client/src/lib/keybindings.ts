@@ -195,11 +195,29 @@ export function installKeybindings(target: EventTarget = window): () => void {
         resetKeybindingState();
     }
 
+    /**
+     * **A mouse press ends a half-finished double-tap**, for the same reason a keypress does: a
+     * modifier held while something else happens is a chord, not a tap.
+     *
+     * {@link advanceTapState}'s first rule already says this about the keyboard, and the state machine
+     * cannot see the mouse — so Shift-clicking two rows in the sidebar, which is one range selection
+     * and the most ordinary Shift gesture there is, was two bare Shift presses inside 400ms and opened
+     * the command palette. Nothing about the click reached the machine to say otherwise.
+     *
+     * `pointerdown` rather than `mousedown` so a pen or a touch counts, and on capture so a handler
+     * that stops the event does not also decide what the keyboard layer knows.
+     */
+    function onPointerDown(): void {
+        resetKeybindingState();
+    }
+
     target.addEventListener("keydown", onKeydown, true);
+    target.addEventListener("pointerdown", onPointerDown, true);
     target.addEventListener("blur", onBlur);
 
     return () => {
         target.removeEventListener("keydown", onKeydown, true);
+        target.removeEventListener("pointerdown", onPointerDown, true);
         target.removeEventListener("blur", onBlur);
     };
 }

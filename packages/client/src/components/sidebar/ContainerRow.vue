@@ -101,6 +101,16 @@ import {
 } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 import { GUIDE_OFFSET, INDENT, ROW_GAP } from "./flatten";
+import {
+    anchorAt,
+    clearMarks,
+    isMarked,
+    isOneOfSeveral,
+    markRange,
+    markedIds,
+    removeMarked,
+    toggleMark
+} from "./selection";
 
 /**
  * One line of the hierarchical sidebar (Note.md §6.2).
@@ -188,7 +198,13 @@ const isOpen = computed(() => expanded.has(openKey.value));
 /** Still the row's own business: the spinner it shows while the level it opened is being fetched. */
 const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
-const isSelected = computed(() => selectedContainerId.value === props.container.id);
+/**
+ * Drawn as selected for either reason: the panes are showing this container, or the person has
+ * marked the row by hand ({@link selection}). One appearance for the two, because they mean the same
+ * thing to look at — "this row is what a gesture is about" — and a tree with two kinds of highlight
+ * would have to explain the difference to be read at all.
+ */
+const isSelected = computed(() => selectedContainerId.value === props.container.id || isMarked(props.container.id));
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
 /** Which glyph this row shows — {@link containerIcon}, for the container the row stands for. */
 const icon = computed(() => containerIcon(subject.value));
@@ -309,6 +325,32 @@ function open(event: MouseEvent): void {
     if (renaming.value) {
         return;
     }
+    /**
+     * **The two modified clicks, before anything else reads the event.**
+     *
+     * Neither opens anything, and that is the point of them: Ctrl and Shift are how a person builds a
+     * set of rows to act on, and a tree that opened a tab for every row added to a selection of eleven
+     * would leave eleven tabs behind. Neither expands a folder either, for the same reason.
+     *
+     * Before the `detail` check below, not after: a second Ctrl-click on the same row arrives with
+     * `detail === 2` — the browser counts consecutive clicks at one spot whatever is held down — and
+     * read in the old order it opened the container permanently instead of taking the row back out of
+     * the marks.
+     *
+     * `metaKey` as well as `ctrlKey`, because Cmd is the modifier on macOS and Ctrl-click there is a
+     * right-click the context menu answers.
+     */
+    if (event.shiftKey) {
+        markRange(scope.value, props.container.id);
+        return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+        toggleMark(scope.value, props.container.id);
+        return;
+    }
+    // An unmodified click is the end of a selection: whatever was marked stops being marked, and this
+    // row becomes the fixed end the next Shift-click measures a range from.
+    anchorAt(scope.value, props.container.id);
     /**
      * **The second click of a double is handled here, not by a `dblclick` listener.**
      *
@@ -651,6 +693,12 @@ function deleteQuestion(): { question: string; description: string; confirmLabel
 }
 
 async function deleteSelf(): Promise<void> {
+    // A marked row is not deleted on its own: the selection is what the gesture is about, and the
+    // question it asks names the count rather than this row's title. `removeMarked` asks its own.
+    if (isOneOfSeveral(props.container.id)) {
+        await removeMarked();
+        return;
+    }
     const ask = deleteQuestion();
     if (ask && !(await requestConfirmation(ask.question, ask))) {
         return;
@@ -695,7 +743,9 @@ function onFocusIn(): void {
     }
     rowFocused({
         id: props.container.id,
-        canDelete: () => deletable.value && !renaming.value,
+        // A marked row answers for the selection, which may contain rows this one's permission says
+        // nothing about — `removeMarked` reports each refusal as it reaches it.
+        canDelete: () => !renaming.value && (isOneOfSeveral(props.container.id) || deletable.value),
         remove: () => void deleteSelf()
     });
 }
@@ -754,11 +804,31 @@ function onDragStart(event: DragEvent): void {
         event.preventDefault();
         return;
     }
+    /**
+     * **A drag of a marked row carries the whole selection**, and a drag of any other row is that row
+     * alone — which means dropping the marks first, the way every file manager does. Picking up
+     * something outside the selection is how a person abandons it; leaving it standing would put the
+     * marked rows back on screen after a drop that had nothing to do with them.
+     */
+    const several = isOneOfSeveral(props.container.id);
+    if (!several) {
+        clearMarks();
+    }
+    // The row grabbed goes first: it is the one the drop indicator is computed against, and the one
+    // whose title the drag image carries.
+    const carried = several
+        ? [props.container.id, ...markedIds.value.filter((id) => id !== props.container.id)]
+        : [props.container.id];
+    const label = several ? `${carried.length} items` : props.container.title;
     // Deliberately *not* gated on `canEdit`. Dragging a row is not by itself a move: the same gesture
     // opens the container in a pane and embeds it in a document, and both of those need only the right
     // to read it. The one destination that mutates the tree is another row, and `isValidDrop` refuses
     // a source the dragger may not edit — so the permission is checked where it actually applies.
-    beginDrag(event, { origin: "tree", containerId: props.container.id }, props.container.title);
+    beginDrag(
+        event,
+        { origin: "tree", containerId: props.container.id, containerIds: several ? carried : undefined },
+        label
+    );
 }
 
 function onDragEnd(): void {
@@ -960,27 +1030,60 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (!drag || !dragged || !position) {
         return;
     }
+    /**
+     * Everything the drag is carrying, in the order it was picked up — one container for an ordinary
+     * drag, and the whole marked run for a multiple one (`selection.ts`). The row that was grabbed is
+     * first, which is what makes the loops below land the selection in the order the tree showed it.
+     */
+    const carried = drag.containerIds ?? [dragged];
+    // Whatever was marked has landed somewhere; leaving the marks up would highlight rows in a place
+    // they are no longer in.
+    clearMarks();
     if (favouriteOrdering(position, dragged)) {
         // The favourites are a list of ids in a user setting, so "where" is an index among the rows
         // of *this* section — not a sort key among somebody's children.
         const at = favourites.value.findIndex((favourite) => favourite.id === props.container.id);
-        await addFavouriteAt(subjectOf(dragged), at < 0 ? undefined : at + (position === "after" ? 1 : 0));
+        const base = at < 0 ? undefined : at + (position === "after" ? 1 : 0);
+        for (const [offset, id] of carried.entries()) {
+            await addFavouriteAt(subjectOf(id), base === undefined ? undefined : base + offset);
+        }
         return;
     }
-    const outcome = dropInto(position, dragged, drag.origin !== "tree");
-    if (!outcome) {
-        return;
-    }
-
     if (position === "inside") {
-        await place(outcome, dragged);
+        for (const id of carried) {
+            // Asked per container rather than once for the row: a folder that will hold a document may
+            // still refuse a chat, so a mixed selection is part moved and part linked, and part of it
+            // may be refused outright. Each answer is that container's own.
+            const outcome = dropInto(position, id, drag.origin !== "tree");
+            if (outcome) {
+                await place(outcome, id);
+            }
+        }
         return;
     }
-    // The server computes the sort key against the siblings *without* the moved container, so the
-    // index has to be counted the same way.
-    const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== dragged);
-    const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
-    await place(outcome, dragged, targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 : 0));
+    /*
+     * Between two rows: they go in one after another, keeping the order they were marked in.
+     *
+     * **The index is recounted for each of them**, against the level as it stands at that moment — the
+     * server computes a sort key against the siblings *without* the container being moved, so the
+     * count has to be taken the same way, and the previous `place` has already refreshed the level it
+     * is taken from.
+     *
+     * `offset` is added only on the `after` side, and that asymmetry is the arithmetic rather than a
+     * special case. Dropping *before* this row, the row itself moves down as things pile up in front
+     * of it, so the recount alone puts each next container behind the last. Dropping *after* it, the
+     * row does not move — every container would land in the one slot immediately behind it, and the
+     * selection would arrive reversed.
+     */
+    for (const [offset, id] of carried.entries()) {
+        const outcome = dropInto(position, id, drag.origin !== "tree");
+        if (!outcome) {
+            continue;
+        }
+        const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== id);
+        const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
+        await place(outcome, id, targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 + offset : 0));
+    }
 }
 
 /**

@@ -81,6 +81,17 @@ export const containerDragSchema = z.object({
      */
     containerId: idSchema.nullable(),
     /**
+     * Every container this drag is about, when it is about more than one — a run of rows marked in the
+     * sidebar and picked up together.
+     *
+     * Absent for the ordinary drag of a single thing, which is why {@link containerId} stays and is
+     * not merely the first of these: a target that has never heard of a multiple drag still reads the
+     * one field it always read and does the right thing with the row the person actually grabbed. That
+     * row is also first here, so a target that *does* understand the list agrees with one that does
+     * not about which container is the subject.
+     */
+    containerIds: z.array(idSchema).min(1).max(500).optional(),
+    /**
      * Set when `origin` is `tab`: which tab, so a drop on a strip can reorder rather than reopen.
      *
      * **Not** an `idSchema`. A tab id is minted by the layout document (ADR 0008) and looks like

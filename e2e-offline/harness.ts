@@ -607,19 +607,10 @@ export async function startHarness(): Promise<Harness> {
         holds: (path) => local.holds(path),
         stored: (prefix) => store.pathsUnder(prefix),
         forget: (path) => store.forget(path),
-        registry: () => {
-            const held = store.get("/api/plugins");
-            if (!held) {
-                return undefined;
-            }
-            try {
-                const parsed = JSON.parse(held.body.toString("utf8")) as unknown;
-                return Array.isArray(parsed) ? (parsed as { id: string; enabled: boolean }[]) : undefined;
-            } catch {
-                return undefined;
-            }
-        },
         version: () => gateway.registryVersion,
+        // Every file, every pass: this harness is a checkout, and a suite that trusted a fingerprint
+        // it wrote a moment ago would not be exercising the copy at all (ADR 0131).
+        verify: () => true,
         watermark: {
             read: () => store.meta("plugin-assets"),
             write: (value) => store.setMeta("plugin-assets", value)

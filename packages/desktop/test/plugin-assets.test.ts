@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,25 +38,55 @@ const freshRegistry = () => [
     {
         id: "dev.note.document",
         enabled: true,
-        manifest: {
-            frontend: {
-                entry: "/assets/index-aaaa1111.js",
-                css: ["/assets/style-cccc3333.css"],
-                files: ["/assets/index-aaaa1111.js", "/assets/rust-bbbb2222.js", "/assets/style-cccc3333.css"]
-            }
+        frontend: {
+            entry: "/assets/index-aaaa1111.js",
+            css: ["/assets/style-cccc3333.css"],
+            files: ["/assets/index-aaaa1111.js", "/assets/rust-bbbb2222.js", "/assets/style-cccc3333.css"]
         }
     },
-    { id: "dev.note.probe", enabled: true, manifest: { frontend: { entry: "/assets/probe-dddd4444.js" } } },
+    { id: "dev.note.probe", enabled: true, frontend: { entry: "/assets/probe-dddd4444.js" } },
     // Disabled: it serves nothing, so nothing should be asked of it.
     {
         id: "dev.note.off",
         enabled: false,
-        manifest: { frontend: { entry: "/assets/off-eeee5555.js", files: ["/assets/off-eeee5555.js"] } }
+        frontend: { entry: "/assets/off-eeee5555.js", files: ["/assets/off-eeee5555.js"] }
     }
 ];
 
-/** What the fixture server is answering `/api/plugins` with, so a test can stage an upgrade. */
+/** What the fixture server is answering with, so a test can stage an upgrade. */
 let registryRows = freshRegistry();
+
+/**
+ * The route under test, as the platform serves it: fingerprints for everything enabled, and the file
+ * lists only for the plugins the query named.
+ *
+ * The fingerprint is computed here the way `PluginRegistry.bundles` computes it — over the proxied
+ * paths, joined — because a test that derived it some other way would pass while the two sides
+ * disagreed about the one string this whole design compares.
+ */
+function bundlesAnswer(query: string): unknown[] {
+    const named = new Set(
+        new URLSearchParams(query)
+            .get("files")
+            ?.split(",")
+            .filter((id) => id.length > 0) ?? []
+    );
+    return registryRows
+        .filter((row) => row.enabled && row.frontend.entry)
+        .map((row) => {
+            const declared = [...(row.frontend.files ?? []), ...(row.frontend.css ?? [])];
+            const files = [...new Set([row.frontend.entry, ...declared])].map(
+                (file) => `/api/plugins/${encodeURIComponent(row.id)}/assets${file}`
+            );
+            return {
+                id: row.id,
+                version: "1.0.0",
+                fingerprint: createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 16),
+                declared: declared.length > 0,
+                ...(named.has(row.id) && { files })
+            };
+        });
+}
 
 let upstream: Server | undefined;
 let upstreamUrl: string;
@@ -68,11 +99,11 @@ let dir: string;
 let answering = true;
 /** Set to answer every asset with a 429, which is what a default instance does part-way through. */
 let limiting = false;
-/** Every asset path the server was asked for, so a second pass can be shown to ask for nothing. */
+/** Every path the server was asked for, so a second pass can be shown to ask for nothing. */
 let asked: string[] = [];
 /** What the socket has been told the registry is at. `undefined` is "nothing has said yet". */
 let announced: number | undefined = 100;
-/** Where a complete pass writes down what it found. In the store's `meta`, as the app wires it. */
+/** Where a pass writes down what it learned. In the store's `meta`, as the app wires it. */
 const watermarkKey = "plugin-assets";
 
 beforeEach(async () => {
@@ -87,12 +118,13 @@ beforeEach(async () => {
             return;
         }
         asked.push(request.url ?? "");
-        if (request.url === "/api/plugins") {
+        const [path, query = ""] = (request.url ?? "").split("?");
+        if (path === "/api/plugins/bundles") {
             response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify(registryRows));
+            response.end(JSON.stringify(bundlesAnswer(query)));
             return;
         }
-        const asset = /^\/api\/plugins\/([^/]+)\/assets(\/.+)$/.exec(request.url ?? "");
+        const asset = /^\/api\/plugins\/([^/]+)\/assets(\/.+)$/.exec(path ?? "");
         if (asset) {
             if (limiting) {
                 response.writeHead(429, { "content-type": "application/json", "retry-after": "60" });
@@ -123,7 +155,8 @@ beforeEach(async () => {
     running = await origin.start();
     plugins = pass();
     // The walk copies through the window's own bearer, so there has to have been a window.
-    await ask("/api/plugins", { headers: { authorization: "Bearer test-token" } });
+    await ask("/api/plugins/bundles", { headers: { authorization: "Bearer test-token" } });
+    asked = [];
 });
 
 afterEach(async () => {
@@ -133,14 +166,14 @@ afterEach(async () => {
 });
 
 /** A pass with the fixture's version and watermark, so two of them share one machine's memory. */
-function pass(registry: () => typeof registryRows | undefined = () => undefined): PluginAssets {
+function pass(verify = false): PluginAssets {
     return new PluginAssets({
         warm: (path) => origin.warm(path),
         holds: (path) => origin.holds(path),
         stored: (prefix) => store.pathsUnder(prefix),
         forget: (path) => store.forget(path),
-        registry,
         version: () => announced,
+        verify: () => verify,
         watermark: {
             read: () => store.meta(watermarkKey),
             write: (value) => store.setMeta(watermarkKey, value)
@@ -170,6 +203,12 @@ describe("copying the plugins' code", () => {
         expect(progress.held).toBe(4);
         expect(asked).toContain("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js");
         expect(asked.some((path) => path.includes("dev.note.off"))).toBe(false);
+        // Two questions and then the files: what the bundles are, then what the ones that moved are
+        // made of. There was nothing written down, so on this pass that is both of them. The comma
+        // arrives encoded because `url()` encodes what it is given, and the URL is a cache key as
+        // well as a request — one spelling on both sides is the whole point of building it there.
+        expect(asked[0]).toBe("/api/plugins/bundles");
+        expect(decodeURIComponent(asked[1]!)).toBe("/api/plugins/bundles?files=dev.note.document,dev.note.probe");
     });
 
     /**
@@ -205,20 +244,34 @@ describe("copying the plugins' code", () => {
         expect(plugins.progress().undeclared).toBe(1);
     });
 
+    /**
+     * Nothing has announced a version to this pass, so it cannot take the cheap way out — which is
+     * the state a launch is in before its socket has connected — and the server is gone, so it
+     * cannot ask. What it still has is what the last pass wrote down, and that is a true answer to
+     * the question the panel is asking.
+     */
     it("says what it holds with no server, rather than nothing at all", async () => {
         await plugins.run();
         disconnect();
-        // A fresh pass with the registry only in the copy: the count is still true.
-        // Nothing has announced a version to this one, so it does the work rather than trusting a
-        // watermark — which is the state a launch is in before its socket has connected.
         announced = undefined;
-        const offlinePass = pass(() => registryRows);
+        const offlinePass = pass();
         await offlinePass.run();
 
         const progress = offlinePass.progress();
         expect(progress.total).toBe(4);
         expect(progress.held).toBe(4);
         expect(progress.state).toBe("complete");
+    });
+
+    /** And with nothing written down and no server, it says so rather than claiming a total of zero. */
+    it("says nobody has looked yet, on a machine that never managed a pass", async () => {
+        disconnect();
+        announced = undefined;
+        const first = pass();
+        await first.run();
+
+        expect(first.progress().state).toBe("unknown");
+        expect(first.progress().message).toContain("Waiting");
     });
 
     /**
@@ -273,8 +326,64 @@ describe("copying the plugins' code", () => {
         const later = pass();
         await later.run();
 
-        expect(asked).toContain("/api/plugins");
+        // One request, and it is the cheap one: fifteen fingerprints, no file lists, no assets.
+        expect(asked).toEqual(["/api/plugins/bundles"]);
         expect(later.progress().state).toBe("complete");
+        expect(later.progress().total).toBe(4);
+    });
+
+    /**
+     * **What the version-first protocol is for** (ADR 0131). One plugin was rebuilt; the other was
+     * not. The pass asks what the bundles are, sees one fingerprint move, and asks for that one
+     * plugin's paths — the probe's file list is never sent, its files are never looked up, and
+     * nothing of its is fetched.
+     */
+    it("asks for the files of the plugin that moved, and of no other", async () => {
+        await plugins.run();
+        asked = [];
+
+        registryRows[0].frontend = {
+            entry: "/assets/index-9999zzzz.js",
+            css: [],
+            files: ["/assets/index-9999zzzz.js"]
+        };
+        announced = 101;
+        await pass().run();
+
+        expect(asked[0]).toBe("/api/plugins/bundles");
+        expect(decodeURIComponent(asked[1]!)).toBe("/api/plugins/bundles?files=dev.note.document");
+        expect(asked.some((path) => path.includes("dev.note.probe"))).toBe(false);
+        expect(asked).toContain("/api/plugins/dev.note.document/assets/assets/index-9999zzzz.js");
+    });
+
+    /**
+     * The development mode, and the one thing a fingerprint cannot see: a file that left the copy
+     * some way this code does not know about. `verify` puts the fingerprints aside and checks every
+     * file of every plugin, whatever the registry version says.
+     */
+    it("checks every file when verify is on, and puts back what is missing", async () => {
+        await plugins.run();
+        store.forget("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js");
+        asked = [];
+
+        await pass(true).run();
+
+        expect(asked.map((path) => decodeURIComponent(path))).toContain(
+            "/api/plugins/bundles?files=dev.note.document,dev.note.probe"
+        );
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
+    });
+
+    /** And without it, the same missing file is not noticed until something else moves. */
+    it("trusts its own record when verify is off", async () => {
+        await plugins.run();
+        store.forget("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js");
+        asked = [];
+
+        await pass().run();
+
+        expect(asked).toEqual([]);
+        expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(false);
     });
 
     /**
@@ -306,7 +415,7 @@ describe("copying the plugins' code", () => {
         expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
 
         // The document plugin is rebuilt: same files, new hashes, and one chunk gone entirely.
-        registryRows[0].manifest!.frontend = {
+        registryRows[0].frontend = {
             entry: "/assets/index-9999zzzz.js",
             css: ["/assets/style-8888yyyy.css"],
             files: ["/assets/index-9999zzzz.js", "/assets/style-8888yyyy.css"]
@@ -345,30 +454,16 @@ describe("copying the plugins' code", () => {
     });
 
     /**
-     * Offline the registry is this machine's own stale copy. Pruning against it would delete the
-     * bundle of every plugin installed since it was written — exactly when there is no server to
-     * fetch them back from.
+     * A pass that could not reach the server knows nothing new about what any bundle is made of, so
+     * it drops nothing: "not wanted" and "not known about" are the same state here, and one of them
+     * would delete a live file exactly when there is no server to fetch it back from.
      */
     it("prunes nothing on a pass that could not reach the server", async () => {
         await plugins.run();
         answering = false;
         announced = 101;
 
-        // The copy's own registry, one version behind: it declares `document`'s bundle as it was
-        // *before* the chunk this machine has, so a prune against it would take a live file.
-        const stale = [
-            {
-                id: "dev.note.document",
-                enabled: true,
-                manifest: {
-                    frontend: {
-                        entry: "/assets/index-aaaa1111.js",
-                        files: ["/assets/index-aaaa1111.js"]
-                    }
-                }
-            }
-        ] as typeof registryRows;
-        await pass(() => stale).run();
+        await pass().run();
 
         expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
     });
@@ -379,7 +474,7 @@ describe("copying the plugins' code", () => {
      */
     it("prunes nothing on a pass that lost files part way", async () => {
         await plugins.run();
-        registryRows[0].manifest!.frontend = {
+        registryRows[0].frontend = {
             entry: "/assets/index-9999zzzz.js",
             files: ["/assets/index-9999zzzz.js"]
         };

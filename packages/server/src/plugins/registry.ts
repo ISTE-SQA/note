@@ -1,6 +1,7 @@
 import {
     pluginManifestSchema,
     type Plugin,
+    type PluginBundle,
     type PluginChange,
     type PluginManifest,
     type PluginRpcEnvelope,
@@ -8,6 +9,7 @@ import {
     type PluginServiceToken
 } from "@note/protocol";
 import { and, eq, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { platformContainerTypes } from "../containers/registry.js";
 import type { ServicePrincipal } from "../auth/principal.js";
@@ -152,6 +154,52 @@ export class PluginRegistry {
                 userSettings: mine[row.id] ?? {},
                 ...(manifest.settings?.userSchema && { userSchema: manifest.settings.userSchema })
             };
+        });
+    }
+
+    /**
+     * What each enabled plugin's bundle is made of, for a cache deciding whether it has to look
+     * (ADR 0131).
+     *
+     * The fingerprint is over the **proxied paths, in the order they are returned**, so "the
+     * fingerprint matches" means "the list I would have been given is the list I already have", with
+     * nothing to interpret. A bundler content-hashes what it emits and the hashes are in these paths,
+     * so a rebuilt plugin fingerprints differently even when its declared version did not move — which
+     * is the case a version string cannot see and the one a development box produces all day.
+     *
+     * `withFiles` names the plugins whose paths are wanted. It is a list rather than a flag because
+     * the point of the route is to *not* send a thousand paths to a caller that already has them: the
+     * ordinary answer is fifteen fingerprints, and the file lists come back only for what moved.
+     */
+    async bundles(withFiles: readonly string[] = []): Promise<PluginBundle[]> {
+        const wanted = new Set(withFiles);
+        const rows = await this.enabledRows();
+        return rows.flatMap((row) => {
+            const frontend = manifestOf(row).frontend;
+            if (!frontend?.entry) {
+                // Backend-only, or a plugin with no frontend at all. There is no bundle to copy, and
+                // an entry of `null` in this list would be a thing every caller has to skip.
+                return [];
+            }
+            // The entry first and deduplicated: a manifest that lists its entry among its files is
+            // not wrong, and the same path twice would be one more fetch and a different fingerprint
+            // for the same bundle.
+            const named = [...(frontend.files ?? []), ...(frontend.css ?? [])];
+            const files = [...new Set([frontend.entry, ...named])].map((file) => assetUrl(row.id, file));
+            return [
+                {
+                    id: row.id,
+                    version: row.version,
+                    fingerprint: fingerprintOf(files),
+                    // `files`, and not `css` as well: a stylesheet is one more thing the entry pulls
+                    // in, where `files` is the bundler saying *this is all of it*. Only the second is
+                    // footing for calling a path that is not in the list superseded — a plugin that
+                    // named its stylesheet and nothing else has lazy chunks nobody declared, and
+                    // pruning against that list would delete them.
+                    declared: (frontend.files ?? []).length > 0,
+                    ...(wanted.has(row.id) && { files })
+                }
+            ];
         });
     }
 
@@ -614,6 +662,16 @@ export class PluginRegistry {
 }
 
 /** `/api/plugins/:id/assets/...` — root-relative, so `import()` resolves it against this origin. */
+/**
+ * A short digest of a bundle's paths. Short on purpose: it is compared, never inverted, and a cache
+ * that keeps one of these per plugin between launches should not carry sixty-four characters to say
+ * what sixteen say. Truncating sha256 to 64 bits leaves a collision the wrong side of never for
+ * fifteen bundles, and a collision here costs a file check that was skipped, not a wrong answer.
+ */
+function fingerprintOf(files: readonly string[]): string {
+    return createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 16);
+}
+
 export function assetUrl(pluginId: string, path: string): string {
     return `/api/plugins/${encodeURIComponent(pluginId)}/assets${path}`;
 }

@@ -23,7 +23,7 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as 
 /** A tree: a root with two children, one of which carries a file. */
 function server(): Map<string, unknown> {
     return new Map<string, unknown>([
-        ["/api/plugins", []],
+        ["/api/plugins/runtime", []],
         // The clock (ADR 0124). A full pass reads it once, before walking, to learn the watermark it
         // will store afterwards.
         [
@@ -721,7 +721,7 @@ describe("the local copy's clock", () => {
         // Three requests on a quiet day: the registry, the feed, and the one question no feed can
         // answer — what is shared with me now, against what was shared last time (ADR 0125).
         expect(it_.asked).toEqual([
-            "/api/plugins",
+            "/api/plugins/runtime",
             "/api/containers/changes?limit=500&since=900",
             "/api/containers/shares"
         ]);

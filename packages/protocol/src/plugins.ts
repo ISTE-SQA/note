@@ -695,6 +695,37 @@ export const pluginRuntimeSchema = z.object({
 
 export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;
 
+/**
+ * What one plugin's bundle is made of, for a cache that has to decide whether to look.
+ *
+ * The desktop app keeps every file of every plugin (ADR 0105), and the expensive part was never
+ * fetching them — it was finding out whether it had to. Asking for the whole registry and testing a
+ * thousand paths is the same question a thousand times, and its answer is almost always no.
+ *
+ * So the platform answers "what is each bundle now" and the app compares that with what it wrote down
+ * (ADR 0131). `fingerprint` is the whole of it: it changes when — and only when — the list of files
+ * changes, which for a content-hashed bundle is whenever a byte of it does. `files` is what to do
+ * about a fingerprint that moved, and comes back only for the plugins asked about by name, because a
+ * list of a thousand paths is exactly what asking for versions exists to avoid sending.
+ */
+export const pluginBundleSchema = z.object({
+    id: z.string(),
+    /** The manifest's own version. A label for a person; `fingerprint` is what a cache compares. */
+    version: z.string(),
+    /** Of the proxied paths below, in order. Opaque, and never parsed. */
+    fingerprint: z.string(),
+    /**
+     * Whether the manifest named its files. A bundle built before builds declared them, or built by
+     * somebody else, has only its entry here — so a copy of it can be complete and still not be all
+     * of it, which is a thing to say rather than to round away.
+     */
+    declared: z.boolean(),
+    /** Proxied paths, entry first. Present only for a plugin the request named. */
+    files: z.array(z.string()).optional()
+});
+
+export type PluginBundle = z.infer<typeof pluginBundleSchema>;
+
 /** Every change to the set of installed plugins bumps this; the service worker keys its cache on it. */
 export const pluginRegistryVersionSchema = z.number().int().nonnegative();
 

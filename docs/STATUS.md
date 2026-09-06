@@ -2,6 +2,51 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, the plugin copy asks what changed instead of what it has.**
+
+ADR 0131. `GET /api/plugins/bundles` (new, `requireUser`) answers `{id, version, fingerprint,
+declared}` per enabled plugin, and adds `files` only for the plugins named in `?files=`. The
+fingerprint is a truncated sha256 of the proxied paths, so it moves with a rebuild — the paths are
+content-hashed — and stands still for anything else that bumps the registry version.
+
+**Three things this fixes.** A pass used to read the whole registry and ask the store about ~1,200
+paths on a timer; it now compares fifteen strings, and looks at files only for a plugin whose
+fingerprint moved. One plugin's upgrade no longer sweeps fifteen bundles. And the route it asked —
+`GET /api/plugins` — is **administrative**: on a member's machine it answered 403 every time, the
+pass fell back to a stored copy of a response that had never been fetched, and the panel said it was
+"waiting for a signed-in window" while no plugin code was ever copied. That machine works now.
+
+**`verify` is the dev mode**: every file of every plugin checked whatever the fingerprints say, on
+`app.isPackaged === false` or `NOTE_PLUGIN_VERIFY=1`. `e2e-offline/harness.ts` sets it too — a suite
+that trusted a fingerprint it had just written would not be exercising the copy.
+
+The watermark is now a record per plugin (fingerprint, files, held) rather than
+`{version,total,undeclared}`, and it is what answers the settings panel with no server — which
+replaced `readRegistry` in `main.ts`, a second path that re-read a stored copy of the registry.
+
+One correction fell out of it: `declared` — the flag that licenses the prune to call a path
+superseded — was true for a plugin that named a stylesheet and nothing else. Such a bundle has lazy
+chunks nobody declared and pruning against that list would have deleted them; it is `frontend.files`
+alone now.
+
+The backfill and the outbox were asking the same administrative route for the same reason, so both
+now read `/api/plugins/runtime`: it carries `deferrable`, every signed-in person may read it, and it
+is the row the shell itself fills. Before this, no plugin action on a member's machine could ever be
+deferred offline.
+
+**Gate:** typecheck, lint, format, 620 server tests (serially), 648 across desktop/client/protocol,
+and the plugin-asset suite grew from 14 to 18 — the two new ones that matter are "asks for the files
+of the plugin that moved, and of no other" and the verify pair. Three new server tests cover the
+route, including a member calling it and a fingerprint that stands still through a settings change.
+
+**`npm run test:offline` is 21 passed, 2 failed, and neither is this change.** One is the documented
+pre-existing red ("keeps a prompt written with no server"). The other — "makes a directory with no
+server … opens nothing" — **fails identically with this work stashed**, and the cause is state rather
+than code: the suite never resets the layout, the account has a saved `Workspace` view group
+(2026-09-06T14:37Z) from some other run, and the shell restores it, so a tab exists before the test
+does anything. The browser suite has `resetLayout` in `e2e/fixtures.ts` for exactly this; the offline
+suite's sign-in does not call it. Left alone deliberately — it is not this change's to fix.
+
 **2026-09-06, 1.0.0: everything is version 1.0.0, and nothing older than it is carried.**
 
 ADR 0130. Four categories of pre-1.0 residue are gone, and the versions are reset.

@@ -1,4 +1,4 @@
-import { url } from "@note/protocol";
+import { url, type PluginBundle } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse } from "../origin.js";
 
@@ -14,8 +14,33 @@ import type { WarmedResponse } from "../origin.js";
  * being broken rather than as a file being absent.
  *
  * There is no listing to walk — the platform proxies a plugin's origin one file at a time, and the
- * manifest's `assets` is a prefix — so the bundler declares what it emitted, in `frontend.files`, and
- * this fetches all of it through the ordinary proxy door.
+ * manifest's `assets` is a prefix — so the bundler declares what it emitted and the platform answers
+ * with it, at `GET /api/plugins/bundles`.
+ *
+ * ### It asks what changed, not what it has (ADR 0131)
+ *
+ * A pass used to read the whole registry and then ask the store, once per file, whether it held that
+ * file: about a thousand questions whose answer was yes, every five minutes, to find out that nothing
+ * had happened. The route answers a **fingerprint** per plugin instead — over the paths its bundle is
+ * made of, which for a content-hashed bundle moves whenever a byte of it does — and this compares
+ * fifteen strings with the fifteen it wrote down last time.
+ *
+ * Three layers, cheapest first:
+ *
+ * 1. **The registry version has not moved** and the last pass had everything: nothing is asked of
+ *    anything, not even the route. The socket is what says the registry moved, so this is free.
+ * 2. **It moved**: fifteen fingerprints come back, and the plugins whose fingerprint still matches are
+ *    finished with — no file list is even sent for them. A registry that moved because somebody
+ *    toggled a setting, or because *one* plugin was rebuilt, now costs one small request instead of a
+ *    sweep of every bundle.
+ * 3. **A fingerprint that moved**: that plugin's paths come back, and only its files are looked up and
+ *    fetched, and only its superseded generation is pruned.
+ *
+ * `verify` puts all of that aside and checks every file of every plugin. It is what a development
+ * build runs, and it is the answer to the one thing fingerprints cannot see: a file that left the
+ * copy some way this code does not know about. Nothing evicts plugin assets (`LocalStore.enforce`
+ * skips them) and `clear()` takes the watermarks with the files, so in a shipped app that is a
+ * belt-and-braces check rather than a mechanism anything depends on.
  *
  * ### Why this is not part of the "Everything" walk
  *
@@ -29,19 +54,6 @@ import type { WarmedResponse } from "../origin.js";
  * about twelve hundred files — where the walk is unbounded. That is what makes doing it in advance,
  * on every setting but "nothing", an honest trade rather than a surprise on somebody's disk.
  */
-
-/** What one plugin's registry row says, of the four fields this reads. */
-interface RegistryRow {
-    id: string;
-    enabled: boolean;
-    manifest?: {
-        frontend?: {
-            entry?: string;
-            css?: string[];
-            files?: string[];
-        };
-    };
-}
 
 export interface PluginCopyProgress {
     /**
@@ -72,28 +84,51 @@ export interface PluginAssetsOptions {
     stored(prefix: string): string[];
     /** Drops one stored path. See {@link PluginAssets.prune}. */
     forget(path: string): void;
-    /** The registry, read from the copy when there is no server to ask. */
-    registry(): RegistryRow[] | undefined;
     /**
      * What the server last said the plugin registry is at (`max(updated_at)`, announced on the
      * socket), or nothing when nothing has ever said.
      *
-     * This is the whole of the cheap check. It moves when — and only when — a plugin is installed,
-     * upgraded, enabled or disabled, so a pass whose watermark matches it has nothing to find out
-     * and does not go looking: no request, and no thousand lookups to be told that all thousand
-     * files are still where they were put.
+     * The cheapest of the three checks. It moves when — and only when — a plugin is installed,
+     * upgraded, enabled or disabled, so a pass whose watermark matches it has nothing to find out and
+     * does not go looking: no request at all.
      */
     version(): number | undefined;
-    /** Where the result of the last complete pass is kept, so a launch can skip repeating it. */
+    /** Where what the last pass learned is kept, so a launch can skip repeating it. */
     watermark: { read(): string | undefined; write(value: string): void };
+    /**
+     * Check every file rather than trusting a fingerprint. Off in a shipped app.
+     *
+     * A development build says yes: a checkout rebuilds its plugins all day, and the point of a
+     * development mode is that it is the run where you would rather pay for the certainty. It is also
+     * what to reach for when a copy is suspected of having lost something, since a fingerprint is a
+     * statement about the *server's* bundle and says nothing about this machine's copy of it.
+     */
+    verify?(): boolean;
     log: Logger;
 }
 
-/** What is written down when a pass finds everything: at *this* registry, *this* was all of it. */
-interface Watermark {
-    version: number;
-    total: number;
-    undeclared: number;
+/**
+ * What the last pass learned. Written whether or not it finished, because half of it is still true
+ * and is the only thing that can answer "how much of this is here" with no server.
+ */
+interface Recorded {
+    /**
+     * The registry version at which every bundle below was complete, and the whole of the cheap
+     * check. Absent while anything was missing — a pass that stopped half way has nothing to be
+     * settled *at*, and claiming otherwise would leave the rest uncopied for ever.
+     */
+    version?: number;
+    bundles: Record<string, RecordedBundle>;
+}
+
+interface RecordedBundle {
+    /** What the platform said this bundle was made of, last time it was asked. */
+    fingerprint: string;
+    /** How many files that was, and how many of them this machine holds. */
+    files: number;
+    held: number;
+    /** Whether the manifest named its files. See `pluginBundleSchema`. */
+    declared: boolean;
 }
 
 /** How many files are fetched at once. The same six the container walk uses, for the same reason. */
@@ -116,26 +151,27 @@ export class PluginAssets {
     }
 
     /**
-     * One pass: read the registry, work out what is missing, fetch it.
+     * One pass: ask what the bundles are, work out which have moved, fetch what is missing from
+     * those.
      *
-     * Cheap when there is nothing to do — a file the copy holds costs one indexed lookup and no
-     * decryption — which is what makes running it on a timer reasonable. Overlapping passes are
-     * refused rather than queued: the second would find the first's work already done.
+     * Cheap when there is nothing to do, which is what makes running it on a timer reasonable.
+     * Overlapping passes are refused rather than queued: the second would find the first's work
+     * already done.
      */
     async run(): Promise<void> {
         if (this.running) {
             return;
         }
-        // The cheap check, and the only one most passes make. A registry that has not moved cannot
-        // have changed what the plugins are made of, and the last pass already wrote down that it
-        // had all of it — so the answer is the one it wrote, and nothing is asked of anything.
-        const settled = this.settled();
+        const verify = this.options.verify?.() === true;
+        // The cheapest check, and the only one most passes make. A registry that has not moved cannot
+        // have changed what the plugins are made of, and the last pass wrote down that it had all of
+        // it — so the answer is the one it wrote, and nothing is asked of anything.
+        const settled = verify ? undefined : this.settled();
         if (settled) {
+            const counts = totals(settled);
             this.progressState = {
                 state: "complete",
-                total: settled.total,
-                held: settled.total,
-                undeclared: settled.undeclared,
+                ...counts,
                 bytes: 0,
                 checkedAt: new Date().toISOString()
             };
@@ -143,7 +179,7 @@ export class PluginAssets {
         }
         this.running = true;
         try {
-            await this.pass();
+            await this.pass(verify);
         } catch (error) {
             this.options.log.warn({ err: error }, "the plugin copy could not finish");
             this.progressState = {
@@ -156,130 +192,175 @@ export class PluginAssets {
         }
     }
 
-    private async pass(): Promise<void> {
-        // Through `warm`, so the registry this reads is the one the shell reads offline — the outbox
-        // takes `deferrable` out of it, and this takes `files`.
-        const answer = await this.warm(url("plugins"));
-        const online = answer?.status === 200;
-        // Failing that, the copy's own. Offline there is nothing to fetch, but there is still a true
-        // answer to "how much of this is here", and a panel that cannot say it is a panel that goes
-        // blank exactly when somebody is checking whether they can work.
-        const rows = this.rowsFrom(answer) ?? this.options.registry();
-        if (!rows) {
+    private async pass(verify: boolean): Promise<void> {
+        const recorded = this.recorded();
+
+        // Fingerprints only: no file lists, for any plugin, until one is known to have moved.
+        const answer = await this.warm(url("pluginBundles"));
+        const bundles = bundlesFrom(answer);
+        if (!bundles) {
+            // No server, or a route that did not answer. There is still a true answer to "how much of
+            // this is here" — what the last pass learned — and a panel that cannot say it is a panel
+            // that goes blank exactly when somebody is checking whether they can work.
+            const counts = totals(recorded);
+            const known = Object.keys(recorded.bundles).length > 0;
+            // Everything the last pass knew about is here, so this machine *is* complete — which is
+            // the question the panel is asking, and answering "incomplete" because a fetch failed
+            // would report a copy that can work offline as one that cannot.
+            const whole = known && counts.total > 0 && counts.held === counts.total;
             this.progressState = {
-                ...this.progressState,
-                message: "Waiting until the app has a signed-in window to copy through."
+                state: whole ? "complete" : known ? "incomplete" : "unknown",
+                ...counts,
+                bytes: 0,
+                checkedAt: new Date().toISOString(),
+                ...(!whole && {
+                    message: known
+                        ? "The rest needs the server. It carries on when there is one."
+                        : "Waiting until the app has a signed-in window to copy through."
+                })
             };
             return;
         }
 
-        const { wanted, undeclared, complete } = this.wantedFiles(rows);
-        const missing = wanted.filter((path) => !this.options.holds(path));
-        const checkedAt = new Date().toISOString();
+        // A plugin is looked at when what it is made of has moved, when this machine never finished
+        // it, or when `verify` says to look at everything regardless.
+        const stale = bundles.filter((bundle) => verify || !this.satisfied(bundle, recorded.bundles[bundle.id]));
+        const undeclared = bundles.filter((bundle) => !bundle.declared).length;
+
+        if (stale.length === 0) {
+            // Every fingerprint matched. Nothing was fetched, nothing was looked up, and the registry
+            // version this was true at is written down so the next pass does not even ask this much.
+            const kept = keptFor(bundles, recorded);
+            this.remember({ version: this.options.version(), bundles: kept });
+            this.progressState = {
+                state: "complete",
+                ...totals({ bundles: kept }),
+                bytes: 0,
+                checkedAt: new Date().toISOString()
+            };
+            return;
+        }
+
+        const detailed = await this.filesFor(stale.map((bundle) => bundle.id));
+        if (!detailed) {
+            this.progressState = {
+                state: "incomplete",
+                ...totals(recorded),
+                bytes: 0,
+                checkedAt: new Date().toISOString(),
+                message: "The rest needs the server. It carries on when there is one."
+            };
+            return;
+        }
+
+        const kept = keptFor(bundles, recorded);
+        // A plugin that was asked about and came back without its paths is one this pass knows
+        // nothing new about. It is left out of the record rather than counted, so the next pass asks
+        // again — and the pass does not call itself complete on the strength of what it skipped.
+        const answered = detailed.length === stale.length;
+        // What each stale plugin should hold, and what is missing from it now.
+        const work = detailed.map((bundle) => {
+            const files = bundle.files ?? [];
+            const missing = files.filter((path) => !this.options.holds(path));
+            kept[bundle.id] = {
+                fingerprint: bundle.fingerprint,
+                declared: bundle.declared,
+                files: files.length,
+                held: files.length - missing.length
+            };
+            return { bundle, files, missing };
+        });
+
         this.progressState = {
-            state: missing.length === 0 ? "complete" : online ? "copying" : "incomplete",
-            total: wanted.length,
-            held: wanted.length - missing.length,
+            state: "copying",
+            ...totals({ bundles: kept }),
             undeclared,
             bytes: 0,
-            checkedAt,
-            ...(missing.length > 0 &&
-                !online && { message: "The rest needs the server. It carries on when there is one." })
+            checkedAt: new Date().toISOString()
         };
-        if (missing.length === 0) {
-            if (online) {
-                this.prune(wanted, complete);
-            }
-            this.remember(wanted.length, undeclared);
-            return;
+
+        const missingTotal = work.reduce((count, item) => count + item.missing.length, 0);
+        if (missingTotal > 0) {
+            this.options.log.info(
+                { plugins: work.length, missing: missingTotal },
+                "copying plugin code for offline use"
+            );
         }
-        if (!online) {
-            return;
-        }
-        this.options.log.info({ missing: missing.length, of: wanted.length }, "copying plugin code for offline use");
 
         let bytes = 0;
         let failed = 0;
         let stop: string | undefined;
-        for (let at = 0; at < missing.length && !stop; at += concurrency) {
-            const chunk = missing.slice(at, at + concurrency);
-            const answers = await Promise.all(chunk.map((path) => this.fetch(path)));
-            const arrived = answers.filter((answer): answer is { bytes: number } => typeof answer === "object");
-            failed += chunk.length - arrived.length;
-            bytes += arrived.reduce((total, answer) => total + answer.bytes, 0);
-            if (answers.includes("limited")) {
-                /*
-                 * The asset route has a budget of its own — address-keyed, because it is
-                 * unauthenticated (§2.3) — and a bundle is more files than a page load. Spending the
-                 * rest of it on requests that will be refused would take the *shell's* plugin
-                 * loading down with it, in the window somebody is using right now.
-                 *
-                 * So the pass gives up its turn rather than grinding through, and the timer brings it
-                 * back a few minutes later to a fresh minute's budget. What it copied stays copied,
-                 * so each pass starts further on than the last.
-                 */
-                stop = "The server's limit for plugin files was reached. It carries on in a few minutes.";
-            } else if (arrived.length === 0) {
-                // Six in a row and not one arrived: the network went, rather than one file being
-                // missing. Being refused another thousand times tells nobody anything.
-                stop = "The server stopped answering. It carries on from here when there is one.";
+        for (const { bundle, files, missing } of work) {
+            for (let at = 0; at < missing.length && !stop; at += concurrency) {
+                const chunk = missing.slice(at, at + concurrency);
+                const answers = await Promise.all(chunk.map((path) => this.fetch(path)));
+                const arrived = answers.filter((one): one is { bytes: number } => typeof one === "object");
+                failed += chunk.length - arrived.length;
+                bytes += arrived.reduce((total, one) => total + one.bytes, 0);
+                kept[bundle.id]!.held += arrived.length;
+                if (answers.includes("limited")) {
+                    /*
+                     * The asset route has a budget of its own — address-keyed, because it is
+                     * unauthenticated (§2.3) — and a bundle is more files than a page load. Spending
+                     * the rest of it on requests that will be refused would take the *shell's* plugin
+                     * loading down with it, in the window somebody is using right now.
+                     *
+                     * So the pass gives up its turn rather than grinding through, and the timer brings
+                     * it back a few minutes later to a fresh minute's budget. What it copied stays
+                     * copied, so each pass starts further on than the last.
+                     */
+                    stop = "The server's limit for plugin files was reached. It carries on in a few minutes.";
+                } else if (arrived.length === 0) {
+                    // Six in a row and not one arrived: the network went, rather than one file being
+                    // missing. Being refused another thousand times tells nobody anything.
+                    stop = "The server stopped answering. It carries on from here when there is one.";
+                }
+                this.progressState = { ...this.progressState, ...totals({ bundles: kept }), bytes };
             }
-            this.progressState = {
-                ...this.progressState,
-                held: this.progressState.held + arrived.length,
-                bytes
-            };
+            // Per plugin, and only for one that is now whole: its superseded generation is exactly
+            // what this pass replaced, and a plugin whose files did not all arrive has an idea of what
+            // it wants that is not to be pruned against.
+            if (kept[bundle.id]!.held === files.length && bundle.declared) {
+                this.prune(bundle.id, files);
+            }
+            if (stop) {
+                break;
+            }
         }
 
-        if (failed === 0) {
-            this.prune(wanted, complete);
-            this.remember(wanted.length, undeclared);
-        }
+        const complete = answered && Object.values(kept).every((one) => one.held === one.files);
+        this.remember({
+            version: complete && !stop && failed === 0 ? this.options.version() : undefined,
+            bundles: kept
+        });
         this.progressState = {
-            ...this.progressState,
-            state: failed === 0 ? "complete" : "incomplete",
+            state: complete ? "complete" : "incomplete",
+            ...totals({ bundles: kept }),
+            undeclared,
             bytes,
             checkedAt: new Date().toISOString(),
             // Named rather than rounded away: a plugin whose origin is down copies as far as it can,
             // and calling that complete would be a promise this machine cannot keep.
-            ...(failed > 0 && {
+            ...(!complete && {
                 message:
-                    stop ?? `${failed} of ${this.progressState.total} files could not be fetched. It tries again later.`
+                    stop ??
+                    `${failed} of ${totals({ bundles: kept }).total} files could not be fetched. It tries again later.`
             })
         };
     }
 
-    /**
-     * Every file this machine should hold, and how many plugins would not say.
-     *
-     * The entry is included even for a plugin that declares nothing, because the entry is the one
-     * file the shell asks for by name and having it is the difference between a plugin that half
-     * works offline and one that does not appear at all.
-     */
-    private wantedFiles(rows: RegistryRow[]): { wanted: string[]; undeclared: number; complete: string[] } {
-        const wanted = new Set<string>();
-        const complete: string[] = [];
-        let undeclared = 0;
-        for (const row of rows) {
-            const frontend = row.enabled ? row.manifest?.frontend : undefined;
-            if (!frontend?.entry) {
-                continue;
-            }
-            const declared = [...(frontend.files ?? []), ...(frontend.css ?? [])];
-            if (declared.length === 0) {
-                // Built before the build declared its files, or built by somebody else. Nothing can
-                // be promised about the rest of its bundle, so the count says so out loud.
-                undeclared += 1;
-            } else {
-                // This one's manifest is the whole truth about its bundle, which is the only footing
-                // from which {@link prune} may call a file superseded.
-                complete.push(row.id);
-            }
-            for (const file of [frontend.entry, ...declared]) {
-                wanted.add(assetPath(row.id, file));
-            }
-        }
-        return { wanted: [...wanted], undeclared, complete };
+    /** Whether a bundle needs looking at: same fingerprint, and this machine has all of it. */
+    private satisfied(bundle: PluginBundle, recorded: RecordedBundle | undefined): boolean {
+        return (
+            recorded !== undefined && recorded.fingerprint === bundle.fingerprint && recorded.held === recorded.files
+        );
+    }
+
+    /** The second ask: the paths, for the plugins that moved and for nothing else. */
+    private async filesFor(ids: readonly string[]): Promise<PluginBundle[] | undefined> {
+        const answer = await this.warm(url("pluginBundles", { files: ids.join(",") }));
+        const bundles = bundlesFrom(answer);
+        return bundles?.filter((bundle) => ids.includes(bundle.id) && bundle.files !== undefined);
     }
 
     /**
@@ -292,26 +373,23 @@ export class PluginAssets {
      * are not: a copy measured on 2026-09-06 held 226 MB where its account's actual content came to
      * 46 MB, and the difference was five superseded generations of the same fifteen plugins.
      *
-     * Only ever run on a pass that reached the server and lost nothing, and only for a plugin whose
-     * manifest named its files. Offline the registry is this machine's own stale copy, a pass that
-     * failed part way has an incomplete idea of what it wants, and a plugin that declares nothing has
-     * no list to be absent from — in all three, "not wanted" would mean "not known about". A plugin
-     * that has been disabled or removed keeps its files for the same reason: it is no longer in the
-     * registry to declare anything, and its bundle is one upgrade rather than a growing pile.
+     * Only ever run for a plugin whose files all arrived on this pass and whose manifest named them.
+     * A pass that failed part way has an incomplete idea of what it wants, and a plugin that declares
+     * nothing has no list to be absent from — in both, "not wanted" would mean "not known about". A
+     * plugin that has been disabled or removed keeps its files for the same reason: it is no longer in
+     * the registry to declare anything, and its bundle is one upgrade rather than a growing pile.
      */
-    private prune(wanted: string[], complete: string[]): void {
+    private prune(pluginId: string, wanted: readonly string[]): void {
         const keep = new Set(wanted);
         let dropped = 0;
-        for (const id of complete) {
-            for (const path of this.options.stored(assetPrefix(id))) {
-                if (!keep.has(path)) {
-                    this.options.forget(path);
-                    dropped += 1;
-                }
+        for (const path of this.options.stored(assetPrefix(pluginId))) {
+            if (!keep.has(path)) {
+                this.options.forget(path);
+                dropped += 1;
             }
         }
         if (dropped > 0) {
-            this.options.log.info({ dropped }, "the local copy dropped plugin files the registry no longer names");
+            this.options.log.info({ pluginId, dropped }, "the local copy dropped a plugin's superseded files");
         }
     }
 
@@ -322,32 +400,33 @@ export class PluginAssets {
      * on either side means "cannot say" and the pass runs: before a socket has ever connected there
      * is no announced version, and a copy that was thrown away took its watermarks with it.
      */
-    private settled(): Watermark | undefined {
+    private settled(): Recorded | undefined {
         const version = this.options.version();
         if (version === undefined) {
             return undefined;
         }
-        const written = this.options.watermark.read();
-        if (!written) {
+        const recorded = this.recorded();
+        if (recorded.version !== version || Object.keys(recorded.bundles).length === 0) {
             return undefined;
         }
+        return Object.values(recorded.bundles).every((one) => one.held === one.files) ? recorded : undefined;
+    }
+
+    private recorded(): Recorded {
+        const written = this.options.watermark.read();
+        if (!written) {
+            return { bundles: {} };
+        }
         try {
-            const parsed = JSON.parse(written) as Watermark;
-            return parsed.version === version && parsed.total > 0 ? parsed : undefined;
+            const parsed = JSON.parse(written) as Partial<Recorded>;
+            return { version: parsed.version, bundles: parsed.bundles ?? {} };
         } catch {
-            return undefined;
+            return { bundles: {} };
         }
     }
 
-    /** Writes down that at this registry version, this many files were all of them. */
-    private remember(total: number, undeclared: number): void {
-        const version = this.options.version();
-        if (version === undefined) {
-            // Nothing has announced a version, so there is nothing this could be true *at*. The next
-            // pass with a socket up writes one.
-            return;
-        }
-        this.options.watermark.write(JSON.stringify({ version, total, undeclared } satisfies Watermark));
+    private remember(recorded: Recorded): void {
+        this.options.watermark.write(JSON.stringify(recorded));
     }
 
     /**
@@ -383,32 +462,56 @@ export class PluginAssets {
             return undefined;
         }
     }
+}
 
-    private rowsFrom(answer: WarmedResponse | undefined): RegistryRow[] | undefined {
-        if (!answer || answer.status !== 200) {
-            return undefined;
-        }
-        try {
-            const parsed = JSON.parse(answer.body.toString("utf8")) as unknown;
-            return Array.isArray(parsed) ? (parsed as RegistryRow[]) : undefined;
-        } catch {
-            return undefined;
-        }
+/** The bundles named by the answer, or nothing when there was not one. */
+function bundlesFrom(answer: WarmedResponse | undefined): PluginBundle[] | undefined {
+    if (!answer || answer.status !== 200) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(answer.body.toString("utf8")) as unknown;
+        return Array.isArray(parsed) ? (parsed as PluginBundle[]) : undefined;
+    } catch {
+        return undefined;
     }
 }
 
-/** `/api/plugins/:id/assets/...`, the one door a plugin's bundle is ever fetched through (§2.3). */
-function assetPath(pluginId: string, file: string): string {
-    return `${assetPrefix(pluginId)}${file}`;
+/**
+ * What is worth keeping from the last pass, given what the registry says now.
+ *
+ * A plugin the registry no longer names is dropped from the record — it is not wanted, so it is not
+ * counted — while its files stay on disk, which is {@link PluginAssets.prune}'s rule seen from the
+ * other side: nothing that is no longer in the registry can say what belongs to it.
+ */
+function keptFor(bundles: readonly PluginBundle[], recorded: Recorded): Record<string, RecordedBundle> {
+    const kept: Record<string, RecordedBundle> = {};
+    for (const bundle of bundles) {
+        const before = recorded.bundles[bundle.id];
+        if (before && before.fingerprint === bundle.fingerprint) {
+            kept[bundle.id] = before;
+        }
+    }
+    return kept;
+}
+
+/** The two numbers a panel draws, and the third it says out loud. */
+function totals(recorded: Pick<Recorded, "bundles">): { total: number; held: number; undeclared: number } {
+    const bundles = Object.values(recorded.bundles);
+    return {
+        total: bundles.reduce((sum, one) => sum + one.files, 0),
+        held: bundles.reduce((sum, one) => sum + one.held, 0),
+        undeclared: bundles.filter((one) => !one.declared).length
+    };
 }
 
 /**
  * Everything one plugin's bundle is stored below, which is what {@link PluginAssets.prune} sweeps.
  *
- * No trailing slash, because a declared file carries its own leading one and the two must join into
- * exactly the string {@link assetPath} has always produced — a prefix that does not match what is
- * stored is a prune that finds nothing and a re-fetch of every file. The `/` before `assets` is what
- * keeps one plugin from matching another whose id it is a prefix of.
+ * No trailing slash, because the paths the platform hands out carry their own leading one and the two
+ * must join into exactly the string that was stored — a prefix that does not match what is stored is
+ * a prune that finds nothing and a re-fetch of every file. The `/` before `assets` is what keeps one
+ * plugin from matching another whose id it is a prefix of.
  */
 function assetPrefix(pluginId: string): string {
     return `/api/plugins/${encodeURIComponent(pluginId)}/assets`;

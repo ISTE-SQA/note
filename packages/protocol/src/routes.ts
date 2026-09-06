@@ -168,6 +168,12 @@ export const routes = {
     notifications: { method: "GET", pattern: "/api/notifications", actor: "user" },
     notificationsClear: { method: "DELETE", pattern: "/api/notifications", actor: "user" },
     pluginAssets: { method: "GET", pattern: "/api/plugins/:id/assets/*", actor: "public" },
+    /**
+     * What each enabled plugin's bundle is made of. `?files=<id>,<id>` adds the paths for those
+     * plugins and nothing else — see `pluginBundleSchema`, and ADR 0131 for why a cache asks this
+     * rather than asking about every file it holds.
+     */
+    pluginBundles: { method: "GET", pattern: "/api/plugins/bundles", actor: "user" },
     pluginCreate: { method: "POST", pattern: "/api/plugins", actor: "admin" },
     pluginDelete: { method: "DELETE", pattern: "/api/plugins/:id", actor: "admin" },
     pluginMe: { method: "GET", pattern: "/api/plugins/me", actor: "service" },

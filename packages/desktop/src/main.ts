@@ -454,22 +454,27 @@ function openCopy(account: { id: string; email: string }): void {
      * document plugin's chunks is a container that cannot be opened, which is the same as not
      * having copied it.
      *
-     * Its own timer, and a slow one. A pass over a bundle that is already here is an indexed
-     * lookup per file and nothing else, so the cost of asking often is nearly zero — but the
-     * answer only changes when a plugin is installed or upgraded, so there is no reason to ask
-     * often either. Five minutes picks up an upgrade while somebody is still at the machine.
+     * Its own timer, and a slow one. A pass that finds the registry where it left it asks nothing
+     * of anything (ADR 0131), and one that finds it moved asks for fifteen fingerprints — so the
+     * cost of asking often is nearly zero, and the answer only changes when a plugin is installed
+     * or upgraded, so there is no reason to ask often either. Five minutes picks up an upgrade
+     * while somebody is still at the machine.
      */
     pluginAssets = new PluginAssets({
         warm: (path) => attachedTo.warm(path),
         holds: (path) => attachedTo.holds(path),
         // What the prune reads and writes. The store is the only thing that knows which files of a
-        // bundle are still here after five upgrades; the registry is the only thing that knows which
+        // bundle are still here after five upgrades; the platform is the only thing that knows which
         // of them are still wanted.
         stored: (prefix) => openedStore.pathsUnder(prefix),
         forget: (path) => openedStore.forget(path),
-        registry: () => readRegistry(openedStore),
         // The socket is told when the plugins change, so nothing here has to go and look.
         version: () => gateway?.registryVersion,
+        // Development checks every file; a shipped app trusts the fingerprints. `isPackaged` is the
+        // honest test for "this is a checkout": `npm run desktop:dev` runs through the Electron CLI
+        // and rebuilds its plugins all day, and NOTE_PLUGIN_VERIFY is the same lever for an installed
+        // app whose copy is suspected of having lost something.
+        verify: () => !app.isPackaged || process.env.NOTE_PLUGIN_VERIFY === "1",
         watermark: {
             read: () => openedStore.meta(pluginAssetsKey),
             write: (value) => openedStore.setMeta(pluginAssetsKey, value)
@@ -1030,12 +1035,17 @@ app.on("will-quit", (event) => {
 /**
  * Which of a plugin's actions may be queued, from the registry the local copy is holding.
  *
- * Read out of the cached `/api/plugins` answer rather than from a list here, because it is the
- * plugin's declaration and this process must not have an opinion about it. No cached registry means
- * no deferring — which is right: a machine that has never reached the server has nothing to send.
+ * Read out of the cached `/api/plugins/runtime` answer rather than from a list here, because it is
+ * the plugin's declaration and this process must not have an opinion about it. No cached registry
+ * means no deferring — which is right: a machine that has never reached the server has nothing to
+ * send.
+ *
+ * The runtime view, and not the administrative `/api/plugins`, which is what this read until 1.0.0:
+ * that route answers 403 to a member, so their copy never held it and nothing they did was ever
+ * deferrable (ADR 0131). Both carry `deferrable`; only one of them is theirs to read.
  */
 function deferrableActions(pluginId: string): string[] {
-    const cached = store?.get(url("plugins"));
+    const cached = store?.get(url("pluginRuntime"));
     if (!cached) {
         return [];
     }
@@ -1050,26 +1060,6 @@ function deferrableActions(pluginId: string): string[] {
 /** What the plugin registry was at when the socket last said, and what the copy did about it. */
 const registryVersionKey = "plugin-registry-version";
 const pluginAssetsKey = "plugin-assets";
-
-/**
- * The plugin registry as the copy last saw it, for the pass that copies their code with no server.
- *
- * Read straight out of the store rather than through the proxy, because the question it answers —
- * "how much of the plugins' code is here" — has a true answer offline and a panel that cannot give
- * it goes blank exactly when somebody is checking whether they can work.
- */
-function readRegistry(store: LocalStore): { id: string; enabled: boolean }[] | undefined {
-    const held = store.get(url("plugins"));
-    if (!held) {
-        return undefined;
-    }
-    try {
-        const parsed = JSON.parse(held.body.toString("utf8")) as unknown;
-        return Array.isArray(parsed) ? (parsed as { id: string; enabled: boolean }[]) : undefined;
-    } catch {
-        return undefined;
-    }
-}
 
 /** The wire shape of an offline setting, checked rather than trusted: it arrives from the renderer. */
 function parsePolicy(value: unknown): OfflinePolicy | undefined {

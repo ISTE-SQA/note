@@ -440,7 +440,13 @@ export class Backfill {
     private async pass(): Promise<void> {
         // The registry first: it is one request, it is what the shell asks for on every launch, and
         // the outbox reads `deferrable` out of it when there is no server to ask.
-        await this.fetch(url("plugins"));
+        //
+        // The **runtime** view of it, which every signed-in person may read. It used to be
+        // `GET /api/plugins`, the administrative list, which answers 403 to a member — so on their
+        // machine the copy held no registry at all and no plugin action could ever be deferred
+        // (ADR 0131). It is also the smaller answer, and the one the shell itself asks for, so this
+        // warms the row the shell will read rather than a second one beside it.
+        await this.fetch(url("pluginRuntime"));
 
         if (this.standing() > 0) {
             await this.catchUp();

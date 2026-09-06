@@ -462,6 +462,80 @@ describe("the runtime view", () => {
     });
 });
 
+/**
+ * What each bundle is made of, which is the question a cache asks *instead of* asking about its
+ * files one at a time (ADR 0131).
+ */
+describe("the bundle listing", () => {
+    it("answers a member, and names no files until it is asked to", async () => {
+        await install();
+
+        // A member, deliberately: the desktop copy asked `GET /api/plugins` for this until 1.0.0,
+        // which is administrative, so on anybody else's machine no plugin code was ever copied.
+        const answer = await app.server.inject({
+            method: "GET",
+            url: "/api/plugins/bundles",
+            headers: auth(member.token)
+        });
+        expect(answer.statusCode).toBe(200);
+        const bundle = answer.json().find((row: { id: string }) => row.id === pluginId);
+        expect(bundle.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+        // The whole point: fifteen fingerprints, and not a thousand paths.
+        expect(bundle.files).toBeUndefined();
+        // The fixture names an `assets` prefix rather than a file list, which is a bundle nothing can
+        // promise the whole of — said out loud rather than rounded away.
+        expect(bundle.declared).toBe(false);
+    });
+
+    it("names the files of the plugins the caller asked about, and of no others", async () => {
+        await install();
+
+        const answer = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/bundles?files=${encodeURIComponent(pluginId)}`,
+            headers: auth(member.token)
+        });
+        expect(answer.statusCode).toBe(200);
+        const rows = answer.json() as { id: string; files?: string[] }[];
+        expect(rows.find((row) => row.id === pluginId)!.files).toEqual([
+            `/api/plugins/${pluginId}/assets/assets/entry-a1b2c3d4.js`,
+            `/api/plugins/${pluginId}/assets/assets/style.css`
+        ]);
+        // Every other installed plugin is in the answer, and none of them carries a file list.
+        expect(rows.filter((row) => row.id !== pluginId).every((row) => row.files === undefined)).toBe(true);
+    });
+
+    /**
+     * The property the desktop copy rests on, from both sides: the fingerprint follows what the
+     * bundle is made of and nothing else. A rebuild moves it — the paths are content-hashed — and a
+     * settings change, which moves the registry version and wakes every cache up, does not.
+     */
+    it("moves with a rebuild and stands still for anything else", async () => {
+        await install();
+        const fingerprint = async (): Promise<string> => {
+            const answer = await app.server.inject({
+                method: "GET",
+                url: "/api/plugins/bundles",
+                headers: auth(member.token)
+            });
+            return answer.json().find((row: { id: string }) => row.id === pluginId).fingerprint as string;
+        };
+
+        const before = await fingerprint();
+        await app.server.pluginRegistry.setSettings(pluginId, { touched: true });
+        expect(await fingerprint()).toBe(before);
+
+        fixtureEntry = "/assets/entry-55554444.js";
+        try {
+            await app.server.pluginRegistry.syncFromOrigins("test");
+            expect(await fingerprint()).not.toBe(before);
+        } finally {
+            fixtureEntry = "/assets/entry-a1b2c3d4.js";
+            await app.server.pluginRegistry.syncFromOrigins("test");
+        }
+    });
+});
+
 describe("the asset proxy", () => {
     beforeAll(async () => {
         await install();

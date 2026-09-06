@@ -260,6 +260,10 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // bytes. The runtime registry is the one a window reads; `plugins` is the administrative list.
     pluginRuntime: "copy",
     pluginAssets: "copy",
+    // What each bundle is made of. Held, because the answer with no server is the one that says how
+    // much of the plugins' code is on this machine — a panel that goes blank exactly when somebody is
+    // checking whether they can work is the failure this table exists to make impossible.
+    pluginBundles: "copy",
     // An RPC to a plugin's service. Actions the plugin declares as `deferrable` are queued; the rest
     // are refused promptly, which is a feature — a plugin call that hangs for ten seconds with no
     // server is the app looking broken rather than looking offline.

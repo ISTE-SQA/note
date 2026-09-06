@@ -2,6 +2,7 @@ import {
     apiErrorSchema,
     permissionAtLeast,
     installPluginRequestSchema,
+    pluginBundleSchema,
     pluginIdentitySchema,
     pluginRpcRequestSchema,
     pluginRpcResponseSchema,
@@ -43,6 +44,41 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             schema: { tags: ["plugins"], response: { 200: z.array(pluginRuntimeSchema) } }
         },
         async (request) => registry.runtime(request.principal!.userId)
+    );
+
+    /**
+     * What each enabled plugin's bundle is made of (ADR 0131). `requireUser`, not `requireAdmin`:
+     * this is the route the desktop app's copy asks before deciding whether to look at its files, and
+     * it used to ask `GET /api/plugins` — the administrative list — which answered `403` to everybody
+     * who is not an administrator. Their copy then held no plugin code at all and the settings panel
+     * said it was waiting for a signed-in window, which was true of nothing.
+     *
+     * It says no more than the asset proxy already serves to anybody who asks: which files a bundle
+     * is made of, for bundles the browser downloads unauthenticated by design (§2.3).
+     */
+    routes.get(
+        "/api/plugins/bundles",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["plugins"],
+                querystring: z.object({
+                    /**
+                     * Comma-separated plugin ids whose file lists are wanted. Empty — the ordinary
+                     * case — answers fingerprints alone, which is the whole point of asking.
+                     */
+                    files: z.string().max(4000).optional()
+                }),
+                response: { 200: z.array(pluginBundleSchema) }
+            }
+        },
+        async (request) =>
+            registry.bundles(
+                (request.query.files ?? "")
+                    .split(",")
+                    .map((id) => id.trim())
+                    .filter((id) => id.length > 0)
+            )
     );
 
     /**

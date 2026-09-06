@@ -2,6 +2,50 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, the desktop app says what it is doing.**
+
+ADR 0132. Four long-running things reported a number and nothing else; every fact below already
+existed in the process that had it and was dropped on the way to the window.
+
+**The shell's own code had no line in the product at all.** `ShellSource.report()` now says where
+this window's code came from — the server, this machine, the installer's copy, or a development
+server — with the build the server declared, whether the stamp matched, what is on this disk for this
+server, and **three counters of what has actually been served this launch, by source**. That last
+part is the one that matters: "cached" was a claim about traffic nobody could see, and a launch
+re-fetching everything looked exactly like one that was not.
+
+**The plugin pass names the plugin.** A `phase` (asking, comparing, fetching, pruning), the pass's
+own arithmetic — "Checked 15 plugins; none had changed", which is ADR 0131 made visible — the plugin
+whose files are going out right now, and a row per plugin behind a toggle. `GET /api/plugins/bundles`
+gained `name` so those rows read as "Table" rather than `dev.note.table`.
+
+**The walk says which kind of pass it is** (`registry`/`changes`/`walking`/`shares`) and which
+container it is on, and the panel computes a rate from the bytes it already polls. A first copy walks
+an instance and a later pass reads a feed in a second; both said `running` with the same numbers
+moving, so "it has been going ten minutes" had no answer. A restore names the container it is pushing
+and whether it is on its files.
+
+**And a bug the queue had all along.** Every row under "Waiting to send" began with nothing, because
+the panel rendered `item.action` and the main process has never sent a field by that name — it sent
+the raw database row, whose `label` ("New document", "Rename", "Message") has been a column since the
+outbox was written. `Outbox.visible()` is now the window's shape: label, method, path, state,
+attempts — and deliberately not the payload, which is somebody's message and which nothing in the
+window reads.
+
+**The panel polls while it is open**, not only while the state it last fetched said something was
+moving — the old condition could not see a pass _start_, which is exactly what somebody watching it
+is waiting for.
+
+**One bug found by looking rather than by testing.** `lib/offline.ts` builds the panel's state field
+by field from the IPC answer, and a new field added to the main process and to the type but not to
+that literal reaches the panel as `undefined` — so the app drew "this app is older than this panel
+and cannot say" while answering perfectly. Nothing typechecks that, and no test would have: it was
+caught by driving the panel in a browser with a stubbed `window.note`, which is now how this kind of
+work should be checked. ADR 0132 says so at the end.
+
+**Gate:** typecheck, lint, format; 621 server tests serially, 664 across desktop/client/protocol
+(desktop 219 → 233), and `npm run test:offline` **23 passed** — the whole suite, green.
+
 **2026-09-06, a reply is encoded, so a transform in a response schema is a 500.**
 
 The offline suite is **23 passed, 0 failed**. Both reds it carried were real and both are gone; one

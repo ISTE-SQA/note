@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Backfill, completedAtKey, sharesKey, walkKey, walkVersion, watermarkKey } from "../src/store/backfill.js";
+import {
+    Backfill,
+    completedAtKey,
+    sharesKey,
+    walkKey,
+    walkVersion,
+    watermarkKey,
+    type BackfillProgress
+} from "../src/store/backfill.js";
 
 /**
  * The walk behind "Everything" (ADR 0041).
@@ -30,7 +38,9 @@ function server(): Map<string, unknown> {
             "/api/containers/changes?limit=1&since=0",
             { rows: [], documents: [], watermark: 0, now: 900, complete: true }
         ],
-        ["/api/containers/roots", [{ id: "root", type: "directory", hasChildren: true }]],
+        // Titled, as a real listing is: the walk reads the title out of the row it was named in, and
+        // it is what a panel says it is copying.
+        ["/api/containers/roots", [{ id: "root", type: "directory", title: "Home", hasChildren: true }]],
         ["/api/containers/root", { id: "root", type: "directory" }],
         ["/api/containers/root/text", { text: "Home", source: "platform" }],
         ["/api/containers/root/blobs", []],
@@ -38,8 +48,8 @@ function server(): Map<string, unknown> {
             "/api/containers/root/children?limit=200",
             {
                 items: [
-                    { id: "doc", type: "document", hasChildren: false },
-                    { id: "file", type: "file", hasChildren: false }
+                    { id: "doc", type: "document", title: "A document", hasChildren: false },
+                    { id: "file", type: "file", title: "A file", hasChildren: false }
                 ],
                 nextCursor: null
             }
@@ -75,7 +85,12 @@ interface Harness {
     /** What the copy believes it holds. Ids of the form `parent/child` make a subtree. */
     known: Set<string>;
     forgotten: string[];
-    make(overrides?: { rows?: Map<string, unknown>; status?: (path: string) => number }): Backfill;
+    make(overrides?: {
+        rows?: Map<string, unknown>;
+        status?: (path: string) => number;
+        /** Every report the pass made, for a test about what it says rather than what it copies. */
+        onProgress?: (progress: BackfillProgress) => void;
+    }): Backfill;
 }
 
 /**
@@ -169,7 +184,8 @@ function harness(): Harness {
                 descendants: async (id) => [id, ...[...known].filter((child) => child.startsWith(`${id}/`))],
                 log,
                 sleep: async () => {},
-                burstPerSecond: 1000
+                burstPerSecond: 1000,
+                ...(overrides.onProgress && { onProgress: overrides.onProgress })
             });
         }
     };
@@ -1031,5 +1047,57 @@ describe("the local copy's clock", () => {
         expect(it_.forgotten).toEqual([]);
         expect(it_.meta.get(watermarkKey)).toBeUndefined();
         expect(it_.meta.get(sharesKey)).toBeUndefined();
+    });
+});
+
+/**
+ * What a pass says while it runs, which is not the same as what it copied.
+ *
+ * The numbers were always there and they answer "how much"; nothing answered "of what" or "which
+ * kind of pass is this". A first copy walks an instance and takes as long as that takes, and every
+ * pass after it reads a feed and is over in a second (ADR 0125) — both reported `running` with
+ * containers ticking up, so "it has been going for ten minutes" had no answer on screen.
+ */
+describe("what a pass says while it runs", () => {
+    it("names the container it is copying, and the kind of pass it is", async () => {
+        const it_ = harness();
+        const seen: BackfillProgress[] = [];
+        const backfill = it_.make({ onProgress: (progress) => seen.push({ ...progress }) });
+        backfill.start();
+        await settle(backfill);
+
+        // A copy that holds no watermark walks, and says so rather than looking like a stalled feed.
+        expect(seen.some((one) => one.phase === "walking")).toBe(true);
+        // And it named what it was on. The fixture's root is titled, so a title reached the panel.
+        const titles = seen.flatMap((one) => (one.current?.title ? [one.current.title] : []));
+        expect(titles.length).toBeGreaterThan(0);
+    });
+
+    it("stops naming one when the pass is over", async () => {
+        const it_ = harness();
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        // A finished pass is not "on" anything, and a line still naming the last container would
+        // read as one that is stuck on it.
+        expect(backfill.progress().state).toBe("done");
+        expect(backfill.progress().current).toBeUndefined();
+        expect(backfill.progress().phase).toBeUndefined();
+    });
+
+    it("says it is reading the change feed on a pass that has a watermark", async () => {
+        const it_ = harness();
+        const first = it_.make();
+        first.start();
+        await settle(first);
+
+        const seen: BackfillProgress[] = [];
+        const second = it_.make({ onProgress: (progress) => seen.push({ ...progress }) });
+        second.start();
+        await settle(second);
+
+        expect(seen.some((one) => one.phase === "changes")).toBe(true);
+        expect(seen.some((one) => one.phase === "walking")).toBe(false);
     });
 });

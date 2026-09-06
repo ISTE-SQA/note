@@ -73,6 +73,41 @@ export interface PluginCopyProgress {
     checkedAt?: string;
     /** Why it is not complete, when it is not. Never set for `complete`. */
     message?: string;
+    /**
+     * Which of the three layers the pass is in.
+     *
+     * `state` says how this machine stands; this says what is happening to it, and the two are not
+     * the same question. A pass that is `complete` and `asking` is one that has everything and is
+     * checking anyway, which is what most passes are — and which used to be indistinguishable from a
+     * pass that had stopped.
+     */
+    phase?: "asking" | "comparing" | "fetching" | "pruning";
+    /**
+     * The pass's own arithmetic, which is the whole of ADR 0131 made visible: how many bundles it
+     * asked about, and how many of them had actually moved. "Checked 15, none had changed" is the
+     * sentence that says the cheap path worked.
+     */
+    checked?: { plugins: number; moved: number };
+    /** The plugin whose files are being fetched at this moment, and how far through it is. */
+    current?: { id: string; name: string; done: number; total: number };
+    /**
+     * One row per plugin the registry names: what its bundle is made of, and how much of it is here.
+     *
+     * The sum of these is `total`/`held`, and a sum is what a bar draws. The rows are what answers
+     * "which one is missing" — the question a person asks the moment the bar is not full, and the
+     * one a total can never answer.
+     */
+    bundles?: PluginCopyBundle[];
+}
+
+/** One plugin's bundle, as the copy understands it. */
+export interface PluginCopyBundle {
+    id: string;
+    /** The manifest's display name, or the id for a record written before names were kept. */
+    name: string;
+    files: number;
+    held: number;
+    declared: boolean;
 }
 
 export interface PluginAssetsOptions {
@@ -124,6 +159,13 @@ interface Recorded {
 interface RecordedBundle {
     /** What the platform said this bundle was made of, last time it was asked. */
     fingerprint: string;
+    /**
+     * The plugin's display name, so the panel can name what is missing with no server.
+     *
+     * Optional because a record written before this existed does not have one, and a watermark is
+     * not worth a migration: the id is a serviceable name and the next pass writes the real one.
+     */
+    name?: string;
     /** How many files that was, and how many of them this machine holds. */
     files: number;
     held: number;
@@ -173,7 +215,12 @@ export class PluginAssets {
                 state: "complete",
                 ...counts,
                 bytes: 0,
-                checkedAt: new Date().toISOString()
+                checkedAt: new Date().toISOString(),
+                bundles: listing(settled.bundles),
+                // Nothing was asked of anything, and that is a fact about this pass rather than an
+                // absence of one: the registry is where it was left, so every bundle is accounted for
+                // and none of them moved.
+                checked: { plugins: Object.keys(settled.bundles).length, moved: 0 }
             };
             return;
         }
@@ -194,6 +241,12 @@ export class PluginAssets {
 
     private async pass(verify: boolean): Promise<void> {
         const recorded = this.recorded();
+        this.progressState = {
+            ...this.progressState,
+            phase: "asking",
+            ...totals(recorded),
+            bundles: listing(recorded.bundles)
+        };
 
         // Fingerprints only: no file lists, for any plugin, until one is known to have moved.
         const answer = await this.warm(url("pluginBundles"));
@@ -213,6 +266,7 @@ export class PluginAssets {
                 ...counts,
                 bytes: 0,
                 checkedAt: new Date().toISOString(),
+                bundles: listing(recorded.bundles),
                 ...(!whole && {
                     message: known
                         ? "The rest needs the server. It carries on when there is one."
@@ -226,6 +280,8 @@ export class PluginAssets {
         // it, or when `verify` says to look at everything regardless.
         const stale = bundles.filter((bundle) => verify || !this.satisfied(bundle, recorded.bundles[bundle.id]));
         const undeclared = bundles.filter((bundle) => !bundle.declared).length;
+        const checked = { plugins: bundles.length, moved: stale.length };
+        this.progressState = { ...this.progressState, phase: "comparing", checked };
 
         if (stale.length === 0) {
             // Every fingerprint matched. Nothing was fetched, nothing was looked up, and the registry
@@ -236,7 +292,9 @@ export class PluginAssets {
                 state: "complete",
                 ...totals({ bundles: kept }),
                 bytes: 0,
-                checkedAt: new Date().toISOString()
+                checkedAt: new Date().toISOString(),
+                bundles: listing(kept),
+                checked
             };
             return;
         }
@@ -248,6 +306,8 @@ export class PluginAssets {
                 ...totals(recorded),
                 bytes: 0,
                 checkedAt: new Date().toISOString(),
+                bundles: listing(recorded.bundles),
+                checked,
                 message: "The rest needs the server. It carries on when there is one."
             };
             return;
@@ -264,6 +324,7 @@ export class PluginAssets {
             const missing = files.filter((path) => !this.options.holds(path));
             kept[bundle.id] = {
                 fingerprint: bundle.fingerprint,
+                name: bundle.name,
                 declared: bundle.declared,
                 files: files.length,
                 held: files.length - missing.length
@@ -276,7 +337,10 @@ export class PluginAssets {
             ...totals({ bundles: kept }),
             undeclared,
             bytes: 0,
-            checkedAt: new Date().toISOString()
+            checkedAt: new Date().toISOString(),
+            bundles: listing(kept),
+            checked,
+            phase: "fetching"
         };
 
         const missingTotal = work.reduce((count, item) => count + item.missing.length, 0);
@@ -291,6 +355,21 @@ export class PluginAssets {
         let failed = 0;
         let stop: string | undefined;
         for (const { bundle, files, missing } of work) {
+            if (missing.length > 0) {
+                // Which plugin, by name, and how much of it is left — the answer to "it says copying,
+                // copying what?" A pass over fifteen bundles spends minutes here and used to say the
+                // same four words throughout.
+                this.progressState = {
+                    ...this.progressState,
+                    phase: "fetching",
+                    current: {
+                        id: bundle.id,
+                        name: bundle.name,
+                        done: files.length - missing.length,
+                        total: files.length
+                    }
+                };
+            }
             for (let at = 0; at < missing.length && !stop; at += concurrency) {
                 const chunk = missing.slice(at, at + concurrency);
                 const answers = await Promise.all(chunk.map((path) => this.fetch(path)));
@@ -315,12 +394,24 @@ export class PluginAssets {
                     // missing. Being refused another thousand times tells nobody anything.
                     stop = "The server stopped answering. It carries on from here when there is one.";
                 }
-                this.progressState = { ...this.progressState, ...totals({ bundles: kept }), bytes };
+                this.progressState = {
+                    ...this.progressState,
+                    ...totals({ bundles: kept }),
+                    bytes,
+                    bundles: listing(kept),
+                    current: {
+                        id: bundle.id,
+                        name: bundle.name,
+                        done: kept[bundle.id]!.held,
+                        total: files.length
+                    }
+                };
             }
             // Per plugin, and only for one that is now whole: its superseded generation is exactly
             // what this pass replaced, and a plugin whose files did not all arrive has an idea of what
             // it wants that is not to be pruned against.
             if (kept[bundle.id]!.held === files.length && bundle.declared) {
+                this.progressState = { ...this.progressState, phase: "pruning" };
                 this.prune(bundle.id, files);
             }
             if (stop) {
@@ -339,6 +430,8 @@ export class PluginAssets {
             undeclared,
             bytes,
             checkedAt: new Date().toISOString(),
+            bundles: listing(kept),
+            checked,
             // Named rather than rounded away: a plugin whose origin is down copies as far as it can,
             // and calling that complete would be a promise this machine cannot keep.
             ...(!complete && {
@@ -493,6 +586,28 @@ function keptFor(bundles: readonly PluginBundle[], recorded: Recorded): Record<s
         }
     }
     return kept;
+}
+
+/**
+ * The rows a panel lists, worst first.
+ *
+ * A plugin that is missing files is what somebody is looking for, so it sorts above one that is
+ * whole; within each, by name, because a list that reorders itself as numbers move is a list nobody
+ * can read down.
+ */
+function listing(bundles: Record<string, RecordedBundle>): PluginCopyBundle[] {
+    return Object.entries(bundles)
+        .map(([id, one]) => ({
+            id,
+            name: one.name ?? id,
+            files: one.files,
+            held: one.held,
+            declared: one.declared
+        }))
+        .sort((a, b) => {
+            const missing = b.files - b.held - (a.files - a.held);
+            return missing !== 0 ? missing : a.name.localeCompare(b.name);
+        });
 }
 
 /** The two numbers a panel draws, and the third it says out loud. */

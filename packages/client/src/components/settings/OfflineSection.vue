@@ -17,6 +17,7 @@ import {
     type OfflinePolicy,
     type SurvivalAnswer
 } from "@/lib/offline";
+import { ChevronDown, ChevronRight } from "@lucide/vue";
 import { homeContainer } from "@/state/containers";
 import { requestConfirmation } from "@/state/confirm";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
@@ -44,20 +45,34 @@ onUnmounted(() => stopWatching?.());
 onMounted(async () => {
     stopWatching = watchOutbox();
     await loadOfflineState();
-    // While there is anything to watch. `waiting` is included deliberately: the panel is counting
-    // down to the moment it starts again, and stopping the poll there would freeze the number.
+    /*
+     * **Always, while this panel is open** — faster while something is moving.
+     *
+     * It used to poll only when the state it had already fetched said something was happening, which
+     * cannot see a pass that *starts*: the plugin timer fires every five minutes and a change on the
+     * server can begin a walk at any moment, and both of those are precisely what somebody with this
+     * panel open is waiting to see. The panel went on showing "complete" until it was closed and
+     * reopened, which reads as a copy that has stopped.
+     *
+     * One IPC call every few seconds, against a process that is already answering the window's
+     * requests. `waiting` is included in the fast case deliberately: the panel is counting down to
+     * the moment the walk starts again, and a slow poll there would make the number jump.
+     */
+    let tick = 0;
     polling = setInterval(() => {
-        if (
+        tick += 1;
+        const moving =
             backfill.value?.state === "running" ||
             backfill.value?.state === "waiting" ||
             pluginCopy.value?.state === "copying" ||
-            // `unknown` is included for the same reason `waiting` is: the first pass runs a few
-            // seconds after the app starts, and somebody who opened this panel before it did would
-            // otherwise sit in front of "checking…" for as long as they cared to look.
             pluginCopy.value?.state === "unknown" ||
+            // A pass that is looking rather than fetching: `state` can be `complete` throughout, and
+            // the phase line is the only thing moving.
+            offlineState.value?.plugins?.phase !== undefined ||
+            outboxCount.value.waiting > 0 ||
             // A restore is one IPC call that may run for an hour; this is the only thing that draws it.
-            survivalBusy.value
-        ) {
+            survivalBusy.value;
+        if (moving || tick % 3 === 0) {
             void loadOfflineState();
         }
     }, 2000);
@@ -125,6 +140,24 @@ const receiving = computed(() => {
     };
 });
 
+/** How much, how big, how fast — as one string, so the separators keep their spaces. */
+const receivingCount = computed(() => {
+    const progress = receiving.value;
+    if (!progress) {
+        return "";
+    }
+    const parts = [progress.total ? `${progress.done} of ${progress.total}` : `${progress.done} copied`];
+    if (progress.bytes > 0) {
+        parts.push(formatBytes(progress.bytes));
+    }
+    // Only once it means something: a rate computed over two seconds of listings is noise, and a
+    // number that flickers between 0 and 4 kB/s reads as a copy that is barely moving.
+    if (rate.value !== undefined && rate.value > 1024) {
+        parts.push(`${formatBytes(rate.value)}/s`);
+    }
+    return parts.join(" · ");
+});
+
 /**
  * The state under the receiving bar, in the words of whatever it is actually doing.
  *
@@ -143,9 +176,119 @@ const receivingNote = computed(() => {
         return "Everything this account can read is on this machine. It checks again when the app starts, and every few hours.";
     }
     if (progress.state === "running") {
-        return undefined;
+        const phase = {
+            registry: "Copying the plugin registry.",
+            changes: "Reading what has changed since the last pass.",
+            walking: "Walking the tree — this is the first pass on this machine, and it copies everything.",
+            shares: "Copying a folder somebody has just shared."
+        }[progress.phase ?? "changes"];
+        // The container, when the app is new enough to name one. A title moving is what says a walk
+        // over tens of thousands of rows is progressing rather than stuck on one of them.
+        const at = progress.current?.title ? ` Now at “${progress.current.title}”.` : "";
+        return progress.phase ? `${phase}${at}` : undefined;
     }
     return progress.message;
+});
+
+/**
+ * How fast it is going, from the poll rather than from a field.
+ *
+ * Bytes are cumulative and the panel already samples them every two seconds, so a rate costs one
+ * remembered sample and no IPC at all. It is the number that answers "will this finish tonight",
+ * which neither a count nor a percentage does when the denominator is still growing.
+ */
+const sample = ref<{ at: number; bytes: number } | undefined>(undefined);
+const rate = ref<number | undefined>(undefined);
+watch(
+    () => backfill.value?.bytes,
+    (bytes) => {
+        if (bytes === undefined || backfill.value?.state !== "running") {
+            sample.value = undefined;
+            rate.value = undefined;
+            return;
+        }
+        const last = sample.value;
+        const at = Date.now();
+        if (last && at > last.at && bytes >= last.bytes) {
+            const perSecond = ((bytes - last.bytes) * 1000) / (at - last.at);
+            // Smoothed, because a pass that spends a second on listings and a second on a blob would
+            // otherwise flick between nothing and megabytes.
+            rate.value = rate.value === undefined ? perSecond : rate.value * 0.6 + perSecond * 0.4;
+        }
+        sample.value = { at, bytes };
+    }
+);
+
+/**
+ * Where the window's own code came from, which nothing has ever said out loud (ADR 0039).
+ *
+ * The app prefers the shell the server is serving and keeps a copy; a launch either confirms that
+ * copy is the build the server has — one request, and then every file off the disk — or fetches the
+ * index, or cannot ask at all. All three look identical from inside the window, and the third is the
+ * one somebody is trying to diagnose when they open this panel.
+ *
+ * **Absent means the app is older than this field**, which is a different sentence from any of the
+ * states and is said as one. The rule is CLAUDE.md's: an IPC field added after a release is optional
+ * for ever, and the shell reaches every installed app on its next launch while the main process does
+ * not.
+ */
+const shell = computed(() => offlineState.value?.shell);
+
+const shellSource = computed(() => {
+    const report = shell.value;
+    if (!report) {
+        return undefined;
+    }
+    if (report.refused) {
+        return "the installer's copy";
+    }
+    return {
+        server: "from the server",
+        cache: "from this machine",
+        bundled: "the installer's copy",
+        development: "live from a development server"
+    }[report.source];
+});
+
+/**
+ * The sentence under it: which build, when it was checked, and what this launch actually fetched.
+ *
+ * The counters are the point. "Cached" is a claim about traffic that nobody could see, and a copy
+ * that is silently re-fetching every file on every launch — a server that declares no build, so
+ * nothing can be trusted by name — looks exactly like one that is not.
+ */
+const shellNote = computed(() => {
+    const report = shell.value;
+    if (!report) {
+        return "This app is older than this panel and cannot say where its shell came from.";
+    }
+    if (report.refused) {
+        return `This server's shell needs desktop app ${report.refused.needs} and this one offers ${report.refused.have}, so the installed build is being used. Installing the new version fixes it.`;
+    }
+    if (report.source === "development") {
+        return "A development shell is served live and never kept, so this app cannot open without that server.";
+    }
+    const parts: string[] = [];
+    if (report.build) {
+        parts.push(`Build ${report.build.slice(0, 8)}${report.trusted ? ", which is the copy on this machine" : ""}`);
+    }
+    if (report.cached.files > 0) {
+        parts.push(`${report.cached.files} files kept here, ${formatBytes(report.cached.bytes)}`);
+    }
+    const served = report.served;
+    const total = served.cache + served.server + served.bundled;
+    if (total > 0) {
+        // Only the ones that answered anything: three zeroes read as a fault rather than as a launch
+        // that has not needed much yet.
+        const from = [
+            served.cache > 0 && `${served.cache} from here`,
+            served.server > 0 && `${served.server} from the server`,
+            served.bundled > 0 && `${served.bundled} from the installer`
+        ].filter((one): one is string => typeof one === "string");
+        parts.push(`this launch has served ${from.join(", ")}`);
+    }
+    const sentence = parts.length > 0 ? `${parts.join(" · ")}.` : undefined;
+    return report.message ? [sentence, report.message].filter(Boolean).join(" ") : sentence;
 });
 
 /**
@@ -187,6 +330,55 @@ const pluginCopy = computed(() => {
 });
 
 /**
+ * What the pass is doing at this moment, which is not what `state` says.
+ *
+ * `state` is about this machine — has it got everything — and stands still for minutes at a time.
+ * This is the work: asking, comparing fifteen fingerprints, fetching one named plugin. A copy that
+ * is complete and checking anyway is the ordinary case (ADR 0131) and used to be indistinguishable
+ * from one that had stopped.
+ */
+const pluginActivity = computed(() => {
+    const progress = offlineState.value?.plugins;
+    if (!progress?.phase) {
+        return undefined;
+    }
+    if (progress.phase === "fetching" && progress.current) {
+        const { name, done, total } = progress.current;
+        return `Fetching ${name} — ${done} of ${total} files.`;
+    }
+    return {
+        asking: "Asking the server what the plugins are made of.",
+        comparing: "Comparing what came back with what is here.",
+        fetching: "Fetching what has changed.",
+        pruning: "Dropping the files an upgrade superseded."
+    }[progress.phase];
+});
+
+/**
+ * The pass's own arithmetic, said in a sentence: how many bundles it asked about and how many moved.
+ *
+ * This is ADR 0131 made visible. "Checked 15 plugins; none had changed" is the cheap path working,
+ * and it is the difference between a copy that is idle and one that is idle *because there is
+ * nothing to do* — which, before this line, nothing on screen distinguished.
+ */
+const pluginChecked = computed(() => {
+    const checked = offlineState.value?.plugins?.checked;
+    if (!checked || checked.plugins === 0) {
+        return undefined;
+    }
+    const moved =
+        checked.moved === 0 ? "none had changed" : `${checked.moved} ${checked.moved === 1 ? "has" : "have"} new code`;
+    return `Checked ${checked.plugins} ${checked.plugins === 1 ? "plugin" : "plugins"}; ${moved}.`;
+});
+
+/** One row per plugin — the question a total can never answer, which is *which* one is missing. */
+const pluginBundles = computed(() => offlineState.value?.plugins?.bundles ?? []);
+const missingBundles = computed(() => pluginBundles.value.filter((bundle) => bundle.held < bundle.files));
+const showAllBundles = ref(false);
+/** Incomplete ones are always shown; the rest are behind the toggle, because fifteen rows is a list. */
+const listedBundles = computed(() => (showAllBundles.value ? pluginBundles.value : missingBundles.value));
+
+/**
  * The line under it, and the one the user asked for by name: *is it done*.
  *
  * "Complete" is said plainly and without a number, because the number is what somebody reads when
@@ -205,9 +397,12 @@ const pluginCopyNote = computed(() => {
         return copy.message;
     }
     if (copy.state === "complete") {
-        return copy.undeclared > 0
-            ? `Every plugin's code is on this machine, except ${copy.undeclared} that do not list their files — those are here as far as they have been used.`
-            : "Every plugin's code is on this machine, so what has been copied can be opened with no server.";
+        if (copy.undeclared === 0) {
+            return "Every plugin's code is on this machine, so what has been copied can be opened with no server.";
+        }
+        return copy.undeclared === 1
+            ? "Every plugin's code is on this machine, except one that does not list its files — that one is here as far as it has been used."
+            : `Every plugin's code is on this machine, except ${copy.undeclared} that do not list their files — those are here as far as they have been used.`;
     }
     return "Fetching the parts of each plugin that are loaded on demand, before they are needed.";
 });
@@ -240,11 +435,16 @@ const sending = computed(() => {
         return undefined;
     }
     const done = sendHighWater.value - sendRemaining.value;
+    // Which one is actually in flight. The queue goes out oldest first and stops at the first item
+    // that cannot leave, so this is both "what is happening" and, when it sits still, "what it is
+    // stuck on".
+    const inFlight = outboxItems.value.find((item) => item.state === "sending");
     return {
         done,
         total: sendHighWater.value,
         percent: Math.round((done / sendHighWater.value) * 100),
-        failed: outboxCount.value.failed
+        failed: outboxCount.value.failed,
+        ...(inFlight && { now: inFlight.label })
     };
 });
 
@@ -353,13 +553,19 @@ const restoring = computed(() => {
     const waiting = progress.waitingUntil
         ? Math.max(0, Math.round((Date.parse(progress.waitingUntil) - now.value) / 1000))
         : undefined;
+    const at = progress.current;
     return {
         done,
         total,
         percent: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : undefined,
         // The server's write budget is a minute long and an instance is bigger than a minute, so a
         // restore that sits still is the ordinary case and has to say so.
-        note: waiting !== undefined ? `Waiting for the server's limit — ${waiting}s.` : undefined
+        note:
+            waiting !== undefined
+                ? `Waiting for the server's limit — ${waiting}s.`
+                : at
+                  ? `${at.step === "files" ? "Sending the files of" : "Pushing"} “${at.title ?? at.id}”.`
+                  : undefined
     };
 });
 
@@ -486,11 +692,9 @@ const options = [
             <div v-if="receiving" class="flex flex-col gap-1.5" data-testid="offline-receiving">
                 <div class="flex items-baseline justify-between gap-3 text-sm">
                     <span class="font-medium">Copying from the server</span>
-                    <span class="text-xs text-muted-foreground tabular-nums">
-                        <template v-if="receiving.total">{{ receiving.done }} of {{ receiving.total }}</template>
-                        <template v-else>{{ receiving.done }} copied</template>
-                        <template v-if="receiving.bytes > 0">· {{ formatBytes(receiving.bytes) }}</template>
-                    </span>
+                    <!-- One string rather than three adjacent templates: Vue collapses the
+                         whitespace between them, so the separators came out as "9677· 48 MB". -->
+                    <span class="text-xs text-muted-foreground tabular-nums">{{ receivingCount }}</span>
                 </div>
                 <!-- No bar without a denominator: nothing has been discovered yet, and a bar drawn
                      against nothing is worse than no bar at all. -->
@@ -508,6 +712,9 @@ const options = [
                     </span>
                 </div>
                 <Progress :model-value="sending.percent" />
+                <p v-if="sending.now" class="text-xs text-muted-foreground" data-testid="offline-sending-now">
+                    Sending {{ sending.now }}.
+                </p>
                 <p v-if="sending.failed > 0" class="text-xs text-destructive">
                     {{ sending.failed }} could not be sent. They are listed below.
                 </p>
@@ -515,27 +722,101 @@ const options = [
         </div>
 
         <!--
-            The plugins' code. Its own block rather than a third bar inside the transfer group: those
-            two are about *this moment* — what is moving right now — and this is a standing statement
-            about whether the app can be opened with no server, which is true or false while nothing
-            is moving at all.
+            The code this application runs, both halves of it. Its own block rather than a third bar
+            inside the transfer group: those two are about *this moment* — what is moving right now —
+            and this is a standing statement about whether the app can be opened with no server, which
+            is true or false while nothing is moving at all.
+
+            Two rows, because they fail separately and for different reasons: the shell is one build
+            fetched from the server (ADR 0039), and the plugins are fifteen bundles of lazily loaded
+            chunks (ADR 0105). A window that opens with every plugin broken and one that does not open
+            at all are different reports, and until this block existed the panel could only speak to
+            the first.
         -->
-        <div v-if="pluginCopy" class="flex flex-col gap-1.5" data-testid="offline-plugins">
-            <div class="flex items-baseline justify-between gap-3 text-sm">
-                <span class="font-medium">Plugin code</span>
-                <span class="text-xs text-muted-foreground tabular-nums" data-testid="offline-plugins-count">
-                    <template v-if="pluginCopy.state === 'unknown'">checking…</template>
-                    <template v-else-if="pluginCopy.state === 'complete'">all {{ pluginCopy.total }} files</template>
-                    <template v-else>{{ pluginCopy.held }} of {{ pluginCopy.total }} files</template>
-                </span>
+        <div class="flex flex-col gap-4" data-testid="offline-code">
+            <div class="flex flex-col gap-1.5" data-testid="offline-shell">
+                <div class="flex items-baseline justify-between gap-3 text-sm">
+                    <span class="font-medium">This window's code</span>
+                    <span class="text-xs text-muted-foreground" data-testid="offline-shell-source">
+                        <template v-if="shellSource">{{ shellSource }}</template>
+                        <template v-else>not said</template>
+                    </span>
+                </div>
+                <p
+                    class="text-xs"
+                    :class="shell?.refused ? 'text-destructive' : 'text-muted-foreground'"
+                    data-testid="offline-shell-note"
+                >
+                    {{ shellNote }}
+                </p>
             </div>
-            <Progress
-                v-if="pluginCopy.state === 'copying' || pluginCopy.state === 'incomplete'"
-                :model-value="pluginCopy.percent"
-            />
-            <p class="text-xs text-muted-foreground" data-testid="offline-plugins-note">
-                {{ pluginCopyNote }}
-            </p>
+
+            <div v-if="pluginCopy" class="flex flex-col gap-1.5" data-testid="offline-plugins">
+                <div class="flex items-baseline justify-between gap-3 text-sm">
+                    <span class="font-medium">Plugin code</span>
+                    <span class="text-xs text-muted-foreground tabular-nums" data-testid="offline-plugins-count">
+                        <template v-if="pluginCopy.state === 'unknown'">checking…</template>
+                        <template v-else-if="pluginCopy.state === 'complete'">
+                            all {{ pluginCopy.total }} files
+                        </template>
+                        <template v-else>{{ pluginCopy.held }} of {{ pluginCopy.total }} files</template>
+                    </span>
+                </div>
+                <Progress
+                    v-if="pluginCopy.state === 'copying' || pluginCopy.state === 'incomplete'"
+                    :model-value="pluginCopy.percent"
+                />
+                <p class="text-xs text-muted-foreground" data-testid="offline-plugins-note">
+                    {{ pluginCopyNote }}
+                </p>
+                <!-- What the pass is doing right now, and what it worked out. Both are absent in an
+                     app older than the fields, and neither is drawn then. -->
+                <p v-if="pluginActivity" class="text-xs text-muted-foreground" data-testid="offline-plugins-activity">
+                    {{ pluginActivity }}
+                </p>
+                <p
+                    v-else-if="pluginChecked"
+                    class="text-xs text-muted-foreground"
+                    data-testid="offline-plugins-checked"
+                >
+                    {{ pluginChecked }}
+                </p>
+
+                <!-- Which plugin, not how many files. A row per bundle that is missing something,
+                     always; the rest behind a toggle, because fifteen complete rows is a list nobody
+                     is reading. -->
+                <div v-if="pluginBundles.length > 0" class="flex flex-col gap-1">
+                    <button
+                        type="button"
+                        class="flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                        data-testid="offline-plugins-toggle"
+                        @click="showAllBundles = !showAllBundles"
+                    >
+                        <component :is="showAllBundles ? ChevronDown : ChevronRight" class="size-3" />
+                        {{
+                            showAllBundles
+                                ? "Hide the plugins"
+                                : `${pluginBundles.length} ${pluginBundles.length === 1 ? "plugin" : "plugins"}`
+                        }}
+                    </button>
+                    <div
+                        v-for="bundle in listedBundles"
+                        :key="bundle.id"
+                        class="flex items-baseline justify-between gap-3 text-xs"
+                        :data-complete="bundle.held === bundle.files || undefined"
+                        data-testid="offline-plugin-row"
+                    >
+                        <span class="truncate" :class="bundle.held < bundle.files && 'text-foreground'">
+                            {{ bundle.name }}
+                        </span>
+                        <span class="shrink-0 tabular-nums text-muted-foreground">
+                            <template v-if="bundle.held === bundle.files">{{ bundle.files }} files</template>
+                            <template v-else>{{ bundle.held }} of {{ bundle.files }}</template>
+                            <template v-if="!bundle.declared"> · files not listed</template>
+                        </span>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>
@@ -560,14 +841,20 @@ const options = [
                 data-testid="outbox-item"
             >
                 <div class="min-w-0">
-                    <p class="truncate text-sm">
-                        {{ item.action === "send" ? "Message" : item.action }} · written {{ when(item.queuedAt) }}
-                    </p>
+                    <!-- The label the queue has held all along: "New document", "Rename", "Message".
+                         The panel used to read a field the main process has never sent, so every row
+                         began with nothing. -->
+                    <p class="truncate text-sm">{{ item.label }} · written {{ when(item.queuedAt) }}</p>
                     <p v-if="item.failure" class="truncate text-xs text-destructive">
                         {{ item.failure }}
                     </p>
                     <p v-else class="text-xs text-muted-foreground">
-                        {{ item.attempts === 0 ? "Waiting for a connection" : `Waiting — tried ${item.attempts}×` }}
+                        <template v-if="item.state === 'sending'">Sending now</template>
+                        <template v-else-if="item.attempts === 0">Waiting for a connection</template>
+                        <template v-else>Waiting — tried {{ item.attempts }}×</template>
+                        <!-- The call it will make. A queue of requests says what it will do by naming
+                             them, and this is the line somebody reads when the label is not enough. -->
+                        · <span class="font-mono">{{ item.method }} {{ item.path }}</span>
                     </p>
                 </div>
                 <div class="flex shrink-0 gap-1">

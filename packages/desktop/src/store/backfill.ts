@@ -140,6 +140,24 @@ export interface BackfillProgress {
     resumesAt?: string;
     /** What it is waiting for, or why it stopped. Always set when it is not simply running. */
     message?: string;
+    /**
+     * Which kind of work this is, which the numbers cannot say.
+     *
+     * A pass over a copy that already exists reads the change feed and usually finishes in a second
+     * (ADR 0125); the first pass on a machine walks the whole tree and takes as long as it takes.
+     * Both report `running` with containers ticking up, and from outside they were the same thing —
+     * so "it is still going after ten minutes" had no answer, when the answer is that this is the
+     * first pass and it is walking an instance.
+     */
+    phase?: "registry" | "changes" | "walking" | "shares";
+    /**
+     * The container being copied at this moment.
+     *
+     * Six go out at once, so this is the most recent of them rather than the only one — which is what
+     * a person reading a progress line wants anyway: not a list, but evidence that it is moving and
+     * whereabouts it has got to.
+     */
+    current?: { id: string; title?: string };
 }
 
 export interface BackfillOptions {
@@ -381,7 +399,7 @@ export class Backfill {
             .then(() => {
                 if (this.cancelled) {
                     this.report({
-                        ...this.progressState,
+                        ...this.finished(),
                         state: "idle",
                         finishedAt: new Date().toISOString(),
                         message: this.standDown ?? "Stopped. It carries on from here next time."
@@ -390,7 +408,7 @@ export class Backfill {
                 }
                 this.options.store.setMeta(completedAtKey, new Date().toISOString());
                 this.options.store.setMeta(walkKey, String(walkVersion));
-                this.report({ ...this.progressState, state: "done", finishedAt: new Date().toISOString() });
+                this.report({ ...this.finished(), state: "done", finishedAt: new Date().toISOString() });
                 this.options.log.info(
                     {
                         containers: this.progressState.containers,
@@ -403,7 +421,7 @@ export class Backfill {
             .catch((error: unknown) => {
                 this.options.log.warn({ err: error }, "the local copy could not finish its pass");
                 this.report({
-                    ...this.progressState,
+                    ...this.finished(),
                     state: "failed",
                     finishedAt: new Date().toISOString(),
                     message: error instanceof Error ? error.message : String(error)
@@ -412,6 +430,20 @@ export class Backfill {
             .finally(() => {
                 this.running = false;
             });
+    }
+
+    /**
+     * The progress a pass has left behind, with the two live fields taken off it.
+     *
+     * `current` and `phase` are statements about work in flight, and a finished pass has none — a
+     * panel that went on naming the last container copied would say the walk was on it for as long
+     * as the app ran.
+     */
+    private finished(): BackfillProgress {
+        const settled = { ...this.progressState };
+        delete settled.current;
+        delete settled.phase;
+        return settled;
     }
 
     /** Ends the pass wherever it has got to. What it has already copied stays copied. */
@@ -446,12 +478,15 @@ export class Backfill {
         // machine the copy held no registry at all and no plugin action could ever be deferred
         // (ADR 0131). It is also the smaller answer, and the one the shell itself asks for, so this
         // warms the row the shell will read rather than a second one beside it.
+        this.report({ ...this.progressState, phase: "registry" });
         await this.fetch(url("pluginRuntime"));
 
         if (this.standing() > 0) {
+            this.report({ ...this.progressState, phase: "changes" });
             await this.catchUp();
             return;
         }
+        this.report({ ...this.progressState, phase: "walking" });
         await this.initial();
     }
 
@@ -751,6 +786,10 @@ export class Backfill {
      * document, so that one is not asked for.
      */
     private async visit(container: WalkedContainer): Promise<WalkedContainer[]> {
+        this.report({
+            ...this.progressState,
+            current: { id: container.id, ...(container.title && { title: container.title }) }
+        });
         const [children] = await Promise.all([
             this.children(container.id),
             // The §5 projection, which is also what the offline index reads (ADR 0044). It is the one

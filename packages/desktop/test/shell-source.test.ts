@@ -377,3 +377,79 @@ describe("the shell source", () => {
         expect(answer.body()).toContain("<!doctype html>");
     });
 });
+
+/**
+ * What the app can say about its own code, which until now was nothing.
+ *
+ * Every fact here was already in this class and never left it: which build the server declared,
+ * whether the cache is that build's, how much is on the disk, and where each file served this launch
+ * came from. The last one is the load-bearing one — "cached" is a claim about traffic, and a copy
+ * that is quietly re-fetching everything on every launch looks exactly like one that is not.
+ */
+describe("what the shell source reports", () => {
+    it("says the cache is the build the server has, once the stamp matches", async () => {
+        const first = source();
+        await first.refresh();
+        await first.serve("/", capture().response);
+        await first.serve("/theme.js", capture().response);
+
+        // A second launch of the same build: the stamp matches, so both files come off this machine.
+        const second = source();
+        await second.refresh();
+        await second.serve("/", capture().response);
+        await second.serve("/theme.js", capture().response);
+
+        const report = second.report();
+        expect(report.source).toBe("cache");
+        expect(report.trusted).toBe(true);
+        expect(report.build).toBeTruthy();
+        expect(report.checkedAt).toBeTruthy();
+        // Both files came off this machine, which is the whole claim the stamp makes.
+        expect(report.served).toEqual({ cache: 2, server: 0, bundled: 0 });
+        expect(report.cached.files).toBeGreaterThan(0);
+        expect(report.cached.bytes).toBeGreaterThan(0);
+    });
+
+    it("says the files came from the server on a launch that had to fetch them", async () => {
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/theme.js", capture().response);
+
+        const report = shell.report();
+        expect(report.source).toBe("server");
+        expect(report.served.server).toBe(1);
+        expect(report.served.cache).toBe(0);
+    });
+
+    it("names the installer's copy, and why, when the server's shell needs a newer app", async () => {
+        contract = nativeContract + 1;
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/", capture().response);
+
+        const report = shell.report();
+        expect(report.source).toBe("bundled");
+        expect(report.refused).toEqual({ needs: nativeContract + 1, have: nativeContract });
+        expect(report.served.bundled).toBe(1);
+        expect(report.message).toContain("needs desktop app");
+    });
+
+    it("says a development shell is not kept", async () => {
+        indexHtml = viteShell;
+        const shell = source();
+        await shell.refresh();
+
+        expect(shell.report().source).toBe("development");
+        expect(shell.report().cached.files).toBe(0);
+    });
+
+    it("says the server could not be reached, rather than nothing", async () => {
+        session.setServerUrl("http://127.0.0.1:1");
+        const shell = source();
+        await shell.refresh();
+
+        const report = shell.report();
+        expect(report.source).toBe("bundled");
+        expect(report.message).toContain("could not be reached");
+    });
+});

@@ -56,6 +56,14 @@ export interface RestoreProgress {
     total: number;
     /** While the server's budget is spent: when it refills, so a panel can count down. */
     waitingUntil?: string;
+    /**
+     * The container being pushed at this moment, and what is being pushed about it.
+     *
+     * A restore is one IPC call that runs for an hour against a rate limit, so what a person watching
+     * it needs is not only how far along it is but that it is still moving. `files` is the slow half:
+     * a container is one small POST, and its attachments are the megabytes.
+     */
+    current?: { id: string; title?: string; step: "container" | "files" };
 }
 
 export interface RestoreOptions {
@@ -128,6 +136,8 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
         // is where it goes instead, which is a flatter tree than the old one and is not a lost
         // container.
         const parentId = container.parentId && present.has(container.parentId) ? container.parentId : rootId;
+        progress.current = { id: container.id, ...(container.title && { title: container.title }), step: "container" };
+        options.onProgress?.(progress);
 
         try {
             const response = await budget.send(() =>
@@ -177,7 +187,16 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
                 }
             }
             options.onRestored?.(container.id);
-            for (const blob of filesFor.get(container.id) ?? []) {
+            const files = filesFor.get(container.id) ?? [];
+            if (files.length > 0) {
+                progress.current = {
+                    id: container.id,
+                    ...(container.title && { title: container.title }),
+                    step: "files"
+                };
+                options.onProgress?.(progress);
+            }
+            for (const blob of files) {
                 try {
                     await upload(blob, options, budget);
                     progress.files += 1;
@@ -195,6 +214,9 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
     }
 
     progress.waitingUntil = undefined;
+    // Nothing is in flight any more, and a line naming the last container pushed would read as one
+    // that is still being pushed.
+    progress.current = undefined;
     log.info(
         {
             created: progress.created,

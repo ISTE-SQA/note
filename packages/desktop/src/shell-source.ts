@@ -78,6 +78,49 @@ interface Answer {
     type: string;
 }
 
+/**
+ * What the app is running, and where it got it — the other half of the code check.
+ *
+ * The plugin copy has said how much of the plugins' code is here since ADR 0105; **the shell's own
+ * code said nothing at all**, and it is the half that decides whether a window opens. Everything
+ * here was already known to this class and thrown away: which build the server declared, whether the
+ * cache is that build's, how much of it is on the disk, and — the one that answers "is this app
+ * actually using its copy?" — where each file served this launch came from.
+ *
+ * It is a *report*, not a state machine: nothing branches on it. See `OfflineSection.vue`.
+ */
+export interface ShellReport {
+    /**
+     * Where the shell is coming from **now**, which is not the same as where it came from once.
+     *
+     * `server` is the ordinary online launch; `cache` is this machine's copy of a build the server
+     * confirmed, or the only thing there is when the server did not answer; `bundled` is the
+     * installer's floor, which is what a refused contract or an empty cache falls back to;
+     * `development` is a Vite shell, used live and never written down.
+     */
+    source: "server" | "cache" | "bundled" | "development";
+    /** The build the server declared in `native-contract.json`, if it declared one. */
+    build?: string;
+    /**
+     * Whether the cache was filled from the build the server is serving.
+     *
+     * This is the whole of the launch's cheap path: a matching stamp means every file may be served
+     * from the disk without asking, and a person looking at a slow launch wants to know which of the
+     * two happened.
+     */
+    trusted: boolean;
+    /** When `refresh()` last asked the server. Absent until it has. */
+    checkedAt?: string;
+    /** What this machine holds for this server, in files and bytes. */
+    cached: { files: number; bytes: number };
+    /** Set when the server's shell needs a newer installer than this one (ADR 0039). */
+    refused?: { needs: number; have: number };
+    /** Files answered this launch, by where the answer came from. The evidence for `source`. */
+    served: { cache: number; server: number; bundled: number };
+    /** What happened, when what happened is not simply "it worked". */
+    message?: string;
+}
+
 /** Where the cache remembers what each file was served as. */
 const typeIndexName = ".note-types.json";
 /** Where it remembers which build it was filled from. See {@link ShellSource.trusted}. */
@@ -118,12 +161,100 @@ export class ShellSource {
     private unreachableUntil = 0;
     private readonly typeIndex = new Map<string, Record<string, string>>();
     private checked = false;
+    /** What the last `refresh()` found, for {@link report}. */
+    private lastCheck: { at: string; build?: string; message?: string } | undefined;
+    /** Files answered this launch, by source. Counted where the answer is produced. */
+    private readonly served = { cache: 0, server: 0, bundled: 0 };
+    /** The last measurement of the cache directory, and when it was taken. See {@link report}. */
+    private measured: { at: number; files: number; bytes: number } | undefined;
 
     constructor(private readonly options: ShellSourceOptions) {}
 
     /** Whether the app is running its bundled shell because the server's wanted a newer installer. */
     get outdated(): { needs: number; have: number } | undefined {
         return this.refused ? { needs: this.refused.needs, have: nativeContract } : undefined;
+    }
+
+    /**
+     * What this launch did about the shell, for somebody looking rather than for anything to branch on.
+     *
+     * `source` is a reading of the same facts the class already keeps, in the order they decide the
+     * question: a development shell is never written down; a refused contract means the installer's
+     * copy whatever else is true; a stamp that matched means every file is answered off this disk
+     * without asking; otherwise the server was asked and answered, or it was not and what is here is
+     * all there is. `served` is the evidence underneath — three counters that say where the files
+     * actually came from — because the whole point of the stamp is a claim about traffic that nobody
+     * could previously see.
+     */
+    report(): ShellReport {
+        const refused = this.outdated;
+        const cached = this.measure();
+        /*
+         * **Where most of this window's code actually came from**, and only failing that what the
+         * launch's check implies.
+         *
+         * The first spelling read `trusted` as "from the cache", which is wrong on the one launch
+         * that matters most: the launch that *fills* the cache confirms the build and then fetches
+         * every file from the server. A stamp is a statement about the next launch.
+         */
+        const answered = Object.entries(this.served).sort(([, a], [, b]) => b - a)[0];
+        const source = this.development
+            ? "development"
+            : refused
+              ? "bundled"
+              : answered && answered[1] > 0
+                ? (answered[0] as "cache" | "server" | "bundled")
+                : this.trusted || cached.files > 0
+                  ? "cache"
+                  : this.lastCheck?.build
+                    ? "server"
+                    : "bundled";
+        return {
+            source,
+            trusted: this.trusted,
+            cached,
+            served: { ...this.served },
+            ...(this.lastCheck?.build && { build: this.lastCheck.build }),
+            ...(this.lastCheck && { checkedAt: this.lastCheck.at }),
+            ...(refused && { refused }),
+            ...(this.lastCheck?.message && { message: this.lastCheck.message }),
+            ...(!this.checked && { message: "The server has not been asked yet." })
+        };
+    }
+
+    /**
+     * How much of this server's shell is on the disk.
+     *
+     * Measured rather than counted as it goes, because files arrive by three paths and leave by two
+     * and a counter kept alongside would be a second truth to get wrong. It is a few hundred entries,
+     * and the panel that asks polls every two seconds, so the answer is held for a moment.
+     */
+    private measure(): { files: number; bytes: number } {
+        if (this.measured && Date.now() - this.measured.at < 5000) {
+            return { files: this.measured.files, bytes: this.measured.bytes };
+        }
+        const dir = this.cacheDir();
+        const total = { files: 0, bytes: 0 };
+        const walk = (at: string): void => {
+            for (const entry of readdirSync(at, { withFileTypes: true })) {
+                const path = join(at, entry.name);
+                if (entry.isDirectory()) {
+                    walk(path);
+                } else if (entry.name !== typeIndexName && entry.name !== stampName) {
+                    total.files += 1;
+                    total.bytes += statSync(path).size;
+                }
+            }
+        };
+        if (dir && existsSync(dir)) {
+            try {
+                walk(dir);
+            } catch (error) {
+                this.options.log.debug({ err: error, dir }, "could not measure the shell cache");
+            }
+        }
+        this.measured = { at: Date.now(), ...total };
+        return total;
     }
 
     /**
@@ -136,6 +267,7 @@ export class ShellSource {
         this.checked = true;
         const server = this.options.session.serverUrl();
         if (!server) {
+            this.lastCheck = { at: new Date().toISOString(), message: "No server is configured yet." };
             return;
         }
         try {
@@ -143,6 +275,10 @@ export class ShellSource {
             const needs = declaredContract(contract);
             if (needs > nativeContract) {
                 this.refused = { needs };
+                this.lastCheck = {
+                    at: new Date().toISOString(),
+                    message: `This server's shell needs desktop app ${needs}; this one offers ${nativeContract}.`
+                };
                 this.options.log.warn(
                     { needs, have: nativeContract },
                     "the server's shell needs a newer desktop app; using the bundled one"
@@ -161,12 +297,18 @@ export class ShellSource {
             if (build && build === this.stamp()) {
                 this.development = false;
                 this.trusted = true;
+                this.lastCheck = { at: new Date().toISOString(), build };
                 this.options.log.info({ build }, "the server is serving the shell this machine has");
                 return;
             }
 
             const html = await this.fetchText(new URL("/index.html", server), 4000);
             if (!html) {
+                this.lastCheck = {
+                    at: new Date().toISOString(),
+                    ...(build && { build }),
+                    message: "The server did not answer for the shell. What is here is being used."
+                };
                 return;
             }
             if (isDevelopmentShell(html)) {
@@ -184,10 +326,19 @@ export class ShellSource {
                 this.trusted = true;
             }
             this.write("/index.html", Buffer.from(html, "utf8"), "text/html; charset=utf-8");
+            this.lastCheck = {
+                at: new Date().toISOString(),
+                ...(build && { build }),
+                ...(build ? {} : { message: "This server declares no build, so every file is asked about." })
+            };
             this.options.log.info({ ...(build && { build }) }, "refreshed the shell from the server");
         } catch (error) {
             // Nothing else this launch should wait on the same address to fail again.
             this.unreachableUntil = Date.now() + unreachableFor;
+            this.lastCheck = {
+                at: new Date().toISOString(),
+                message: "The server could not be reached, so this machine's own copy is being used."
+            };
             this.options.log.info({ err: error }, "could not reach the server for the shell; using what is here");
         }
     }
@@ -206,6 +357,10 @@ export class ShellSource {
             this.development = true;
             this.options.log.info("the server is a development server; its shell is used live and never cached");
         }
+        this.lastCheck = {
+            at: new Date().toISOString(),
+            message: "This server runs a development shell, which is used live and never kept."
+        };
         const dir = this.cacheDir();
         if (!dir || !existsSync(dir)) {
             return;
@@ -338,6 +493,7 @@ export class ShellSource {
             this.developmentServer();
             return undefined;
         }
+        this.served.cache += 1;
         return { bytes, type: this.types(dir)[key] ?? contentType(key) };
     }
 
@@ -362,6 +518,7 @@ export class ShellSource {
             const bytes = Buffer.from(await response.arrayBuffer());
             const type = response.headers.get("content-type") ?? contentType(pathname);
             this.write(pathname, bytes, type);
+            this.served.server += 1;
             return { bytes, type };
         } catch {
             this.unreachableUntil = Date.now() + unreachableFor;
@@ -375,9 +532,13 @@ export class ShellSource {
             return undefined;
         }
         const file = join(this.options.bundled, key.replaceAll("/", sep));
+        if (!existsSync(file)) {
+            return undefined;
+        }
+        this.served.bundled += 1;
         // Nobody sent this one, so its name is all there is to go on — which is safe, because the
         // installer's copy is a built shell and a built shell has an extension on everything.
-        return existsSync(file) ? { bytes: readFileSync(file), type: contentType(key) } : undefined;
+        return { bytes: readFileSync(file), type: contentType(key) };
     }
 
     private write(pathname: string, bytes: Buffer, type: string): void {

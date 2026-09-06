@@ -189,6 +189,7 @@ export class PluginRegistry {
             return [
                 {
                     id: row.id,
+                    name: manifestOf(row).name,
                     version: row.version,
                     fingerprint: fingerprintOf(files),
                     // `files`, and not `css` as well: a stylesheet is one more thing the entry pulls

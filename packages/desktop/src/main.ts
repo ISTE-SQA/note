@@ -811,7 +811,7 @@ function registerHandlers(): void {
         } else if (request.action === "send") {
             await courier?.drain();
         }
-        return { ok: true, items: outbox.all(), count: outbox.count() };
+        return { ok: true, items: outbox.visible(), count: outbox.count() };
     });
 
     ipcMain.handle("note:offline", (_event, next: unknown) => {
@@ -857,7 +857,11 @@ function registerHandlers(): void {
             // A restore in flight, if there is one. A field added to an IPC answer after 1.0.0 is
             // optional for ever — an older shell simply does not draw it (CLAUDE.md, "Releasing") —
             // and the fields here are 1.0.0's own, which every shell that can load at all expects.
-            restore: restoring ? { ...restoring } : null
+            restore: restoring ? { ...restoring } : null,
+            // And the *other* code check: the shell's own. It is reported here rather than through
+            // `note:info`, which is asked once, because this is the answer a panel polls — and where
+            // the shell comes from is a thing that moves during a launch, not a fact about it.
+            shell: shellSource?.report() ?? null
         };
     });
 

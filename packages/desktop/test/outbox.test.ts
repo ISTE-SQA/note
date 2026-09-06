@@ -245,3 +245,34 @@ describe("when there is a network again", () => {
         ]);
     });
 });
+
+/**
+ * What the queue tells the window it is holding.
+ *
+ * The panel under "Waiting to send" is a promise being kept — somebody pressed Send with no network
+ * and was told it would go — and until 2026-09-06 every line of it began with `undefined`. The label
+ * was in the table the whole time; the main process sent the raw row, and the shell's type named a
+ * field that has never existed. This is the shape the window is actually given.
+ */
+describe("what the window is told is waiting", () => {
+    it("carries the label somebody would read, and the call it will make", async () => {
+        session.setServerUrl("http://127.0.0.1:1");
+        await rpc("dev.note.mail", {
+            containerId: "01a0-account",
+            action: "send",
+            payload: { to: "someone@example.test" }
+        });
+
+        const [item] = outbox.visible();
+        expect(item?.label).toBe("Message");
+        expect(item?.method).toBe("POST");
+        expect(item?.path).toContain("dev.note.mail");
+        expect(item?.state).toBe("waiting");
+        expect(item?.containerId).toBe("01a0-account");
+
+        // And not the body it is holding: the payload is somebody's message, nothing in the panel
+        // reads it, and a queue of them is a copy of that content in a second process for no reason.
+        expect(item).not.toHaveProperty("payload");
+        expect(item).not.toHaveProperty("key");
+    });
+});

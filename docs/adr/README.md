@@ -170,3 +170,4 @@ Nothing outstanding.
 | [0129](0129-the-images-come-from-the-projects-registry.md)                 | The images come from the project's registry                                               | accepted   |
 | [0130](0130-one-point-zero-is-the-floor.md)                                | 1.0.0 is the floor                                                                        | accepted   |
 | [0131](0131-a-cache-asks-what-changed.md)                                  | A cache asks what changed, not what it has                                                | accepted   |
+| [0132](0132-a-copy-says-what-it-is-doing.md)                               | A copy says what it is doing, not that it is doing something                              | accepted   |

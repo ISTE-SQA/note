@@ -39,6 +39,17 @@ export interface BackfillProgress {
     resumesAt?: string;
     /** What it is waiting for, or why it stopped. Never absent when the state is not `running`. */
     message?: string;
+    /**
+     * Which kind of work a running pass is doing. Absent from an app older than this field.
+     *
+     * The first pass on a machine walks the whole instance; every pass after it reads a change feed
+     * and is usually over in a second (ADR 0125). Both say `running` with the same numbers ticking,
+     * and only this tells them apart — which is the difference between "this is taking a long time"
+     * and "this is the one that takes a long time".
+     */
+    phase?: "registry" | "changes" | "walking" | "shares";
+    /** The container being copied at this moment, when the app is new enough to say. */
+    current?: { id: string; title?: string };
 }
 
 /**
@@ -58,6 +69,49 @@ export interface PluginCopyProgress {
     undeclared: number;
     bytes: number;
     checkedAt?: string;
+    message?: string;
+    /** What the pass is doing, as against how this machine stands. Absent from an older app. */
+    phase?: "asking" | "comparing" | "fetching" | "pruning";
+    /** How many bundles the pass asked about, and how many of them had moved (ADR 0131). */
+    checked?: { plugins: number; moved: number };
+    /** The plugin being fetched at this moment. */
+    current?: { id: string; name: string; done: number; total: number };
+    /** One row per plugin: what it is made of, and how much of it is here. */
+    bundles?: PluginCopyBundle[];
+}
+
+/** One plugin's bundle, as this machine's copy of it stands. */
+export interface PluginCopyBundle {
+    id: string;
+    name: string;
+    files: number;
+    held: number;
+    declared: boolean;
+}
+
+/**
+ * Where the shell itself comes from, which is the other half of the code check (ADR 0039).
+ *
+ * The plugin copy has said how much of the plugins' code is here since ADR 0105. This says the same
+ * about the code that draws the window — a launch either confirmed that the cache is the build the
+ * server is serving, or fetched it, or could not ask and is running what it had.
+ *
+ * Optional on {@link OfflineState}, because it was added after 1.0.0: an app that does not answer it
+ * is not an app whose shell is missing, it is one that cannot say (CLAUDE.md, "Releasing").
+ */
+export interface ShellReport {
+    source: "server" | "cache" | "bundled" | "development";
+    /** The build the server declared, if it declared one. */
+    build?: string;
+    /** Whether this machine's copy was confirmed to be that build — the launch's cheap path. */
+    trusted: boolean;
+    checkedAt?: string;
+    /** What this machine holds for this server. */
+    cached: { files: number; bytes: number };
+    /** Set when the server's shell needs a newer installer than this one. */
+    refused?: { needs: number; have: number };
+    /** Files answered this launch, by where they came from. The evidence under `source`. */
+    served: { cache: number; server: number; bundled: number };
     message?: string;
 }
 
@@ -90,14 +144,30 @@ export interface OfflineState {
      * installed app would have.
      */
     restore: RestoreProgress | null;
+    /**
+     * What this launch did about the shell's own code, or absent in an app older than the field.
+     *
+     * Not `null` for "nothing to report": there is always something to report about where the window
+     * came from, so an absence here means the app could not say and the panel says exactly that.
+     */
+    shell?: ShellReport;
 }
 
 /** One thing waiting to be sent (ADR 0043). */
 export interface OutboxItem {
     id: string;
-    pluginId: string;
+    /**
+     * What it is, in the words of whoever queued it: "New document", "Rename", "Message".
+     *
+     * It has been in the queue's own table since the outbox was written and did not reach the window
+     * until 2026-09-06 — the main process sent the whole row and this type named a field called
+     * `action` that no row has ever had, so every line in the panel began with `undefined`.
+     */
+    label: string;
     containerId: string;
-    action: string;
+    /** The request that will be made. A queue of calls says what it will do by naming them. */
+    method: string;
+    path: string;
     state: "waiting" | "sending" | "failed";
     attempts: number;
     /** When the person pressed Send. What goes out later carries the time it went, not this one. */
@@ -151,6 +221,8 @@ export interface RestoreProgress {
     total: number;
     /** When the server's write budget refills, while the push is waiting for it. */
     waitingUntil?: string;
+    /** The container being pushed at this moment, when the app is new enough to say. */
+    current?: { id: string; title?: string; step: "container" | "files" };
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -192,7 +264,14 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             plugins: answer.plugins,
             account: answer.account,
             others: answer.others,
-            restore: answer.restore
+            restore: answer.restore,
+            // Copied across only when the app sent one, which is what makes its absence mean "this
+            // app cannot say" rather than "there is nothing to say". Listing the fields by hand is
+            // deliberate — the answer comes from another process — and it is also how this went
+            // wrong once already: a field added to the IPC answer and to the type, and not to this
+            // literal, reached the panel as `undefined` and drew the older-app sentence on an app
+            // that had just sent it.
+            ...(answer.shell && { shell: answer.shell })
         };
         return undefined;
     } catch (error) {

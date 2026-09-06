@@ -49,6 +49,19 @@ export interface OutboxItem {
     failure?: string;
 }
 
+/** One queued item, as the window sees it. See {@link Outbox.visible}. */
+export interface OutboxView {
+    id: string;
+    label: string;
+    containerId: string;
+    method: string;
+    path: string;
+    state: OutboxState;
+    attempts: number;
+    queuedAt: number;
+    failure?: string;
+}
+
 const schema = `
 create table if not exists outbox (
     id text primary key,
@@ -121,6 +134,33 @@ export class Outbox {
 
     all(): OutboxItem[] {
         return this.read("select * from outbox order by queued_at asc");
+    }
+
+    /**
+     * The queue as the **window** should see it.
+     *
+     * `label` is the whole reason this exists. It has been a column since the outbox was written —
+     * "New document", "Rename", "Delete Q3 summary", "Message" — and what went over IPC was
+     * {@link all}, from which the settings panel read a field called `action` that no row has ever
+     * had. Every line under "Waiting to send" therefore began with nothing at all: a queue whose
+     * entire purpose is to say what it is holding said only when it was written.
+     *
+     * The request goes with it, because a queue of calls is what this is and "what will it do" is
+     * answered exactly by a method and a path. The **payload does not**: it is the content of
+     * somebody's message, it can be large, and nothing in the window reads it.
+     */
+    visible(): OutboxView[] {
+        return this.all().map((item) => ({
+            id: item.id,
+            label: item.label,
+            containerId: item.containerId,
+            method: item.method,
+            path: item.path,
+            state: item.state,
+            attempts: item.attempts,
+            queuedAt: item.queuedAt,
+            ...(item.failure && { failure: item.failure })
+        }));
     }
 
     count(): { waiting: number; failed: number } {

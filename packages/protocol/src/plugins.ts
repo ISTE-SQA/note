@@ -710,6 +710,11 @@ export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;
  */
 export const pluginBundleSchema = z.object({
     id: z.string(),
+    /**
+     * The manifest's display name, so a copy that is fetching one can say *which* — "Table" rather
+     * than `dev.note.table`. The id is what everything keys by; this is what a person reads.
+     */
+    name: z.string(),
     /** The manifest's own version. A label for a person; `fingerprint` is what a cache compares. */
     version: z.string(),
     /** Of the proxied paths below, in order. Opaque, and never parsed. */

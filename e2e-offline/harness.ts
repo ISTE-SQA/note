@@ -112,7 +112,17 @@ export const bridgeScript = `
             others: 0,
             backfill: null,
             plugins: null,
-            restore: null
+            restore: null,
+            // Where the window's code came from, which the real app answers on every poll. A stub
+            // that left it out would put the panel into its "this app is too old to say" branch,
+            // which is a statement about an app this harness is not pretending to be.
+            shell: {
+                source: "cache",
+                trusted: true,
+                build: "harness-build",
+                cached: { files: 0, bytes: 0 },
+                served: { cache: 0, server: 0, bundled: 0 }
+            }
         }),
         outbox: async () => ({ ok: true, items: [] }),
         onOutboxChanged: () => () => {},

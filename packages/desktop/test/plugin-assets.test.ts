@@ -10,7 +10,7 @@ import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
-import { PluginAssets } from "../src/store/plugin-assets.js";
+import { PluginAssets, type PluginCopyProgress } from "../src/store/plugin-assets.js";
 
 /**
  * The plugins' own code, copied before anything needs it (ADR 0105).
@@ -37,6 +37,7 @@ const box = {
 const freshRegistry = () => [
     {
         id: "dev.note.document",
+        name: "Document",
         enabled: true,
         frontend: {
             entry: "/assets/index-aaaa1111.js",
@@ -44,10 +45,11 @@ const freshRegistry = () => [
             files: ["/assets/index-aaaa1111.js", "/assets/rust-bbbb2222.js", "/assets/style-cccc3333.css"]
         }
     },
-    { id: "dev.note.probe", enabled: true, frontend: { entry: "/assets/probe-dddd4444.js" } },
+    { id: "dev.note.probe", name: "Probe", enabled: true, frontend: { entry: "/assets/probe-dddd4444.js" } },
     // Disabled: it serves nothing, so nothing should be asked of it.
     {
         id: "dev.note.off",
+        name: "Off",
         enabled: false,
         frontend: { entry: "/assets/off-eeee5555.js", files: ["/assets/off-eeee5555.js"] }
     }
@@ -80,6 +82,7 @@ function bundlesAnswer(query: string): unknown[] {
             );
             return {
                 id: row.id,
+                name: row.name,
                 version: "1.0.0",
                 fingerprint: createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 16),
                 declared: declared.length > 0,
@@ -101,6 +104,15 @@ let answering = true;
 let limiting = false;
 /** Every path the server was asked for, so a second pass can be shown to ask for nothing. */
 let asked: string[] = [];
+/**
+ * What the pass was reporting **while** it was fetching, captured on the first asset request.
+ *
+ * The end of a pass has no `current` and no `phase` by design — nothing is happening any more — so
+ * the only honest way to test the live half is to look at it from inside the fetch it is doing.
+ */
+let whileFetching: PluginCopyProgress | undefined;
+/** The pass {@link pass} made last, which is the one a fetch belongs to. */
+let watched: PluginAssets;
 /** What the socket has been told the registry is at. `undefined` is "nothing has said yet". */
 let announced: number | undefined = 100;
 /** Where a pass writes down what it learned. In the store's `meta`, as the app wires it. */
@@ -110,6 +122,7 @@ beforeEach(async () => {
     answering = true;
     limiting = false;
     asked = [];
+    whileFetching = undefined;
     announced = 100;
     registryRows = freshRegistry();
     upstream = createServer((request, response) => {
@@ -131,6 +144,7 @@ beforeEach(async () => {
                 response.end(JSON.stringify({ code: "rate_limited" }));
                 return;
             }
+            whileFetching ??= watched.progress();
             response.writeHead(200, { "content-type": "text/javascript" });
             response.end(`// ${asset[1]}${asset[2]}`);
             return;
@@ -165,9 +179,14 @@ afterEach(async () => {
     await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
 });
 
-/** A pass with the fixture's version and watermark, so two of them share one machine's memory. */
+/**
+ * A pass with the fixture's version and watermark, so two of them share one machine's memory.
+ *
+ * The most recently made one is what {@link whileFetching} looks at: several tests run a second pass
+ * over the first one's copy, and the interesting report belongs to whichever is actually fetching.
+ */
 function pass(verify = false): PluginAssets {
-    return new PluginAssets({
+    watched = new PluginAssets({
         warm: (path) => origin.warm(path),
         holds: (path) => origin.holds(path),
         stored: (prefix) => store.pathsUnder(prefix),
@@ -180,6 +199,7 @@ function pass(verify = false): PluginAssets {
         },
         log
     });
+    return watched;
 }
 
 const ask = (path: string, init: RequestInit = {}): Promise<Response> =>
@@ -501,5 +521,82 @@ describe("copying the plugins' code", () => {
 
         expect(store.has("/api/plugins/dev.note.document/assets/assets/rust-bbbb2222.js")).toBe(true);
         expect(store.has("/api/containers/big")).toBe(false);
+    });
+});
+
+/**
+ * What the pass says about itself, which is a different question from what it copied.
+ *
+ * Everything above is about the files. This is about the sentence a person reads while they wait:
+ * the panel used to say "copying" for the whole of a pass over fifteen bundles and could name
+ * neither which plugin it was on nor whether the cheap check had found anything to do. Both facts
+ * were in this class already and were thrown away on the way out.
+ */
+describe("what a pass reports", () => {
+    it("names the plugin whose files are being fetched, and how far through it is", async () => {
+        await plugins.run();
+
+        expect(whileFetching?.phase).toBe("fetching");
+        expect(whileFetching?.current?.name).toBeTruthy();
+        // A name a person would recognise, not the id it is keyed by.
+        expect(["Document", "Probe"]).toContain(whileFetching?.current?.name);
+        expect(whileFetching?.current?.total).toBeGreaterThan(0);
+    });
+
+    it("says how many bundles it asked about and how many had moved", async () => {
+        await plugins.run();
+
+        // The first pass: two enabled plugins, both of which this machine had never seen.
+        expect(plugins.progress().checked).toEqual({ plugins: 2, moved: 2 });
+
+        const second = pass();
+        announced = 101;
+        await second.run();
+
+        // The second: the same two asked about, and neither has changed — which is the whole of ADR
+        // 0131 and was, until this field, indistinguishable from a pass that did nothing.
+        expect(second.progress().checked).toEqual({ plugins: 2, moved: 0 });
+    });
+
+    it("lists a row per plugin, so what is missing can be named rather than counted", async () => {
+        await plugins.run();
+
+        const rows = plugins.progress().bundles ?? [];
+        expect(rows.map((row) => row.name).sort()).toEqual(["Document", "Probe"]);
+        const document = rows.find((row) => row.id === "dev.note.document")!;
+        expect(document).toMatchObject({ files: 3, held: 3, declared: true });
+        // The plugin that named no files is marked as such: nothing can be promised about the rest
+        // of a bundle that did not say what it is made of.
+        expect(rows.find((row) => row.id === "dev.note.probe")?.declared).toBe(false);
+    });
+
+    it("keeps the rows when there is no server, because they are what answers the panel then", async () => {
+        await plugins.run();
+        answering = false;
+        announced = 101;
+
+        const offline = pass();
+        await offline.run();
+
+        expect(offline.progress().state).toBe("complete");
+        expect(offline.progress().bundles?.length).toBe(2);
+    });
+
+    it("names the plugin that moved, and only that one, while it is fetching it", async () => {
+        await plugins.run();
+        // One plugin rebuilt: new content hashes, so a new fingerprint for it and for nothing else.
+        registryRows[0].frontend = {
+            entry: "/assets/index-9999zzzz.js",
+            css: ["/assets/style-8888yyyy.css"],
+            files: ["/assets/index-9999zzzz.js", "/assets/rust-7777xxxx.js", "/assets/style-8888yyyy.css"]
+        };
+        announced = 101;
+        whileFetching = undefined;
+
+        const second = pass();
+        await second.run();
+
+        expect(second.progress().checked).toEqual({ plugins: 2, moved: 1 });
+        expect(whileFetching?.current?.name).toBe("Document");
     });
 });

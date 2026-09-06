@@ -2,6 +2,34 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, after that: the blue border was two different things.**
+
+Reported twice, and they were not the same bug. The first was a stale drop indicator (below). The
+second — "I have a thing selected and then I press Shift, why do I get a drop indicator" — is the
+row's **focus ring**, which is the same blue because `--ring` is `var(--brand)`.
+
+Chrome re-evaluates `:focus-visible` the moment a **bare modifier** goes down: its heuristic is "was
+the last input keyboard-like", and a lone Shift is. So a row focused by a click grew a 1px inset ring
+when Shift was pressed and kept it after Shift came up. Measured: no `box-shadow` after the click,
+`… 0 0 0 1px inset` in the brand colour while Shift was held, and unchanged afterwards. Shift is half
+of the range selection, so it appeared during the one gesture it was most confusing during.
+
+The row now records how it was focused — `pointerLeftRecently()` at `focusin`, the same pointer clock
+the rename box uses — and applies the ring's classes only when the answer is no. A focus the keyboard
+really moved still rings.
+
+**Two things worth carrying forward.** The e2e guard asks for `boxShadow` rather than a class name, so
+it fails if _any_ rule turns a ring back on. And it **deletes its own rows**: `Tests` is emptied only
+at the start of a run, so three extra rows added this early in `containers.spec.ts` put two later
+fixtures below `revealRow`'s sweep and failed them — twice, in different tests, which reads exactly
+like a flake and was not one.
+
+**Still open, and it is a product decision rather than a bug.** `Shift Shift` opens the command
+palette. A mouse press now cancels a half-finished tap, so Shift-click → Shift-click is safe, but
+_tapping_ Shift idly and then Shift-clicking within 400ms still opens it — the palette fires on the
+second press, before anything can know a click is coming. Deferring it to the second _release_ would
+close that and would change when the palette appears for everyone.
+
 **2026-09-06, last: a drop indicator that nothing took down.**
 
 Reported as "that weird blue border" on a sidebar row, with a screenshot. It is a **stale drop

@@ -1,3 +1,4 @@
+import type { StoredElement } from "./scene.js";
 import type { Collaborator, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { SocketId } from "@excalidraw/excalidraw/types";
 import type { DocumentHandle } from "@note/plugin-api";
@@ -25,20 +26,55 @@ import { watch } from "vue";
  */
 const POINTER_INTERVAL_MS = 80;
 
+/**
+ * How large a growing element may get before it stops being published each frame.
+ *
+ * The whole element travels every time — a presence state is last-write-wins and a peer who arrives
+ * mid-stroke has to be able to draw it from one frame — so a freehand stroke costs its own length
+ * again on every frame it is sent. **None of it is persisted**, which is the whole reason this is
+ * allowed to exist at all (§4, and see `scene.ts` on why the document does not carry it), but a
+ * twenty-second scribble is still somebody's uplink.
+ *
+ * Past the cap the stroke simply stops updating on the other screens and lands whole when it is
+ * finished, which is exactly the behaviour this replaces — so the failure mode of the limit is the
+ * thing that was there before it, for the one stroke in a thousand that reaches it.
+ */
+const MAX_DRAWING_BYTES = 32_768;
+
 /** What this peer publishes about itself. Opaque to the platform, which only relays it. */
 export interface DrawingPresence {
     pointer?: { x: number; y: number; tool: "pointer" | "laser" };
     button?: "up" | "down";
     selected?: string[];
+    /**
+     * The element this peer is drawing **right now**, before it exists in the document.
+     *
+     * A stroke is kept out of the CRDT while it grows because writing a growing array once a frame is
+     * quadratic in the log (ADR 0110, `scene.ts`) — but that is a fact about storage, and a colleague
+     * watching a blank canvas until somebody lets go of the mouse is a fact about the product. This is
+     * the same picture on the channel that was built for "where the pointer is this second": relayed,
+     * never stored, gone when the socket closes.
+     */
+    drawing?: StoredElement;
 }
 
 export interface PresenceBinding {
     pointer(pointer: { x: number; y: number; tool: "pointer" | "laser" }, button: "up" | "down"): void;
     selection(ids: readonly string[]): void;
+    /** The element being drawn here, or nothing once the gesture is over. */
+    drawing(element: StoredElement | undefined): void;
     destroy(): void;
 }
 
-export function bindPresence(handle: DocumentHandle, api: ExcalidrawImperativeAPI): PresenceBinding {
+/**
+ * @param onDrawings what the other people here are drawing at this moment, whenever it changes.
+ *                   `binding.ts` puts them in the scene; they are never written to the document.
+ */
+export function bindPresence(
+    handle: DocumentHandle,
+    api: ExcalidrawImperativeAPI,
+    onDrawings?: (elements: readonly StoredElement[]) => void
+): PresenceBinding {
     let state: DrawingPresence = {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     let sentAt = 0;
@@ -88,6 +124,11 @@ export function bindPresence(handle: DocumentHandle, api: ExcalidrawImperativeAP
                 });
             }
             api.updateScene({ collaborators });
+            onDrawings?.(
+                peers
+                    .map((peer) => (peer.state as DrawingPresence).drawing)
+                    .filter((element): element is StoredElement => Boolean(element?.id))
+            );
         },
         { immediate: true, deep: true }
     );
@@ -107,6 +148,33 @@ export function bindPresence(handle: DocumentHandle, api: ExcalidrawImperativeAP
                 return;
             }
             state = { ...state, selected };
+            schedule();
+        },
+        drawing(element) {
+            if (!element) {
+                if (!state.drawing) {
+                    return;
+                }
+                state = { ...state, drawing: undefined };
+                /**
+                 * Scheduled like everything else, and **deliberately not sent at once**.
+                 *
+                 * The two things that end a stroke race: this frame, and the write to the document
+                 * that `binding.ts` makes on pointer-up. Sent immediately this one wins — it leaves
+                 * the same socket first, while the document update waits out its own debounce — and
+                 * the watcher then takes the borrowed stroke off the canvas a few milliseconds before
+                 * the real one arrives to replace it. A blink at the end of every stroke is a worse
+                 * artefact than the one it avoids, and the throttle is enough to settle the order.
+                 */
+                schedule();
+                return;
+            }
+            // Measured rather than counted, because "how big is this" is the question and the answer
+            // differs by an order of magnitude between a freehand stroke and a rectangle.
+            if (JSON.stringify(element).length > MAX_DRAWING_BYTES) {
+                return;
+            }
+            state = { ...state, drawing: element };
             schedule();
         },
         destroy() {

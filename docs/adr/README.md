@@ -164,3 +164,6 @@ Nothing outstanding.
 | [0123](0123-the-trash-is-a-week-long.md)                                   | The trash is a week long, and then the row is gone                                        | accepted   |
 | [0124](0124-one-clock-and-what-it-cannot-tell-you.md)                      | One clock for the instance, and the one thing it cannot tell you                          | accepted   |
 | [0125](0125-a-copy-is-not-a-census.md)                                     | A copy is not a census: removals are reported, never enumerated                           | accepted   |
+| [0126](0126-a-caret-belongs-to-the-platform.md)                            | A remote caret belongs to the platform, not to the editor                                 | accepted   |
+| [0127](0127-an-open-place-takes-a-drop.md)                                 | An open place takes a drop                                                                | accepted   |
+| [0128](0128-a-stroke-is-watched-before-it-is-stored.md)                    | A stroke is watched before it is stored                                                   | accepted   |

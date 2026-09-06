@@ -42,6 +42,37 @@ function sync(from: LoroDoc, to: LoroDoc): void {
 }
 
 describe("the excalidraw scene", () => {
+    /**
+     * The one rule that keeps somebody else's unfinished stroke out of everybody's history.
+     *
+     * Two kinds of element are on the canvas and in no document, and they arrive here as one set: the
+     * element this peer is dragging out right now, and every element a *peer* is dragging out, which
+     * is on this canvas because it came over the presence channel so that a stroke can be watched
+     * while it is drawn (`presence.ts`). Writing either would put a growing array in the log — and
+     * writing a peer's would additionally persist, on their behalf, something they may never finish.
+     */
+    it("writes neither the element under this pointer nor one borrowed from a peer", () => {
+        const { doc, known } = peer();
+        const mine = element("mine");
+        const theirs = element("theirs");
+        const settled = element("settled");
+
+        expect(writeElements(doc, [mine, theirs, settled], known, new Set(["mine", "theirs"]))).toBe(1);
+        expect(readElements(doc).map((stored) => stored.id)).toEqual(["settled"]);
+
+        // And neither is remembered as stored, so the write that lands when a gesture ends still sees
+        // it as changed. That is the half a `continue` in the wrong place would quietly break.
+        expect(known.has("mine")).toBe(false);
+        expect(known.has("theirs")).toBe(false);
+
+        expect(writeElements(doc, [mine, theirs, settled], known)).toBe(2);
+        expect(
+            readElements(doc)
+                .map((stored) => stored.id)
+                .sort()
+        ).toEqual(["mine", "settled", "theirs"]);
+    });
+
     it("stores an element and reads it back whole", () => {
         const { doc, known } = peer();
         writeElements(doc, [element("a", { x: 12, y: -4, points: [[0, 0]] })], known);

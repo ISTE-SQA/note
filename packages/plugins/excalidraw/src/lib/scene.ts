@@ -223,9 +223,14 @@ export function readStamps(doc: LoroDoc): Map<string, string> {
  *
  * So the element under the pointer is skipped instead, and written once when the gesture ends. The
  * caller passes `appState.newElement.id`, which Excalidraw sets on pointer down and clears on pointer
- * up, and calls {@link writeElements} again with no exclusion from its `onPointerUp` handler. A peer
- * sees the finished stroke rather than its growth, which is what `binding.ts` already says it is
- * waiting for: "a finished stroke is the moment the other peer is waiting for".
+ * up, and calls {@link writeElements} again with no exclusion from its `onPointerUp` handler.
+ *
+ * **That is a decision about the log, not about what a colleague sees.** Watching a stroke appear only
+ * when it is finished is what this looked like from the other side, and it is fixed where it belongs —
+ * the growing element is published on the `presence` channel, which is relayed and never persisted
+ * (§4), so nothing here changes and nobody waits. `presence.ts` carries it and `binding.ts` merges it;
+ * this function's only part is that a *borrowed* element is in the scene and must never be written to
+ * the document, which is why `skip` is a set rather than the one id it used to be.
  *
  * A multi-point line placed by clicking (`appState.multiElement`) is deliberately **not** excluded: it
  * grows by one point per click rather than per frame, so there is nothing to amplify, and hiding it
@@ -235,12 +240,12 @@ export function writeElements(
     doc: LoroDoc,
     elements: readonly StoredElement[],
     known: Map<string, string>,
-    unfinished?: string | undefined
+    skip?: ReadonlySet<string> | undefined
 ): number {
     const map = doc.getMap(ELEMENTS);
     let written = 0;
     for (const element of elements) {
-        if (element.id === unfinished) {
+        if (skip?.has(element.id)) {
             // Deliberately without touching `known`: the write that lands when the stroke ends has to
             // still see it as changed.
             continue;

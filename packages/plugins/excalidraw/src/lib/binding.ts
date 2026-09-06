@@ -57,6 +57,13 @@ const WRITE_INTERVAL_MS = 200;
 export interface SceneBinding {
     /** Writes anything collected but not yet stored. Called on pointer-up and on teardown. */
     flush(): void;
+    /**
+     * What the other people here are drawing at this moment (`presence.ts`), put on the canvas.
+     *
+     * These elements are **borrowed**: they are in the scene so they can be seen, and they are not in
+     * the document and must never be written to it. Their author writes the finished one, once.
+     */
+    showPeerDrawings(elements: readonly StoredElement[]): void;
     destroy(): void;
 }
 
@@ -70,12 +77,28 @@ export interface BindingDeps {
      * under an open pane, and the editor is put into view mode at the same moment.
      */
     editable(): boolean;
+    /**
+     * The element being drawn here right now, or nothing once the gesture ends.
+     *
+     * The one thing the document deliberately does not carry while it is happening — see
+     * {@link writeElements} — handed to whoever wants to relay it. `DrawingView` gives it to
+     * `presence.ts`, and it goes out on the channel that is allowed to carry a value that grows.
+     */
+    onDrawing?: (element: StoredElement | undefined) => void;
 }
 
-export function bindScene({ handle, api, files, log, editable }: BindingDeps): SceneBinding {
+export function bindScene({ handle, api, files, log, editable, onDrawing }: BindingDeps): SceneBinding {
     const doc = handle.doc;
     /** Element id → the version of it that is in the document. See the note on echoes above. */
     const stamps = readStamps(doc);
+    /**
+     * Somebody else's unfinished stroke, by element id — on the canvas, never in the document.
+     *
+     * Two rules follow and both are enforced below: it is skipped by every write, and it is dropped
+     * from the scene when its author stops publishing it *unless* the real one has landed in the
+     * document by then, which is the ordinary way a stroke ends.
+     */
+    const borrowed = new Map<string, StoredElement>();
 
     let pending: { elements: readonly StoredElement[]; appState: AppState; files: BinaryFiles } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -98,8 +121,14 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
             return;
         }
         wroteAt = Date.now();
-        const unfinished = finished ? undefined : (snapshot.appState.newElement?.id ?? undefined);
-        const written = writeElements(doc, snapshot.elements, stamps, unfinished);
+        // Everything that is on the canvas and has no business in the document: this peer's own
+        // growing element, and every peer's.
+        const skip = new Set(borrowed.keys());
+        const unfinished = finished ? undefined : snapshot.appState.newElement?.id;
+        if (unfinished) {
+            skip.add(unfinished);
+        }
+        const written = writeElements(doc, snapshot.elements, stamps, skip);
         writeBackground(doc, snapshot.appState.viewBackgroundColor);
         // One commit per burst rather than one per element: the platform ships a commit, and a
         // dragged shape would otherwise be a frame's worth of ops in as many messages.
@@ -130,6 +159,9 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
             return;
         }
         pending = { elements: elements as readonly StoredElement[], appState, files: sceneFiles };
+        // Every pointer move, and deliberately not throttled here: the presence binding has its own
+        // interval, and it is the one that knows what the channel costs.
+        onDrawing?.((appState.newElement as StoredElement | null) ?? undefined);
         schedule();
     });
 
@@ -182,8 +214,65 @@ export function bindScene({ handle, api, files, log, editable }: BindingDeps): S
         });
     });
 
+    /**
+     * Puts the peers' unfinished strokes on the canvas, and takes away the ones that have stopped.
+     *
+     * Through `reconcileElements` rather than by splicing the array, for the reason the header gives:
+     * it is the thing that knows an element the person here is currently dragging must not be replaced
+     * under their hands, however new the arriving version is.
+     *
+     * **Taking one away is the dangerous half**, and it is why a drop goes back to the document. The
+     * scene is the only copy the editor has: an element removed from it is not re-delivered, because
+     * the CRDT sends changes and this one has not changed. So dropping a borrowed id on the strength
+     * of the presence frame alone hid a stroke that had *already been written* whenever the peer's
+     * two announcements — "here is the finished element" and "I am no longer drawing" — arrived in
+     * that order, and it stayed hidden until the pane was reloaded. Measured: 3610 pixels after a
+     * reload against 3272 before it, on a canvas nothing had touched in between.
+     *
+     * Reconciling against the document instead makes the question the right one. What is dropped is
+     * whatever the document does not have, whichever frame came first, and an element that turns out
+     * to be real comes straight back with it. The read is only done when something is actually being
+     * dropped — once at the end of a stroke, rather than on every pointer move of every peer.
+     */
+    function showPeerDrawings(elements: readonly StoredElement[]): void {
+        if (disposed) {
+            return;
+        }
+        const arriving = new Map<string, StoredElement>();
+        for (const element of elements) {
+            if (!stamps.has(element.id)) {
+                // `locked`, because it is somebody else's hand: a half-drawn stroke that could be
+                // selected and dragged here is one this peer would then own and write.
+                arriving.set(element.id, { ...element, locked: true });
+            }
+        }
+        const dropped = [...borrowed.keys()].filter((id) => !arriving.has(id));
+        if (arriving.size === 0 && dropped.length === 0 && borrowed.size === 0) {
+            return;
+        }
+        borrowed.clear();
+        for (const [id, element] of arriving) {
+            borrowed.set(id, element);
+        }
+
+        const local = api.getSceneElementsIncludingDeleted().filter((element) => !dropped.includes(element.id));
+        const restored = dropped.length > 0 ? readElements(doc) : [];
+        const reconciled = reconcileElements(
+            local,
+            [...restored, ...arriving.values()] as unknown as readonly RemoteExcalidrawElement[],
+            api.getAppState()
+        );
+        api.updateScene({
+            elements: reconciled as readonly OrderedExcalidrawElement[],
+            // Somebody else's stroke is not a step in this person's undo history — and this one is not
+            // even a step in *theirs* yet.
+            captureUpdate: CaptureUpdateAction.NEVER
+        });
+    }
+
     return {
         flush: () => commit(true),
+        showPeerDrawings,
         destroy() {
             // The last strokes before a pane closes are still the user's work.
             commit(true);

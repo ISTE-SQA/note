@@ -251,8 +251,23 @@ function start(ready: ExcalidrawImperativeAPI, handle: Awaited<ReturnType<Contai
     // to be pointed at. Called from `open()` it found nothing: React had not rendered yet.
     reserveChrome();
     const files = new SceneFiles(ctx, handle.doc, ready);
-    scene = bindScene({ handle, api: ready, files, log: ctx.log, editable: () => editable.value });
-    presence = bindPresence(handle, ready);
+    /**
+     * The two bindings are each other's other half for one thing: the stroke somebody is *still*
+     * drawing. It is deliberately not in the document while it grows (`scene.ts`), so the scene
+     * binding hands it out and the presence binding relays it, and on the way back the presence
+     * binding hands over what everybody else is drawing and the scene binding puts it on the canvas.
+     * Late-bound both ways, because each is created after the other is referred to and neither can be
+     * first.
+     */
+    scene = bindScene({
+        handle,
+        api: ready,
+        files,
+        log: ctx.log,
+        editable: () => editable.value,
+        onDrawing: (element) => presence?.drawing(element)
+    });
+    presence = bindPresence(handle, ready, (elements) => scene?.showPeerDrawings(elements));
 
     // Pictures the scene already refers to. The elements arrived with `initialData`; their bytes are
     // blobs, and this is what fetches them.

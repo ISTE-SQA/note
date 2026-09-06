@@ -2,6 +2,38 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, a reply is encoded, so a transform in a response schema is a 500.**
+
+The offline suite is **23 passed, 0 failed**. Both reds it carried were real and both are gone; one
+of them was a product bug, not a test's.
+
+**`GET /api/chats/:id` answered 500 for any conversation whose nodes had a single step**, which is
+every conversation the agent has ever answered. `chatStepsSchema` became tolerant on 2026-09-05
+(`67a7067c`, an unknown step kind costs a row rather than the message) and did it with a
+`.transform()`. `fastify-type-provider-zod` serialises a reply by **encoding** it through the route's
+response schema; a transform is one-way, zod throws `ZodEncodeError: Encountered unidirectional
+transform`, and Fastify answers `internal`. So the schema was read backwards on every transcript
+fetch and the route had been dead for a day.
+
+Nothing was in a position to notice. `chats.transcript` — which every agent test calls — was
+perfect: the failure is entirely in the serialiser, and there was no test that asked the _route_ for
+a transcript. From the window it looked like a chat that would not open, and the offline suite met
+it as "the prompt is not there after a reload", one assertion away from where the fault was.
+
+The fix is `z.codec(z.array(z.unknown()).default([]), z.array(chatStepSchema), { decode, encode })`:
+the tolerance is the `decode` half, and going the other way a step that parsed is already a step, so
+`encode` is the identity. Two protocol tests encode a transcript, and a new server test asks
+the _route_ for one through `app.server.inject` after a turn that ran a tool. All three were checked
+by putting the `.transform()` back: all three go red with it and green without. The rule is now a bullet in CLAUDE.md §3, because the next one-way schema on a
+response will look exactly as reasonable as this one did.
+
+**The other red was the assertion, not the product.** "makes a directory with no server … opens
+nothing" read `toHaveCount(0)` on the tab strip, and the account this suite signs in as had a pinned
+`Workspace` with a `RocketChat (dev)` tab in it, restored from the server before the test did
+anything. Deleting that would be the suite reaching outside itself —
+`playwright.offline.config.ts` promises it never touches the layout, and those workspaces are a
+person's — so the assertion is now the delta it was always about: nothing was _added_.
+
 **2026-09-06, the plugin copy asks what changed instead of what it has.**
 
 ADR 0131. `GET /api/plugins/bundles` (new, `requireUser`) answers `{id, version, fingerprint,

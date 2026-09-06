@@ -111,6 +111,19 @@ test("makes a directory with no server: it appears in the tree, named, and opens
         await expandOnline(page, fixture);
         await harness.goOffline();
 
+        /*
+         * **What is open before the create**, because the claim below is that nothing was added and
+         * not that nothing is there.
+         *
+         * This suite signs in as the development account and `playwright.offline.config.ts` promises
+         * it never touches the layout — that account's saved workspaces are a person's, and deleting
+         * them to make an absolute count true would be this suite reaching outside itself. So a
+         * pinned workspace with a tab in it is an ordinary starting state, and it was: the assertion
+         * read `toHaveCount(0)` and went red on a `RocketChat (dev)` tab restored from the server,
+         * with nothing about this feature wrong.
+         */
+        const openBefore = await page.getByTestId("layout-tab").count();
+
         await row(page, fixture.title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "New…" }).click();
         await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
@@ -126,7 +139,7 @@ test("makes a directory with no server: it appears in the tree, named, and opens
         await expect(editor).toBeFocused({ timeout: 15_000 });
 
         // It opened no tab: a directory is a place, and what happens next is that somebody types.
-        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(openBefore);
 
         const name = `Made offline ${Date.now()}`;
         await editor.fill(name);

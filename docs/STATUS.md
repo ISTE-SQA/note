@@ -46,6 +46,16 @@ work should be checked. ADR 0132 says so at the end.
 **Gate:** typecheck, lint, format; 621 server tests serially, 664 across desktop/client/protocol
 (desktop 219 → 233), and `npm run test:offline` **23 passed** — the whole suite, green.
 
+**Published `1.0.0` (win-x64)** to the development instance, which is the first 1.0.0 installer and
+carries every main-process change above — none of which reaches an installed app any other way.
+`nativeContract` 3 is recorded on the release. Verified the way ADR 0101 asks: the feed's sha512
+against the bytes on disk, and a full 112,876,011-byte download **through 4242**, the address the app
+is actually pointed at. Token minted, used and revoked.
+
+**An installed 0.1.29 app will not take it silently** (ADR 0130): a 0.x app refuses the 1.0.0 shell
+by contract and keeps its own, so this one has to be installed by hand once. After that the silent
+path (ADR 0104) works again.
+
 **2026-09-06, a reply is encoded, so a transform in a response schema is a 500.**
 
 The offline suite is **23 passed, 0 failed**. Both reds it carried were real and both are gone; one

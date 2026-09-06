@@ -79,6 +79,14 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   reach a plugin's shadow root — plugins build with `cssCodeSplit: false`, so an SFC's CSS is in the
   one sheet the shell adopts — and a parent's scope id lands on a child component's root element,
   which is how a grid can place a component it does not style.
+- **A response schema is read in both directions.** `fastify-type-provider-zod` serialises a reply by
+  **encoding** it through the route's response schema, so anything one-way in there is a 500 with no
+  hint in the reply: zod throws `ZodEncodeError: Encountered unidirectional transform` and Fastify
+  answers `internal`. A `.transform()` on a wire type is therefore a
+  `z.codec(input, output, { decode, encode })` — tolerance and coercion live in `decode`, and `encode` is usually the identity. It took
+  `GET /api/chats/:id` out for a day for every conversation whose nodes had a single step, while the
+  service that assembles the transcript worked perfectly, so the route's own test is the only place
+  it shows: a test that calls the service is testing the half that was never broken.
 - **A growing value must never be the unit of a repeated write** (ADR 0110). A `LoroMap` key is a
   last-write-wins register: the op carries the **whole** value, because a plain value is opaque to Loro
   and it cannot know the new array shares its first twenty entries with the old one. The log is

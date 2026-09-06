@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chatNodeSchema } from "../src/agent.js";
+import { z } from "zod";
+import { chatNodeSchema, chatTranscriptSchema } from "../src/agent.js";
 
 /**
  * What a node does with a step row it does not recognise.
@@ -75,5 +76,54 @@ describe("a node's steps", () => {
 
     it("reads a node with no steps at all", () => {
         expect(chatNodeSchema.safeParse(node([])).data?.steps).toEqual([]);
+    });
+});
+
+/**
+ * The direction the tolerant array forgot about, and the one a person notices first.
+ *
+ * `fastify-type-provider-zod` serialises a reply by **encoding** it through the route's response
+ * schema, so `chatTranscriptSchema` is read backwards on every `GET /api/chats/:id`. A
+ * `.transform()` cannot be read backwards — zod throws `ZodEncodeError` and Fastify answers 500 —
+ * which took the whole transcript route out for any conversation whose nodes had a single step,
+ * meaning every conversation the agent had actually answered. The reader kept working, so the
+ * failure looked like a chat that would not open rather than like a schema.
+ */
+describe("a transcript on its way out", () => {
+    const transcript = {
+        chat: {
+            containerId: chatId,
+            title: "Offline chat",
+            model: "test",
+            mode: null,
+            effectiveMode: "ask",
+            activeChildId: nodeId,
+            forkOf: null,
+            summary: null,
+            summaryThrough: null,
+            createdAt: "2026-09-05T10:00:00.000Z",
+            updatedAt: "2026-09-05T10:00:00.000Z"
+        },
+        nodes: [
+            chatNodeSchema.parse(
+                node([
+                    { kind: "thinking", text: "first" },
+                    { kind: "tool", callId: "c1", tool: "read_container", summary: "read “Q3”" }
+                ])
+            )
+        ]
+    };
+
+    it("serialises a node that has steps", () => {
+        const encoded = z.safeEncode(chatTranscriptSchema, transcript);
+
+        expect(encoded.success).toBe(true);
+        expect(encoded.data?.nodes[0]?.steps).toHaveLength(2);
+    });
+
+    it("serialises a node that has none", () => {
+        const empty = { ...transcript, nodes: [chatNodeSchema.parse(node([]))] };
+
+        expect(z.safeEncode(chatTranscriptSchema, empty).success).toBe(true);
     });
 });

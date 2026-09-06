@@ -1165,6 +1165,36 @@ describe("stopping on a person", () => {
     });
 });
 
+/**
+ * The route the window reads a conversation back with, which is not the same thing as the service
+ * that assembles it.
+ *
+ * Everything else here calls `chats.transcript` directly, and that call was never the broken half.
+ * A reply leaves Fastify by being **encoded** through the response schema, so `chatTranscriptSchema`
+ * runs backwards on the way out — and a `.transform()` inside it cannot run backwards. For a day
+ * every chat whose nodes carried a single step answered 500 here while the service answered
+ * perfectly, which is why the test has to be an injected request and has to be about a turn that
+ * actually ran a tool.
+ */
+describe("the transcript route", () => {
+    it("serves a conversation whose answer has a rail of steps", async () => {
+        const chat = await chats.create(owner.id, {});
+        const { agentNodeId } = await turn(chat.containerId, "find the invoices");
+
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/chats/${chat.containerId}`,
+            headers: auth(owner.token)
+        });
+
+        expect(response.statusCode).toBe(200);
+        const body = response.json();
+        const answer = body.nodes.find((node: { id: string }) => node.id === agentNodeId);
+        expect(answer.steps.length).toBeGreaterThan(0);
+        expect(answer.steps.some((step: { kind: string }) => step.kind === "tool")).toBe(true);
+    });
+});
+
 describe("the models route", () => {
     it("names the provider that is answering", async () => {
         const response = await app.server.inject({

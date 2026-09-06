@@ -119,16 +119,24 @@ export type ChatStep = z.infer<typeof chatStepSchema>;
  * matter from here on. A step kind added later is written by a server into frames that older readers
  * parse: a desktop app on a cached shell, a browser that has not reloaded. Under the strict array
  * such a reader loses the conversation. Under this one it loses a row of a rail and is told the rest.
+ *
+ * **A codec rather than a `.transform()`, because a response schema is read in both directions.**
+ * `fastify-type-provider-zod` serialises a reply by *encoding* it through the schema of the route
+ * that answers, and a transform is one-way: zod refuses to run it backwards and throws
+ * `ZodEncodeError`, which Fastify answers as a 500. So the tolerant spelling silently took
+ * `GET /api/chats/:id` out — every transcript whose nodes had a single step, which is every
+ * conversation the agent has actually answered. Going the other way there is nothing to do: a step
+ * that parsed is already a step, so `encode` is the identity and the tolerance lives, as it should,
+ * on the reading side alone.
  */
-export const chatStepsSchema = z
-    .array(z.unknown())
-    .default([])
-    .transform((steps) =>
+export const chatStepsSchema = z.codec(z.array(z.unknown()).default([]), z.array(chatStepSchema), {
+    decode: (steps) =>
         steps.flatMap((step) => {
             const parsed = chatStepSchema.safeParse(step);
             return parsed.success ? [parsed.data] : [];
-        })
-    );
+        }),
+    encode: (steps) => steps
+});
 
 /**
  * `running` and `awaiting` are states of a turn that has not settled yet (ADR 0049).

@@ -131,7 +131,7 @@ watch(
  *   cannot do that for its neighbour, because its neighbour is what may be missing.
  */
 
-/** Which row Tab enters this section at. Moves to whatever was last focused, as a roving tab stop. */
+/** Which row Tab would enter this section at — the preference. {@link tabStopIndex} is the answer. */
 const tabStop = ref(0);
 
 /** The rows a person can land on: a placeholder line and a group heading are not among them. */
@@ -298,16 +298,35 @@ function onFocusIn(event: FocusEvent): void {
     }
 }
 
-// The list shortens under it — a level collapsed, a container deleted — and a tab stop past the end
-// would leave the section with no way in at all.
-watch(
-    () => props.rows.length,
-    (length) => {
-        if (tabStop.value >= length || !isFocusable(tabStop.value)) {
-            tabStop.value = edge(1);
+/**
+ * **The row that actually carries `tabindex="0"`, which has to be one that exists.**
+ *
+ * A roving tab stop assumes the items are all there, and in a virtualised list they are not: scroll
+ * the tree and the row the stop points at is unmounted, so the section carries **no** tab stop and
+ * Tab cannot get into it at all. With the chevrons taken out of the tab order there is then nothing
+ * left in the whole tree to tab to, which is "Tab no longer works" — measured on a scrolled sidebar:
+ * one row with `tabindex="0"` in the entire sidebar, and it belonged to a different section.
+ *
+ * So the preference is remembered and the *answer* is clamped to the window: the row last focused
+ * while it is rendered, and otherwise the first row in view. Which is also the better behaviour on
+ * its own terms — Tab enters the tree at the top of what you are looking at, rather than at a row
+ * eight hundred lines above it.
+ *
+ * The list shortening under it — a level collapsed, a container deleted — falls out of the same
+ * clamp, so there is no separate watcher for it.
+ */
+const tabStopIndex = computed(() => {
+    const wanted = tabStop.value;
+    if (wanted >= range.value.first && wanted < range.value.last && isFocusable(wanted)) {
+        return wanted;
+    }
+    for (let index = range.value.first; index < range.value.last; index += 1) {
+        if (isFocusable(index)) {
+            return index;
         }
     }
-);
+    return -1;
+});
 
 function readViewport(): void {
     const element = viewport.value;
@@ -370,7 +389,7 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
                 :position="entry.row.position"
                 :siblings="entry.row.siblings"
                 :scope="scope"
-                :tab-stop="entry.index === tabStop"
+                :tab-stop="entry.index === tabStopIndex"
             />
             <ContainerRow
                 v-else-if="containersById.get(entry.row.parentId)"

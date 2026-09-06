@@ -442,6 +442,54 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
     });
 
+    test("keeps a tab stop in the tree when it is scrolled", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const box = `Tall ${stamp}`;
+        const root = await testsRootId(admin);
+        const boxId = await createContainer(admin, root, "directory", box);
+        // Enough rows that the window renders a slice and the first one is far above it.
+        for (let n = 0; n < 40; n += 1) {
+            await createContainer(admin, boxId, "document", `Row ${String(n).padStart(2, "0")} ${stamp}`);
+        }
+
+        await signIn(page);
+        await expand(page, testsRoot, box);
+        await expand(page, box, `Row 00 ${stamp}`);
+
+        /**
+         * **A roving tab stop assumes every item exists, and in a virtualised list they do not.**
+         *
+         * One row per section carries `tabindex="0"`. Scroll the tree and that row is unmounted, so
+         * the section carried no tab stop at all — and with the chevrons taken out of the tab order
+         * there was then nothing in the whole tree to tab to. Measured: thirty Tab presses on a
+         * scrolled sidebar reached no row.
+         *
+         * The count, not the identity: which row it settles on is the window's business, and pinning
+         * it would make this a test about scroll arithmetic.
+         */
+        const tree = page.getByTestId("container-tree");
+        const stops = tree.locator('[data-slot=container-row][tabindex="0"]');
+        await expect(stops).toHaveCount(1);
+
+        const viewport = page
+            .locator("[data-slot=scroll-area-viewport]")
+            .filter({ has: page.getByTestId("container-tree") })
+            .first();
+        await viewport.evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+        });
+        await expect(stops).toHaveCount(1);
+        // And it is a row that is really there, which is the whole point.
+        await expect(stops.first()).toBeVisible();
+
+        await admin.api.delete(`/api/containers/${boxId}`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        await admin.api.dispose();
+    });
+
     test("expands a structural container instead of opening it", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);

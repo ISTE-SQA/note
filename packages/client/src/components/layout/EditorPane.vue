@@ -17,6 +17,8 @@ import { minPaneSize } from "@/lib/layout-tree";
 import { acceptsEmbeds } from "@/state/plugins";
 import { pluginViewAcceptsEmbeds } from "@/state/plugin-views";
 import { containersById } from "@/state/containers";
+import { place, placeInside } from "@/state/placement";
+import { isStructural } from "@/state/container-types";
 import { reservedBoxes } from "@/state/reserved";
 import StartPage from "@/components/start/StartPage.vue";
 import {
@@ -192,6 +194,51 @@ const embedding = computed(() => {
 const splitBand = computed(() => (embedding.value ? 0.08 : 0.25));
 
 /**
+ * The container a drop in the middle would be **filed in**, when what is open here is a place.
+ *
+ * A directory opens as a listing of what is inside it (§7.3), and the one gesture a listing of a
+ * place has to accept is somebody putting something in it. Without this the middle of that pane did
+ * what the middle of any other pane does — opened the dragged container as a tab — so the obvious
+ * way to file something, dragging it onto the folder you are looking at, was the one place in the
+ * product where it did nothing.
+ *
+ * **Structural, not `directory`.** A wiki category and a calendar's month are listings of a place
+ * too, and what they will actually hold is decided by the containment rules a moment later
+ * (`placeInside`), not by naming a type here.
+ *
+ * Resolved through a link, because a tab may hold one and what is drawn is what it points at.
+ */
+const filing = computed<string | undefined>(() => {
+    const active = props.pane.tabs.find((tab) => tab.id === props.pane.activeTabId);
+    if (!active?.containerId) {
+        return undefined;
+    }
+    const held = containersById.get(active.containerId);
+    const subject = held?.linkTo ? containersById.get(held.linkTo) : held;
+    return subject && isStructural(subject.type) ? subject.id : undefined;
+});
+
+/**
+ * What dropping this payload in the middle of this pane would file, or nothing.
+ *
+ * `origin` is passed rather than read, because the drop reads it from `dataTransfer` after the
+ * shell's own ref has been cleared, and the two answers have to be the same one.
+ */
+function fileHere(
+    payload: { kind: "tab" | "container"; id: string },
+    target: DropZone | undefined,
+    origin: string | undefined
+): { parentId: string; link: boolean } | undefined {
+    // A **tab** dragged into a pane is a tab being moved, which is what the strip and the body have
+    // always done with one; only a row or a block is something being filed (ADR 0012).
+    if (payload.kind !== "container" || (target !== "center" && target !== "pane")) {
+        return undefined;
+    }
+    const parentId = filing.value;
+    return parentId ? placeInside(parentId, payload.id, origin !== "tree") : undefined;
+}
+
+/**
  * What a drag is carrying, if it is something this pane knows how to accept.
  *
  * The payload comes from the shell-wide ref rather than from `dataTransfer`, because `getData`
@@ -351,7 +398,11 @@ function claim(event: DragEvent, target: DropZone, payload: { kind: "tab" | "con
         // A row dropped here opens a view of a container; it does not move the container in the tree,
         // and `copy` is what says so to the pointer. `ContainerRow` allows both effects for exactly
         // this reason — a target whose `dropEffect` is outside `effectAllowed` is silently refused.
-        event.dataTransfer.dropEffect = payload.kind === "container" ? "copy" : "move";
+        // Over a listing of a place it *is* a move — or a link, which reads as `copy` in the sidebar
+        // and reads as `copy` here for the same reason.
+        const filed = fileHere(payload, target, activeDrag.value?.origin);
+        event.dataTransfer.dropEffect =
+            payload.kind === "tab" ? "move" : filed ? (filed.link ? "copy" : "move") : "copy";
     }
     zone.value = target;
 }
@@ -370,6 +421,10 @@ function paneDrop(drag: ReturnType<typeof dragPayload>): { kind: "tab" | "contai
 
 function onDrop(event: DragEvent): void {
     const payload = payloadOf(event) ?? paneDrop(dragPayload(event));
+    // Read before `endDrag` clears the shell's ref, and preferring it to `dataTransfer` for the same
+    // reason `payloadOf` does: a drag that started here is described by the ref, one from another
+    // window only by the event.
+    const origin = activeDrag.value?.origin ?? dragPayload(event)?.origin;
     const target = zone.value;
     zone.value = undefined;
     draggingTabId.value = undefined;
@@ -386,9 +441,17 @@ function onDrop(event: DragEvent): void {
     if (payload.kind === "container") {
         if (dividing) {
             openInSplit(props.pane.id, target, payload.id);
-        } else {
-            openInLayout(payload.id, { paneId: props.pane.id, preview: false });
+            return;
         }
+        const filed = fileHere(payload, target, origin);
+        if (filed) {
+            void place(filed, payload.id);
+            return;
+        }
+        // Nothing here will hold it — a document's pane, or a folder that refuses this type. Opening
+        // it is the answer that reads as an answer, and it is what the middle of a pane has always
+        // meant.
+        openInLayout(payload.id, { paneId: props.pane.id, preview: false });
         return;
     }
     if (dividing) {

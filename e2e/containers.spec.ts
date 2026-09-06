@@ -486,6 +486,80 @@ test.describe("the container tree", () => {
     });
 
     /**
+     * And that pane takes a drop, because a listing of a place is a place (ADR 0012).
+     *
+     * The middle of a pane opens what is dropped on it as a tab, which is the right answer over a
+     * document and the wrong one over a folder: dragging something onto the folder you are looking at
+     * is the obvious way to file it, and it was the one place in the product where that gesture did
+     * nothing at all. The rule is the sidebar row's, shared rather than restated
+     * (`state/placement.ts`), so both halves of it have to hold here.
+     *
+     * The chat **channel** is the second half. A directory takes anything, so a move alone would not
+     * prove the decision is being made — it is the channel, whose own type says it lives under a
+     * group and nowhere else, that has to stay where it is and leave a link behind.
+     */
+    test("files a container dropped on an open directory, and links one it will not hold", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const shelf = `Filing shelf ${stamp}`;
+        const paper = `Filed paper ${stamp}`;
+        const chat = `Chat ${stamp}`;
+        const roomTitle = `room-${stamp}`;
+        const testsId = await testsRootId(admin);
+        await createContainer(admin, testsId, "directory", shelf);
+        await createContainer(admin, testsId, "document", paper);
+        const chatId = await createContainer(admin, testsId, "rocketchat-server", chat);
+        const groupId = await createContainer(admin, chatId, "rocketchat-group", "Channels", { group: "channels" });
+        await createContainer(admin, groupId, "rocketchat-channel", roomTitle, {
+            channelId: `rid-${stamp}`,
+            kind: "c"
+        });
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, shelf);
+        await row(page, shelf).dblclick();
+        const listing = page.getByTestId("directory-view").first();
+        await expect(listing).toBeVisible({ timeout: 15_000 });
+
+        /** The middle of the pane the folder is open in — deliberately not an edge, which splits. */
+        const middle = async (): Promise<{ x: number; y: number }> => {
+            const box = (await page.getByTestId("layout-pane").first().boundingBox())!;
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        };
+
+        const dropOnPane = async (title: string): Promise<void> => {
+            await revealRow(page, title);
+            const from = (await row(page, title).boundingBox())!;
+            const to = await middle();
+            await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+            await page.mouse.down();
+            // Two moves: the first starts the drag and dispatches nothing.
+            await page.mouse.move(to.x, to.y, { steps: 6 });
+            await page.mouse.move(to.x, to.y, { steps: 2 });
+            await page.mouse.up();
+        };
+
+        await dropOnPane(paper);
+        // In the listing, and in the tree under the folder — one row, filed, not a tab opened beside.
+        await expect(listing).toContainText(paper, { timeout: 15_000 });
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        const shelfRow = page.getByRole("treeitem", { name: shelf, exact: true });
+        await expect(page.getByRole("treeitem", { name: paper, exact: true })).toHaveAttribute(
+            "aria-level",
+            String(Number(await shelfRow.getAttribute("aria-level")) + 1)
+        );
+
+        await expand(page, chat, "Channels");
+        await expand(page, "Channels", roomTitle);
+        await dropOnPane(roomTitle);
+        // A link: the room is still under its group, and the folder has gained a second name for it.
+        await expect(listing).toContainText(roomTitle, { timeout: 15_000 });
+        await expect(page.getByRole("treeitem", { name: roomTitle, exact: true })).toHaveCount(2);
+    });
+
+    /**
      * The container picker, which is one component behind three doors — `ui.pickContainer` from a
      * plugin, the document's `/embed`, and this: where the agent files new chats.
      *

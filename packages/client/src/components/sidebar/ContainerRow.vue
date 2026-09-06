@@ -19,13 +19,11 @@ import { Skeleton } from "@note/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import {
     actionsFor,
-    canContain,
     deletesImmediately,
     describeType,
     holdsSecrets,
     isCopyable,
     isDerived,
-    isReferencable,
     isStructural
 } from "@/state/container-types";
 import { requestConfirmation } from "@/state/confirm";
@@ -46,8 +44,6 @@ import {
     expanded,
     isExpandable,
     loadingChildren,
-    link as linkContainer,
-    move as moveContainer,
     remove as removeContainer,
     rename as renameContainer,
     rowKey,
@@ -57,12 +53,12 @@ import {
     toggleExpanded,
     type TreeScope
 } from "@/state/containers";
+import { place, placeInside } from "@/state/placement";
 import { openContainer } from "@/components/search/navigate";
 import { noteTreeClick } from "./auto-reveal";
 import { addFavouriteAt, favourites, isFavourite, toggleFavourite } from "@/state/favourites";
 import { isSharedByMe, isSharedWithMe, leaveShare, openSharing } from "@/state/sharing";
 import { currentUser } from "@/state/auth";
-import { wouldCreateCycle } from "@note/container-model";
 import { isProjectedType, permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
 import {
     ChevronRight,
@@ -820,52 +816,10 @@ function dropInto(
         // somebody else's business. Dropping *into* it is still offered, which is the branch above.
         return undefined;
     }
-    const source = containersById.get(dragged);
-    const parent = containersById.get(parentId);
-    if (parent && !permissionAtLeast(parent.permission, "edit")) {
-        return undefined;
-    }
-    if (linkOnly) {
-        // A tab or a block dropped on the tree files a **name** for the container, never the
-        // container itself (ADR 0012). The hierarchy is where things are filed; moving a section out
-        // of the document that gives it its text, because it was dragged onto a folder, would be a
-        // different and much larger thing than the gesture said. Reading the source is enough for
-        // this — it is `parent` that is being written to — so the edit check above is the only one.
-        return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
-    }
-    /*
-     * **Two people's trees never exchange containers** (ADR 0116), so this is a link too.
-     *
-     * Ownership follows the tree: a container that crossed would have to change hands, and nothing in
-     * the product changes who owns something. Dragging a page out of a folder somebody shared, into
-     * your own sidebar, is answered with a second name for it — which is what you wanted anyway, and
-     * leaves the page where its owner can still find it.
-     *
-     * Decided here rather than left to the server's refusal so the pointer says `copy` on the way
-     * across, before the mouse comes up.
-     */
-    if (source && parent && source.ownerId !== parent.ownerId) {
-        const alreadyALink = source.linkTo !== undefined && source.linkTo !== null;
-        if (!alreadyALink && !isReferencable(source.type)) {
-            return undefined;
-        }
-        return canContain(parent.type, "link") ? { parentId, link: true } : undefined;
-    }
-    if (source && !permissionAtLeast(source.permission, "edit")) {
-        return undefined;
-    }
-    if (wouldCreateCycle(dragged, parentId, containersById)) {
-        return undefined;
-    }
-    if (canContain(parent?.type, source?.type)) {
-        return { parentId, link: false };
-    }
-    // Already a link: it goes where links go, which its own type answers rather than its target's.
-    const linked = source?.linkTo !== undefined && source.linkTo !== null;
-    if (!linked && !isReferencable(source?.type)) {
-        return undefined;
-    }
-    return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
+    // The rule itself is `state/placement.ts`'s — an open directory files a drop by the same one, and
+    // the two must agree about what a drag is offering. What is left here is which container a
+    // position on *this row* means.
+    return placeInside(parentId, dragged, linkOnly);
 }
 
 /**
@@ -1037,16 +991,6 @@ async function onDrop(event: DragEvent): Promise<void> {
  */
 function subjectOf(dragged: string): string {
     return containersById.get(dragged)?.linkTo ?? dragged;
-}
-
-/** Carries out what {@link dropInto} decided: a move, or a link where a move is not allowed. */
-async function place(outcome: { parentId: string; link: boolean }, dragged: string, index?: number): Promise<void> {
-    if (outcome.link) {
-        const source = containersById.get(dragged);
-        await linkContainer(source?.linkTo ?? dragged, outcome.parentId, index);
-        return;
-    }
-    await moveContainer(dragged, outcome.parentId, index);
 }
 
 // --- dropping in the space this row's children occupy -------------------------------------------

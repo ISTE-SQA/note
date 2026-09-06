@@ -107,10 +107,24 @@ let unwatch: (() => void) | undefined;
 const box = useTemplateRef<HTMLElement>("box");
 const host = useTemplateRef<HTMLElement>("host");
 let release: (() => void) | undefined;
+let stopChanges: (() => void) | undefined;
 onMounted(() => {
     if (box.value) {
         release = props.ctx.ui.reserve(box.value);
     }
+    stopChanges = props.ctx.containers.onChanged((event) => {
+        if (event.containerId === draft.value?.id) {
+            // Gone, or filed somewhere else: either way this box is no longer the way into it.
+            if (event.change === "deleted" || event.change === "moved") {
+                detach();
+                draftMayHaveAppeared();
+            }
+            return;
+        }
+        if (event.parentId === props.roomId && (event.change === "created" || event.change === "restored")) {
+            draftMayHaveAppeared();
+        }
+    });
 });
 
 /**
@@ -375,16 +389,61 @@ async function attach(container: Container): Promise<void> {
     revision.value += 1;
 }
 
-/** What is already here — the agent's draft, or one from before this tab was closed. */
+/** Lets go of the draft without touching it — it is somebody else's now, or it is gone. */
+function detach(): void {
+    unwatch?.();
+    unwatch = undefined;
+    handle.value = undefined;
+    draft.value = undefined;
+    correcting.value = undefined;
+    stashed = "";
+    revision.value += 1;
+}
+
+/** What is already here — the agent's draft, one from before this tab was closed, or another window's. */
 async function load(): Promise<void> {
+    if (draft.value || starting.value) {
+        return;
+    }
     try {
         const found = await findDraft(props.ctx, props.roomId, props.threadId ?? "");
-        if (found) {
+        // `begin` may have made one while the listing was in flight; the box has a draft either way,
+        // and attaching a second would leave the editor bound to a document nobody is writing into.
+        if (found && !draft.value) {
             await attach(found);
         }
     } catch (error) {
         props.ctx.log.debug("could not look for a draft", { error: String(error) });
     }
+}
+
+/**
+ * A draft that appeared, or went, somewhere else.
+ *
+ * **The draft is a container, and the box only looked for it once.** `load` runs when the room is
+ * opened and when it changes, so a window that had the room open before anybody started typing kept
+ * the inert placeholder: the container existed, its CRDT was syncing, and this composer had never
+ * been told to go and find it. Opening the room again picked it up — which is exactly the report,
+ * "it appears after a reopen, and then live editing works fine". Live editing was never the broken
+ * half; *finding* the document was.
+ *
+ * The same listener answers the other direction. Sending from the other window deletes the draft and
+ * makes a fresh one, so a box still bound to the old container would be writing into a row the
+ * server has taken away.
+ *
+ * Coalesced, because a room gains children for reasons that have nothing to do with drafts — a page
+ * of mirrored history is forty creations in a second — and the answer to all of them is the same one
+ * listing.
+ */
+let pendingLoad: ReturnType<typeof setTimeout> | undefined;
+
+function draftMayHaveAppeared(): void {
+    clearTimeout(pendingLoad);
+    pendingLoad = setTimeout(() => {
+        if (!draft.value && !starting.value) {
+            void load();
+        }
+    }, 200);
 }
 
 /** Clicking the inert box: the container is made, and the caret goes into the editor that replaces it. */
@@ -441,12 +500,7 @@ async function releaseDraft(): Promise<void> {
     // A correction belongs to the room it was opened in. Carrying it to the next room would aim the
     // next Enter at a message in the one just left — and the message that was being written before it
     // belongs to that room too, so it goes out with the draft rather than into the next one.
-    correcting.value = undefined;
-    stashed = "";
-    unwatch?.();
-    unwatch = undefined;
-    handle.value = undefined;
-    draft.value = undefined;
+    detach();
     if (current) {
         await dropEmptyDraft(props.ctx, current, body);
     }
@@ -454,6 +508,8 @@ async function releaseDraft(): Promise<void> {
 
 onBeforeUnmount(() => {
     release?.();
+    clearTimeout(pendingLoad);
+    stopChanges?.();
     void releaseDraft();
 });
 
@@ -510,10 +566,7 @@ async function send(typed?: string): Promise<void> {
 
         // The message is the record now; the draft was scaffolding. A fresh one takes its place at
         // once so that Enter-and-keep-typing works the way it always did.
-        unwatch?.();
-        unwatch = undefined;
-        handle.value = undefined;
-        draft.value = undefined;
+        detach();
         if (current) {
             await props.ctx.containers.remove(current.id).catch(() => undefined);
         }
@@ -685,7 +738,6 @@ const outbound = computed(() => ({
                         :key="editorKey"
                         :doc="handle.doc"
                         :presence="handle.presence"
-                        :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                         :embed="embed"
                         :commands="commands"
                         :outbound="outbound"

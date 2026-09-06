@@ -2137,4 +2137,54 @@ test.describe("the shell", () => {
             expect(now, "and should have restarted from the top").toBeLessThan(midFade);
         }).toPass({ timeout: 3_000 });
     });
+
+    /**
+     * A draft written somewhere else turns up in the box, without reopening the room.
+     *
+     * An unsent chat message is a container (§7.7), made the moment somebody engages with the
+     * composer. The composer looked for it **once**, when the room was opened — so a window that had
+     * the room open before anybody started typing sat there showing the inert placeholder while the
+     * container existed and its document was syncing. Closing and reopening the room found it, and
+     * from then on the live editing worked perfectly, which is what made it read as a sync problem
+     * rather than as a lookup that was never asked a second time.
+     *
+     * The other machine is played by the API, which is honest about what is being tested: what has to
+     * reach this window is a `containerChanged` frame for a new child of the room, and where it came
+     * from is not something the composer can tell.
+     */
+    test("picks up a chat draft another window started, without reopening the room", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const roomTitle = `draft-room-${stamp}`;
+        const said = `Written elsewhere ${stamp}`;
+
+        const server = await createContainer(admin, fixtureParent, "rocketchat-server", `Chat ${stamp}`);
+        const group = await seedWithConfig("rocketchat-group", server, "Channels", { group: "channels" });
+        const room = await seedWithConfig("rocketchat-channel", group, roomTitle, {
+            channelId: `rid-${stamp}`,
+            kind: "c",
+            reachedStart: true
+        });
+
+        await signIn(page);
+        await openFixtures(page, `Chat ${stamp}`);
+        await expandRow(page, `Chat ${stamp}`);
+        await expandRow(page, "Channels");
+        await row(page, roomTitle).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(live.locator("[data-slot=chat-conversation]")).toBeVisible({ timeout: 20_000 });
+        // Nobody has engaged with the box: it is the placeholder, and there is no editor at all. That
+        // is the state the bug lived in, so it is asserted rather than assumed.
+        await expect(live.locator("[data-slot=composer-placeholder]")).toBeVisible({ timeout: 20_000 });
+        await expect(live.locator("[data-slot=note-editor]")).toHaveCount(0);
+
+        const draft = await seedWithConfig("rocketchat-draft", room, "Draft message", { threadId: "", draft: true });
+        await writeContent(draft, said);
+
+        const editor = live.locator("[data-slot=note-editor] .cm-content").first();
+        await expect(editor).toBeVisible({ timeout: 20_000 });
+        await expect(editor).toContainText(said, { timeout: 20_000 });
+        await expect(live.locator("[data-slot=composer-placeholder]")).toHaveCount(0);
+    });
 });

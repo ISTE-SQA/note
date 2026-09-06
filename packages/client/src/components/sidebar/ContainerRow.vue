@@ -738,7 +738,29 @@ const deletable = computed(() => canEdit.value && !derived.value);
  * edit. Registering the row for it would have the shell's capture-phase listener eat the key on the
  * way past and delete the container somebody was in the middle of naming.
  */
+/**
+ * **Whether the focus arrived by pointer**, which is the whole of whether this row draws a ring.
+ *
+ * `:focus-visible` is meant to answer that and, for a row already focused by a click, it does not:
+ * Chrome re-evaluates it the instant a **bare modifier** goes down — its heuristic is "was the last
+ * input keyboard-like", and a lone Shift is — so a row clicked with the mouse grew a 1px inset ring
+ * the moment Shift was pressed, and kept it after Shift was released. Measured 2026-09-06: no ring
+ * after the click, `box-shadow: … 0 0 0 1px inset` in the brand colour while Shift was held, and the
+ * same afterwards.
+ *
+ * Which would be a small thing if the ring were not **the same blue as the drop indicator** — `--ring`
+ * is `var(--brand)` — so what it actually reads as is the sidebar offering a drop that nobody asked
+ * for, on a row nothing is being dragged to. Shift is not an idle keystroke here either: it is half of
+ * the range selection, so the ring appeared during the one gesture it was most confusing during.
+ *
+ * The row therefore remembers how it was focused instead of asking the browser to re-derive it.
+ * `pointerLeftRecently` is the same window-level `pointerdown` clock the rename box uses, and
+ * `focusin` runs immediately after the press that caused it.
+ */
+const focusedByPointer = ref(false);
+
 function onFocusIn(): void {
+    focusedByPointer.value = pointerLeftRecently();
     if (renaming.value) {
         return;
     }
@@ -1271,8 +1293,10 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     v-tooltip="title"
                     data-slot="container-row"
                     tabindex="-1"
-                    class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75 focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+                    class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
                     :class="[
+                        // Only for a focus the keyboard actually moved here — see `focusedByPointer`.
+                        !focusedByPointer && 'focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
                         (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset',

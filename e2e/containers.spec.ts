@@ -291,6 +291,94 @@ test.describe("the container tree", () => {
         await expect(row(page, kept)).toBeVisible();
     });
 
+    test("marks a run of rows with Shift, and draws no ring for a mouse's focus", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const names = [`Alfa ${stamp}`, `Bravo ${stamp}`, `Charlie ${stamp}`];
+        const root = await testsRootId(admin);
+        const made: string[] = [];
+        for (const name of names) {
+            made.push(await createContainer(admin, root, "document", name));
+        }
+
+        await signIn(page);
+        await expand(page, testsRoot, names[0]!);
+
+        /**
+         * **The ring is the point of this test, not the selection.**
+         *
+         * A row's focus ring is `--ring`, which is `var(--brand)` — the same blue as the drop
+         * indicator. Chrome re-evaluates `:focus-visible` when a **bare modifier** goes down, so a row
+         * focused by a click grew that ring the moment Shift was pressed and kept it afterwards, and
+         * what it reads as is the sidebar offering a drop nobody asked for. Shift is half of the range
+         * gesture, so it happened during the one gesture it was most confusing during.
+         *
+         * `boxShadow` rather than a class: `ring-1` paints one, and this has to fail if any rule turns
+         * a ring back on, not only the rule that did it the first time.
+         */
+        const ringOf = async (title: string): Promise<string> =>
+            row(page, title).evaluate((node) => getComputedStyle(node).boxShadow);
+
+        await row(page, names[0]!).click();
+        await expect(row(page, names[0]!)).toBeFocused();
+        expect(await ringOf(names[0]!)).toBe("none");
+
+        await page.keyboard.down("Shift");
+        expect(await ringOf(names[0]!)).toBe("none");
+        await page.keyboard.up("Shift");
+        expect(await ringOf(names[0]!)).toBe("none");
+
+        /*
+         * The click before the range is not padding. Two bare Shift presses inside 400ms are the
+         * palette's other shortcut (`Shift Shift`), and the press above was one of them — a mouse
+         * press is what tells the key layer that the next Shift belongs to a gesture rather than to a
+         * tap, which is the rule `installKeybindings` grew for exactly this. Without it the palette
+         * opens over the tree and the range never happens.
+         */
+        await row(page, names[0]!).click();
+        await expect(page.getByTestId("command-palette")).toBeHidden();
+
+        // And the gesture itself: the run from the first row to the third, all three marked.
+        await row(page, names[2]!).click({ modifiers: ["Shift"] });
+        for (const name of names) {
+            await expect(page.getByRole("treeitem", { name, exact: true }).first()).toHaveAttribute(
+                "aria-selected",
+                "true"
+            );
+        }
+        expect(await ringOf(names[2]!)).toBe("none");
+
+        // Ctrl takes one back out, and opens nothing on the way.
+        const tabs = await page.getByTestId("layout-tab").count();
+        await row(page, names[1]!).click({ modifiers: ["ControlOrMeta"] });
+        await expect(page.getByRole("treeitem", { name: names[1]!, exact: true }).first()).toHaveAttribute(
+            "aria-selected",
+            "false"
+        );
+        expect(await page.getByTestId("layout-tab").count()).toBe(tabs);
+
+        // Escape drops the marks. The first row stays selected because the panes are showing it.
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("treeitem", { name: names[2]!, exact: true }).first()).toHaveAttribute(
+            "aria-selected",
+            "false"
+        );
+
+        /*
+         * **This test takes its rows away again**, which almost nothing else in this file does.
+         *
+         * `Tests` is emptied at the *start* of a run, so every fixture a test leaves behind is a row
+         * the tests after it have to scroll past — and `revealRow`'s sweep is finite. Three rows added
+         * this early in the file were enough to put two later fixtures below the fold and fail them,
+         * with nothing wrong in either. A test that needs several rows pays for them.
+         */
+        for (const id of made) {
+            await admin.api.delete(`/api/containers/${id}`, { headers: { authorization: `Bearer ${admin.token}` } });
+        }
+        await admin.api.dispose();
+    });
+
     test("expands a structural container instead of opening it", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);

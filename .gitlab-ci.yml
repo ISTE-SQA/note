@@ -1,0 +1,302 @@
+# Building and publishing the deployable images.
+#
+# Twelve images come out of `infra/docker/Dockerfile`, one per deployable — the API server, the
+# shell, the plugin origin, the export renderer, and one per plugin backend, of which there are
+# eight. They are pushed to this project's own GitLab container registry, and
+# `infra/tofu` deploys them from there by digest.
+#
+# **This runs on release tags only.** A pipeline here publishes what an operator will deploy, and a
+# push to `main` is not a decision to deploy anything; the `workflow:` block below is what enforces
+# that. Tag a release with `v<major>.<minor>.<patch>` and this is the whole of it.
+#
+# CI_REGISTRY, CI_REGISTRY_USER/PASSWORD and CI_REGISTRY_IMAGE are provided by GitLab automatically
+# when the container registry is enabled for the project.
+#
+# ---------------------------------------------------------------------------------------------
+# Why kaniko
+# ---------------------------------------------------------------------------------------------
+# This runner's containers get no privileges and no CAP_SYS_ADMIN, which rules out every builder
+# that has to mount something:
+#   - docker-in-docker: the dind service dies at startup (status 255)
+#   - buildah: fails unpacking the base layer ("remount /: permission denied"), even with
+#     STORAGE_DRIVER=vfs and BUILDAH_ISOLATION=chroot
+# kaniko extracts layers with plain file operations and mounts nothing, so it is the one that works
+# here. Google archived kaniko in June 2025; this is the osscontainertools fork, which is maintained
+# and keeps the same CLI. (Chainguard maintains a second fork at github.com/chainguard-dev/kaniko if
+# this one ever goes quiet.)
+#
+# It also means BuildKit syntax is unavailable — no `# syntax=`, no `RUN --mount=type=cache` — which
+# the Dockerfile already avoids for the same reason from the other direction.
+#
+# ---------------------------------------------------------------------------------------------
+# What this does not do
+# ---------------------------------------------------------------------------------------------
+# It does not run the test suite. `npm test` over the whole workspace is OOM-killed on the machines
+# this repository is worked on, the gate is run before the tag is cut, and a release pipeline that
+# re-ran it would make cutting a release a forty-minute proposition. What this pipeline guarantees is
+# that the twelve images exist, are pullable, and start.
+
+stages:
+  - prepare
+  - build
+  - verify
+  - cleanup
+
+workflow:
+  rules:
+    # A release tag, and nothing else. Change the pattern here if the convention changes — it is
+    # deliberately one place rather than a rule repeated on every job.
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?$/
+    - when: never
+
+variables:
+  # -debug carries a busybox shell, which GitLab needs to run the script.
+  KANIKO_IMAGE: ghcr.io/osscontainertools/kaniko:v1.28.4-debug
+
+  # Layer cache, shared by every build job in the pipeline. Without it each of the twelve jobs runs
+  # `npm ci` and `npm run build` from scratch — the same eight minutes, twelve times. It is a
+  # repository inside this project's registry like any other, which is why the cleanup job below has
+  # to know to leave it alone.
+  CACHE_REPO: $CI_REGISTRY_IMAGE/ci-cache
+  # The same thirty days said twice, because kaniko wants a Go duration and GitLab's API wants its
+  # own spelling. The first stops a build reusing a stale layer; the second is what the cleanup job
+  # deletes by.
+  CACHE_TTL: 720h
+  CACHE_PRUNE_AGE: 30d
+
+  # How many releases stay in the registry. Two: the one deployed and the one to roll back to.
+  KEEP_RELEASES: "2"
+
+# The plugin backends, in one place. The same set as `local.plugin_services` in infra/tofu/main.tf,
+# so adding a backend is a line here and a line there. A YAML anchor rather than a variable, because
+# `parallel: matrix` needs a list and a CI variable is a string.
+.plugin-services: &plugin_services [calendar, excalidraw, hylimo, literature, mail, mediawiki, rocketchat, table]
+
+.kaniko:
+  image:
+    name: $KANIKO_IMAGE
+    entrypoint: [""]
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - |
+      echo "{\"auths\":{\"$CI_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+  variables:
+    # `redo` re-stats the filesystem after each command instead of hashing every file in it. On a
+    # tree with 60,000 files under node_modules that is the difference between a build and a build
+    # that times out.
+    KANIKO_ARGS: >-
+      --context $CI_PROJECT_DIR
+      --dockerfile $CI_PROJECT_DIR/infra/docker/Dockerfile
+      --cache=true
+      --cache-repo $CACHE_REPO
+      --cache-ttl=$CACHE_TTL
+      --snapshot-mode=redo
+      --label org.opencontainers.image.revision=$CI_COMMIT_SHA
+      --label org.opencontainers.image.version=$CI_COMMIT_TAG
+      --label org.opencontainers.image.source=$CI_PROJECT_URL
+
+# ---------------------------------------------------------------------------------------------
+# prepare — build the shared stages once, so the twelve that follow hit the cache.
+#
+# `--no-push` still populates the cache repo: kaniko writes a cache layer as each RUN completes,
+# which is exactly the expensive half — `npm ci` and `npm run build`. Every image in this file is
+# built from the same commit, so the cache keys the build jobs compute are the ones this wrote.
+# ---------------------------------------------------------------------------------------------
+warm-cache:
+  extends: .kaniko
+  stage: prepare
+  script:
+    - /kaniko/executor $KANIKO_ARGS --target build --no-push
+
+# ---------------------------------------------------------------------------------------------
+# build — the four platform images, then the eight plugin backends.
+#
+# Each is pushed twice: under the release tag, which is what `infra/tofu` deploys, and under
+# `latest`, which is what a human reaches for. The tag is the reference that matters — the
+# deployment resolves it to a digest and pins that (see infra/tofu/images.tf).
+# ---------------------------------------------------------------------------------------------
+build:
+  extends: .kaniko
+  stage: build
+  needs: [warm-cache]
+  parallel:
+    matrix:
+      # The stage name and the image name are the same for these four.
+      - TARGET: [server, client, plugin-origin, render]
+  script:
+    - /kaniko/executor $KANIKO_ARGS
+      --target "$TARGET"
+      --destination "$CI_REGISTRY_IMAGE/$TARGET:$CI_COMMIT_TAG"
+      --destination "$CI_REGISTRY_IMAGE/$TARGET:latest"
+
+# One parameterised Dockerfile stage, `--build-arg PLUGIN=<name>`, eight images. A plugin service's
+# dependencies are installed with `npm ci --workspace`, so each image carries its own backend's tree
+# and none of the platform's — which is what makes the claim that a plugin service holds no database
+# credential true of the image as well as of its environment.
+build-plugin-service:
+  extends: .kaniko
+  stage: build
+  needs: [warm-cache]
+  parallel:
+    matrix:
+      - PLUGIN: *plugin_services
+  script:
+    - /kaniko/executor $KANIKO_ARGS
+      --target plugin-service
+      --build-arg PLUGIN="$PLUGIN"
+      --label note.plugin="dev.note.$PLUGIN"
+      --destination "$CI_REGISTRY_IMAGE/plugin-$PLUGIN:$CI_COMMIT_TAG"
+      --destination "$CI_REGISTRY_IMAGE/plugin-$PLUGIN:latest"
+
+# ---------------------------------------------------------------------------------------------
+# verify — using the freshly pushed image as the job image *is* the pull test: the runner has to
+# pull it from the registry before the script can run at all. A job image's ENTRYPOINT and CMD are
+# ignored, so what each of these asks is the next question after "does it pull": is the thing the
+# CMD would have run actually in there.
+#
+# That question is not rhetorical. `npm ci` treats a workspace whose directory is absent as one that
+# does not exist — it succeeds, installs a smaller tree, and produces an image that starts and then
+# throws on its first import. A build that goes green while the image is unusable is the failure
+# mode this stage exists for.
+# ---------------------------------------------------------------------------------------------
+verify-server:
+  stage: verify
+  image: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_TAG
+  script:
+    - node --version
+    # Loading the workspace packages is the check, and importing `index.js` is not: that starts a
+    # server and would hang until the job timed out. These four are the server's own workspace
+    # dependencies, they reach the image only as symlinks under node_modules/@note/, and a
+    # missing one is an image that starts and throws on its first import.
+    - cd /app && node --input-type=module -e "await import('@note/protocol'); await import('@note/container-model'); await import('@note/editor-model'); await import('@note/search-sql')"
+    - test -d /app/packages/server/drizzle
+    - test -f /app/packages/server/dist/index.js
+    - test -d /app/bootstrap
+
+verify-client:
+  stage: verify
+  image: $CI_REGISTRY_IMAGE/client:$CI_COMMIT_TAG
+  script:
+    - test -s /usr/share/nginx/html/index.html
+    - test -n "$(ls /usr/share/nginx/html/assets/*.js)"
+
+verify-plugin-origin:
+  stage: verify
+  image: $CI_REGISTRY_IMAGE/plugin-origin:$CI_COMMIT_TAG
+  script:
+    # A bundle without a manifest is useless to the platform: `PluginRegistry.install` fetches
+    # plugin.json, and its absence is a 404 at install time rather than anything the build said.
+    - |
+      set -eu
+      found=0
+      for dir in /usr/share/nginx/html/*/; do
+        test -s "$dir/plugin.json" || { echo "no plugin.json in $dir" >&2; exit 1; }
+        found=$((found + 1))
+      done
+      echo "$found plugin bundles served"
+      test "$found" -ge 13
+
+verify-plugin-service:
+  stage: verify
+  image: $CI_REGISTRY_IMAGE/plugin-$PLUGIN:$CI_COMMIT_TAG
+  parallel:
+    matrix:
+      - PLUGIN: *plugin_services
+  script:
+    - test -f "/app/packages/plugins/$PLUGIN/service/main.ts"
+    # `src/` as well as `service/`: a service imports from its own sources — the mail preview, the
+    # calendar model, RocketChat's outbound formatting — and without them it dies on first import.
+    - test -d "/app/packages/plugins/$PLUGIN/src"
+    - |
+      # Exactly what the CMD runs, under a timeout. It will either start listening or complain about
+      # the token it has not been given; both mean every import resolved. The failure being looked
+      # for is the other one, and it names itself.
+      set -eu
+      cd /app
+      timeout -s KILL 45 tsx "packages/plugins/$PLUGIN/service/main.ts" > /tmp/out 2>&1 || true
+      cat /tmp/out
+      ! grep -qE "Cannot find (module|package)|ERR_MODULE_NOT_FOUND|ERR_UNSUPPORTED_DIR_IMPORT" /tmp/out
+
+# ---------------------------------------------------------------------------------------------
+# cleanup — the registry keeps the two most recent releases of every image, and nothing older.
+#
+# Twelve images are about 1.2 GB compressed per release, so this is the difference between a
+# registry that holds two releases and one that grows by a gigabyte every time somebody tags.
+#
+# Per-tag deletes rather than the bulk `keep_n` endpoint, for the image repositories: the bulk one
+# is asynchronous and rate-limited to one request per repository per hour, so it can be neither
+# verified nor re-run. This lists what is there, deletes by name, and lists again — what the job
+# prints at the end is what the registry actually holds. The cache repository is the exception and
+# does use the bulk endpoint, because its tags are content hashes nobody chooses and there can be
+# hundreds of them.
+#
+# **The job token cannot do this.** Deleting a registry tag needs a token with the `api` scope and
+# Maintainer on the project: a project access token, or a group one if several projects share it.
+# Put it in a masked, protected CI/CD variable named REGISTRY_CLEANUP_TOKEN — protected, because
+# this pipeline only ever runs on tags, and an unprotected variable is not exposed to a protected
+# tag's pipeline.
+# ---------------------------------------------------------------------------------------------
+cleanup-registry:
+  stage: cleanup
+  image: alpine:3.22
+  before_script:
+    - apk add --no-cache curl jq
+  script:
+    - |
+      set -eu
+
+      if [ -z "${REGISTRY_CLEANUP_TOKEN:-}" ]; then
+        echo "REGISTRY_CLEANUP_TOKEN is not set." >&2
+        echo "It needs the 'api' scope and Maintainer, and must be protected — this pipeline only" >&2
+        echo "runs on tags. Without it every release stays in the registry for ever." >&2
+        exit 1
+      fi
+
+      api() { curl -sS --fail-with-body -H "PRIVATE-TOKEN: $REGISTRY_CLEANUP_TOKEN" "$@"; }
+      base="$CI_API_V4_URL/projects/$CI_PROJECT_ID/registry/repositories"
+
+      api "$base?per_page=100" | jq -r '.[] | "\(.id) \(.path)"' > /tmp/repos
+      test -s /tmp/repos
+
+      while read -r id path; do
+        # The layer cache. Its tags are content hashes — keeping "the two latest" would mean a cold
+        # cache on every release — so it is pruned by age instead, with the one bulk call.
+        case "$path" in
+          */ci-cache)
+            echo "== $path (cache): dropping entries older than $CACHE_PRUNE_AGE"
+            api -G -X DELETE "$base/$id/tags" \
+              --data-urlencode "name_regex_delete=.*" \
+              --data-urlencode "older_than=$CACHE_PRUNE_AGE" > /dev/null
+            continue
+            ;;
+        esac
+
+        echo "== $path"
+
+        # `latest` is an alias for the newest release rather than a release of its own, so it is
+        # never counted and never deleted.
+        api "$base/$id/tags?per_page=100" | jq -r ".[].name" | grep -v "^latest$" > /tmp/names || true
+        if [ ! -s /tmp/names ]; then echo "   no release tags"; continue; fi
+
+        # The listing carries no dates, so each tag is asked for its own. By creation date and not
+        # by name, deliberately: a version comparison would have to know the tag convention, and
+        # what "the two latest" means here is the two most recently published.
+        : > /tmp/dated
+        while read -r name; do
+          created=$(api "$base/$id/tags/$name" | jq -r ".created_at // \"1970-01-01T00:00:00.000+00:00\"")
+          printf "%s %s\n" "$created" "$name" >> /tmp/dated
+        done < /tmp/names
+
+        sort -r /tmp/dated | head -n "$KEEP_RELEASES"          | awk "{print \$2}" > /tmp/keep
+        sort -r /tmp/dated | tail -n "+$((KEEP_RELEASES + 1))" | awk "{print \$2}" > /tmp/drop
+
+        while read -r name; do echo "   keep   $name"; done < /tmp/keep
+        while read -r name; do
+          echo "   delete $name"
+          api -X DELETE "$base/$id/tags/$name" > /dev/null
+        done < /tmp/drop
+
+        # What the registry holds now, read back rather than assumed. A delete that answers 200 and
+        # does nothing looks exactly like one that worked.
+        echo "   now:   $(api "$base/$id/tags?per_page=100" | jq -r "[.[].name] | join(\" \")")"
+      done < /tmp/repos

@@ -1,22 +1,26 @@
 # Deploying Note
 
-`infra/docker/Dockerfile` builds every deployable; this directory deploys them to Kubernetes with
-OpenTofu, into a container registry that lives in the cluster. Nothing is published anywhere: the
-images are built on the machine running `tofu apply` and pushed straight in.
+`infra/docker/Dockerfile` builds every deployable; [`.gitlab-ci.yml`](../../.gitlab-ci.yml) publishes
+them to the GitLab project's container registry on a release tag; this directory deploys a release to
+Kubernetes with OpenTofu.
+
+**An apply deploys, and does not build.** It names a tag, resolves each image to a digest, and rolls
+it out — a couple of minutes, and it needs neither Docker nor the source tree. Building is the
+pipeline's job, or `scripts/publish-images.sh`'s when a change is being tried on a cluster and is not
+worth tagging.
 
 ## What gets deployed
 
-| Workload             | Image           | Notes                                            |
-| -------------------- | --------------- | ------------------------------------------------ |
-| `note-server`        | `server`        | Fastify API and the WebSocket gateway            |
-| `note-client`        | `client`        | the shell, static files behind nginx             |
-| `note-plugin-origin` | `plugin-origin` | every plugin bundle — **not published**, below   |
-| `note-svc-*`         | `plugin-<name>` | eight plugin backends, an image each             |
-| `note-render`        | `render`        | export renderer; carries a Chromium, optional    |
-| `note-registry`      | `registry:2`    | the registry the four images above are pushed to |
-| `note-pg`            | CloudNativePG   | a `Cluster`, not a StatefulSet of ours           |
-| `note-redis`         | `redis:8`       | WS fan-out bus and the BullMQ queues             |
-| `note-rustfs`        | `rustfs`        | S3-compatible object storage                     |
+| Workload             | Image           | Notes                                          |
+| -------------------- | --------------- | ---------------------------------------------- |
+| `note-server`        | `server`        | Fastify API and the WebSocket gateway          |
+| `note-client`        | `client`        | the shell, static files behind nginx           |
+| `note-plugin-origin` | `plugin-origin` | every plugin bundle — **not published**, below |
+| `note-svc-*`         | `plugin-<name>` | eight plugin backends, an image each           |
+| `note-render`        | `render`        | export renderer; carries a Chromium, optional  |
+| `note-pg`            | CloudNativePG   | a `Cluster`, not a StatefulSet of ours         |
+| `note-redis`         | `redis:8`       | WS fan-out bus and the BullMQ queues           |
+| `note-rustfs`        | `rustfs`        | S3-compatible object storage                   |
 
 **Thirteen** plugins are installed; eight of them have a backend that runs as a Deployment of
 its own. Four of those mirror or fetch from an external system (`mail`, `rocketchat`, `mediawiki`,
@@ -50,6 +54,10 @@ The renderer is half of it on its own, and that is after being moved off Playwri
 It is `enable_render_service = false` if an instance does not export, and that halves the deployment's
 image footprint.
 
+In the project's registry that is ~1.2 GB per release, and two releases are kept — so the pipeline's
+cleanup job is the difference between about 2.5 GB of registry storage and a gigabyte more every time
+somebody tags.
+
 Twelve images, one per deployable. The eight plugin backends come from a single parameterised
 Dockerfile stage (`--build-arg PLUGIN=<name>`), and each installs its dependencies with
 `npm ci --omit=dev --workspace=@note/plugin-<name>`. That is what makes the spec's claim about a
@@ -73,7 +81,11 @@ server and everything else to the client.
 
 ## Prerequisites
 
-- OpenTofu ≥ 1.8, Docker, and `kubectl` on the machine that applies.
+- OpenTofu ≥ 1.8, `kubectl`, `curl` and `jq` on the machine that applies. **No Docker** — it stopped
+  being a prerequisite when the images stopped being built here. `scripts/publish-images.sh` needs
+  one, and nothing else does.
+- **A GitLab project with its container registry enabled, and a release published from it.** See
+  [Where the images come from](#where-the-images-come-from) — that is the section to read first.
 - A cluster, and a kubeconfig for it.
 - **The Gateway API CRDs and an implementation**, installed once per cluster — see
   [Publishing it](#publishing-it) below, which is the section to read before the first apply.
@@ -103,16 +115,6 @@ server and everything else to the client.
   this is the component whose job is to still work on the worst day — the same reasoning as
   `.npmrc`'s cooldown, applied to a cluster component.
 
-- The container runtime must accept the registry. Over plain HTTP that is explicit configuration —
-  on k3s, `/etc/rancher/k3s/registries.yaml` on **every node**, followed by a `k3s` restart:
-  ```yaml
-  mirrors:
-    "localhost:30500":
-      endpoint:
-        - "http://localhost:30500"
-  ```
-  With TLS and a real hostname instead, none of this is needed.
-
 ## Deploying
 
 ```
@@ -121,29 +123,118 @@ tofu init
 tofu apply
 ```
 
-One apply builds the images, pushes them, and rolls everything out in dependency order. It takes
-about ten minutes the first time and a few minutes after that, most of it the npm install and the
-TypeScript build.
+One apply rolls everything out in dependency order. A first one is a few minutes, most of it the
+cluster pulling twelve images; a redeploy is faster.
 
-### The registry address
+## Where the images come from
 
-The defaults are `localhost:30500` for both push and pull, and the reason one string works at both
-ends is that a NodePort is bound on the node itself: containerd resolving `localhost` reaches the
-registry the same way the build host does. Two different addresses would mean two names for one
-image, and the digest pinned at push time would not resolve at pull time.
+The project's own registry — `registry.<gitlab host>/<group>/<project>/<image>` — which is
+`CI_REGISTRY_IMAGE` in a job and `gitlab_registry_host` + `gitlab_project_path` here. Four variables
+say all of it:
 
-Behind an Ingress with TLS instead, set `registry_push_address` and `registry_pull_address` to that
-hostname and `registry_insecure = false`.
+```hcl
+gitlab_registry_host     = "registry.gitlab.example.edu"
+gitlab_project_path      = "team/note"
+gitlab_registry_username = "note-deploy"   # a deploy token's user
+gitlab_registry_token    = "…"             # the token itself, read_registry
+image_tag                = "v0.4.1"        # the release to deploy
+```
 
-### What "apply" rebuilds
+**A deploy token, not a personal one.** Settings → Repository → Deploy tokens, scope `read_registry`:
+it is scoped to the registry and to one project and can be given an expiry, where a personal access
+token would put its owner's whole account into a Secret in the namespace. It goes into
+`note-registry-pull`, which every pod template names in `imagePullSecrets`. The pipeline pushes with
+`CI_REGISTRY_USER`/`CI_REGISTRY_PASSWORD`, which are the job's own and never leave GitLab — nothing
+shares a credential with it.
 
-`scripts/source-revision.sh` hashes `HEAD` together with any uncommitted change, and that revision is
-the image tag and the trigger on every build. So a dirty tree produces a different tag from the commit
-it sits on, and a rebuilt tree is genuinely rebuilt and pushed rather than assumed current. Deployments
-reference the pushed **digest**, so a rollout happens exactly when the content changed.
+The key in that Secret is the registry **hostname alone**, no scheme and no path. containerd matches
+it as a string, so `https://registry.example.edu` or a key carrying the project path is an
+`ImagePullBackOff` with `401 Unauthorized` on an image whose address is plainly right.
 
-To deploy an already-pushed revision without building, set `build_images = false` and
-`image_revision = "<tag>"`.
+### What an apply deploys
+
+`image_tag`, and nothing else. There is no "current tree" any more: an apply used to hash `HEAD`
+together with any uncommitted change and build that, which made the answer to "what is running" a
+hash of a diff. It is now the tag somebody chose to release.
+
+**By digest, not by tag.** `scripts/image-digests.sh` resolves each of the twelve at plan time —
+the registry's own token dance over `curl`, so nothing here needs a Docker daemon — and the
+Deployments carry `image@sha256:…`. That is worth the plan-time network call for two reasons. The
+kubelet defaults `imagePullPolicy` to `IfNotPresent` for any tag that is not `latest`, so a node
+that has pulled `v0.4.1` once keeps serving that copy for ever; and a digest in the pod template
+means the rollout happens exactly when the content changed. It also moves "that release was never
+published" from a `ImagePullBackOff` twenty minutes in to a plan that fails naming the image.
+`pin_digests = false` turns it off and deploys the tag, for a plan with no route to the registry.
+
+**Rolling back is naming the other tag.** The registry keeps the two most recent releases of every
+image, which is exactly what a rollback needs and no more.
+
+### Publishing without a release
+
+`scripts/publish-images.sh` builds the twelve with the local Docker daemon and pushes them under a
+tag derived from the working tree (`source-revision.sh`, which hashes `HEAD` plus any uncommitted
+change, so a dirty tree gets a tag of its own):
+
+```
+docker login registry.gitlab.example.edu     # a deploy token with write_registry
+infra/tofu/scripts/publish-images.sh
+tofu apply -var image_tag=<the tag it printed>
+```
+
+It reads the registry and project out of `terraform.tfvars`, takes a subset of image names, and
+takes `--tag` for a name of your own. One thing to know before using it against a shared project:
+the pipeline's cleanup keeps the two most recently pushed tags of each image **by date**, so a
+hand-pushed tag counts as a release and pushing three of them sweeps one.
+
+## The pipeline
+
+[`.gitlab-ci.yml`](../../.gitlab-ci.yml) is the whole of it, and it runs **only on a release tag**
+(`v1.2.3`) — a push to `main` publishes nothing, because a pipeline here produces what an operator
+will deploy.
+
+| Stage     | What happens                                                                      |
+| --------- | --------------------------------------------------------------------------------- |
+| `prepare` | one build of the shared stages, `--no-push`, to fill the layer cache              |
+| `build`   | the four platform images and the eight plugin backends, in parallel, pushed twice |
+| `verify`  | each image is _pulled back_ and asked whether the thing its CMD runs is in it     |
+| `cleanup` | every image repository is cut back to its two most recent tags                    |
+
+**kaniko, not docker-in-docker.** The runner's containers get no privileges and no `CAP_SYS_ADMIN`:
+the dind service dies at startup, and buildah fails unpacking the base layer even with
+`STORAGE_DRIVER=vfs` and `BUILDAH_ISOLATION=chroot`. kaniko extracts layers with plain file
+operations and mounts nothing. It is the maintained `osscontainertools` fork — Google archived the
+original in June 2025 — and it is also why `infra/docker/Dockerfile` uses no BuildKit syntax.
+
+**The cache is what makes twelve builds affordable.** Every image starts from the same `npm ci` and
+`npm run build`; without a shared cache repo that is the same eight minutes twelve times. The
+`prepare` job builds those stages once and the twelve that follow hit them. The cache lives in the
+same registry, at `<project>/ci-cache`.
+
+**Verification is a pull.** Using a freshly pushed image as the job image means the runner has to
+pull it before the script can run at all, and the script then asks the next question: `npm ci`
+treats a workspace whose directory is absent as one that does not exist, so it succeeds, installs a
+smaller tree, and produces an image that starts and throws on its first import. The server job
+imports the four `@note/*` packages that reach the image only as symlinks; each plugin job runs its
+service exactly as the CMD would, under a timeout, and fails only on a module that is not there.
+
+**Two releases, kept.** The cleanup job lists each repository's tags, asks each for its creation
+date, keeps the two newest and deletes the rest — then lists again and prints what is actually
+there. By date rather than by version, so it needs to know nothing about the tag convention;
+`latest` is an alias and is never counted or deleted. It uses per-tag deletes rather than GitLab's
+bulk `keep_n` endpoint, which is asynchronous and rate-limited to one call per repository per hour
+and so can be neither verified nor re-run. The `ci-cache` repository is the exception — its tags are
+content hashes nobody chooses and keeping "the two latest" would mean a cold cache every release, so
+it is pruned by age with the one bulk call.
+
+**It needs a token the job token cannot replace.** Deleting a registry tag wants `api` scope and
+Maintainer: a project (or group) access token, in a **masked and protected** CI/CD variable named
+`REGISTRY_CLEANUP_TOKEN`. Protected matters — this pipeline only ever runs on tags, and an
+unprotected variable is not exposed to a protected tag's pipeline. Without it the cleanup job fails
+loudly rather than leaving the registry to grow by 1.2 GB a release in silence.
+
+**What it does not do is run the tests.** The gate is run before the tag is cut; a whole-workspace
+`npm test` is OOM-killed on the machines this is developed on, and re-running it here would make
+cutting a release a forty-minute proposition.
 
 ## Publishing it
 
@@ -317,10 +408,20 @@ its own, and the two drifted the moment a backend was added.
   `imagePullPolicy` to `IfNotPresent` for any tag that is not `latest`, so the node keeps serving the
   image it cached and the new one is never fetched — the deployment runs old code that looks new, and
   the only way to see it is to compare the registry's `Docker-Content-Digest` against
-  `crictl images --digests` on the node. This configuration is immune, because it deploys the
-  **digest** rather than the tag and a changed working tree produces a new revision anyway; a
-  `kubectl set image` or a hand-pushed tag during debugging is not. Clear it with
-  `crictl rmi <image>` on the node, or push a tag nothing has seen.
+  `crictl images --digests` on the node. This configuration is immune while `pin_digests` is on,
+  because what reaches the pod template is the digest the tag resolved to: re-cut the tag and the
+  plan shows a changed image. A `kubectl set image`, a hand-pushed tag during debugging, or
+  `pin_digests = false` are not. Clear it with `crictl rmi <image>` on the node, or push a tag
+  nothing has seen.
+
+- **A release tag has to be immutable in practice, whatever the registry enforces.** Deleting a bad
+  `v0.4.1` and re-tagging the same commit is the tempting fix, and it leaves two builds with one
+  name: the digest tells them apart, the registry listing does not, and nobody reading a deployment
+  a month later can say which one ran. Cut `v0.4.2`.
+
+- **The cleanup keeps two tags per image, by date.** That is the rollback and no more. A release you
+  intend to keep reachable — one an instance is still on, one you want to compare against — is a
+  third tag, and the third-newest tag is the one the next pipeline deletes.
 
 - **`HOST` and `RENDER_HEALTH_HOST` both default to `127.0.0.1`.** Set to `0.0.0.0` here. Left alone,
   the process is up, the logs are clean, and every probe the kubelet makes is refused.
@@ -328,8 +429,12 @@ its own, and the two drifted the moment a backend was added.
   RocketChat's outbound formatting — so the image carries `src/` as well as `service/`. Without it the
   service dies on its first import, and only in the cluster.
 - **A plugin manifest bakes its backend's URL in at build time.** `MAIL_SERVICE_URL` and friends are
-  Docker build arguments, not runtime environment, and they are in-cluster Service names. Changing
-  `namespace` therefore rebuilds the plugin images.
+  Docker build arguments, not runtime environment. They are now left at the Dockerfile's defaults,
+  which are **short** Service names (`http://note-svc-mail:4311`) — the image is built by a pipeline
+  that knows nothing about the namespace it will be deployed into, and a short name resolves through
+  the pod's own search domain in all of them. This configuration used to pass fully-qualified names
+  as build arguments, which meant one namespace was right and every other one silently had no text
+  projection for those types. Changing `namespace` now rebuilds nothing.
 - **rustfs answers 403 to an unauthenticated request**, so an httpGet probe reads a healthy server as
   a failure. Both probes ask whether the port answers at all.
 - **A `RUN rm` cannot shrink an image.** Deleting what an earlier `COPY` brought in writes a whiteout
@@ -598,13 +703,13 @@ k3d gives a real cluster from Docker alone, with no root:
 
 ```
 k3d cluster create note-test --servers 1 \
-  --port "30500:30500@server:0" --port "8088:80@loadbalancer" \
+  --port "8088:80@loadbalancer" \
   --k3s-arg '--kubelet-arg=container-log-max-size=10Mi@server:*' \
-  --k3s-arg '--kubelet-arg=container-log-max-files=3@server:*' \
-  --registry-config registries.yaml
+  --k3s-arg '--kubelet-arg=container-log-max-files=3@server:*'
 ```
 
-where `registries.yaml` holds the mirror block above. Then apply the `HelmChartConfig` from
+No `--registry-config` and no mapped registry port: the images come from GitLab over TLS like any
+other image, so there is nothing for the node to be told. Then apply the `HelmChartConfig` from
 [Publishing it](#publishing-it), install CNPG, and apply with:
 
 ```hcl
@@ -618,21 +723,20 @@ address and `PROGRAMMED=True` before anything else is worth debugging.
 **Give even a scratch cluster a certificate** — a self-signed one is enough — or the shell will not
 boot at all. The reason is below, and it is not specific to k3d.
 
-### What a first apply on a 48 GB disk runs out of
+### Disk, which used to be the thing that ran out
 
-Not memory. The images are 2.97 GB, but an apply holds **three copies of them**: the build cache on
-the host (7.5 GB, and the largest single item), the images themselves, the compressed blobs in the
-registry's PVC, and then containerd's own copy inside the node. On a box with 15 GB free the kubelet
-crosses `nodefs.available<10%`, taints the node `DiskPressure`, and evicts — the registry among them,
-which is the one pod that must not go, since the images being pulled live in it. What that looks like
-is a plan that applied cleanly and a `Pending` pod with `untolerated taint`.
+It was three copies of everything: the build cache on the host (7.5 GB, the largest single item), the
+built images, the compressed blobs in the in-cluster registry's PVC, and then containerd's own copy
+inside the node. On a box with 15 GB free the kubelet crossed `nodefs.available<10%`, tainted the
+node `DiskPressure` and evicted — the registry among them, which was the one pod that could not go,
+since the images being pulled lived in it. It looked like a plan that applied cleanly and a `Pending`
+pod with `untolerated taint`.
 
-`docker builder prune -af` between the build and the rollout is the whole fix, and the local images
-can go too once they are pushed (`build_images = false` then deploys the pushed revision without
-them). The node clears the taint about five minutes after the space comes back, not immediately —
-that delay is the kubelet's eviction transition period, not something still being wrong.
+**Two of those three copies are gone.** An apply builds nothing and pushes nothing, so the only copy
+on the machine that runs it is none at all, and the only copy near the cluster is containerd's — 2.97
+GB, or 1.5 GB with `enable_render_service = false`. What is left worth knowing:
 
-**A working tree that changes under you rebuilds everything.** `local.revision` hashes uncommitted
-changes, so if anything else is editing the repository — another session, a watch task — each apply
-computes a new tag and rebuilds and re-pushes all twelve images. Pin it with `build_images = false`
-and `image_revision` when applying against a tree you are not the only writer of.
+- containerd keeps every image it has ever pulled. Two releases live is four releases of layers on
+  the node before long. `crictl rmi --prune` on the node, or `k3d cluster delete` for a scratch one.
+- `scripts/publish-images.sh` brings the old problem back on the machine that runs it, because it is
+  the old arrangement: `docker builder prune -af` afterwards.

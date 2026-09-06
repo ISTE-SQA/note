@@ -167,3 +167,4 @@ Nothing outstanding.
 | [0126](0126-a-caret-belongs-to-the-platform.md)                            | A remote caret belongs to the platform, not to the editor                                 | accepted   |
 | [0127](0127-an-open-place-takes-a-drop.md)                                 | An open place takes a drop                                                                | accepted   |
 | [0128](0128-a-stroke-is-watched-before-it-is-stored.md)                    | A stroke is watched before it is stored                                                   | accepted   |
+| [0129](0129-the-images-come-from-the-projects-registry.md)                 | The images come from the project's registry                                               | accepted   |

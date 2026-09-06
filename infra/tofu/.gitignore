@@ -1,4 +1,4 @@
-# Local state and credentials. The registry password and auth secret live in tfvars.
+# Local state and credentials. The registry deploy token and auth secret live in tfvars.
 .terraform/
 .terraform.lock.hcl
 terraform.tfstate

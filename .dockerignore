@@ -27,4 +27,9 @@ docs
 
 infra/tofu/.terraform
 infra/tofu/*.tfstate*
+# Credentials. Nothing copies them into an image, but a build context is not the place for the
+# registry token and the auth secret either — and `publish-images.sh` builds from a tree that has
+# them, where CI builds from a clone that does not.
+infra/tofu/terraform.tfvars
+infra/tofu/*.auto.tfvars
 packages/desktop/tunnel/bin

@@ -2,6 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, reworked: the images come from GitLab, and an apply no longer builds.**
+
+ADR 0129. The in-cluster `registry:2` Deployment, its PVC, its htpasswd Secret and the
+`kreuzwerker/docker` provider are gone; `.gitlab-ci.yml` builds the twelve deployables with kaniko on
+a release tag and pushes them to `CI_REGISTRY_IMAGE`, and `infra/tofu` deploys `image_tag`. The apply
+host now needs `kubectl`, `curl` and `jq` — no Docker, no source tree.
+
+**Not applied anywhere yet.** `note-prod` on k3d is still running the old arrangement, and its
+`terraform.tfvars` will now fail the plan by name on `registry_password`, `registry_password_bcrypt`,
+`build_images` and `image_revision` — deliberately, since a value for an undeclared variable is only
+a warning and the apply after it would deploy something else. Redeploying it means a GitLab project
+with its registry enabled, a deploy token with `read_registry`, a `v*` tag pushed, and then the four
+`gitlab_*` variables plus `image_tag`. The images in the in-cluster registry are not reachable from
+the new configuration at all.
+
+What was verified: `tofu validate`, `tofu fmt`, and a full `tofu plan` from a scratch copy against
+the live cluster — 52 resources, no in-cluster registry, image references rendering both as
+`…/client:v0.4.1` (`pin_digests = false`) and as `…@sha256:…`. `scripts/image-digests.sh` was run
+against `registry.gitlab.com` and Docker Hub, anonymously and with bad credentials, so the happy
+path, the 404 and the refused-token message are all measured rather than assumed. The pipeline
+itself has run nowhere — there is no GitLab project yet — so kaniko's cache behaviour and the
+cleanup job's API calls are the parts still standing on reading rather than on evidence.
+
+The retention rule is **two tags per image, by creation date**, with `latest` an alias that is never
+counted. It deletes per tag and re-lists afterwards rather than using GitLab's bulk `keep_n`
+endpoint, which is asynchronous and rate-limited to one call per repository per hour. It needs
+`REGISTRY_CLEANUP_TOKEN` (a project access token, `api` scope, Maintainer, masked **and protected**);
+without it the job fails loudly.
+
+One behavioural change worth knowing beyond the deployment: a plugin manifest now names its backend
+by a **short** Service name (`http://note-svc-mail:4311`), because the image is built by a pipeline
+that cannot know the namespace. Changing `namespace` no longer rebuilds the plugin images.
+
 **2026-09-06, settled: Tab walks the rows.**
 
 Asked for directly, after two guesses: Tab should step row to row, the way it stepped chevron to

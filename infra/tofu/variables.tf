@@ -28,109 +28,116 @@ variable "storage_class_name" {
 
 # ---------------------------------------------------------------------------------------------
 # Registry
+#
+# The images are built and published by `.gitlab-ci.yml`, into the container registry of the GitLab
+# project this repository lives in. Nothing here builds anything: an apply deploys a release tag that
+# a pipeline has already pushed, which is why every variable in this section is about *reaching* a
+# registry rather than about running one.
 # ---------------------------------------------------------------------------------------------
 
-variable "registry_push_address" {
+variable "gitlab_registry_host" {
   description = <<-EOT
-    Where the machine running `tofu apply` reaches the registry to push.
+    The registry's hostname — `registry.gitlab.com` for gitlab.com, and usually
+    `registry.<gitlab host>` for a self-managed instance. It is the host in `CI_REGISTRY`; the
+    pipeline prints it, and `docker login <host>` is the way to check it by hand.
 
-    The k3d/k3s default works because a NodePort is bound on the node itself: `localhost:30500`
-    resolves to the registry from the build host (through the mapped port) and from containerd on the
-    node (through the NodePort) alike, so pushed and pulled references are the same string. On a
-    cluster where the registry is behind an Ingress instead, set this and `registry_pull_address` to
-    that hostname.
+    Not the GitLab host itself: the two are different names, and the token endpoint the digest
+    lookup needs is discovered from the registry rather than assumed.
   EOT
   type        = string
-  default     = "localhost:30500"
+  default     = "registry.gitlab.com"
 }
 
-variable "registry_pull_address" {
-  description = "Where the cluster's container runtime pulls from. Usually identical to registry_push_address."
+variable "gitlab_project_path" {
+  description = <<-EOT
+    The project's path with its namespace — `group/subgroup/note`. Together with the host it is
+    `CI_REGISTRY_IMAGE`, which is where the pipeline pushes: `<host>/<path>/server`,
+    `<host>/<path>/plugin-mail`, and so on.
+  EOT
   type        = string
-  default     = "localhost:30500"
-}
-
-variable "registry_node_port" {
-  description = "NodePort the registry is exposed on. Must match the port in registry_push_address for the k3d/k3s single-address arrangement."
-  type        = number
-  default     = 30500
-}
-
-variable "registry_expose" {
-  description = "How the registry is reachable: \"nodeport\" (the default, and what the local k3d setup uses) or \"cluster-ip\" when something outside this configuration fronts it."
-  type        = string
-  default     = "nodeport"
 
   validation {
-    condition     = contains(["nodeport", "cluster-ip"], var.registry_expose)
-    error_message = "registry_expose must be \"nodeport\" or \"cluster-ip\"."
+    condition     = can(regex("^[a-z0-9][a-z0-9._/-]*[a-z0-9]$", var.gitlab_project_path))
+    error_message = "gitlab_project_path is a registry path: lowercase, no scheme, no leading or trailing slash — e.g. \"group/note\"."
   }
 }
 
-variable "registry_username" {
-  description = "Registry user. Used for the htpasswd file, for pushes, and for the pods' imagePullSecret."
-  type        = string
-  default     = "note"
-}
-
-variable "registry_password" {
-  description = "Registry password. Set it in a tfvars file — it cannot be generated here, see the provider block in versions.tf."
-  type        = string
-  sensitive   = true
-}
-
-variable "registry_password_bcrypt" {
+variable "image_path_prefix" {
   description = <<-EOT
-    The bcrypt hash of registry_password, for the registry's htpasswd file.
+    An extra path segment between the project and the image name, for a project whose registry holds
+    more than this application. Empty by default, which is what the pipeline pushes to.
 
-    OpenTofu has no bcrypt function, so this is computed once and pasted in:
-        htpasswd -nbB note '<password>'
-    or, without apache2-utils:
-        docker run --rm httpd:2-alpine htpasswd -nbB note '<password>'
-    Paste only the part after the colon.
+    It has to match what was pushed. A wrong value is a plan that fails naming the image it could not
+    find, which is the good failure — the digest is resolved before anything is deployed.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "gitlab_registry_username" {
+  description = <<-EOT
+    Who pulls. A **deploy token** is the right thing here (Settings → Repository → Deploy tokens,
+    scope `read_registry`): it is scoped to the registry, to one project, and can be given an expiry,
+    where a personal token carries its owner's whole account into the cluster's pull secret.
+
+    This is the token's *username*, which GitLab generates and shows once — not your account name,
+    unless you really are using a personal access token.
+  EOT
+  type        = string
+}
+
+variable "gitlab_registry_token" {
+  description = <<-EOT
+    The token itself. `read_registry` is enough for everything this configuration does: the pods pull
+    with it, and the plan resolves each tag to a digest with it.
+
+    It is written into a `kubernetes.io/dockerconfigjson` Secret in the namespace, and it is in the
+    OpenTofu state — treat the state as the credential store it is.
   EOT
   type        = string
   sensitive   = true
-}
-
-variable "registry_insecure" {
-  description = "True when the registry speaks plain HTTP. The cluster's container runtime must be configured to accept that (see README: registries.yaml)."
-  type        = bool
-  default     = true
-}
-
-variable "registry_storage_size" {
-  description = "PVC size for the registry's blob store. Twelve images, about 1.2 GB compressed with their layers shared, plus every previous revision until you garbage-collect."
-  type        = string
-  default     = "20Gi"
 }
 
 # ---------------------------------------------------------------------------------------------
 # Images
 # ---------------------------------------------------------------------------------------------
 
-variable "repo_root" {
-  description = "Path to the repository root, which is the Docker build context."
+variable "image_tag" {
+  description = <<-EOT
+    The release to deploy: the tag a pipeline published, `v0.4.1`.
+
+    There is no default and no "current tree" any more. An apply used to build the working tree and
+    push it, which meant the answer to "what is running" was a hash of a diff; it is now the tag
+    somebody chose to release, and the registry keeps the last two of them (`.gitlab-ci.yml`), so
+    rolling back is naming the other one.
+
+    A tag must never be re-pushed under the same name. This configuration survives it anyway —
+    it deploys the resolved digest, so a moved tag is a changed pod template rather than a node
+    quietly serving what it already had — but the two releases then have one name in the registry
+    and no way to tell them apart.
+  EOT
   type        = string
-  default     = "../.."
+
+  validation {
+    condition     = var.image_tag != ""
+    error_message = "image_tag is the release to deploy — the tag the pipeline pushed, e.g. \"v0.4.1\"."
+  }
 }
 
-variable "image_prefix" {
-  description = "Repository prefix inside the registry."
-  type        = string
-  default     = "note"
-}
+variable "pin_digests" {
+  description = <<-EOT
+    Resolve every tag to a digest at plan time and deploy that. On, and worth leaving on.
 
-variable "build_images" {
-  description = "Whether `tofu apply` builds and pushes. Turn it off to deploy an already-pushed revision (image_revision must then name one)."
+    What it buys: the kubelet never has to decide whether its cached copy of a tag is current, and
+    the plan fails naming an image that was not published rather than the cluster failing to pull it
+    twenty minutes later. What it costs: a plan reaches the registry, so a plan without network
+    access to it does not work.
+
+    Off deploys `<image>:<image_tag>` and leaves the rest to the kubelet — which is the arrangement
+    where pushing over a tag a node has already pulled changes nothing at all.
+  EOT
   type        = bool
   default     = true
-}
-
-variable "image_revision" {
-  description = "Tag to deploy. Empty means the working tree's own revision, computed by scripts/source-revision.sh — which is what makes a rebuilt tree actually get pushed on apply."
-  type        = string
-  default     = ""
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -589,6 +596,160 @@ variable "ingress_tls_secret_name" {
   validation {
     condition     = var.ingress_tls_secret_name == ""
     error_message = "ingress_tls_secret_name is now tls_secret_name."
+  }
+}
+
+# ---------------------------------------------------------------------------------------------
+# Removed
+#
+# The registry used to be a Deployment in the cluster that an apply pushed to, and every one of
+# these described some part of running it. They are declared so that a `terraform.tfvars` written
+# for that arrangement fails by name: a value for an undeclared variable is a *warning*, and the
+# apply that follows it would quietly deploy something else entirely.
+# ---------------------------------------------------------------------------------------------
+
+variable "registry_push_address" {
+  description = "Removed — images are pulled from the GitLab project's registry, which nothing here pushes to. See gitlab_registry_host."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.registry_push_address == ""
+    error_message = "registry_push_address is gone: the images are built and pushed by .gitlab-ci.yml. Set gitlab_registry_host and gitlab_project_path."
+  }
+}
+
+variable "registry_pull_address" {
+  description = "Removed — see gitlab_registry_host and gitlab_project_path."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.registry_pull_address == ""
+    error_message = "registry_pull_address is now gitlab_registry_host plus gitlab_project_path, which together are CI_REGISTRY_IMAGE."
+  }
+}
+
+variable "registry_node_port" {
+  description = "Removed — there is no registry in the cluster to expose."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.registry_node_port == 0
+    error_message = "registry_node_port is gone with the in-cluster registry."
+  }
+}
+
+variable "registry_expose" {
+  description = "Removed — there is no registry in the cluster to expose."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.registry_expose == ""
+    error_message = "registry_expose is gone with the in-cluster registry."
+  }
+}
+
+variable "registry_username" {
+  description = "Removed — renamed to gitlab_registry_username, and it means a deploy token's user rather than an htpasswd entry."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.registry_username == ""
+    error_message = "registry_username is now gitlab_registry_username: the username of a deploy token with read_registry, not the htpasswd user this configuration used to invent."
+  }
+}
+
+variable "registry_password" {
+  description = "Removed — renamed to gitlab_registry_token."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  validation {
+    condition     = var.registry_password == ""
+    error_message = "registry_password is now gitlab_registry_token, which is a GitLab deploy token rather than a password this configuration chose."
+  }
+}
+
+variable "registry_password_bcrypt" {
+  description = "Removed — nothing here runs a registry, so nothing needs an htpasswd file."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  validation {
+    condition     = var.registry_password_bcrypt == ""
+    error_message = "registry_password_bcrypt is gone with the in-cluster registry's htpasswd file."
+  }
+}
+
+variable "registry_insecure" {
+  description = "Removed — the GitLab registry speaks TLS, and the plain-HTTP arrangement this allowed is gone."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.registry_insecure == false
+    error_message = "registry_insecure is gone: the registry is GitLab's and speaks HTTPS, so no registries.yaml mirror block is needed on the nodes either."
+  }
+}
+
+variable "registry_storage_size" {
+  description = "Removed — the blob store is GitLab's."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.registry_storage_size == ""
+    error_message = "registry_storage_size is gone with the in-cluster registry's PVC. What bounds the registry now is .gitlab-ci.yml's cleanup job, which keeps the two latest releases."
+  }
+}
+
+variable "image_prefix" {
+  description = "Removed — the repository prefix is the GitLab project's path. See image_path_prefix for an extra segment under it."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.image_prefix == ""
+    error_message = "image_prefix is gone: images live at <gitlab_registry_host>/<gitlab_project_path>/<name>. image_path_prefix adds a segment between the two if a project holds more than this application."
+  }
+}
+
+variable "build_images" {
+  description = "Removed — an apply no longer builds. The pipeline does, or infra/tofu/scripts/publish-images.sh does by hand."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.build_images == false
+    error_message = "build_images is gone. Images come from a release pipeline; to publish one by hand, run infra/tofu/scripts/publish-images.sh and deploy the tag it prints."
+  }
+}
+
+variable "image_revision" {
+  description = "Removed — renamed to image_tag, which is a release tag rather than a hash of the working tree."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.image_revision == ""
+    error_message = "image_revision is now image_tag, and it names a release the pipeline published (e.g. \"v0.4.1\") rather than a revision of a working tree nothing builds any more."
+  }
+}
+
+variable "repo_root" {
+  description = "Removed — an apply has no build context, because it does no build."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.repo_root == ""
+    error_message = "repo_root is gone: nothing here builds, so there is no Docker build context. publish-images.sh takes the repository root as an argument instead."
   }
 }
 

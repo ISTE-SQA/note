@@ -8,8 +8,9 @@
 # build does not mean sharing the tree that ships.
 #
 # It uses no BuildKit-only syntax — no `# syntax=` directive, no `RUN --mount=type=cache`. The
-# kreuzwerker/docker provider builds through the daemon's classic build endpoint, and a cache
-# mount there is a parse error rather than a slower build.
+# release images are built by kaniko (`.gitlab-ci.yml`, and ADR 0129: the runner is unprivileged, so
+# no builder that has to mount anything works there), and a cache mount is a parse error to it rather
+# than a slower build.
 #
 # Debian rather than Alpine throughout, for one reason: `@node-rs/argon2` resolves a prebuilt native
 # binding per libc. A musl builder feeding a glibc runtime is the kind of mistake that only shows up

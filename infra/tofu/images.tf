@@ -1,218 +1,81 @@
-# Build and push, as part of apply.
+# Which images are deployed, and at what digest.
 #
-# `docker_image` builds on the machine running OpenTofu; `docker_registry_image` pushes what was
-# built. Both are keyed on `local.revision`, which changes whenever the working tree does — so a
-# rebuilt tree is genuinely rebuilt and pushed here rather than silently deploying the last image
-# that happened to carry the tag.
+# Nothing here builds. `.gitlab-ci.yml` builds the twelve deployables on a release tag and pushes
+# them to the project's registry; this resolves the tag being deployed to a digest and hands that to
+# the workloads. `scripts/publish-images.sh` is the by-hand version of the same publish, for a
+# revision nobody wants to tag.
 #
-# Twelve images, one per deployable. The eight plugin backends are built from one parameterised
-# stage (`--build-arg PLUGIN=<name>`) rather than one shared image: a plugin service's dependency
-# tree is installed with `npm ci --workspace`, so it carries imapflow and nodemailer and carries no
-# fastify, no drizzle-orm and none of the platform's compiled code. The spec's claim that a plugin
-# service holds no database credential "because there is nothing here for one to open" is then true
-# of the image as well as of its environment.
+# The digest, rather than the tag, for two reasons that have both been paid for here. The kubelet
+# defaults `imagePullPolicy` to `IfNotPresent` for any tag that is not `latest`, so a node that has
+# pulled `v0.4.1` once keeps serving that copy for ever — a re-cut tag is then a deployment running
+# old code that looks new, visible only by comparing the registry's `Docker-Content-Digest` against
+# `crictl images --digests` on the node. And a digest in the pod template means the rollout happens
+# exactly when the content changed, which a mutable tag cannot express.
 
 locals {
-  image_names = {
-    server        = "${var.registry_push_address}/${var.image_prefix}/server"
-    render        = "${var.registry_push_address}/${var.image_prefix}/render"
-    client        = "${var.registry_push_address}/${var.image_prefix}/client"
-    plugin_origin = "${var.registry_push_address}/${var.image_prefix}/plugin-origin"
+  # `<host>/<project path>[/<extra segment>]`, which is `CI_REGISTRY_IMAGE` in the pipeline plus
+  # whatever `image_path_prefix` adds. `compact` so that the usual empty prefix does not leave a
+  # double slash in every image name.
+  image_repo = join("/", compact([
+    var.gitlab_registry_host,
+    var.gitlab_project_path,
+    var.image_path_prefix,
+  ]))
+
+  # The image names, which are the pipeline's job names: the four platform images are their
+  # Dockerfile stage, and a plugin backend is `plugin-<name>` built from the one parameterised stage.
+  platform_images = compact([
+    "server",
+    "client",
+    "plugin-origin",
+    var.enable_render_service ? "render" : "",
+  ])
+
+  plugin_images = [for name, spec in local.enabled_plugin_services : "plugin-${name}"]
+
+  deployed_images = concat(local.platform_images, local.plugin_images)
+}
+
+# One call, twelve HEADs. Splitting this into a data source per image would mean twelve token
+# exchanges with GitLab on every plan; the script does the auth dance once and asks for each
+# repository's scope in turn.
+#
+# It fails, by name, on an image the tag does not exist for — which is the plan failing rather than
+# the cluster failing to pull, and is the whole reason it happens here.
+data "external" "image_digests" {
+  count = var.pin_digests ? 1 : 0
+
+  program = ["bash", "${path.module}/scripts/image-digests.sh"]
+
+  query = {
+    registry = var.gitlab_registry_host
+    repo     = join("/", compact([var.gitlab_project_path, var.image_path_prefix]))
+    tag      = var.image_tag
+    images   = join(",", local.deployed_images)
+    username = var.gitlab_registry_username
+    token    = var.gitlab_registry_token
   }
-
-  plugin_image_names = {
-    for name, spec in local.plugin_services :
-    name => "${var.registry_push_address}/${var.image_prefix}/plugin-${name}"
-  }
-
-  build_context = abspath(var.repo_root)
-
-  # Only the plugin bundles care about these, but they are passed to every build so that one changed
-  # Service address does not leave images built at different times disagreeing about where a backend
-  # lives.
-  #
-  # Derived from `local.plugin_services` rather than written out, because the hand-written version
-  # was one name short the day HyLiMo arrived: the plugin built with its manifest pointing at
-  # `http://127.0.0.1:4318`, which in a pod is the pod itself. The RPC fails, nothing logs a
-  # misconfiguration, and the diagram simply has no text projection. The `env` key is the prefix on
-  # both sides — `<env>_SERVICE_URL` here and `<env>_SERVICE_PORT` in the Deployment — which is why
-  # this can be a `for` at all.
-  plugin_build_args = {
-    for name, spec in local.plugin_services :
-    "${spec.env}_SERVICE_URL" => local.plugin_service_urls[name]
-  }
-}
-
-resource "docker_image" "server" {
-  count = var.build_images ? 1 : 0
-  name  = "${local.image_names.server}:${local.revision}"
-
-  build {
-    context    = local.build_context
-    dockerfile = "infra/docker/Dockerfile"
-    target     = "server"
-    build_args = local.plugin_build_args
-    label      = merge(local.labels, { "org.opencontainers.image.revision" = local.revision })
-  }
-
-  triggers = { revision = local.revision }
-
-  # The local copy is the only thing a rebuild can reuse; removing it on destroy would mean the next
-  # apply rebuilds every layer from the base image.
-  keep_locally = true
-}
-
-resource "docker_image" "render" {
-  count = var.build_images && var.enable_render_service ? 1 : 0
-  name  = "${local.image_names.render}:${local.revision}"
-
-  build {
-    context    = local.build_context
-    dockerfile = "infra/docker/Dockerfile"
-    target     = "render"
-    build_args = local.plugin_build_args
-    label      = merge(local.labels, { "org.opencontainers.image.revision" = local.revision })
-  }
-
-  triggers     = { revision = local.revision }
-  keep_locally = true
-}
-
-resource "docker_image" "client" {
-  count = var.build_images ? 1 : 0
-  name  = "${local.image_names.client}:${local.revision}"
-
-  build {
-    context    = local.build_context
-    dockerfile = "infra/docker/Dockerfile"
-    target     = "client"
-    build_args = local.plugin_build_args
-    label      = merge(local.labels, { "org.opencontainers.image.revision" = local.revision })
-  }
-
-  triggers     = { revision = local.revision }
-  keep_locally = true
-}
-
-resource "docker_image" "plugin_origin" {
-  count = var.build_images ? 1 : 0
-  name  = "${local.image_names.plugin_origin}:${local.revision}"
-
-  build {
-    context    = local.build_context
-    dockerfile = "infra/docker/Dockerfile"
-    target     = "plugin-origin"
-    build_args = local.plugin_build_args
-    label      = merge(local.labels, { "org.opencontainers.image.revision" = local.revision })
-  }
-
-  triggers     = { revision = local.revision }
-  keep_locally = true
-}
-
-# The plugin backends. Only the enabled ones are built — an image nothing runs is ten minutes of
-# build time and a gigabyte of registry storage for nothing.
-resource "docker_image" "plugin_service" {
-  for_each = var.build_images ? local.enabled_plugin_services : {}
-
-  name = "${local.plugin_image_names[each.key]}:${local.revision}"
-
-  build {
-    context    = local.build_context
-    dockerfile = "infra/docker/Dockerfile"
-    target     = "plugin-service"
-    build_args = merge(local.plugin_build_args, { PLUGIN = each.key })
-    label = merge(local.labels, {
-      "org.opencontainers.image.revision" = local.revision
-      "note.plugin"                       = each.value.plugin_id
-    })
-  }
-
-  triggers     = { revision = local.revision }
-  keep_locally = true
-}
-
-# ---------------------------------------------------------------------------------------------
-# Push. These wait on the registry answering, not merely on its Deployment existing.
-# ---------------------------------------------------------------------------------------------
-
-resource "docker_registry_image" "server" {
-  count                = var.build_images ? 1 : 0
-  name                 = docker_image.server[0].name
-  keep_remotely        = true
-  insecure_skip_verify = var.registry_insecure
-
-  triggers   = { revision = local.revision }
-  depends_on = [terraform_data.registry_reachable]
-}
-
-resource "docker_registry_image" "render" {
-  count                = var.build_images && var.enable_render_service ? 1 : 0
-  name                 = docker_image.render[0].name
-  keep_remotely        = true
-  insecure_skip_verify = var.registry_insecure
-
-  triggers   = { revision = local.revision }
-  depends_on = [terraform_data.registry_reachable]
-}
-
-resource "docker_registry_image" "client" {
-  count                = var.build_images ? 1 : 0
-  name                 = docker_image.client[0].name
-  keep_remotely        = true
-  insecure_skip_verify = var.registry_insecure
-
-  triggers   = { revision = local.revision }
-  depends_on = [terraform_data.registry_reachable]
-}
-
-resource "docker_registry_image" "plugin_origin" {
-  count                = var.build_images ? 1 : 0
-  name                 = docker_image.plugin_origin[0].name
-  keep_remotely        = true
-  insecure_skip_verify = var.registry_insecure
-
-  triggers   = { revision = local.revision }
-  depends_on = [terraform_data.registry_reachable]
-}
-
-resource "docker_registry_image" "plugin_service" {
-  for_each = var.build_images ? local.enabled_plugin_services : {}
-
-  name                 = docker_image.plugin_service[each.key].name
-  keep_remotely        = true
-  insecure_skip_verify = var.registry_insecure
-
-  triggers   = { revision = local.revision }
-  depends_on = [terraform_data.registry_reachable]
 }
 
 locals {
-  # Deployments reference the pushed digest rather than the tag. Two reasons: the kubelet never has to
-  # decide whether its cached copy of a tag is current, and a rollout is forced exactly when the
-  # content changed — which a mutable tag cannot express.
+  digests = var.pin_digests ? data.external.image_digests[0].result : {}
+
+  # `image@sha256:…` when pinning, `image:tag` when not. The reference is built once here so that
+  # nothing downstream has to know which of the two it is looking at.
+  image_ref = {
+    for name in local.deployed_images :
+    name => var.pin_digests ? "${local.image_repo}/${name}@${local.digests[name]}" : "${local.image_repo}/${name}:${var.image_tag}"
+  }
+
   image = {
-    server = var.build_images ? (
-      "${var.registry_pull_address}/${var.image_prefix}/server@${docker_registry_image.server[0].sha256_digest}"
-    ) : "${var.registry_pull_address}/${var.image_prefix}/server:${local.revision}"
-
-    render = var.build_images && var.enable_render_service ? (
-      "${var.registry_pull_address}/${var.image_prefix}/render@${docker_registry_image.render[0].sha256_digest}"
-    ) : "${var.registry_pull_address}/${var.image_prefix}/render:${local.revision}"
-
-    client = var.build_images ? (
-      "${var.registry_pull_address}/${var.image_prefix}/client@${docker_registry_image.client[0].sha256_digest}"
-    ) : "${var.registry_pull_address}/${var.image_prefix}/client:${local.revision}"
-
-    plugin_origin = var.build_images ? (
-      "${var.registry_pull_address}/${var.image_prefix}/plugin-origin@${docker_registry_image.plugin_origin[0].sha256_digest}"
-    ) : "${var.registry_pull_address}/${var.image_prefix}/plugin-origin:${local.revision}"
+    server        = local.image_ref["server"]
+    client        = local.image_ref["client"]
+    plugin_origin = local.image_ref["plugin-origin"]
+    render        = var.enable_render_service ? local.image_ref["render"] : ""
   }
 
   plugin_image = {
     for name, spec in local.enabled_plugin_services :
-    name => var.build_images ? (
-      "${var.registry_pull_address}/${var.image_prefix}/plugin-${name}@${docker_registry_image.plugin_service[name].sha256_digest}"
-    ) : "${var.registry_pull_address}/${var.image_prefix}/plugin-${name}:${local.revision}"
+    name => local.image_ref["plugin-${name}"]
   }
 }

@@ -1,17 +1,17 @@
-# The revision being deployed. This is what makes "apply" mean "build what is in the tree right now
-# and push it": the script hashes HEAD together with any uncommitted change, so a dirty tree produces
-# a different tag from the commit it sits on and the images are rebuilt rather than assumed current.
-data "external" "source_revision" {
-  program     = ["bash", "${path.module}/scripts/source-revision.sh"]
-  working_dir = path.module
-
-  query = {
-    repo_root = var.repo_root
-  }
-}
+# The revision being deployed is now a release tag and nothing else.
+#
+# It used to be computed: `scripts/source-revision.sh` hashed HEAD together with any uncommitted
+# change, because an apply built the working tree and pushing "the last commit" while the tree said
+# something else was how you spent an afternoon debugging code that was not running. Nothing here
+# builds any more — `.gitlab-ci.yml` does, on a tag — so the question the hash answered no longer
+# arises, and the answer to "what is running" is the tag somebody chose to release. The script is
+# still there, used by `scripts/publish-images.sh` for a by-hand publish.
 
 locals {
-  revision = var.image_revision != "" ? var.image_revision : data.external.source_revision.result.revision
+  # Named `revision` because it is what the `note/revision` annotation carries and what the
+  # bootstrap Jobs are suffixed with — both of which want "which build is this", and a release tag
+  # is a better answer to that than a hash was.
+  revision = var.image_tag
 
   labels = {
     "app.kubernetes.io/part-of"    = "note"
@@ -78,13 +78,19 @@ locals {
     }
   }
 
-  # Passed to the plugin image build, because a manifest bakes its backend's URL in at build time.
-  # Every service gets an address whether or not it is enabled: turning one off later must not
-  # invalidate the image, and a manifest naming a Service that does not exist simply fails its RPC,
-  # which is the same thing the platform already handles when a service is down.
+  # What a plugin manifest names as its backend, and it is a **short** Service name rather than a
+  # fully-qualified one. The URL is baked into the manifest by `vite build`, so it is decided by
+  # whoever builds the image — which is now a pipeline that knows nothing about the namespace this
+  # will be deployed into. The short name resolves through the pod's own search domain, so it is
+  # correct in every namespace, where the FQDN this used to pass as a build argument was correct in
+  # exactly one and silently wrong in the others.
+  #
+  # These are the Dockerfile's defaults (`MAIL_SERVICE_URL` and friends), restated here so that the
+  # `plugin_services` output says what a manifest actually contains. Changing `namespace` no longer
+  # rebuilds anything.
   plugin_service_urls = {
     for name, spec in local.plugin_services :
-    name => "http://note-svc-${name}.${var.namespace}.svc.cluster.local:${spec.port}"
+    name => "http://note-svc-${name}:${spec.port}"
   }
 }
 

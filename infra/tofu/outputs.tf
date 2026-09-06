@@ -4,20 +4,21 @@ output "url" {
 }
 
 output "revision" {
-  description = "The revision that was built and deployed. A `-dirty-` suffix means it was built from an uncommitted tree."
+  description = "The release that is deployed — the tag a pipeline published, or one publish-images.sh made."
   value       = local.revision
 }
 
 output "images" {
-  description = "The image references the workloads actually pull, by digest."
-  value       = merge(local.image, local.plugin_image)
+  description = "The image references the workloads actually pull — by digest unless pin_digests is off."
+  value       = merge({ for name, ref in local.image : name => ref if ref != "" }, local.plugin_image)
 }
 
 output "registry" {
-  description = "Push and pull addresses of the in-cluster registry."
+  description = "Where the images come from. The pipeline pushes here; the pods pull from here with the deploy token in note-registry-pull."
   value = {
-    push = var.registry_push_address
-    pull = var.registry_pull_address
+    repository = local.image_repo
+    tag        = var.image_tag
+    pinned     = var.pin_digests
   }
 }
 
@@ -45,7 +46,7 @@ output "s3_credentials" {
 }
 
 output "plugin_services" {
-  description = "The plugin backends that are running, and the in-cluster address each manifest names."
+  description = "The plugin backends that are running, and the address each manifest names — a short Service name, which resolves in whatever namespace this is deployed into."
   value = {
     for name, spec in local.enabled_plugin_services :
     name => local.plugin_service_urls[name]

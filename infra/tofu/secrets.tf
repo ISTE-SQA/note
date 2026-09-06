@@ -1,6 +1,6 @@
 # The renderer authenticates its internal callbacks with this, and the server verifies them with it —
 # one value, two workloads. Generated rather than configured because nothing outside the cluster ever
-# needs to know it (unlike the registry password, which the provider block needs at plan time).
+# needs to know it (unlike the registry deploy token, which GitLab issues and only an operator has).
 resource "random_password" "render_service_token" {
   length  = 48
   special = false

@@ -14,16 +14,6 @@ auth_secret = ""
 #   openssl rand -base64 32
 # secrets_key = ""
 
-# The registry's credentials. These are variables rather than generated values because the docker
-# provider needs them at plan time, and a provider block cannot depend on a resource.
-#   openssl rand -base64 24
-registry_password = ""
-
-# The bcrypt hash of the value above, for the registry's htpasswd file. OpenTofu has no bcrypt
-# function, so it is computed once:
-#   docker run --rm httpd:2-alpine htpasswd -nbB note '<registry_password>' | cut -d: -f2
-registry_password_bcrypt = ""
-
 # The object store's credentials — rustfs's root pair, and the server's credentials for it. Leave
 # them out: nothing outside the cluster uses them, so they are generated and kept in the state, and
 # `tofu output -json s3_credentials` prints them if you ever need to reach the bucket by hand.
@@ -93,16 +83,35 @@ gateway_class_name = "traefik"
 # storage_class_name = ""
 
 # ---------------------------------------------------------------------------------------------
-# The registry
+# The registry, and which release to deploy
 # ---------------------------------------------------------------------------------------------
 
-# The default pair works on k3s and k3d because a NodePort is bound on the node itself, so the same
-# string reaches the registry from the build host and from containerd. Behind an Ingress instead,
-# set both to that hostname and turn registry_insecure off.
-# registry_push_address = "localhost:30500"
-# registry_pull_address = "localhost:30500"
-# registry_node_port    = 30500
-# registry_insecure     = true
+# The GitLab project whose registry holds the images — together these two are CI_REGISTRY_IMAGE,
+# where `.gitlab-ci.yml` pushes. The host is the *registry's*, which is usually not the GitLab host:
+# `registry.gitlab.com` for gitlab.com, `registry.<gitlab host>` for most self-managed instances.
+gitlab_registry_host = "registry.gitlab.example.edu"
+gitlab_project_path  = "team/note"
+
+# A deploy token with the `read_registry` scope — Settings → Repository → Deploy tokens. Its
+# username is generated and shown once, and it is not your account name. Use one rather than a
+# personal access token: this ends up in a Secret that every pod in the namespace can mount, and a
+# deploy token is scoped to the registry, to one project, and to an expiry date.
+gitlab_registry_username = ""
+gitlab_registry_token    = ""
+
+# The release to deploy: a tag a pipeline published. No default, on purpose — an apply builds
+# nothing, so this is the only statement of what is about to run. The registry keeps the two most
+# recent releases of each image, so the other one is the rollback.
+image_tag = "v0.4.1"
+
+# An extra path segment between the project and the image name, for a project whose registry holds
+# more than this application. It has to match what was pushed; empty is what the pipeline does.
+# image_path_prefix = ""
+
+# Resolve each tag to a digest at plan time and deploy that. Leave it on unless the machine that
+# applies has no route to the registry: it is what makes a node unable to keep serving a cached copy
+# of a re-cut tag, and what turns "that release was never published" into a plan that fails by name.
+# pin_digests = true
 
 # ---------------------------------------------------------------------------------------------
 # The LLM gateway — external, not deployed here

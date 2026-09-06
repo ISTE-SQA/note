@@ -308,6 +308,23 @@ too, and that module reads the build output off the disk: importing it from a co
 `node:crypto` into the browser graph and broke the dev sign-in screen while a production build
 tree-shook the evidence away.
 
+### Releasing the platform (ADR 0129)
+
+Deploying an instance no longer builds anything. `.gitlab-ci.yml` builds the twelve images with
+kaniko **on a release tag** (`v1.2.3`) and pushes them to the GitLab project's registry;
+`infra/tofu` deploys `image_tag` and resolves it to a digest. So a change reaches a cluster by being
+tagged, and `git tag -a v1.2.3 && git push --tags` is the release — never a `git push` on its own,
+and never an apply from a working tree.
+
+Two consequences worth carrying around. **The registry keeps two tags per image**, by date, so a
+third release sweeps the oldest: the rollback target is the other live tag and nothing further back.
+And **the pipeline does not run the tests** — `npm run check` before the tag is the gate, because
+there is no second one.
+
+`infra/tofu/scripts/publish-images.sh` is the way to try an untagged change on a cluster: it builds
+with the local Docker daemon and pushes under a tag derived from the working tree. Against a shared
+project its tags count towards the two that are kept.
+
 ### Testing the offline half (`npm run test:offline`)
 
 **A copy that answers `fetch` is not a copy the product can read**, and that gap shipped a bug: the

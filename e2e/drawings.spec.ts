@@ -154,6 +154,19 @@ test.describe("a drawing two people are in", () => {
             await expect.poll(async () => ink(watcherPage), { timeout: 15_000 }).toBe(settled);
 
             /**
+             * **Undo here is this person's own history, and a peer's stroke was never in it.**
+             *
+             * The borrowed copy is put into the scene with `CaptureUpdateAction.NEVER`, and this is
+             * what that is for. Without it the watcher's Ctrl-Z walks back through an edit they never
+             * made — and worse than the surprise, a later step could restore a stale copy of somebody
+             * else's stroke into a scene that no longer knows it is borrowed, at which point this
+             * window would write it to the document as its own.
+             */
+            await watcherPage.keyboard.press("Control+z");
+            await watcherPage.waitForTimeout(1_000);
+            expect(await ink(watcherPage), "undo must not take back a stroke this person did not draw").toBe(settled);
+
+            /**
              * A stroke nobody ever finished, and the two things that have to be true about it.
              *
              * The author's window goes away with the pointer still on the canvas. The **close** rather

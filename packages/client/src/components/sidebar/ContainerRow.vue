@@ -1450,11 +1450,22 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         row so that a link and a share sit together at the end rather than at two
                         different ends.
                     -->
+                    <!--
+                        `tabindex="-1"`, and `role="img"` with it: **Chrome puts a named `<svg>` in the
+                        tab order** even with no `tabindex` of its own, so these two marks were two tab
+                        stops each — inside a row, after the row itself, on a widget whose whole
+                        keyboard contract is one stop per section and the arrows inside it. The row's
+                        other glyphs are not stops because they carry no accessible name; these do,
+                        deliberately, because "somebody else can see this" is worth announcing. Being
+                        announced and being landed on are different things.
+                    -->
                     <Share2
                         v-if="sharedOut"
                         v-tooltip="'You share this with other people'"
                         class="size-3.5 shrink-0 text-muted-foreground"
                         :class="!linkTo && 'ml-auto'"
+                        role="img"
+                        tabindex="-1"
                         aria-label="Shared by you"
                         data-testid="shared-by-me-badge"
                     />
@@ -1463,6 +1474,8 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         v-tooltip="`Shared with you`"
                         class="size-3.5 shrink-0 text-muted-foreground"
                         :class="!linkTo && 'ml-auto'"
+                        role="img"
+                        tabindex="-1"
                         aria-label="Shared with you"
                         data-testid="shared-with-me-badge"
                     />

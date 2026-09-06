@@ -201,17 +201,14 @@ const configSchema = z
          * in front of this process, as IPs or CIDR blocks, comma-separated. Empty — the default —
          * trusts nobody, and `request.ip` is the address of the socket.
          *
-         * **This used to be `TRUST_PROXY_HOPS`, a count, and the count was the unsafe form.** The
-         * reasoning it carried was that `trustProxy: true` reads the leftmost `X-Forwarded-For`
+         * **A list, and never a hop count.** `trustProxy: true` reads the leftmost `X-Forwarded-For`
          * entry, which is a header the client writes, so every address-keyed limit here — login
-         * above all — was one forged header away from being unlimited; and that skipping a known
-         * number of hops instead reads the entry the deployment's own proxy appended, which no
-         * client can forge. The first half is right. The second does not follow, and fastify
-         * disabled the mode outright in 5.12.1 (GHSA-3m5p-2c4r-xxw2) with the one-line reason: a hop
-         * count **cannot validate the immediate peer**. Nothing in it asks who is connecting. A
-         * client that reaches this process directly and sends its own `X-Forwarded-For: a, b` is a
-         * client whose forged entries the count walks back through exactly as if a proxy had written
-         * them, and one hop of skipping is one entry of forgery.
+         * above all — would be one forged header away from being unlimited. Skipping a known number
+         * of hops instead does not fix it: a hop count **cannot validate the immediate peer**, which
+         * is the one-line reason fastify disabled that mode outright in 5.12.1
+         * (GHSA-3m5p-2c4r-xxw2). A client that reaches this process directly and sends its own
+         * `X-Forwarded-For: a, b` is a client whose forged entries a count walks back through
+         * exactly as if a proxy had written them.
          *
          * Validating the peer is the whole of the fix, and it is what a list of addresses does: an
          * `X-Forwarded-For` arriving from a machine that is not on this list is not read at all. In
@@ -231,11 +228,6 @@ const configSchema = z
                     .map((entry) => entry.trim())
                     .filter((entry) => entry.length > 0)
             ),
-        /**
-         * Removed, and declared so that it can be **refused**. See {@link TRUSTED_PROXIES}; the check
-         * is in the `superRefine` below.
-         */
-        TRUST_PROXY_HOPS: z.string().optional(),
         /**
          * Login attempts per minute, counted per address **and** account. Thirty stops credential
          * stuffing (which needs thousands) without getting in the way of anything a human does — and
@@ -380,21 +372,6 @@ const configSchema = z
                 code: "custom",
                 path: ["AUTH_SECRET"],
                 message: "AUTH_SECRET must be at least 32 characters outside development"
-            });
-        }
-        // Refused rather than ignored. An instance that still sets the old variable is an instance
-        // somebody configured on purpose to be behind a proxy, and silently dropping it would leave
-        // every address-keyed limit keyed on the proxy's own address — one bucket for the world —
-        // with the configuration still saying what it used to mean. See TRUSTED_PROXIES.
-        if (value.TRUST_PROXY_HOPS !== undefined) {
-            ctx.addIssue({
-                code: "custom",
-                path: ["TRUST_PROXY_HOPS"],
-                message:
-                    "TRUST_PROXY_HOPS is gone: a hop count cannot validate the immediate peer, so a " +
-                    "direct client could forge the entries it skipped (fastify GHSA-3m5p-2c4r-xxw2). " +
-                    "Set TRUSTED_PROXIES to the addresses or CIDR blocks your proxies connect from " +
-                    "— the pod network in Kubernetes, 127.0.0.1 behind a local nginx."
             });
         }
     });

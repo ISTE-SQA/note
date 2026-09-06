@@ -114,13 +114,13 @@ describe("roots", () => {
         const friendRoot = await service.ensureUserRoot(friend.id);
         const ownRoot = await service.ensureUserRoot(stranger.id);
         await acl.replaceGrants(friendRoot.id, friend.id, [
-            { subjectType: "user", subjectId: stranger.id, level: "comment" }
+            { subjectType: "user", subjectId: stranger.id, level: "view" }
         ]);
 
         const roots = await service.roots(stranger.id);
         expect(roots.map((root) => root.id)).toEqual([ownRoot.id, friendRoot.id]);
         expect(roots[0]!.permission).toBe("admin");
-        expect(roots[1]!.permission).toBe("comment");
+        expect(roots[1]!.permission).toBe("view");
 
         await acl.replaceGrants(friendRoot.id, friend.id, []);
         expect(await service.roots(stranger.id)).toHaveLength(1);

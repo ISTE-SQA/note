@@ -1,6 +1,6 @@
 {
     "name": "@note/plugin-rocketchat",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "private": true,
     "type": "module",
     "scripts": {
@@ -10,13 +10,13 @@
         "clean": "rm -rf dist node_modules/.tmp"
     },
     "dependencies": {
-        "@note/plugin-sdk-server": "^0.1.0",
-        "@note/protocol": "^0.1.0"
+        "@note/plugin-sdk-server": "^1.0.0",
+        "@note/protocol": "^1.0.0"
     },
     "devDependencies": {
-        "@note/editor-document": "^0.1.0",
-        "@note/plugin-api": "^0.1.0",
-        "@note/ui": "^0.1.0",
+        "@note/editor-document": "^1.0.0",
+        "@note/plugin-api": "^1.0.0",
+        "@note/ui": "^1.0.0",
         "@tailwindcss/vite": "^4.3.3",
         "@vitejs/plugin-vue": "^6.0.8",
         "@vue/tsconfig": "^0.9.1",

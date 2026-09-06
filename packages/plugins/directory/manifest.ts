@@ -10,7 +10,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.directory",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "Directory",
     description: "The tree's structural container type: a plain container of containers.",
     icon: "folder",

@@ -98,25 +98,22 @@ const backfill = computed(() => offlineState.value?.backfill ?? undefined);
 /**
  * Containers copied out of containers known. The denominator grows as the walk discovers more.
  *
- * **Every number here is checked before it is used, and that is not defensive habit.** The shell
- * updates itself from whichever server it is pointed at and the main process does not (ADR 0039), so
- * this component routinely runs against an app a few releases old — one that has never heard of
- * `discovered`. It shipped once without these guards and drew `0 of NaN` above a full bar, which is
- * the shape every "the app is older than the shell" bug takes.
- *
- * An unknown total is reported as a count with no bar rather than a bar with no meaning.
+ * **A walk that has discovered nothing yet gets a count and no bar**, which is the same rule that
+ * used to cover an app too old to report a denominator: a bar drawn against nothing is worse than no
+ * bar at all. The guards that made every number safe against such an app are gone with 1.0.0 (ADR
+ * 0130) — the shell is refused by anything older — but the shape they protected against is worth
+ * remembering: it shipped once as `0 of NaN` above a full bar.
  */
 const receiving = computed(() => {
     const progress = backfill.value;
     if (mode.value !== "all" || !progress) {
         return undefined;
     }
-    const done = Number.isFinite(progress.containers) ? progress.containers : 0;
-    const bytes = Number.isFinite(progress.bytes) ? progress.bytes : 0;
-    // Absent is not zero. An older app sends no `discovered` at all, and falling back to the number
-    // finished would draw a full bar reading "134 of 134" over a copy that has barely started.
-    const known = Number.isFinite(progress.discovered) ? progress.discovered : undefined;
-    const total = known === undefined ? 0 : Math.max(known, done);
+    const done = progress.containers;
+    const bytes = progress.bytes;
+    // Never less than what is finished: a pass that discovers as it goes would otherwise draw a bar
+    // over 100% for as long as the two numbers disagree.
+    const total = Math.max(progress.discovered, done);
     if (total === 0) {
         return { done, bytes };
     }
@@ -170,22 +167,21 @@ const pluginCopy = computed(() => {
         return undefined;
     }
     const progress = offlineState.value.plugins;
-    // The field is absent, which is not the same as being zero: this app is older than this shell
-    // and has never heard of copying plugin code. It is the one case with something to *do* about it.
+    // Null while no copy is open — no store, so nothing has looked and there is nothing to report.
+    // Until 1.0.0 this was also how an app too old to copy plugin code answered, and the panel had a
+    // fourth state saying so (ADR 0130).
     if (!progress) {
-        return { state: "unsupported" as const };
+        return undefined;
     }
-    const total = Number.isFinite(progress.total) ? progress.total : 0;
-    const held = Number.isFinite(progress.held) ? progress.held : 0;
-    if (progress.state === "unknown" || total === 0) {
+    if (progress.state === "unknown" || progress.total === 0) {
         return { state: "unknown" as const };
     }
     return {
         state: progress.state,
-        held,
-        total,
-        percent: Math.min(100, Math.round((held / total) * 100)),
-        undeclared: Number.isFinite(progress.undeclared) ? progress.undeclared : 0,
+        held: progress.held,
+        total: progress.total,
+        percent: Math.min(100, Math.round((progress.held / progress.total) * 100)),
+        undeclared: progress.undeclared,
         message: progress.message
     };
 });
@@ -201,9 +197,6 @@ const pluginCopyNote = computed(() => {
     const copy = pluginCopy.value;
     if (!copy) {
         return undefined;
-    }
-    if (copy.state === "unsupported") {
-        return "This desktop app is older than the shell it is running and cannot copy plugin code. Update it under Desktop app, and it will fetch every plugin's files.";
     }
     if (copy.state === "unknown") {
         return "Checking what is here. It looks a few seconds after the app starts, and again every few minutes.";
@@ -347,17 +340,16 @@ function restoreReport(result: NonNullable<SurvivalAnswer["restore"]>): string {
 /**
  * A push that is still going, as a line under the buttons.
  *
- * It is read off the polled offline answer rather than pushed, and every number is checked before it
- * is used for the reason the receiving bar's are: this shell runs against installed apps that have
- * never heard of the field.
+ * It is read off the polled offline answer rather than pushed: the push is one IPC call that may run
+ * for an hour, and a bridge method to report it would have cost a raised native contract.
  */
 const restoring = computed(() => {
     const progress = offlineState.value?.restore;
     if (!progress) {
         return undefined;
     }
-    const done = Number.isFinite(progress.created + progress.skipped) ? progress.created + progress.skipped : 0;
-    const total = Number.isFinite(progress.total) ? (progress.total ?? 0) : 0;
+    const done = progress.created + progress.skipped;
+    const total = progress.total;
     const waiting = progress.waitingUntil
         ? Math.max(0, Math.round((Date.parse(progress.waitingUntil) - now.value) / 1000))
         : undefined;
@@ -500,7 +492,7 @@ const options = [
                         <template v-if="receiving.bytes > 0">· {{ formatBytes(receiving.bytes) }}</template>
                     </span>
                 </div>
-                <!-- No bar without a denominator: an older app does not report one, and a bar drawn
+                <!-- No bar without a denominator: nothing has been discovered yet, and a bar drawn
                      against nothing is worse than no bar at all. -->
                 <Progress v-if="receiving.percent !== undefined" :model-value="receiving.percent" />
                 <p v-if="receivingNote" class="text-xs text-muted-foreground">
@@ -532,8 +524,7 @@ const options = [
             <div class="flex items-baseline justify-between gap-3 text-sm">
                 <span class="font-medium">Plugin code</span>
                 <span class="text-xs text-muted-foreground tabular-nums" data-testid="offline-plugins-count">
-                    <template v-if="pluginCopy.state === 'unsupported'">not in this app</template>
-                    <template v-else-if="pluginCopy.state === 'unknown'">checking…</template>
+                    <template v-if="pluginCopy.state === 'unknown'">checking…</template>
                     <template v-else-if="pluginCopy.state === 'complete'">all {{ pluginCopy.total }} files</template>
                     <template v-else>{{ pluginCopy.held }} of {{ pluginCopy.total }} files</template>
                 </span>

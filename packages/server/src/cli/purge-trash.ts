@@ -17,33 +17,33 @@ import type { Logger } from "../logger.js";
  * Empties the trash of everything past its retention, **now**, with somebody watching.
  *
  * The server sweeps on its own (`TrashService.collect`, hourly, fifty entries at a time), so this is
- * not how the trash is normally emptied. It exists for the one run that is different from every run
- * after it: the **first** one, on an instance that has had a soft delete and no sweep. The development
- * instance had roughly 18,500 containers behind `deleted_at` when the trash was built (ADR 0123), all
- * of them long past any retention window, and at fifty an hour the background sweep would have taken
- * a fortnight to reach the end of them.
+ * not how the trash is normally emptied. It is here for the run somebody wants to *watch*: a purge
+ * has four things to get right — the blob dereference, the subtree walk, the tree-document detach,
+ * the link cascade — and a mistake in any of them is better seen on a count a person agreed to than
+ * at three in the morning in a job nobody reads the logs of.
  *
- * More to the point: that first run is where a mistake in any of the four things a purge has to get
- * right — the blob dereference, the subtree walk, the tree-document detach, the link cascade — shows
- * up. It should show up while a person is looking at it, on a count they agreed to, rather than at
- * three in the morning in a job nobody reads the logs of.
+ *     npm run -w @note/server purge-trash          # count what is due, change nothing
+ *     npm run -w @note/server purge-trash --yes    # purge it
  *
- *     npm run -w @note/server purge-trash               # count what is due, change nothing
- *     npm run -w @note/server purge-trash --yes         # purge it
- *     npm run -w @note/server purge-trash --yes --all   # ignore the retention window: everything
+ * It had a `--all` that ignored the retention window, for an instance whose trash predated the idea
+ * of one: 18,500 containers behind `deleted_at` the day the trash was built (ADR 0123), all long past
+ * any window, against a sweep that clears fifty an hour. That instance is pre-1.0 history and the
+ * flag was never anything else — on an instance that has been sweeping, `--all` means "delete what
+ * people trashed this afternoon", which is not a thing anybody wants a flag for.
  *
- * `--all` is for exactly one situation, and it is the one above: an instance whose trash predates the
- * idea of a retention window, where "seven days old" is true of every row and asking the question is
- * a formality. On any instance that has been sweeping, it means "delete what people trashed this
- * afternoon" and there is no reason to want it.
- *
- * **It emits to nobody and publishes to nobody.** Like `reproject`, this runs outside the server
- * process: `ContainerService.emit` notifies listeners in *this* process, and the tree-document detach
- * is written and persisted but not pushed to open sockets. A browser that is open while this runs
- * sees the change on its next read of that level, or a reload.
+ * **It emits to nobody and publishes to nobody.** This runs outside the server process:
+ * `ContainerService.emit` notifies listeners in *this* process, and the tree-document detach is
+ * written and persisted but not pushed to open sockets. A browser that is open while this runs sees
+ * the change on its next read of that level, or a reload.
  */
 
-/** A console, in the shape the services want. See `reindex.ts`, where this shape is explained. */
+/**
+ * A console, in the shape the services want.
+ *
+ * The services take a pino logger and this is a CLI, so what is wanted is the same methods writing to
+ * the terminal. `child()` answers itself, because a logger that hands out children is how a service
+ * names its own lines and none of that matters here.
+ */
 const logger = {
     level: "info",
     silent: () => undefined,
@@ -81,13 +81,12 @@ function due_regions(cutoff: Date) {
 
 async function main(): Promise<void> {
     const go = process.argv.includes("--yes");
-    const all = process.argv.includes("--all");
     const config = loadConfig();
     const { db, close } = createDatabase(config);
     const jobs = await BullJobs.connect(config, logger);
 
     try {
-        const cutoff = all ? new Date() : new Date(Date.now() - config.TRASH_RETENTION_DAYS * 86_400_000);
+        const cutoff = new Date(Date.now() - config.TRASH_RETENTION_DAYS * 86_400_000);
 
         const [trashed] = await db
             .select({ n: sql<number>`count(*)::int` })
@@ -97,11 +96,7 @@ async function main(): Promise<void> {
 
         const regions = due?.n ?? 0;
         console.log(`trashed containers in this instance: ${trashed?.n ?? 0}`);
-        console.log(
-            all
-                ? `due now (--all, the whole trash):    ${regions} regions`
-                : `due now (older than ${config.TRASH_RETENTION_DAYS} days): ${regions} regions`
-        );
+        console.log(`due now (older than ${config.TRASH_RETENTION_DAYS} days): ${regions} regions`);
 
         if (!go) {
             console.log("\nnothing was changed. Re-run with --yes to purge.");
@@ -111,10 +106,9 @@ async function main(): Promise<void> {
             return;
         }
 
-        // The same graph `reproject` builds, plus the two things a purge needs that a projection does
-        // not: the tree service, whose documents have to forget what is being deleted, and the blob
-        // dereference, without which every attachment's refcount is left where it was and its bytes
-        // are billed forever.
+        // The container graph, plus the two things a purge needs beyond it: the tree service, whose
+        // documents have to forget what is being deleted, and the blob dereference, without which
+        // every attachment's refcount is left where it was and its bytes are billed forever.
         const crdt = new CrdtService(db, logger);
         const containerTypes = new ContainerTypeRegistry(db, logger);
         const acl = new AclService(db, containerTypes, logger);

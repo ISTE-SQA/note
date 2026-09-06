@@ -231,7 +231,7 @@ async function addGrant(
     ownerId: string,
     containerId: string,
     subjectId: string,
-    level: "view" | "comment" | "edit"
+    level: "view" | "edit"
 ): Promise<void> {
     const current = await sharing.sharing(ownerId, containerId);
     const kept = current.direct

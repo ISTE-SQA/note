@@ -168,7 +168,7 @@ export async function createContainer(
 export async function shareWith(
     { api, token }: Admin,
     containerId: string,
-    grants: readonly { subjectId: string; level: "view" | "comment" | "edit" }[]
+    grants: readonly { subjectId: string; level: "view" | "edit" }[]
 ): Promise<void> {
     const response = await api.put(`/api/containers/${containerId}/acl`, {
         headers: authorized(token),

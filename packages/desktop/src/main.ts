@@ -849,8 +849,9 @@ function registerHandlers(): void {
             // And the plugins' own code, which is the half that decides whether what was copied can
             // be *opened* with no server (ADR 0105).
             plugins: pluginAssets ? pluginAssets.progress() : null,
-            // A restore in flight, if there is one. Optional for ever, like every field added to an
-            // IPC answer: an older shell simply does not draw it (CLAUDE.md, "Releasing").
+            // A restore in flight, if there is one. A field added to an IPC answer after 1.0.0 is
+            // optional for ever — an older shell simply does not draw it (CLAUDE.md, "Releasing") —
+            // and the fields here are 1.0.0's own, which every shell that can load at all expects.
             restore: restoring ? { ...restoring } : null
         };
     });

@@ -97,16 +97,29 @@ const box = {
 export const bridgeScript = `
     window.note = {
         desktop: true,
-        contract: 2,
+        contract: 3,
         platform: "linux",
         configure: async () => ({ ok: true }),
-        offline: async () => ({ ok: true, available: true, policy: { mode: "recent" }, usage: { rows: 0, bytes: 0 } }),
+        offline: async () => ({
+            ok: true,
+            available: true,
+            policy: { mode: "recent" },
+            usage: { rows: 0, bytes: 0 },
+            // Every field the real answer carries. Since 1.0.0 the shell reads them rather than
+            // guarding each one (ADR 0130), so a stub that answers half of it is a stub of an app
+            // that could not exist.
+            account: null,
+            others: 0,
+            backfill: null,
+            plugins: null,
+            restore: null
+        }),
         outbox: async () => ({ ok: true, items: [] }),
         onOutboxChanged: () => () => {},
         survival: async () => ({ ok: true }),
         vpn: async () => ({ ok: true }),
         onVpnChanged: () => () => {},
-        info: async () => ({ contract: 2, version: window.__noteAppVersion ?? "9.9.9" }),
+        info: async () => ({ contract: 3, version: window.__noteAppVersion ?? "9.9.9" }),
         // Wired to the real gateway through a function the spec exposes, because the shell's whole
         // question here is what the *app* says about its own socket. Polled rather than pushed: there
         // is no IPC in this harness, and what is under test is the shell's use of the answer.

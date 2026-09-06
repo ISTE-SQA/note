@@ -68,9 +68,8 @@ export class AclService {
                 bool_or(chain.owner_id = ${userId}) as owns,
                 max(
                     case g.level
-                        when 'admin' then 4
-                        when 'edit' then 3
-                        when 'comment' then 2
+                        when 'admin' then 3
+                        when 'edit' then 2
                         when 'view' then 1
                         else 0
                     end
@@ -671,9 +670,8 @@ export class AclService {
  */
 const grantRank = sql`
     case ${aclGrants.level}
-        when 'admin' then 4
-        when 'edit' then 3
-        when 'comment' then 2
+        when 'admin' then 3
+        when 'edit' then 2
         when 'view' then 1
         else 0
     end

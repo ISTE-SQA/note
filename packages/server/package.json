@@ -1,6 +1,6 @@
 {
     "name": "@note/server",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "private": true,
     "type": "module",
     "main": "dist/index.js",
@@ -17,8 +17,6 @@
         "clean": "rm -rf dist *.tsbuildinfo",
         "plugins:sync": "tsx --env-file-if-exists=../../.env src/cli/sync-plugins.ts",
         "plugin:token": "tsx --env-file-if-exists=../../.env src/cli/plugin-token.ts",
-        "reindex": "tsx --env-file-if-exists=../../.env src/cli/reindex.ts",
-        "reproject": "tsx --env-file-if-exists=../../.env src/cli/reproject.ts",
         "purge-trash": "tsx --env-file-if-exists=../../.env src/cli/purge-trash.ts"
     },
     "dependencies": {
@@ -29,10 +27,10 @@
         "@fastify/rate-limit": "^10.3.0",
         "@fastify/websocket": "^11.3.0",
         "@node-rs/argon2": "^2.0.2",
-        "@note/container-model": "^0.1.0",
-        "@note/editor-model": "^0.1.0",
-        "@note/protocol": "^0.1.0",
-        "@note/search-sql": "^0.1.0",
+        "@note/container-model": "^1.0.0",
+        "@note/editor-model": "^1.0.0",
+        "@note/protocol": "^1.0.0",
+        "@note/search-sql": "^1.0.0",
         "@simplewebauthn/server": "^13.3.2",
         "bullmq": "^5.81.3",
         "drizzle-orm": "^0.45.2",

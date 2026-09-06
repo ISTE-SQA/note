@@ -7,8 +7,16 @@ import { idSchema } from "./ids.js";
  * directory and a diagram differ in their `type` and in which plugin manages them — not in kind.
  */
 
-/** Ordered from weakest to strongest; the index in this array *is* the comparison. */
-export const permissionLevels = ["view", "comment", "edit", "admin"] as const;
+/**
+ * Ordered from weakest to strongest; the index in this array *is* the comparison.
+ *
+ * There were four of these until 1.0.0: `comment` sat between `view` and `edit` and was enforced
+ * everywhere it appeared, and nothing in the product ever wrote one, because nothing in the product
+ * has comments. A level nobody can grant and nobody can be refused by is not a permission, it is a
+ * row in an enum — so it went, along with the dialog entry that had to explain it. Commenting brings
+ * it back as one enum value, one migration and one entry in {@link shareableLevels}.
+ */
+export const permissionLevels = ["view", "edit", "admin"] as const;
 export type PermissionLevel = (typeof permissionLevels)[number];
 
 export function permissionAtLeast(actual: PermissionLevel | undefined, required: PermissionLevel): boolean {
@@ -27,15 +35,9 @@ export function permissionAtLeast(actual: PermissionLevel | undefined, required:
  * meant "let them run this folder", and would then be surprised by what it does not do. Ownership is
  * what runs a subtree, ownership never changes hands (§3.5).
  *
- * `comment` is missing for a plainer reason: **there are no comments yet.** The level exists in the
- * ladder (`permissionLevels`) and is enforced wherever it appears, but nothing in the product reads
- * or writes a comment, so offering it would be offering a choice between "can look" and "can look" —
- * and the person who picked it would reasonably expect the other one to have refused something. It
- * comes back here the day commenting does, and nothing else has to change for that.
- *
- * Rows written before either of those exist and are still read back and enforced: {@link
- * aclGrantSchema} knows about every level, and the dialog shows a grant it did not make — `admin`,
- * `comment` — as what it is rather than pretending it is not there.
+ * So a share says `view` or `edit`, and that is the whole of it. `admin` is still read back and
+ * enforced where it appears — {@link aclGrantSchema} knows every level in the ladder, and the dialog
+ * shows a grant it did not make as what it is rather than pretending it is not there.
  */
 export const shareableLevels = ["view", "edit"] as const;
 export type ShareableLevel = (typeof shareableLevels)[number];

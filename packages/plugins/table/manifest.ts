@@ -9,7 +9,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.table",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "Table",
     description: "Tables with editable cells, row and column controls, and containers inside cells.",
     icon: "table",

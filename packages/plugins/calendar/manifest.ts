@@ -97,7 +97,7 @@ export const applyResponseArgs = {
 
 export const manifest = {
     id: "dev.note.calendar",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "Calendar",
     description: "A local calendar with month, week and day views, and events other plugins can create.",
     icon: "calendar",

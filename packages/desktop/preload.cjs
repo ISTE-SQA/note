@@ -16,8 +16,13 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-/** Raised in step with `nativeContract` in `src/shell-source.ts`. A shell compares against it. */
-const contract = 2;
+/**
+ * Raised in step with `nativeContract` in `src/shell-source.ts`. A shell compares against it.
+ *
+ * 3 is the 1.0.0 floor (ADR 0130): every 0.x app declared 2 or less, so a 1.0.0 shell asking for 3
+ * is refused by all of them and they keep running the build they shipped with.
+ */
+const contract = 3;
 
 contextBridge.exposeInMainWorld("note", {
     /** Present only in the desktop app; a shell feature-detects on this and nothing else. */

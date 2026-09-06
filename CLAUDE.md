@@ -157,7 +157,7 @@ npm run check                # everything above except test:desktop; the stand-i
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
 
-### A schema change is folded into the baseline — until an instance exists that you cannot drop
+### A schema change is folded into the baseline — until 1.0.0 is deployed
 
 `packages/server/drizzle` is **one `.sql` file and one snapshot**, on purpose. A schema change is
 generated, applied to the running instance with `npm run db:migrate` so the dev stack keeps working,
@@ -170,6 +170,10 @@ and 0118 among them.
 migration history is history nobody needs. A production instance ends that premise on the day it
 applies, and folding then stops being tidy and becomes silent data loss.
 
+**1.0.0 is that day.** The baseline was folded one last time for the release (ADR 0130 removed the
+`comment` permission level from `permission_level`), and it is the schema every 1.0.0 instance
+starts from. Fold nothing into it after a 1.0.0 instance exists anywhere: `0001_*.sql`, always.
+
 Silent, and not loud, which is why it needs saying here rather than being left to whoever finds out.
 `drizzle-orm`'s Postgres migrator compares the journal's `when` against `created_at` of the last row
 in `drizzle.__drizzle_migrations` — **it records a hash and never compares one**
@@ -179,9 +183,9 @@ it has already run. `npm run db:migrate` prints `Migrations applied.` and applie
 deployment's `note-migrate-*` Job goes green; the column is not there, and the first query naming it
 is where you find out.
 
-So, once there is a deployed instance: **add `0001_*.sql`, do not fold.** A new file with a `when`
-above the baseline's is the only form the migrator will run. Fold only while every database that has
-seen this schema is one you are willing to drop and recreate.
+So, from 1.0.0 on: **add `0001_*.sql`, do not fold.** A new file with a `when` above the baseline's
+is the only form the migrator will run. Folding is for a schema no database you cannot drop has ever
+seen, which after a release is no schema at all.
 
 ### The stack costs about 4 GB, and it used to cost 22
 
@@ -279,7 +283,7 @@ never as silence.
 
 Four steps, in this order:
 
-1. **Bump `packages/desktop/package.json`**, in a commit of its own (`desktop: 0.1.9`). Without a new
+1. **Bump `packages/desktop/package.json`**, in a commit of its own (`desktop: 1.0.1`). Without a new
    version there is nothing for electron-updater to offer, however good the build is.
 2. **Build.** `npm run desktop:build` (Windows, in Docker with Wine) or
    `npm run desktop:package -- --linux`. Minutes, and **run it alone**: a workspace build inside the

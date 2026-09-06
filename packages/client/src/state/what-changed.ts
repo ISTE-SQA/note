@@ -105,8 +105,8 @@ export function noticeWhatChanged(): void {
             try {
                 now.app = (await bridge.info()).version;
             } catch (error) {
-                // An older app whose `info` predates `version`, or one that failed to answer. A field
-                // added to an IPC answer is optional for ever, and this is what that means here.
+                // The app did not answer. Nothing to say about a version nobody stated, and the rest
+                // of the notice — the shell's own — is unaffected.
                 logger.debug("the desktop app did not say which version it is", error);
             }
         }

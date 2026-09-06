@@ -137,7 +137,7 @@ gitlab_registry_host     = "registry.gitlab.example.edu"
 gitlab_project_path      = "team/note"
 gitlab_registry_username = "note-deploy"   # a deploy token's user
 gitlab_registry_token    = "…"             # the token itself, read_registry
-image_tag                = "v0.4.1"        # the release to deploy
+image_tag                = "v1.0.0"        # the release to deploy
 ```
 
 **A deploy token, not a personal one.** Settings → Repository → Deploy tokens, scope `read_registry`:
@@ -161,7 +161,7 @@ hash of a diff. It is now the tag somebody chose to release.
 the registry's own token dance over `curl`, so nothing here needs a Docker daemon — and the
 Deployments carry `image@sha256:…`. That is worth the plan-time network call for two reasons. The
 kubelet defaults `imagePullPolicy` to `IfNotPresent` for any tag that is not `latest`, so a node
-that has pulled `v0.4.1` once keeps serving that copy for ever; and a digest in the pod template
+that has pulled `v1.0.0` once keeps serving that copy for ever; and a digest in the pod template
 means the rollout happens exactly when the content changed. It also moves "that release was never
 published" from a `ImagePullBackOff` twenty minutes in to a plan that fails naming the image.
 `pin_digests = false` turns it off and deploys the tag, for a plan with no route to the registry.
@@ -353,14 +353,14 @@ refuse to re-run:
    in the server's log.
 1. **`note-migrate-*`** — Drizzle migrations, once, rather than racing replicas against each other.
 
-   **From the first real deployment onward, a schema change is a new file.** This repository's
-   practice has been to fold every change into `drizzle/0000_init.sql` and rewrite the ledger, which
-   is right while the only database that has run the schema is the development one. It is wrong the
-   moment this Job has succeeded somewhere you cannot drop: the migrator compares the journal's
-   `when` against the last applied `created_at` and never compares the recorded hash, so an edited
-   baseline under an unchanged `when` is a migration the database believes it has already run. The
-   Job goes green, the schema does not move, and the first query naming the new column is the
-   symptom. `0001_*.sql` with a later `when` is the only form that runs. See CLAUDE.md.
+   **From 1.0.0 on, a schema change is a new file.** The baseline `drizzle/0000_init.sql` was folded
+   and rewritten in place for as long as the only database that had run the schema was the
+   development one; 1.0.0 is where that stops. It is wrong the moment this Job has succeeded
+   somewhere you cannot drop: the migrator compares the journal's `when` against the last applied
+   `created_at` and never compares the recorded hash, so an edited baseline under an unchanged `when`
+   is a migration the database believes it has already run. The Job goes green, the schema does not
+   move, and the first query naming the new column is the symptom. `0001_*.sql` with a later `when`
+   is the only form that runs. See CLAUDE.md.
 
 2. **`note-plugins-sync-*`** — installs the thirteen first-party plugins and re-points every
    installed one at the build just pushed. **This is not optional on a redeploy.** A plugin build content-hashes
@@ -415,7 +415,7 @@ its own, and the two drifted the moment a backend was added.
   nothing has seen.
 
 - **A release tag has to be immutable in practice, whatever the registry enforces.** Deleting a bad
-  `v0.4.1` and re-tagging the same commit is the tempting fix, and it leaves two builds with one
+  `v1.0.0` and re-tagging the same commit is the tempting fix, and it leaves two builds with one
   name: the digest tells them apart, the registry listing does not, and nobody reading a deployment
   a month later can say which one ran. Cut `v0.4.2`.
 

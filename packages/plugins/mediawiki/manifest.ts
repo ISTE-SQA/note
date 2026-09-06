@@ -36,7 +36,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.mediawiki",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "MediaWiki",
     description: "Internal MediaWiki sites, mirrored into the tree as readable pages.",
     icon: "book-open",

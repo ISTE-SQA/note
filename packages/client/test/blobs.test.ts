@@ -58,7 +58,7 @@ function blob(overrides: Partial<BlobRecord> = {}): BlobRecord {
 }
 
 function ticket(upload: UploadTicket["upload"]): UploadTicket {
-    return { blob: blob({ status: upload ? "pending" : "ready" }), upload };
+    return { blob: blob({ status: "pending" }), upload };
 }
 
 /** What the platform answers with: a path on its own origin, never anything naming a bucket. */
@@ -134,26 +134,9 @@ describe("uploadBlob", () => {
         expect(result.status).toBe("ready");
     });
 
-    it("sends nothing at all when the instance already had these bytes", async () => {
-        const api = new FakeApi();
-        api.answers.set("POST /api/blobs", ticket(null));
-
-        const progress: number[] = [];
-        const result = await uploadBlob(api, new File(["abc"], "notes.txt"), {
-            containerId,
-            onProgress: ({ loaded }) => progress.push(loaded)
-        });
-
-        // No PUT at all: the bytes were hashed when whoever uploaded them first sent them.
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(api.calls).toHaveLength(1);
-        expect(result.id).toBe(blobId);
-        expect(progress).toEqual([3]);
-    });
-
     it("carries the role and the safety flag the caller chose", async () => {
         const api = new FakeApi();
-        api.answers.set("POST /api/blobs", ticket(null));
+        api.answers.set("POST /api/blobs", ticket(destination));
 
         await uploadBlob(api, new File(["abc"], "attachment.bin"), {
             containerId,
@@ -166,7 +149,7 @@ describe("uploadBlob", () => {
 
     it("defaults a typeless file to a byte stream rather than sending an empty content type", async () => {
         const api = new FakeApi();
-        api.answers.set("POST /api/blobs", ticket(null));
+        api.answers.set("POST /api/blobs", ticket(destination));
 
         await uploadBlob(api, new File(["abc"], "mystery"), { containerId });
 

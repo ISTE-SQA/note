@@ -10,7 +10,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.document",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "Document",
     description: "Markdown documents with live preview, embeds and collaborative editing.",
     icon: "file-text",

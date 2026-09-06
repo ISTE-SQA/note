@@ -237,7 +237,7 @@ export type WebauthnChallengeRow = typeof webauthnChallenges.$inferSelect;
 // --- containers ------------------------------------------------------------------------------------
 
 export const subjectType = pgEnum("subject_type", ["user", "group"]);
-export const permissionLevel = pgEnum("permission_level", ["view", "comment", "edit", "admin"]);
+export const permissionLevel = pgEnum("permission_level", ["view", "edit", "admin"]);
 export const blobSafety = pgEnum("blob_safety", ["safe", "unsafe"]);
 export const blobStatus = pgEnum("blob_status", ["pending", "ready"]);
 /**

@@ -179,9 +179,8 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
             options.onRestored?.(container.id);
             for (const blob of filesFor.get(container.id) ?? []) {
                 try {
-                    if (await upload(blob, options, budget)) {
-                        progress.files += 1;
-                    }
+                    await upload(blob, options, budget);
+                    progress.files += 1;
                 } catch (error) {
                     progress.failed.push({
                         id: container.id,
@@ -212,16 +211,17 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
 /**
  * The two-step upload a browser makes, with the bytes from the snapshot (ADR 0120).
  *
- * Answers whether anything was actually sent: a ticket with no `upload` means the instance already
- * has these bytes under this digest, which is the ordinary answer on a second run and for the second
- * container referencing one file. The reference is recorded either way, which is the part that
- * matters — a `file` container the platform has no reference for is a name with nothing behind it.
+ * Every ticket names somewhere to send the bytes, including for a digest the instance already holds:
+ * a reference is recorded on the strength of the bytes, which have to arrive and be compared, and
+ * not on the strength of the hash. This used to check for a ticket without one and count it as
+ * nothing sent — the answer the platform gave before that rule, and dead on both sides of the wire
+ * since (ADR 0130).
  *
  * `role` is `content`, because a listing does not say what role a blob was referenced in and content
  * is what every one of them the copy can see is. An export is the one other role, and exports are not
  * in a copy: they are made on demand and belong to the job that asked.
  */
-async function upload(blob: StoredBlob, options: RestoreOptions, budget: Budget): Promise<boolean> {
+async function upload(blob: StoredBlob, options: RestoreOptions, budget: Budget): Promise<void> {
     const bytes = readFileSync(blob.file);
     const ticket = await budget.send(() =>
         fetch(new URL(url("blobCreate"), options.serverUrl), {
@@ -241,26 +241,22 @@ async function upload(blob: StoredBlob, options: RestoreOptions, budget: Budget)
         throw new Error(await refusal(ticket));
     }
     const answer = (await ticket.json()) as {
-        upload: { url: string; method: string; headers: Record<string, string> } | null;
+        upload: { url: string; method: string; headers: Record<string, string> };
     };
-    if (!answer.upload) {
-        return false;
-    }
     const target = new URL(answer.upload.url, options.serverUrl);
     // The container is named on the PUT as well: the bytes are checked against the ticket that
     // claimed them, and the guard needs to know through which container they are being written.
     target.searchParams.set("containerId", blob.containerId);
     const sent = await budget.send(() =>
         fetch(target, {
-            method: answer.upload!.method,
-            headers: { ...answer.upload!.headers, authorization: `Bearer ${options.token}` },
+            method: answer.upload.method,
+            headers: { ...answer.upload.headers, authorization: `Bearer ${options.token}` },
             body: new Uint8Array(bytes)
         })
     );
     if (!sent.ok) {
         throw new Error(await refusal(sent));
     }
-    return true;
 }
 
 /**

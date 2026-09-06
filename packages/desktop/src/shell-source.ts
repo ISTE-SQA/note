@@ -63,8 +63,14 @@ import type { Session } from "./session.js";
  *
  * Raise it when the preload gains something a shell may rely on. Never lower it, and never reuse a
  * number: a client build compares against it with `<=`.
+ *
+ * **3 is the 1.0.0 floor** (ADR 0130). Nothing was added to the preload for it; the number went up
+ * to *use* the mechanism in the other direction. Every 0.x app declares 2 or less, and 1.0.0's shell
+ * asks for 3, so an old app never loads it — it keeps its own build and says a new installer is
+ * available, which is what makes it safe for the shell to have dropped the branches that carried
+ * those apps' missing IPC fields.
  */
-export const nativeContract = 2;
+export const nativeContract = 3;
 
 /** Bytes and the type they should be served as. */
 interface Answer {

@@ -7,7 +7,7 @@
 #
 # The digest, rather than the tag, for two reasons that have both been paid for here. The kubelet
 # defaults `imagePullPolicy` to `IfNotPresent` for any tag that is not `latest`, so a node that has
-# pulled `v0.4.1` once keeps serving that copy for ever — a re-cut tag is then a deployment running
+# pulled `v1.0.0` once keeps serving that copy for ever — a re-cut tag is then a deployment running
 # old code that looks new, visible only by comparing the registry's `Docker-Content-Digest` against
 # `crictl images --digests` on the node. And a digest in the pod template means the rollout happens
 # exactly when the content changed, which a mutable tag cannot express.

@@ -17,7 +17,7 @@ CREATE TYPE "public"."chat_turn_state" AS ENUM('running', 'awaiting', 'done', 'e
 CREATE TYPE "public"."crdt_doc_kind" AS ENUM('content', 'tree');--> statement-breakpoint
 CREATE TYPE "public"."export_job_status" AS ENUM('queued', 'running', 'done', 'failed');--> statement-breakpoint
 CREATE TYPE "public"."identity_provider" AS ENUM('local', 'oidc');--> statement-breakpoint
-CREATE TYPE "public"."permission_level" AS ENUM('view', 'comment', 'edit', 'admin');--> statement-breakpoint
+CREATE TYPE "public"."permission_level" AS ENUM('view', 'edit', 'admin');--> statement-breakpoint
 CREATE TYPE "public"."release_platform" AS ENUM('win-x64', 'linux-x64', 'mac-x64', 'mac-arm64');--> statement-breakpoint
 CREATE TYPE "public"."subject_type" AS ENUM('user', 'group');--> statement-breakpoint
 CREATE TYPE "public"."user_role" AS ENUM('admin', 'member');--> statement-breakpoint

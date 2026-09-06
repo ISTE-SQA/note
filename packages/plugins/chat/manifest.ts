@@ -27,7 +27,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.chat",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "Chat",
     description: "The agent's conversations: the transcript, the composer, and the tab they live in.",
     icon: "sparkles",

@@ -369,9 +369,9 @@ export class PluginServiceClient {
      * and the message that should have drawn the appointment drew a file called `invite.ics` because
      * reading those bytes 404ed. The same shape hit any mail attachment the instance had seen before.
      *
-     * `upload` is what says whether there is anything to send — it is nullable for an older answer
-     * that no longer arises (`uploadTicketSchema`) — and the browser's own uploader has always read it
-     * that way. `blob.status` says something else entirely: whether *somebody* has these bytes.
+     * So every ticket names somewhere to send them and the bytes always go. `blob.status` says
+     * something else entirely — whether *somebody* has these bytes — and reading it as "nothing to
+     * do" is the bug above.
      */
     async uploadBlob(
         containerId: string,
@@ -391,9 +391,6 @@ export class PluginServiceClient {
             },
             signal: options.signal
         });
-        if (!ticket.upload) {
-            return ticket.blob;
-        }
         return this.request<BlobRecord>(
             `/api/blobs/${encodeURIComponent(ticket.blob.id)}/content?containerId=${encodeURIComponent(containerId)}`,
             {

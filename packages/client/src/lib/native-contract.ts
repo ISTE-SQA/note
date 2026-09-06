@@ -17,6 +17,13 @@
  * `packages/desktop/preload.cjs` when the desktop app grows that thing. Never lower it, and never
  * reuse a number.
  *
+ * **3 is the 1.0.0 floor** (ADR 0130), and it is the one raise that added no bridge method. The
+ * shell had six branches carrying apps too old for a field they read — an absent `discovered`, an
+ * app that could not copy plugin code — and 1.0.0 dropped them, which is only safe if no such app
+ * can load this shell. Asking for 3 is what makes that true: every 0.x app declared 2 or less, and
+ * is refused in favour of the build it shipped with, with a line in settings saying so. Lowering the
+ * number instead would have done the opposite — the comparison is "needs more than I have".
+ *
  * It lives *here*, in `src/`, rather than beside the plugin that emits it, because the shell imports
  * it too — and the plugin's module is a build-time one that reads the output directory off the disk.
  * While the number lived there, importing it from a component pulled `node:crypto`, `node:fs` and
@@ -25,4 +32,4 @@
  * build tree-shook the offending imports away and looked perfectly well, which is what made it a
  * development-only failure of the sign-in screen rather than something anybody caught in CI.
  */
-export const shellNativeContract = 2;
+export const shellNativeContract = 3;

@@ -68,20 +68,19 @@ export const uploadTicketSchema = z.object({
      * Where to send the bytes. Always a path on this origin — the platform is the only thing that ever
      * addresses object storage.
      *
-     * Nullable for a case that no longer arises. A matching digest used to mean "the instance already
-     * has these, nothing to send", and the reference was recorded on the strength of the hash alone;
-     * it is now recorded on the strength of the bytes, which have to arrive and be compared before
-     * anything points at them. The field stays nullable because a client that still handles the old
-     * answer is not wrong, and narrowing a wire type buys nothing.
+     * Always present. It was nullable until 1.0.0, for an answer the platform had stopped giving: a
+     * matching digest used to mean "the instance already has these, nothing to send", and the
+     * reference was recorded on the strength of the hash alone. It is recorded on the strength of the
+     * bytes now, which have to arrive and be compared before anything points at them — so every
+     * ticket names somewhere to send them, and the branch that handled a ticket without one was dead
+     * code on both sides of the wire.
      */
-    upload: z
-        .object({
-            /** Relative on purpose: a client that had to be told an origin could be told the wrong one. */
-            url: z.string().startsWith("/api/"),
-            method: z.literal("PUT"),
-            headers: z.record(z.string(), z.string())
-        })
-        .nullable()
+    upload: z.object({
+        /** Relative on purpose: a client that had to be told an origin could be told the wrong one. */
+        url: z.string().startsWith("/api/"),
+        method: z.literal("PUT"),
+        headers: z.record(z.string(), z.string())
+    })
 });
 
 export type UploadTicket = z.infer<typeof uploadTicketSchema>;

@@ -168,3 +168,4 @@ Nothing outstanding.
 | [0127](0127-an-open-place-takes-a-drop.md)                                 | An open place takes a drop                                                                | accepted   |
 | [0128](0128-a-stroke-is-watched-before-it-is-stored.md)                    | A stroke is watched before it is stored                                                   | accepted   |
 | [0129](0129-the-images-come-from-the-projects-registry.md)                 | The images come from the project's registry                                               | accepted   |
+| [0130](0130-one-point-zero-is-the-floor.md)                                | 1.0.0 is the floor                                                                        | accepted   |

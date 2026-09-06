@@ -1,6 +1,6 @@
 {
     "name": "@note/plugin-probe",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "private": true,
     "type": "module",
     "scripts": {
@@ -9,9 +9,9 @@
         "clean": "rm -rf dist node_modules/.tmp"
     },
     "devDependencies": {
-        "@note/plugin-api": "^0.1.0",
-        "@note/protocol": "^0.1.0",
-        "@note/ui": "^0.1.0",
+        "@note/plugin-api": "^1.0.0",
+        "@note/protocol": "^1.0.0",
+        "@note/ui": "^1.0.0",
         "@vitejs/plugin-vue": "^6.0.8",
         "@vue/tsconfig": "^0.9.1",
         "vite": "^8.2.1",

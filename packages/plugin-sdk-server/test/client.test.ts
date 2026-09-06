@@ -140,7 +140,7 @@ describe("happy path", () => {
     });
 
     /*
-     * The bug this pair exists for: a mirror re-uploading bytes the instance already holds skipped the
+     * The bug this exists for: a mirror re-uploading bytes the instance already holds skipped the
      * PUT, because the ticket's blob came back `ready` — which says somebody has these bytes, not that
      * *this* container may read them. The reference the ticket wrote stays unverified until the bytes
      * arrive and match, and an unverified reference is served to nobody, so the chat message that
@@ -159,16 +159,6 @@ describe("happy path", () => {
         expect(calls).toHaveLength(2);
         expect(calls[1]!.method).toBe("PUT");
         expect(calls[1]!.url).toBe("https://note.example.com/api/blobs/b1/content?containerId=c1");
-    });
-
-    /** The older answer, which the wire type still allows: nothing to send, so nothing is sent. */
-    it("sends nothing when the ticket asks for nothing", async () => {
-        const blob = { id: "b1", sha256: "abc", size: 3, contentType: "text/calendar", status: "ready" };
-        const { fetch, calls } = stubFetch([() => json({ blob, upload: null })]);
-        const client = makeClient(fetch);
-
-        await expect(client.uploadBlob("c1", new Uint8Array([1, 2, 3]))).resolves.toMatchObject({ id: "b1" });
-        expect(calls).toHaveLength(1);
     });
 
     it("reports a plugin id mismatch instead of using the wrong scope", async () => {

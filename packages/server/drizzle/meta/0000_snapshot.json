@@ -4228,7 +4228,6 @@
       "schema": "public",
       "values": [
         "view",
-        "comment",
         "edit",
         "admin"
       ]

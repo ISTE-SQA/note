@@ -66,13 +66,9 @@ export interface OfflineState {
     /** What the copy costs on this machine right now. */
     usage: { bytes: number; rows: number };
     /** Null where this installation keeps nothing, so there is no walk to report on. */
-    backfill?: BackfillProgress | null;
-    /**
-     * Absent from an app that predates it, which is not the same as an app with no plugins copied —
-     * the shell updates itself from the server and the main process does not (ADR 0039), so this is
-     * read as "this app cannot say" and nothing is drawn.
-     */
-    plugins?: PluginCopyProgress | null;
+    backfill: BackfillProgress | null;
+    /** Null where nothing has looked at the plugins' code yet. */
+    plugins: PluginCopyProgress | null;
     /**
      * False when the operating system offers no keyring to hold the store's key. There is then no
      * local copy at all, deliberately: an unencrypted one would be a silent downgrade of the thing
@@ -81,12 +77,11 @@ export interface OfflineState {
     available: boolean;
     /**
      * Whose copy this is (ADR 0112). A copy is kept per account and opens only for the account it
-     * belongs to; absent from an app that predates the distinction, and null while nobody is
-     * signed in.
+     * belongs to; null while nobody is signed in.
      */
-    account?: { id: string; email: string } | null;
+    account: { id: string; email: string } | null;
     /** How many other accounts keep a copy on this machine. Those are kept, and closed. */
-    others?: number;
+    others: number;
     /**
      * A restore in flight, or null when there is none (ADR 0120).
      *
@@ -94,7 +89,7 @@ export interface OfflineState {
      * answer — the one the panel already polls — rather than pushed over a bridge method nobody's
      * installed app would have.
      */
-    restore?: RestoreProgress | null;
+    restore: RestoreProgress | null;
 }
 
 /** One thing waiting to be sent (ADR 0043). */
@@ -112,7 +107,15 @@ export interface OutboxItem {
 
 interface Bridge {
     desktop?: boolean;
-    offline?: (policy?: OfflinePolicy) => Promise<{ ok: boolean; message?: string } & Partial<OfflineState>>;
+    /**
+     * A union rather than `Partial<OfflineState>`, which is what it was while an app older than a
+     * field could answer without it. **1.0.0 is the floor** (ADR 0130): the shell declares a native
+     * contract every 0.x app is refused by, so an app that answers this at all answers it whole, and
+     * the panel reads the numbers instead of guarding each one.
+     */
+    offline?: (
+        policy?: OfflinePolicy
+    ) => Promise<({ ok: true } & OfflineState) | { ok: false; message?: string }>;
     outbox?: (command?: { action: string; id?: string }) => Promise<{
         ok: boolean;
         message?: string;
@@ -130,23 +133,22 @@ export interface SurvivalAnswer {
     cancelled?: boolean;
     snapshot?: { directory: string; containers: number; documents: number; blobs?: number; bytes: number };
     check?: { checked: number; unreadable: string[]; documents: number; brokenDocuments: string[] };
-    restore?: RestoreProgress & { documents?: number; damaged: string[] };
+    restore?: RestoreProgress & { documents: number; damaged: string[] };
 }
 
 /**
- * A restore, as it goes (ADR 0120).
- *
- * Every number is optional in practice — an app older than the field sends nothing, and this shell
- * reaches every installed app on its next launch (ADR 0039) — so the panel renders an absent count
- * as "this app cannot say" rather than as a zero.
+ * A restore, as it goes (ADR 0120). The same shape the main process declares in `sync/restore.ts`,
+ * field for field.
  */
 export interface RestoreProgress {
     created: number;
     skipped: number;
-    files?: number;
-    inherited?: number;
+    /** Files uploaded — the ones the copy held bytes for. */
+    files: number;
+    /** How many of the containers pushed were somebody else's on the old server (ADR 0116). */
+    inherited: number;
     failed: { id: string; reason: string }[];
-    total?: number;
+    total: number;
     /** When the server's write budget refills, while the push is waiting for it. */
     waitingUntil?: string;
 }
@@ -183,16 +185,14 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             return answer.message ?? "That setting could not be applied.";
         }
         offlineState.value = {
-            policy: answer.policy ?? { mode: "nothing" },
-            usage: answer.usage ?? { bytes: 0, rows: 0 },
-            available: answer.available ?? false,
-            backfill: answer.backfill ?? null,
-            plugins: answer.plugins ?? null,
-            account: answer.account ?? null,
-            others: answer.others ?? 0,
-            // Null while nothing is being pushed, and absent from an app older than the field — both
-            // of which the panel draws as no bar at all.
-            restore: answer.restore ?? null
+            policy: answer.policy,
+            usage: answer.usage,
+            available: answer.available,
+            backfill: answer.backfill,
+            plugins: answer.plugins,
+            account: answer.account,
+            others: answer.others,
+            restore: answer.restore
         };
         return undefined;
     } catch (error) {

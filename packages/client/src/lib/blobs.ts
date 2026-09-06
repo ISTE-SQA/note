@@ -165,11 +165,6 @@ export async function uploadBlob(transport: BlobTransport, file: File, options: 
         signal: options.signal
     });
 
-    if (!ticket.upload) {
-        options.onProgress?.({ loaded: file.size, total: file.size });
-        return ticket.blob;
-    }
-
     const url = `${ticket.upload.url}?containerId=${encodeURIComponent(options.containerId)}`;
     return putBytes({ ...ticket.upload, url }, bytes, await transport.validToken(), options);
 }
@@ -183,7 +178,7 @@ export async function uploadBlob(transport: BlobTransport, file: File, options: 
  * completion, which is the honest amount of progress a single unobservable request can offer.
  */
 async function putBytes(
-    upload: NonNullable<UploadTicket["upload"]>,
+    upload: UploadTicket["upload"],
     bytes: ArrayBuffer,
     token: string | undefined,
     options: UploadOptions

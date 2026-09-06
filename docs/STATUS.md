@@ -2,6 +2,52 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, 1.0.0: everything is version 1.0.0, and nothing older than it is carried.**
+
+ADR 0130. Four categories of pre-1.0 residue are gone, and the versions are reset.
+
+**The native contract is 3, and that is the load-bearing part.** The mechanism refuses a shell that
+`needs` more than the app `has`, so making 1.0.0 a floor meant raising the number, not resetting it —
+lowering it to 1 would have let every 0.x app accept the 1.0.0 shell and then fail on the first field
+it had never heard of. Every 0.x app declares 2 or less and is now refused, keeps its bundled build,
+and says a new installer is available. **An installed 0.1.29 app therefore needs a manual install of
+1.0.0 once**; after that the silent update path (ADR 0104) works again.
+
+On the strength of that, six older-app branches in the shell are gone: `Partial<OfflineState>` is a
+discriminated union, `backfill`/`plugins`/`account`/`others`/`restore` are required fields, the
+`discovered` and `total` guards are ordinary arithmetic, and the plugin-copy panel's fourth state
+("not in this app") does not exist. `RestoreProgress` in the shell is now the same shape the main
+process declares, field for field.
+
+**`comment` is out of the permission ladder** — `permissionLevels`, the `permission_level` enum, the
+ACL's two rank `case` blocks, the dialog's label map, Note.md D5 and §3.5. It was enforced everywhere
+it appeared and written by nothing, because nothing here has comments. The baseline was folded one
+last time for it and proved by migrating a throwaway database (`note_100_check`, 34 tables, enum
+`view/edit/admin`) and by `drizzle-kit generate` reporting no drift. **The dev instance's own database
+still has the value** — dropping one from a Postgres enum means recreating the type — and nothing
+writes it.
+
+**Deleted:** `reindex` and `reproject` (both existed to re-derive data written under rules that
+changed in August), `purge-trash --all`, the nullable `upload` on an upload ticket and the three dead
+branches that read it (shell, plugin SDK, desktop restore), the `TRUST_PROXY_HOPS` refusal and its
+test, and eighteen removed-name OpenTofu variables — including the block whose own comment said to
+delete it once no tfvars in use still mentioned them.
+
+**Versions:** 28 package manifests, 15 plugin manifests, the lockfile's `@note/*` entries and their
+`^0.1.0` ranges, the health route's fallback, and the desktop app (0.1.29 → 1.0.0). `__NOTE_VERSION__`
+comes from `packages/client/package.json`, so plugins see `1.0.0` on `globalThis.__noteRuntime`. The
+_running_ dev server still reports `0.1.0` on `/api/health` until it is restarted: that value is
+`npm_package_version`, read from the environment npm gave the process when it started.
+
+**Gate:** typecheck, lint, format, `npm run build`, and the test groups — 617 server (serially), 1503
+packages, 388 client, 215 desktop, all green — plus `e2e/files.spec.ts` and `e2e/sharing.spec.ts`
+(14 passed), which are the two suites that touch the changed upload path and the changed dialog. The
+full e2e suite was not run.
+
+**Not done, deliberately:** `docs/proposals/` and the ADRs still name `reindex` and `reproject`, which
+is history and stays. The `.env` on this box still has a dead `ENCRYPTION_KEY=` line; it is untracked
+and was left alone.
+
 **2026-09-06, reworked: the images come from GitLab, and an apply no longer builds.**
 
 ADR 0129. The in-cluster `registry:2` Deployment, its PVC, its htpasswd Secret and the

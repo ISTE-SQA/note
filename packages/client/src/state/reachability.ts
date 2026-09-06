@@ -40,8 +40,8 @@ export const reachability: ComputedRef<Reachability> = computed(() => {
      *
      * So when the app can say, it is the one that is asked. `connecting` rather than `offline`,
      * because that is exactly what it is: the server is reachable, and this machine is in the middle
-     * of getting its live half back. Undefined — a browser, an older app, an installation that
-     * forwards the socket — falls through to the window's own, which is the right answer for each.
+     * of getting its live half back. Undefined — a browser, or an installation that forwards the
+     * socket — falls through to the window's own, which is the right answer for both.
      */
     if (desktopServerSocket.value === false) {
         return "connecting";

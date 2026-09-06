@@ -19,7 +19,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.mail",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "Mail",
     description: "IMAP and SMTP accounts, mirrored into the tree as folders, threads and messages.",
     icon: "mail",

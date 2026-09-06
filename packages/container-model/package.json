@@ -1,6 +1,6 @@
 {
     "name": "@note/container-model",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "private": true,
     "type": "module",
     "exports": {
@@ -18,7 +18,7 @@
         "clean": "rm -rf dist *.tsbuildinfo"
     },
     "dependencies": {
-        "@note/protocol": "^0.1.0",
+        "@note/protocol": "^1.0.0",
         "fractional-indexing": "^3.2.0"
     },
     "devDependencies": {

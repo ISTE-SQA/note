@@ -20,7 +20,7 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.rocketchat",
-    version: "0.1.0",
+    version: "1.0.0",
     name: "RocketChat",
     description: "RocketChat servers, mirrored into the tree as channels and messages.",
     icon: "message-circle",

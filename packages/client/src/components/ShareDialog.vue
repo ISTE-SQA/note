@@ -24,7 +24,7 @@ import { toast } from "vue-sonner";
  *
  * What it will not do is as much of the design as what it will:
  *
- * - **No `admin`.** A share says view, comment or edit. Authority over a subtree is ownership's, and
+ * - **No `admin`.** A share says view or edit. Authority over a subtree is ownership's, and
  *   ownership is not on offer here or anywhere.
  * - **Inherited grants are read-only, and say where they come from.** They belong to the folder
  *   above; the way to change one is to open that folder's dialog, which the row names.
@@ -153,11 +153,9 @@ function setLevel(userId: string, level: PermissionLevel): void {
 const levelLabels: Record<PermissionLevel, string> = {
     view: "Can view",
     edit: "Can edit",
-    // Neither of these is on offer — `comment` because nothing in the product has comments yet,
-    // `admin` because authority over a subtree is ownership's — and both are still named, so a grant
-    // that already says one is shown as what it is rather than as a blank dropdown.
-    comment: "Can comment (legacy)",
-    admin: "Full access (legacy)"
+    // Not on offer — authority over a subtree is ownership's, not a grant's — and named all the
+    // same, so that a row carrying one is shown as what it is rather than as a blank dropdown.
+    admin: "Full access"
 };
 
 /** Whether this level is one somebody may still choose, as against one a row already carries. */

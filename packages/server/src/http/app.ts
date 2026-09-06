@@ -601,7 +601,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             // database blip does not cause the orchestrator to restart otherwise-healthy processes.
             return {
                 status: "ok" as const,
-                version: process.env.npm_package_version ?? "0.1.0",
+                version: process.env.npm_package_version ?? "1.0.0",
                 connections: connections.size
             };
         }

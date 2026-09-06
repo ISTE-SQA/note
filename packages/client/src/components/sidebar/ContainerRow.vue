@@ -151,15 +151,6 @@ const props = defineProps<{
      * favourites is an ordering of somebody's shortcuts rather than a move in the containment tree.
      */
     scope?: TreeScope;
-    /**
-     * Whether this is the row Tab enters the section at — the roving tab stop, owned by `SidebarRows`
-     * because only the list knows which row was last focused.
-     *
-     * Exactly one row per section has it. A tree with a stop on every row would be two hundred tab
-     * presses to get past, which is why the rows were unfocusable to begin with; the answer is one
-     * stop and the arrow keys inside it, not none.
-     */
-    tabStop?: boolean;
 }>();
 
 const scope = computed<TreeScope>(() => props.scope ?? "tree");
@@ -1298,10 +1289,11 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     row was unfocusable, so a click landed on the nearest thing that was — the tree's
                     scroll viewport — and `Delete` had a sidebar to act on but no row.
 
-                    `0` for exactly one row per section and `-1` for the rest: the roving tab stop
-                    (see {@link tabStop}). One stop per row would be two hundred tab presses to cross
-                    the sidebar, and none at all is what made Tab land on the chevrons instead — a
-                    focus ring around the icon, on a widget calling itself a tree.
+                    `0` on every row, so Tab walks the tree the way it walked the chevrons before them
+                    — see `SidebarRows`, which answers Tab itself because the row after the last one
+                    rendered does not exist to tab to. A **placeholder** line is not a row anybody can
+                    land on: it is a level's "loading…" or "nothing here", drawn by this component
+                    because it owns the level's drop target, and it names no container.
 
                     The ring is inset because the row is drawn inside a scroll box that clips it: an
                     outset ring on the first row is cut off along the top edge and reads as the row
@@ -1310,7 +1302,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 <div
                     v-tooltip.delayed="title"
                     data-slot="container-row"
-                    :tabindex="tabStop ? 0 : -1"
+                    :tabindex="placeholder ? -1 : 0"
                     class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm outline-none select-none hover:bg-accent/75"
                     :class="[
                         // Only for a focus the keyboard actually walked here — see `focusWalkedHere`.

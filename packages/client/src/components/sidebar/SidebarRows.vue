@@ -131,9 +131,6 @@ watch(
  *   cannot do that for its neighbour, because its neighbour is what may be missing.
  */
 
-/** Which row Tab would enter this section at — the preference. {@link tabStopIndex} is the answer. */
-const tabStop = ref(0);
-
 /** The rows a person can land on: a placeholder line and a group heading are not among them. */
 function isFocusable(index: number): boolean {
     return props.rows[index]?.kind === "row";
@@ -165,7 +162,6 @@ async function focusRow(index: number): Promise<void> {
     if (!isFocusable(index)) {
         return;
     }
-    tabStop.value = index;
     const element = viewport.value;
     if (element) {
         // A row's worth of margin either side, so an arrow key never parks a row flush against the
@@ -225,23 +221,40 @@ function onKeydown(event: KeyboardEvent): void {
     const row = props.rows[from]!;
     const subject = subjectOf(row);
 
-    const go = (to: number): void => {
+    /** @param extend whether this is a Shift gesture that grows the marked run rather than replacing it. */
+    const go = (to: number, extend = event.shiftKey): boolean => {
         if (to === from) {
-            return;
+            return false;
         }
         const landing = props.rows[to];
         if (landing?.kind !== "row") {
-            return;
+            return false;
         }
-        if (event.shiftKey) {
+        if (extend) {
             markRange(props.scope, landing.container.id);
         } else {
             anchorAt(props.scope, landing.container.id);
         }
         void focusRow(to);
+        return true;
     };
 
     switch (event.key) {
+        case "Tab": {
+            /*
+             * Tab walks like an arrow, and **Shift means backwards here rather than "extend"** — that
+             * is what Shift+Tab has meant everywhere since before any of this, and a range that grew
+             * while somebody was tabbing back up the tree would be nobody's idea of either key.
+             *
+             * At the first row going back, or the last going forward, the key is deliberately *not*
+             * answered: no `preventDefault`, so the browser does what Tab always does and the focus
+             * leaves the sidebar. That is the only way out of a list that is otherwise a tab trap.
+             */
+            if (!go(step(from, event.shiftKey ? -1 : 1), false)) {
+                return;
+            }
+            break;
+        }
         case "ArrowDown":
             go(step(from, 1));
             break;
@@ -259,7 +272,17 @@ function onKeydown(event: KeyboardEvent): void {
             if (subject?.expandable && !isOpen(row)) {
                 toggle(row);
             } else if (isOpen(row)) {
-                go(step(from, 1));
+                /*
+                 * **Into it, or nowhere.** The row below an open level is only its first child once
+                 * the children have arrived; until then it is the "loading…" line, which nothing can
+                 * land on — so stepping to "the next row" jumped over the level entirely and landed
+                 * on its next *sibling*, one press after the Right that opened it. Depth is what tells
+                 * a child from a sibling, and a level still loading simply does not move the focus.
+                 */
+                const below = props.rows[step(from, 1)];
+                if (below?.kind === "row" && below.depth > row.depth) {
+                    go(step(from, 1));
+                }
             }
             break;
         case "ArrowLeft":
@@ -288,45 +311,21 @@ function onKeydown(event: KeyboardEvent): void {
     event.stopPropagation();
 }
 
-/** A click on a row moves the tab stop too, so Tab comes back to where the mouse last was. */
-function onFocusIn(event: FocusEvent): void {
-    const index = Number(
-        (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-row-index]")?.dataset.rowIndex ?? "-1"
-    );
-    if (index >= 0 && isFocusable(index)) {
-        tabStop.value = index;
-    }
-}
-
 /**
- * **The row that actually carries `tabindex="0"`, which has to be one that exists.**
+ * **Every drawn row is a tab stop**, so Tab walks the tree the way it walked the chevrons before it.
  *
- * A roving tab stop assumes the items are all there, and in a virtualised list they are not: scroll
- * the tree and the row the stop points at is unmounted, so the section carries **no** tab stop and
- * Tab cannot get into it at all. With the chevrons taken out of the tab order there is then nothing
- * left in the whole tree to tab to, which is "Tab no longer works" — measured on a scrolled sidebar:
- * one row with `tabindex="0"` in the entire sidebar, and it belonged to a different section.
+ * The other arrangement — one stop per section, Tab in and Tab out, arrows inside — is the ARIA tree
+ * pattern and was the first thing built here. It is not what this sidebar is for: the rows are the
+ * product's main index and people move through them with Tab. Two things went wrong with the roving
+ * version and both are worth remembering, because they are what a virtualised list does to any
+ * scheme like it. The stop is a row, and a row that has scrolled away does not exist — so the section
+ * quietly had no way in at all. And with the chevrons taken out of the tab order to stop Tab ringing
+ * the icon, "no way in" meant the whole tree.
  *
- * So the preference is remembered and the *answer* is clamped to the window: the row last focused
- * while it is rendered, and otherwise the first row in view. Which is also the better behaviour on
- * its own terms — Tab enters the tree at the top of what you are looking at, rather than at a row
- * eight hundred lines above it.
- *
- * The list shortening under it — a level collapsed, a container deleted — falls out of the same
- * clamp, so there is no separate watcher for it.
+ * A stop on every row has neither problem, and needs {@link onKeydown} to answer Tab for the same
+ * reason it answers the arrows: past the edge of the rendered window there is no next row to tab to,
+ * and native Tab would jump straight out of the sidebar six rows early.
  */
-const tabStopIndex = computed(() => {
-    const wanted = tabStop.value;
-    if (wanted >= range.value.first && wanted < range.value.last && isFocusable(wanted)) {
-        return wanted;
-    }
-    for (let index = range.value.first; index < range.value.last; index += 1) {
-        if (isFocusable(index)) {
-            return index;
-        }
-    }
-    return -1;
-});
 
 function readViewport(): void {
     const element = viewport.value;
@@ -344,6 +343,19 @@ onMounted(() => {
     if (!element) {
         return;
     }
+    /*
+     * **The scroll box stops being a tab stop.**
+     *
+     * reka's `ScrollAreaViewport` carries `tabindex="0"` so that a keyboard can scroll a region whose
+     * contents it cannot otherwise reach. Here it can: every row is focusable and the arrows walk
+     * them, scrolling as they go. What the stop actually did was take a Tab press and show nothing —
+     * the viewport's focus ring is drawn behind the rows — so tabbing towards the sidebar appeared to
+     * do nothing at all, once immediately before the tree and once before the shared list.
+     *
+     * Set here rather than in `components/ui/scroll-area`, which is the shadcn CLI's file and is never
+     * hand-edited (CLAUDE.md §3). It is this sidebar's decision and not every scroll area's.
+     */
+    element.tabIndex = -1;
     element.addEventListener("scroll", readViewport, { passive: true });
     observer = new ResizeObserver(readViewport);
     observer.observe(element);
@@ -366,7 +378,7 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
         scrollbar is honest, and each rendered row sits at its index. Everything below the visible run
         costs an object in an array rather than a component.
     -->
-    <div ref="host" class="relative" :style="{ height: `${totalHeight}px` }" @keydown="onKeydown" @focusin="onFocusIn">
+    <div ref="host" class="relative" :style="{ height: `${totalHeight}px` }" @keydown="onKeydown">
         <!--
             `data-row-index` is how a key press finds out which row it happened on. The row itself
             cannot say: the same container is two rows when a link names it, so its id is not an
@@ -389,7 +401,6 @@ watch(totalHeight, () => requestAnimationFrame(readViewport));
                 :position="entry.row.position"
                 :siblings="entry.row.siblings"
                 :scope="scope"
-                :tab-stop="entry.index === tabStopIndex"
             />
             <ContainerRow
                 v-else-if="containersById.get(entry.row.parentId)"

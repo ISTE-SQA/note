@@ -404,10 +404,18 @@ test.describe("the container tree", () => {
         const ringOf = async (locator: Locator): Promise<string> =>
             locator.evaluate((node) => getComputedStyle(node).boxShadow);
 
+        // Clicking a directory also **expands** it, so the level it opens has to have arrived before
+        // anything below asks where the focus is: until it does, the line under the folder is a
+        // "loading…" placeholder rather than a row.
         await row(page, box).click();
+        await expect(row(page, leaf)).toBeVisible();
         await expect(row(page, box)).toBeFocused();
 
-        // Out of the tree and back: the stop is the row last used, and a walked-to focus rings.
+        // Back to shut, from a known state, so the Right/Left pair below tests what it says.
+        await page.keyboard.press("ArrowLeft");
+        await expect(page.getByRole("treeitem", { name: box, exact: true })).toHaveAttribute("aria-expanded", "false");
+
+        // Out of the tree and back: a walked-to focus rings, and a clicked one does not.
         await page.keyboard.press("Tab");
         await page.keyboard.press("Shift+Tab");
         await expect(row(page, box)).toBeFocused();
@@ -416,6 +424,9 @@ test.describe("the container tree", () => {
         // Right opens the folder; Right again steps into it; Left comes back out and shuts it.
         await page.keyboard.press("ArrowRight");
         await expect(page.getByRole("treeitem", { name: box, exact: true })).toHaveAttribute("aria-expanded", "true");
+        // The same wait, and the reason the product refuses to step into a level that has not landed:
+        // "the row below" is the placeholder until this is true.
+        await expect(row(page, leaf)).toBeVisible();
         await page.keyboard.press("ArrowRight");
         await expect(row(page, leaf)).toBeFocused();
         await page.keyboard.press("ArrowLeft");
@@ -442,7 +453,7 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
     });
 
-    test("keeps a tab stop in the tree when it is scrolled", async ({ page }) => {
+    test("walks the rows with Tab, past the end of the rendered window", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);
         const stamp = Date.now();
@@ -459,30 +470,32 @@ test.describe("the container tree", () => {
         await expand(page, box, `Row 00 ${stamp}`);
 
         /**
-         * **A roving tab stop assumes every item exists, and in a virtualised list they do not.**
+         * **Tab walks the rows, including the ones that are not mounted.**
          *
-         * One row per section carries `tabindex="0"`. Scroll the tree and that row is unmounted, so
-         * the section carried no tab stop at all — and with the chevrons taken out of the tab order
-         * there was then nothing in the whole tree to tab to. Measured: thirty Tab presses on a
-         * scrolled sidebar reached no row.
+         * The window renders a slice, so the row after the last one drawn is not there to tab to and
+         * native Tab would leave the sidebar six rows early — `SidebarRows` answers Tab itself for
+         * the same reason it answers the arrows.
          *
-         * The count, not the identity: which row it settles on is the window's business, and pinning
-         * it would make this a test about scroll arithmetic.
+         * The scroll box is checked too. reka gives it `tabindex="0"` so a keyboard can reach a
+         * region it otherwise could not; here it can, and what the stop actually did was take a Tab
+         * press and show nothing, immediately before the tree.
          */
         const tree = page.getByTestId("container-tree");
-        const stops = tree.locator('[data-slot=container-row][tabindex="0"]');
-        await expect(stops).toHaveCount(1);
+        const viewport = page.locator("[data-slot=scroll-area-viewport]").filter({ has: tree }).first();
+        await expect(viewport).toHaveAttribute("tabindex", "-1");
 
-        const viewport = page
-            .locator("[data-slot=scroll-area-viewport]")
-            .filter({ has: page.getByTestId("container-tree") })
-            .first();
-        await viewport.evaluate((node) => {
-            node.scrollTop = node.scrollHeight;
-        });
-        await expect(stops).toHaveCount(1);
-        // And it is a row that is really there, which is the whole point.
-        await expect(stops.first()).toBeVisible();
+        await row(page, `Row 00 ${stamp}`).focus();
+        for (let step = 0; step < 25; step += 1) {
+            await page.keyboard.press("Tab");
+        }
+        // 25 presses from the first row is well past the rendered window, and still on a row.
+        const landed = tree.locator("[data-slot=container-row]:focus");
+        await expect(landed).toHaveCount(1);
+        await expect(landed).toHaveText(new RegExp(`Row 25 ${stamp}`));
+
+        // Shift+Tab is backwards, not "extend the selection".
+        await page.keyboard.press("Shift+Tab");
+        await expect(tree.locator("[data-slot=container-row]:focus")).toHaveText(new RegExp(`Row 24 ${stamp}`));
 
         await admin.api.delete(`/api/containers/${boxId}`, {
             headers: { authorization: `Bearer ${admin.token}` }

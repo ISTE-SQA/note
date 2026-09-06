@@ -2,6 +2,45 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, then: the tree has the keyboard it was already claiming to have.**
+
+"The focus ring is now only around the icon, which looks incredibly weird with tab navigation. I want
+that ring, but only when I use tab/direction key navigation." Both halves were true, and the second
+one did not exist.
+
+The rows say `role="tree"`, `aria-level`, `aria-posinset`, `aria-setsize` and answered **none** of the
+keys that vocabulary promises. Tab did not reach a row at all: the row was `tabindex="-1"` and the
+chevron beside it is a real `<button>`, so tabbing landed on one chevron after another — hence a ring
+around the icon.
+
+- **A roving tab stop.** One row per section carries `tabindex="0"`, the one last focused; the chevron
+  leaves the tab order. Tab enters the section once and Tab again leaves it. One stop per row would be
+  two hundred presses to cross the sidebar, which is why the rows were unfocusable to begin with — the
+  answer is one stop with arrows inside it, not none.
+- **Up/Down/Home/End/Right/Left/Enter**, the ARIA tree pattern, plus Shift+arrow extending the marked
+  run the way Shift+click does.
+
+It lives in `SidebarRows`, not in the row, and that is forced: the list is virtualised, so a row cannot
+focus its neighbour because the neighbour is exactly what may not be in the DOM. Moving is scroll by
+index, re-render, then look the element up. Verified walking 45 rows down through rows that were
+mounted nowhere beforehand.
+
+**The ring now asks the right question.** `pointerLeftRecently()` was a 300ms clock and it was too
+blunt — Tab out of a row and back within a third of a second of the click that focused it drew
+nothing. `focusWasWalkedHere()` (ADR 0109) is exact: the last key pressed was one that moves the
+focus.
+
+**And a tooltip no longer flashes on every row a walk passes.** ADR 0109 opens one _immediately_ for a
+walked-to focus, which is right for a control Tab arrives at and wrong for a row somebody is arrowing
+through: measured as a label over the row above at every keystroke. `v-tooltip.delayed` gives those
+rows the delay the pointer already gets — pausing shows a clipped title, walking past does not.
+
+**A note on the e2e runs of that afternoon.** `shell.spec.ts` failed 1–2 tests in each of three full
+runs, a _different_ set each time, always `toBeVisible()`. Nothing in it uses arrow keys. Another
+session was rebuilding the excalidraw plugin in the same checkout throughout (`[drawing]` in
+`dev.log`), which rewrites a served bundle mid-run. Not chased. `containers.spec.ts`, which covers
+everything changed here, was green three runs running.
+
 **2026-09-06, after that: the blue border was two different things.**
 
 Reported twice, and they were not the same bug. The first was a stale drop indicator (below). The

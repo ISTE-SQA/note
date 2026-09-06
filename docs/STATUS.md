@@ -2,6 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, settled: Tab walks the rows.**
+
+Asked for directly, after two guesses: Tab should step row to row, the way it stepped chevron to
+chevron before the chevrons left the tab order. So **every drawn row carries `tabindex="0"`** and the
+roving stop is gone.
+
+The ARIA tree pattern — one stop per section, Tab in and Tab out, arrows inside — is what was built
+first and is not what this sidebar is for: the rows are the product's main index and people move
+through them with Tab. `SidebarRows` answers Tab for the same reason it answers the arrows (past the
+rendered window there is no next row to tab to, and native Tab leaves the sidebar six rows early), and
+deliberately does **not** answer it at the two ends, so Tab escapes rather than trapping the focus.
+Shift+Tab is backwards, not "extend the run".
+
+**The scroll box no longer takes a press.** reka gives `ScrollAreaViewport` `tabindex="0"` so a
+keyboard can reach a region it otherwise could not; here it can, and what the stop did in practice was
+swallow a Tab and show nothing — once immediately before the tree. Set from `SidebarRows` rather than
+in `components/ui/scroll-area`, which is the CLI's file.
+
+**Two more found while measuring.** A named `<svg>` is a tab stop in Chrome with no `tabindex` of its
+own, so the two share badges on a row were stops _inside_ a row — `role="img"` and `tabindex="-1"`
+now. And **Right on a folder whose children had not arrived jumped to its next sibling**: the line
+below an open level is the "loading…" placeholder until the fetch lands, and the walk skips what it
+cannot land on. Depth tells a child from a sibling; a level still loading moves the focus nowhere.
+
 **2026-09-06, correction: a roving tab stop needs a row that exists.**
 
 "Arrow keys now work, but Tab no longer works." Both halves true, and the cause is the pair of changes

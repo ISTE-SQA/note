@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, last: a drop indicator that nothing took down.**
+
+Reported as "that weird blue border" on a sidebar row, with a screenshot. It is a **stale drop
+indicator**, and it was in seven places.
+
+The ring and the line are per-target state, cleared by three things: a `dragleave`, a `drop` on that
+target, and a `dragend` — which fires on the element the drag _started_ from and on no other. So every
+way a drag can end while the pointer is still over a target left that target painting: Escape
+mid-drag, a drop outside the window, a drop into another application. Reproduced by hovering a folder,
+hovering the top edge of another row, and firing `dragend` on the source: ring and line both still
+there.
+
+`dropIndicator(idle)` in `state/drag.ts` is a ref that resets when `dragging` goes false, which the
+window's own `dragend`/`drop` listeners already cover. Three indicators on a sidebar row, the top
+level, the favourites, the two rail tiles and the tab strip's pair now use it — all seven had the
+fault, because all seven were written the same way.
+
+Worth knowing for the next report of this shape: it was **not** the focus ring. `focus-visible` never
+matched on a click in the probe, and the row's ring and the drop ring are the same colour
+(`--ring: var(--brand)`), which is most of why one reads as the other.
+
 **2026-09-06, later: the sidebar draws one insertion line, and a selection can be more than one row.**
 
 Two reports about the tree, and the second one was not a bug in a feature — it was a feature that had

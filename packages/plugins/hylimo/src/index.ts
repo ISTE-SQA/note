@@ -26,10 +26,11 @@ const diagram: ContainerTypeImpl = {
      *
      * A drawing embedded in a page is a picture of something that lives elsewhere
      * (`plugin-excalidraw`), because a canvas that takes the wheel stops the page scrolling. A HyLiMo
-     * diagram is not that: it does not pan on a wheel it has not been given, it has a definite size,
-     * and — most of all — the thing that makes it worth having on a page is that it is *live*. So an
-     * embed is the diagram — the picture alone, with no source pane and no button offering one: the
-     * program behind it belongs to the tab it lives in, not to somebody else's prose.
+     * diagram does not have to be, because outside a tab the wheel is the page's until somebody
+     * clicks the picture (`DiagramCanvas.vue`) — and it has a definite size, and, most of all, the
+     * thing that makes it worth having on a page is that it is *live*. So an embed is the diagram —
+     * the picture alone, with no source pane and no button offering one: the program behind it
+     * belongs to the tab it lives in, not to somebody else's prose.
      */
     render(): Component {
         return DiagramView;

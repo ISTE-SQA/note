@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import "reflect-metadata";
 import { DiagramActionNotification, DiagramCloseNotification, DiagramOpenNotification } from "@hylimo/diagram-protocol";
-import { DiagramServerProxy, ResetCanvasBoundsAction, TYPES } from "@hylimo/diagram-ui";
+import { createFitToScreenAction, DiagramServerProxy, ResetCanvasBoundsAction, TYPES } from "@hylimo/diagram-ui";
 import type { Bounds, FontData } from "@hylimo/diagram-common";
 import type { ActionHandlerRegistry, IActionDispatcher } from "sprotty";
 import { RequestModelAction, type Action, type ActionMessage } from "sprotty-protocol";
-import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 import { createShadowCanvas } from "../lib/canvas.js";
 import { documentFonts } from "../lib/fonts.js";
 import type { HylimoLanguageServer } from "../lib/language-server.js";
@@ -31,6 +31,8 @@ const props = defineProps<{
     uri: string;
     /** Whether this person may write. A reader still pans, zooms and selects; see `lib/canvas.ts`. */
     editable: boolean;
+    /** Whether the wheel is the page's until this diagram has been clicked. See {@link onWheel}. */
+    wheelNeedsFocus: boolean;
     /** The editor holding the same document, for the undo a keypress over the picture asks for. */
     undo: () => boolean;
     redo: () => boolean;
@@ -77,6 +79,82 @@ function measure(action: Action): void {
 
 const fonts = documentFonts();
 const wrapper = useTemplateRef<HTMLDivElement>("wrapper");
+
+/**
+ * The one sentence that explains what just happened, shown only when it did.
+ *
+ * A gated wheel scrolls the page, which is what the reader wanted every time but one: the person who
+ * meant to zoom the diagram gets no zoom and no reason. It says what to do, it is gone in a moment,
+ * and a click both answers it and dismisses it.
+ */
+const hint = ref(false);
+let hinted: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * **The wheel belongs to the page until somebody has asked this diagram for it.**
+ *
+ * HyLiMo's zoom listener answers every wheel event that reaches the canvas and calls
+ * `preventDefault` on it, before it has decided whether it will zoom
+ * (`@hylimo/diagram-ui`, `features/viewport/zoom.ts`). In a tab that is right — the pane does not
+ * scroll, so the wheel has nothing else to do. In a paragraph it is not: a reader scrolling past an
+ * embedded diagram has the page stop dead under the pointer and the picture zoom instead, and the
+ * only way past a card as wide as the column is to aim the pointer at the margin beside it.
+ *
+ * So outside a tab the gesture is asked for once, by clicking the picture. `attach()` in
+ * `lib/canvas.ts` focuses the canvas on `pointerdown`, which makes `:focus-within` exactly the
+ * question worth asking: *has somebody put their hands on this diagram, and has nothing taken the
+ * keyboard off it since*. A click is also what a person who wants to zoom does anyway, and a click
+ * somewhere else in the page gives the wheel back with no gesture of its own.
+ *
+ * Capture-phase `stopPropagation` rather than a patched listener, because what has to be stopped is
+ * somebody else's `preventDefault` — and this catches every consumer of a wheel event inside the
+ * canvas without knowing which they are or where upstream binds them. An event that reaches no
+ * listener keeps its default action, and the default action of a wheel is the page scrolling.
+ * Scrolling *inside* the canvas is a default action too rather than a listener, so it is untouched.
+ */
+function onWheel(event: WheelEvent): void {
+    const box = wrapper.value;
+    if (!props.wheelNeedsFocus || box == null || box.matches(":focus-within")) {
+        return;
+    }
+    event.stopPropagation();
+    hint.value = true;
+    clearTimeout(hinted);
+    hinted = setTimeout(() => (hint.value = false), 1600);
+}
+
+/**
+ * **Letting go puts the picture back.**
+ *
+ * The other half of the gate above, and the thing that makes it safe to hand a reader the wheel at
+ * all. One flick of a mouse wheel is a zoom of about four in either direction, and a card two hundred
+ * pixels tall has no room to show where the drawing went — so an embed somebody zoomed by accident,
+ * or on purpose to read a label, would otherwise stay a field of grid dots on somebody else's page
+ * for the rest of the session. Fit-to-screen exists (`Ctrl+Shift+F`) and no reader of a page will
+ * ever find it.
+ *
+ * So a zoom in an embed is *an inspection*, not a setting: it lasts as long as the diagram is the
+ * thing being handled, and clicking back into the prose restores the view the page was written with.
+ * Nothing about the diagram itself changes — a fit is a viewport, not an edit — and in a tab, where
+ * the wheel was never taken away, none of this applies.
+ *
+ * `focusout` fires when the focus merely moves *within* the canvas too — to the toolbox, or between
+ * elements — so the check is `:focus-within` a tick later rather than the event itself. A window that
+ * has lost the focus altogether is not somebody putting a diagram down, so alt-tab leaves it as it is.
+ */
+function restoreFit(): void {
+    if (!props.wheelNeedsFocus) {
+        return;
+    }
+    setTimeout(() => {
+        const box = wrapper.value;
+        if (box == null || box.matches(":focus-within") || !document.hasFocus()) {
+            return;
+        }
+        void dispatcher.value?.dispatch(createFitToScreenAction(false));
+    }, 0);
+}
+
 const canvas = createShadowCanvas(props.root, { readonly: !props.editable });
 const dispatcher = shallowRef<IActionDispatcher>();
 const disposers: (() => void)[] = [];
@@ -172,6 +250,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    clearTimeout(hinted);
     fonts.dispose();
     props.server.notify(DiagramCloseNotification.type, props.uri);
     for (const dispose of disposers.splice(0)) {
@@ -191,7 +270,29 @@ onBeforeUnmount(() => {
         button came out half size and the panel that opens under them measured zero. The palette below
         reaches the toolbox and the SVG by inheritance, which is all either of them needs.
     -->
-    <div ref="wrapper" class="hylimo-canvas relative h-full min-h-0 overflow-hidden">
+    <div
+        ref="wrapper"
+        class="hylimo-canvas relative h-full min-h-0 overflow-hidden"
+        @wheel.capture="onWheel"
+        @focusin="hint = false"
+        @focusout="restoreFit"
+    >
         <div :id="canvas.widgetId" class="h-full" />
+
+        <!--
+            Over the picture rather than beside it, because the picture is what the gesture was aimed
+            at — and out of the pointer's way, so the click it asks for lands on the diagram.
+        -->
+        <Transition leave-active-class="transition-opacity duration-200" leave-to-class="opacity-0">
+            <div
+                v-if="hint"
+                class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center"
+                data-testid="hylimo-wheel-hint"
+            >
+                <p class="rounded-full border bg-popover px-3 py-1 text-[0.75rem] text-popover-foreground shadow-md">
+                    Click the diagram to zoom
+                </p>
+            </div>
+        </Transition>
     </div>
 </template>

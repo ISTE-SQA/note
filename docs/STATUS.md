@@ -11689,3 +11689,44 @@ day is drawn twice. Two e2e tests in `e2e/calendar.spec.ts` assert exactly that,
 repeating event, changed" on an exception that had just been minted and was still identical to the
 occurrence it replaced. What a person opening one needs to know is the **scope of an edit** — typing
 here moves one Thursday — with where it used to be as a clause only once it has actually moved.
+
+## 2026-09-06 — an embedded diagram gives the wheel back
+
+A HyLiMo diagram on a page took every wheel event that crossed it. Upstream's zoom listener
+(`@hylimo/diagram-ui`, `features/viewport/zoom.ts`) calls `preventDefault` on a wheel _before_ it has
+decided whether it will zoom, which is right in a tab — nothing behind the canvas scrolls — and wrong
+in a paragraph: a reader coming down the page stopped dead under the pointer while the picture zoomed
+out about fourfold per flick, and the way past a card as wide as the column was to aim at the margin
+beside it. ADR 0085 and `plugins/hylimo/src/index.ts` both claimed a diagram "does not pan on a wheel
+it was not given"; measured on the running instance, it did. Both texts are corrected here.
+
+**Outside a tab the wheel is the page's until the picture is clicked.** `DiagramCanvas.vue` takes the
+event in the **capture** phase on its wrapper and stops it there when `:focus-within` is false — the
+one place that catches every consumer inside the canvas without knowing where upstream binds them, and
+the mechanism has to stop somebody else's `preventDefault` rather than add one. An event that reaches
+no listener keeps its default action, which is the page scrolling. A blocked wheel says so once, in a
+pill over the picture that fades on its own: a reader who meant to scroll got what they wanted and
+needs no explanation, and the one who meant to zoom would otherwise get no zoom and no reason.
+
+**Letting go puts the picture back.** A zoom in an embed is an inspection rather than a setting, so
+losing the focus dispatches HyLiMo's own fit-to-screen. Without it the first accidental flick leaves
+somebody else's page showing a field of grid dots for the rest of the session — fit-to-screen exists,
+is `Ctrl+Shift+F`, and no reader of a page will ever find it. A window that has lost the focus
+altogether is not somebody putting a diagram down, so alt-tab leaves the view as it is.
+
+**And the gate found a bug that had made the whole feature dead: no canvas in the product could be
+focused by pointer.** `lib/canvas.ts` focuses the drawing on `pointerdown` — the fourth of the four
+shadow-root repairs in that file, without which sprotty's keyboard shortcuts are bound to a canvas
+that never has the keyboard — and it looked the element up with `querySelector("svg")`. The toolbox is
+inserted as the base div's `firstChild`, so the first `<svg>` under the widget is a lucide icon on one
+of its buttons; an icon carries no `tabindex`, and `focus()` on an unfocusable element is not an
+error. So undo, redo and fit-to-screen over the picture had done nothing since the plugin was written,
+in a tab as much as in an embed. It is `:scope > svg` now — the same trap `index.ts` documents for the
+SVG export, which for the same reason once exported a 271-byte chevron. A press that _starts_ in the
+toolbox is left alone, because the search box focuses itself when its panel opens.
+
+Verified against the dev instance rather than only in tests (`scratchpad/wheel-probe.mjs`), including
+the negative control: with the gate turned off the page's scroll stayed at 964 and the drawing went
+from `scale(0.825)` to `scale(0.217)` on one wheel; with it on, the page moved to 1364 and the
+transform did not change; after a click, the zoom moved and the page did not; and clicking back into
+the prose restored the transform exactly. One e2e test in `e2e/diagrams.spec.ts` asserts that sequence.

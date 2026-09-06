@@ -86,10 +86,18 @@ view and mounts another in the same frame, does not pay for a second startup.
 A drawing embedded in a page is a static picture (`plugin-excalidraw`), because a canvas takes the
 wheel and a page with one in it stops scrolling. A HyLiMo diagram is not that shape: it does not pan
 on a wheel it was not given, it has a definite size, and what makes it worth having on a page is that
-it is live. The editor is still mounted when it is not shown — the language server's idea of an open
-document _is_ the CodeMirror instance, because `client.plugin(uri)` is what sends `didOpen`, what
-syncs every change, and what a graphical edit is applied through — so a collapsed source pane is a
-collapsed pane and not an absent editor.
+it is live.
+
+> **Corrected 2026-09-06.** The wheel sentence was not true when it was written: upstream's zoom
+> listener calls `preventDefault` on every wheel event over the canvas, so an embedded diagram did
+> swallow the scroll of the page it was on. The decision stands and now holds: outside a tab the
+> wheel is the page's until the picture is clicked, and letting go re-fits it (`DiagramCanvas.vue`,
+> `docs/STATUS.md`, 2026-09-06).
+
+The editor is still mounted when it is not shown — the language server's idea of an open document
+_is_ the CodeMirror instance, because `client.plugin(uri)` is what sends `didOpen`, what syncs every
+change, and what a graphical edit is applied through — so a collapsed source pane is a collapsed pane
+and not an absent editor.
 
 What an embed does _not_ get is the toolbox: it is 300px of editing chrome pinned to a corner, which
 is right in a tab and covers a third of a card. Dragging an element is the canvas's own, so an

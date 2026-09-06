@@ -96,9 +96,29 @@ export function createShadowCanvas(root: ShadowRoot, options: { readonly: boolea
             /**
              * `pointerdown` rather than `click`, so a drag that ends outside the canvas has still
              * focused it — which is most drags, and every one that ends on the toolbox.
+             *
+             * **`:scope > svg`, and the direct child is the whole of it.** A bare `querySelector`
+             * finds the *first* `<svg>` under the widget, and the first one is a lucide icon on a
+             * toolbox button: the toolbox is inserted as the base div's `firstChild`
+             * ({@link patchToolbox}), so it precedes the canvas in document order. An icon carries no
+             * `tabindex`, so `focus()` on it did nothing at all — silently, since focusing an
+             * unfocusable element is not an error. Every canvas in the product was therefore
+             * unfocusable by pointer, and with it every keyboard shortcut sprotty binds to the
+             * canvas: undo, redo and fit-to-screen over the picture did nothing until something else
+             * had taken the keyboard. It is the same trap `src/index.ts` documents for the SVG
+             * export, which exported a 271-byte chevron for the same reason.
+             *
+             * A press that *starts* in the toolbox is left alone. The panel's search box focuses
+             * itself the moment it is inserted (`@hylimo/diagram-ui`, `views/item.ts`), and a handler
+             * that took the keyboard back on every press would make a field nobody could click into.
+             * A drag that *ends* on the toolbox began on the canvas and has already focused it, which
+             * is the case this listener was written for.
              */
-            const focus = (): void => {
-                root.getElementById(widgetId)?.querySelector<SVGSVGElement>("svg")?.focus();
+            const focus = (event: PointerEvent): void => {
+                if ((event.target as Element | null)?.closest(".toolbox-wrapper") != null) {
+                    return;
+                }
+                root.getElementById(widgetId)?.querySelector<SVGSVGElement>(":scope > svg")?.focus();
             };
             wrapper.addEventListener("pointerdown", focus);
             return () => wrapper.removeEventListener("pointerdown", focus);

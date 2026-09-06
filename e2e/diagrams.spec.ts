@@ -8,7 +8,8 @@ import {
     resetLayout,
     revealRow,
     testsRoot,
-    testsRootId
+    testsRootId,
+    writeMarkdown
 } from "./fixtures.js";
 
 /**
@@ -754,6 +755,95 @@ test.describe("a HyLiMo diagram", () => {
         await start(page, "Sequence diagram");
         await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
         await expect(canvas(page).getByText("Shop", { exact: true })).toBeVisible({ timeout: 30_000 });
+    });
+
+    test("leaves the wheel to the page it is on until it is clicked", async ({ page }, testInfo) => {
+        // Two diagrams laid out by a language server that starts with the first of them, and a page
+        // long enough to scroll: the default thirty seconds is the layout engine's, not this test's.
+        test.setTimeout(120_000);
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Wheeled diagram ${testInfo.workerIndex}`;
+        const diagramId = await createContainer(admin, parent, "hylimo", title);
+        const pageTitle = `Wheel host ${testInfo.workerIndex}`;
+        const pageId = await createContainer(admin, parent, "document", pageTitle);
+
+        await page.reload();
+        await open(page, title);
+        await start(page, "Class diagram");
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+
+        // Enough below the card that the page has somewhere to scroll to, which is the whole question:
+        // a diagram in the middle of prose, with a reader coming down the page at it. Only a few lines
+        // *above* it, because a document's editor is virtualised — a card twenty paragraphs below the
+        // fold is not in the DOM at all, and this would be waiting for an element nothing has made.
+        const prose = (word: string, lines: number): string =>
+            Array.from({ length: lines }, (_, line) => `${word} line ${line + 1}. Something to scroll past.`).join(
+                "\n\n"
+            );
+        await writeMarkdown(
+            admin,
+            pageId,
+            `# ${pageTitle}\n\n${prose("Above", 4)}\n\n!embed[${diagramId}]\n\n${prose("Below", 40)}\n`
+        );
+
+        await open(page, pageTitle);
+        await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
+        const scroller = page
+            .locator("[data-slot=scroll-area-viewport]")
+            .filter({ has: page.locator(".cm-content") })
+            .first();
+        const scrollTop = (): Promise<number> => scroller.evaluate((node) => node.scrollTop);
+        // The transform on the viewport group is what a zoom moves, and reading it off the drawing
+        // means the oracle is sprotty's own answer rather than a screenshot of it.
+        const viewport = (): Promise<string> =>
+            canvas(page).evaluate((node) => node.querySelector("g")?.getAttribute("transform") ?? "");
+
+        /** Puts the card in the middle of the window, wherever the last gesture left the page. */
+        const overTheDiagram = async (): Promise<{ x: number; y: number }> => {
+            await canvas(page).evaluate((node) => node.scrollIntoView({ block: "center" }));
+            await page.waitForTimeout(400);
+            const box = (await canvas(page).boundingBox())!;
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        };
+
+        // Nobody has touched it: the wheel is the page's, and the picture is exactly as the page was
+        // written with. Without this the diagram swallows the scroll and a reader is stuck at a card
+        // as wide as the column.
+        const fitted = await viewport();
+        let at = await overTheDiagram();
+        const before = await scrollTop();
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.wheel(0, 400);
+        await page.waitForTimeout(600);
+        expect(await scrollTop(), "the page should have scrolled past the diagram").toBeGreaterThan(before);
+        expect(await viewport(), "an unclicked diagram should not have zoomed").toBe(fitted);
+        await expect(page.getByTestId("hylimo-wheel-hint")).toBeVisible();
+
+        // Clicked, it takes the gesture — the corner, so that nothing in the drawing is picked up, and
+        // the box read *after* the card has been put back in the middle: the wheel above scrolled it,
+        // and a click at a stale coordinate lands on the prose, which is this test passing for the
+        // wrong reason.
+        await overTheDiagram();
+        const box = (await canvas(page).boundingBox())!;
+        await page.mouse.click(box.x + 10, box.y + 10);
+        at = await overTheDiagram();
+        const held = await scrollTop();
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.wheel(0, 400);
+        await page.waitForTimeout(800);
+        expect(await scrollTop(), "the page should stay put while the diagram has the wheel").toBe(held);
+        expect(await viewport(), "a clicked diagram should have zoomed").not.toBe(fitted);
+        await expect(page.getByTestId("hylimo-wheel-hint")).toBeHidden();
+
+        // And letting go puts the page's own picture back, rather than leaving somebody else's page
+        // showing a diagram zoomed into a corner of itself.
+        await page
+            .locator(".cm-content")
+            .first()
+            .click({ position: { x: 40, y: 10 } });
+        await expect.poll(viewport, { timeout: 5_000 }).toBe(fitted);
     });
 
     test("is live where it is embedded, and shows nothing but the picture", async ({ page }, testInfo) => {

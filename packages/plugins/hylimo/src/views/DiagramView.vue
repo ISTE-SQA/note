@@ -70,6 +70,17 @@ const empty = ref(false);
  */
 const isEmbed = props.ctx.mode === "embed";
 const showSource = ref(props.ctx.mode === "full" && !props.forExport);
+
+/**
+ * Where the wheel has somewhere else to be, which is everywhere but a tab.
+ *
+ * A tab is a box of its own: nothing behind the canvas scrolls, so the wheel is the diagram's and
+ * zooming on it is what everyone expects. A page and a sidebar listing are scrollers with a diagram
+ * in them, and there the picture takes the gesture only once somebody has clicked it —
+ * `DiagramCanvas.vue` is where that is done and why. An export has no pointer at all; the flag is
+ * false there because the page it is drawn on scrolls, not because anything will ever ask.
+ */
+const wheelNeedsFocus = props.ctx.mode !== "full" && !props.forExport;
 const editorRef = useTemplateRef<InstanceType<typeof SourceEditor>>("editor");
 const splitter = useTemplateRef<HTMLDivElement>("splitter");
 
@@ -468,6 +479,7 @@ const exportRefusal = computed(() =>
                     :root="ctx.root"
                     :uri="uri"
                     :editable="editable"
+                    :wheel-needs-focus="wheelNeedsFocus"
                     :undo="undo"
                     :redo="redo"
                     :focus-editor="focusEditor"

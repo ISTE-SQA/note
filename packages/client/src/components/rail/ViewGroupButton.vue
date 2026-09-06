@@ -42,7 +42,7 @@ import {
     railSideAt,
     type RailDropSide
 } from "@/state/rail";
-import { cancelSpring, leftElement, springLoaded } from "@/state/drag";
+import { cancelSpring, dropIndicator, leftElement, springLoaded } from "@/state/drag";
 import type { ViewGroup } from "@note/protocol";
 import { computed, ref } from "vue";
 
@@ -117,7 +117,7 @@ const emit = defineEmits<{
 const lifted = computed(() => draggingGroupId.value === props.group.id);
 
 /** Where a drop would land while the pointer is here, and therefore which line to draw. */
-const side = ref<RailDropSide | undefined>(undefined);
+const side = dropIndicator<RailDropSide | undefined>(undefined);
 
 function onDragStart(event: DragEvent): void {
     beginGroupDrag(event, props.group);

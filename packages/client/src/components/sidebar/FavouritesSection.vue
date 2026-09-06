@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ScrollArea } from "@note/ui/scroll-area";
 import { addFavouriteAt, ensureFavouritesLoaded, favourites } from "@/state/favourites";
-import { activeDrag, dragPayload, endDrag, isContainerDrag, leftElement } from "@/state/drag";
+import { activeDrag, dragPayload, dropIndicator, endDrag, isContainerDrag, leftElement } from "@/state/drag";
 import { containersById } from "@/state/containers";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted } from "vue";
 import { flattenTree, type FlatRow } from "./flatten";
 import SidebarRows from "./SidebarRows.vue";
 
@@ -35,7 +35,7 @@ const rows = computed<FlatRow[]>(() => flattenTree(favourites.value, "favourites
  * mostly empty space, and a drop there has one obvious meaning — put it at the end. Without it the
  * only target would be the 34px strip between two existing rows, which is a gesture people give up on.
  */
-const droppingHere = ref(false);
+const droppingHere = dropIndicator(false);
 
 /** Whether the pointer is over the section's own space rather than over one of its rows. */
 function overEmptySpace(event: DragEvent): boolean {

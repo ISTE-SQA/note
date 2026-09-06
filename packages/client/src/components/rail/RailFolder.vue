@@ -25,7 +25,7 @@ import {
     type RailDropSide,
     type RailFolderItem
 } from "@/state/rail";
-import { springLoaded, cancelSpring, leftElement } from "@/state/drag";
+import { springLoaded, cancelSpring, dropIndicator, leftElement } from "@/state/drag";
 import { vTooltip } from "@/state/tooltip";
 import { FolderOpen, Pencil, Ungroup } from "@lucide/vue";
 import { computed, ref } from "vue";
@@ -83,7 +83,7 @@ function initialOf(group: { name: string }): string {
 // --- drops on the box itself ---------------------------------------------------------------------
 
 /** Where a drop on the folder's own tile would land, and therefore what to draw. */
-const side = ref<RailDropSide | undefined>(undefined);
+const side = dropIndicator<RailDropSide | undefined>(undefined);
 
 /**
  * Resting a drag over a closed folder opens it, so a workspace can be dropped *into* a box without

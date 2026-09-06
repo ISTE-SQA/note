@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, leftElement, springLoaded } from "@/state/drag";
+import {
+    activeDrag,
+    beginDrag,
+    cancelSpring,
+    dropIndicator,
+    endDrag,
+    isContainerDrag,
+    leftElement,
+    springLoaded
+} from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import {
     ContextMenu,
@@ -33,7 +42,7 @@ import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { pluginViewLabel } from "@/state/plugin-views";
 import { openSharing } from "@/state/sharing";
 import { Compass, CopyX, ListX, Plus, Share2, X } from "@lucide/vue";
-import { computed, ref, watch } from "vue";
+import { computed, watch } from "vue";
 
 /**
  * The `gap-1` between two tabs in the strip below, which the insertion line has to be centred on:
@@ -61,9 +70,9 @@ const props = defineProps<{ pane: LayoutNode; focused: boolean }>();
 ensureIcons();
 
 /** Which tab the pointer is on, and which side of it the tab would land. */
-const dropTarget = ref<{ tabId: string; after: boolean } | undefined>(undefined);
+const dropTarget = dropIndicator<{ tabId: string; after: boolean } | undefined>(undefined);
 /** Set while the pointer is past the last tab, where a drop appends. */
-const dropAtEnd = ref(false);
+const dropAtEnd = dropIndicator(false);
 
 const tabs = computed(() => props.pane.tabs);
 

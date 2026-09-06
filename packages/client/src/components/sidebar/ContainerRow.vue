@@ -94,6 +94,7 @@ import {
     beginDrag,
     cancelSpring,
     dragging,
+    dropIndicator,
     dragPayload,
     endDrag,
     leftElement,
@@ -760,7 +761,7 @@ onBeforeUnmount(() => rowBlurred(props.container.id));
 
 // --- drag and drop ----------------------------------------------------------------------------
 
-const dropPosition = ref<DropPosition | undefined>(undefined);
+const dropPosition = dropIndicator<DropPosition | undefined>(undefined);
 
 /**
  * **How far out of its own box a row answers a drag.**
@@ -940,7 +941,7 @@ function positionFor(event: DragEvent): DropPosition | undefined {
  * Files always go *into* the row, never between two rows: "before" and "after" are about sort order
  * among siblings, and a file that has not been created yet has no place in that order to argue about.
  */
-const droppingFiles = ref(false);
+const droppingFiles = dropIndicator(false);
 
 function onDragOver(event: DragEvent): void {
     if (carriesExternalFiles(event.dataTransfer)) {
@@ -1113,7 +1114,7 @@ function subjectOf(dragged: string): string {
  * parent. This is the rest: chiefly the "Empty" line of a level that is open and has nothing in it,
  * which is the one place a deep, empty folder can be dropped into at all.
  */
-const droppingInChildren = ref(false);
+const droppingInChildren = dropIndicator(false);
 
 /**
  * This line's own space, and not a row's.

@@ -1,6 +1,6 @@
 import { applyDragImage } from "@/lib/drag-image";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
-import { ref } from "vue";
+import { ref, watch, type Ref } from "vue";
 
 /**
  * The one drag in the shell (ADR 0012).
@@ -196,6 +196,39 @@ export function cancelSpring(key?: string): void {
  * open need to know only that something is being carried.
  */
 export const dragging = ref(false);
+
+/**
+ * **A drop indicator that takes itself down when the drag ends** — wherever it ended, and whether or
+ * not it had anything to do with the target holding this.
+ *
+ * Every target in the shell keeps its own "the drop would land here" state: a `DropPosition` on a
+ * sidebar row, a `boolean` on a section, a tab and a side in a strip. Each of them was cleared by
+ * three things and only three — a `dragleave`, a `drop` on that target, and a `dragend`, which fires
+ * on the element the drag **started** from and on no other.
+ *
+ * That leaves out every way a drag can finish while the pointer is still over a target: Escape
+ * mid-drag, a drop outside the window, a drop into another application. The target went on painting.
+ * In the sidebar that is a blue ring around a folder and a blue line under a row, sitting there until
+ * something unrelated sends a `dragleave` — and from the outside it reads as the tree having drawn a
+ * border for no reason.
+ *
+ * {@link dragging} is already the shell's one answer to "is anything being carried", and the window
+ * listeners below set it false for all of those endings, so watching it covers the cases a target
+ * never sees an event for.
+ *
+ * Call it in a component's setup: the watcher is bound to that scope and stops with the component.
+ *
+ * @param idle what "nothing is being offered here" looks like — `undefined`, or `false`.
+ */
+export function dropIndicator<T>(idle: T): Ref<T> {
+    const indicator = ref(idle) as Ref<T>;
+    watch(dragging, (carrying) => {
+        if (!carrying) {
+            indicator.value = idle;
+        }
+    });
+    return indicator;
+}
 
 if (typeof window !== "undefined") {
     window.addEventListener("dragstart", () => (dragging.value = true), true);

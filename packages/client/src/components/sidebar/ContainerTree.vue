@@ -45,7 +45,7 @@ import { ensureSharesLoaded, sharedWithMe } from "@/state/sharing";
 import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, typeIcon } from "./icons";
-import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
+import { activeDrag, dragPayload, dropIndicator, endDrag, isContainerDrag } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 import { clearMarks, markedCount } from "./selection";
 
@@ -266,7 +266,7 @@ async function pasteLinkHere(): Promise<void> {
 
 // --- dropping on the top level ------------------------------------------------------------------
 
-const droppingHere = ref(false);
+const droppingHere = dropIndicator(false);
 
 /**
  * Whether the pointer is over *this* level rather than over one of its rows or inside one of them.

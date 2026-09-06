@@ -2,6 +2,52 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-06, later: the sidebar draws one insertion line, and a selection can be more than one row.**
+
+Two reports about the tree, and the second one was not a bug in a feature — it was a feature that had
+never been written.
+
+**"There seem to be two slightly different insertion positions."** There were, and they were 2px
+apart. "After this row" and "before the next one" name one place, and each was drawn against the edge
+of whichever row claimed the pointer; a row is 32px inside a 34px stride, so the line jumped as the
+pointer crossed the middle of the gap. Measured in a browser before the fix: centre y=742.0 from
+above the boundary, y=744.0 from below it. `DropLine` takes the `gap` now and centres itself on it —
+half the gap plus half its own thickness. The old constants were that formula for a gap of 0 and a
+gap of 4, which is why **the tab strip was right by accident** (its tabs really are `gap-1`) and why
+the rail's tiles, which used the horizontal pair against a `gap-1` column, had the same fault at
+twice the size.
+
+**Ctrl-click and Shift-click "worked every second time or so".** Neither had ever done anything: the
+sidebar had no selection set. `selectedContainerId` is not one and must not become one — it follows
+the panes, so it names whatever the active tab shows and moves for reasons nobody chose.
+`components/sidebar/selection.ts` is the set somebody builds by hand, and the rows are drawn from
+both.
+
+A plain click is a selection of one, so the next Ctrl-click has something to add to. Shift-click
+draws the run from the anchor and a second one adjusts _that_ run rather than leaving the first
+behind. A range never crosses a section: Files, Favourites and Shared are three orders with no
+boundary between them anybody could point at, so each publishes what it is drawing — the whole list,
+not the virtualised window, because a range routinely spans rows that are not in the DOM.
+
+**What makes it a feature rather than a highlight** is the two gestures that read it. A drag carries
+every marked row (`ContainerDrag.containerIds`, optional, the grabbed row still first so a target
+that has never heard of it does the right thing), and Delete deletes them all after one question that
+names the count. Dropping between two rows recounts the index per container and adds the offset only
+on the `after` side — before a row, the row moves down as things pile up in front of it; after a row
+it does not, and the selection would arrive reversed.
+
+**And a collision only the browser could show.** Double-tap Shift opens the command palette, and that
+state machine only ever saw keydowns. Two Shift-clicks are two bare Shift presses well inside the
+400ms window with a mouse press between them, so selecting a range opened the palette — which is
+almost certainly what "every second time or so" was. A `pointerdown` now ends a half-finished tap,
+which is what the machine's own first rule already said about the keyboard.
+
+**Left deliberately.** The drop indicator during a drag is still computed against the row that was
+grabbed, so a mixed selection whose first row a destination refuses shows no line even where the
+others would land; the drop itself asks per container. The context menu's other items — cut, copy,
+favourite, share — still act on one row, and there is no Ctrl-A and no keyboard movement in the tree
+(there never was).
+
 **2026-09-06: the copy has a clock, and it forgets things.**
 
 Three observations about the desktop app, each turning out to be true: the offline copy holds more than

@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
     adminApi,
     adminEmail,
+    adminName,
     adminPassword,
     createContainer,
     expandRow,
@@ -1516,9 +1517,84 @@ test.describe("the document editor", () => {
 
             // Presence is ephemeral and travels on its own channel; the cursor layer is what proves
             // the `presence` channel finally has a consumer.
-            await expect(pageOne.locator("[data-slot=note-editor] .loro-cursor").first()).toBeVisible({
-                timeout: 15_000
+            const caret = pageOne.locator("[data-slot=note-editor] .loro-cursor").first();
+            await expect(caret).toBeVisible({ timeout: 15_000 });
+
+            /**
+             * **Whose caret it is comes from the platform**, not from a name the editor carried.
+             *
+             * Asserted in the **second** window, which is the half that was broken, and the half an
+             * assertion in the first window cannot see. `loro-codemirror` published the name once —
+             * the first time that peer moved its caret — and the presence channel retains a peer's
+             * *last* state and hands that to whoever subscribes next (ADR 0075). So the name reached
+             * anybody who was already watching, and never reached anybody who arrived afterwards:
+             * every colleague who had started typing before you opened the document was labelled
+             * `"unknown"`, for ever, which is exactly the shape of the report.
+             *
+             * `PresencePeer` arrives with `displayName` filled in by the server from the session
+             * behind the socket, so there is nothing to miss and nothing to arrive late.
+             */
+            const caretOnTwo = pageTwo.locator("[data-slot=note-editor] .loro-cursor").first();
+            await expect(caretOnTwo).toBeVisible({ timeout: 15_000 });
+            await expect
+                .poll(
+                    async () => caretOnTwo.evaluate((node) => getComputedStyle(node).getPropertyValue("--name").trim()),
+                    { timeout: 15_000 }
+                )
+                .toBe(`"${adminName}"`);
+
+            /**
+             * **And it is where the caret is, not one character behind it.**
+             *
+             * A caret travels as a Loro `Cursor`, anchored to a character; the old plugin resolved it
+             * to an offset once, when the frame arrived. Presence leads the document on the first
+             * keystroke of a burst — a 50 ms leading-edge throttle against a 5 ms debounce
+             * (`lib/document.ts`) — so it was routinely resolved against a document one character
+             * short and left there. It is resolved when it is drawn now, so the character arriving is
+             * itself what puts it right.
+             *
+             * Measured against the end of the line rather than by eye: the caret's left edge is where
+             * a range collapsed at the end of the text is, and *not* where one collapsed a character
+             * earlier is.
+             */
+            const marker = `zzq${Date.now()}`;
+            // At the very end of the document, so "where the caret is" and "the end of the last line"
+            // are the same place and the measurement below has one unambiguous subject.
+            await focusEditor(pageTwo);
+            await pageTwo.keyboard.press("Control+End");
+            await pageTwo.keyboard.type(marker);
+            await expect(content(pageOne)).toContainText(marker, { timeout: 15_000 });
+            const ends = await content(pageOne).evaluate((node) => {
+                const lines = node.querySelectorAll(".cm-line");
+                const line = lines[lines.length - 1] ?? lines[0]!;
+                const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                let last: Text | undefined;
+                while (walker.nextNode()) {
+                    last = walker.currentNode as Text;
+                }
+                if (!last) {
+                    return undefined;
+                }
+                const at = (offset: number): number => {
+                    const range = document.createRange();
+                    range.setStart(last, offset);
+                    range.setEnd(last, offset);
+                    return range.getBoundingClientRect().left;
+                };
+                return { end: at(last.length), previous: at(Math.max(0, last.length - 1)) };
             });
+            expect(ends, "the last line of the document must hold text to measure against").toBeTruthy();
+            // `boundingBox()` answers `null` for the caret — it is a two-pixel bar in a layer the
+            // pointer cannot reach — so its rectangle is read in the page instead.
+            await expect
+                .poll(
+                    async () =>
+                        Math.round((await caret.evaluate((node) => node.getBoundingClientRect().left)) - ends!.end),
+                    { timeout: 15_000 }
+                )
+                .toBe(0);
+            // The oracle discriminates: one character back is a different place on the line.
+            expect(Math.round(ends!.end - ends!.previous)).toBeGreaterThan(2);
         } finally {
             await first.close();
             await second.close();

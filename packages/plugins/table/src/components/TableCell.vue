@@ -29,9 +29,11 @@ import { computed } from "vue";
  * Editing is still per cell by construction, and merges per character: the text is a `LoroText` of
  * its own, so two people in two cells of the same row never touch the same container.
  *
- * **No presence.** The remote-cursor plugin publishes under one key per document, and a grid of
- * cells would be a hundred publishers overwriting each other. A cell has no colleague's caret in it,
- * which is what it had before as well.
+ * **No presence.** A cell has no colleague's caret in it, which is what it had before as well — the
+ * host does not pass one down. The reason it *could* not used to be that the remote-cursor plugin
+ * published under one key per document, so a grid of cells would have been a hundred publishers
+ * overwriting each other; since ADR 0126 only the focused editor publishes, so that objection is
+ * gone and what is left is that nobody has wired it up or looked at it.
  */
 const props = defineProps<{
     doc: LoroDoc;

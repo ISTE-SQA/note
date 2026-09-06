@@ -457,7 +457,6 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
                     ref="editor"
                     :doc="handle.doc"
                     :presence="handle.presence"
-                    :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                     :embed="embed"
                     :commands="commands"
                     :outbound="outbound"

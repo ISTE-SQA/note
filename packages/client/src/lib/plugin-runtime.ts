@@ -11,8 +11,9 @@ import * as vue from "vue";
  * `<script type="importmap">` needs the `script-src` hole the CSP in §2.4 exists to close.
  *
  * `loro-crdt` is shared for a related but worse reason. The shell owns the WASM instance behind every
- * `LoroDoc` it hands out through `DocumentHandle`, and `loro-codemirror` constructs `Cursor` and
- * `EphemeralStore` objects from the plugin's side of the boundary. Those have to be the same WASM
+ * `LoroDoc` it hands out through `DocumentHandle`, and the document editor constructs `Cursor`
+ * objects from the plugin's side of the boundary — for undo (`editor/crdt.ts`) and for the remote
+ * carets that ride the presence channel (`editor/presence.ts`). Those have to be the same WASM
  * instance's types or they are simply foreign objects to the document they are handed to: a second
  * copy would disagree about peer identity and corrupt a document rather than fail to mount, which
  * makes it strictly worse than a second Vue.

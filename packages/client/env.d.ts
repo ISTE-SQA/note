@@ -20,9 +20,9 @@ declare global {
         version: string;
         vue: typeof vueRuntime;
         /**
-         * One WASM instance for the page. `loro-codemirror` builds `Cursor` and `EphemeralStore`
-         * objects from it and hands them to documents the shell created, so a second copy would
-         * corrupt data rather than merely fail to mount.
+         * One WASM instance for the page. A plugin's editor builds `Cursor` objects from it and hands
+         * them to documents the shell created (`editor-document/editor/presence.ts`), so a second
+         * copy would corrupt data rather than merely fail to mount.
          */
         loro: typeof loroRuntime;
         /**

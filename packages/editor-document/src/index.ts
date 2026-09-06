@@ -79,7 +79,8 @@ export {
     type SlashCommand,
     type SlashResult
 } from "./editor/slash.js";
-export { CONTENT, bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./editor/collab.js";
+export { CONTENT, documentText } from "./editor/collab.js";
+export { peerColorClass, presenceCarets } from "./editor/presence.js";
 /**
  * The origin for a write that is setting a document up rather than changing it — making the text
  * container an editor has to bind to, filling a grid that has no rows yet. Kept off the undo stack,

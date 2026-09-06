@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./collab";
+import { documentText } from "./collab";
 import { cardInRange, selectEmbed } from "./embed-select";
 import { editorSetup } from "./setup";
 import type { OutboundConfig } from "./outbound-facet";
@@ -11,7 +11,7 @@ import { revealIn } from "@note/ui/lib/reveal";
 import type { PresenceHandle } from "@note/plugin-api";
 import { loroCollab } from "./crdt";
 import type { LoroDoc, LoroText } from "loro-crdt";
-import { LoroEphemeralPlugin } from "loro-codemirror";
+import { presenceCarets } from "./presence";
 import { onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
 
 /**
@@ -30,10 +30,15 @@ const props = withDefaults(
     defineProps<{
         /** The container's CRDT document. Present means collaborative. */
         doc?: LoroDoc;
-        /** Presence for that document. Without it the editor works but shows no remote cursors. */
+        /**
+         * Presence for that document. Without it the editor works but shows no remote cursors.
+         *
+         * **Who each caret belongs to is not passed in.** The platform fills a peer's `userId` and
+         * `displayName` from the session behind its socket, so the label and the colour come from
+         * there — see `presence.ts` for the version of this that carried the name itself and got it
+         * wrong between two machines.
+         */
         presence?: PresenceHandle;
-        /** Who we are, for the cursor label other people see. */
-        user?: { id: string; name: string };
         /** Standalone content. Ignored when `doc` is set. */
         modelValue?: string;
         readonly?: boolean;
@@ -67,7 +72,6 @@ const props = withDefaults(
         readonly: false,
         doc: undefined,
         presence: undefined,
-        user: undefined,
         placeholder: undefined,
         embed: undefined,
         commands: undefined,
@@ -84,7 +88,6 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
 
 const host = shallowRef<HTMLDivElement>();
 const view = shallowRef<EditorView>();
-let disposePresence: (() => void) | undefined;
 
 function collaborative(doc: LoroDoc): Extension[] {
     // Loro's undo manager, not CodeMirror's: it knows which operations were ours and leaves a
@@ -92,17 +95,10 @@ function collaborative(doc: LoroDoc): Extension[] {
     // repository's own rather than `loro-codemirror`'s.
     const extensions: Extension[] = [loroCollab(doc, textOf)];
 
-    if (props.presence && props.user) {
-        const store = createEphemeralStore();
-        disposePresence = bridgePresence(props.presence, store);
-        extensions.push(
-            ...LoroEphemeralPlugin(
-                doc,
-                store,
-                { name: props.user.name, colorClassName: peerColorClass(props.user.id) },
-                textOf
-            )
-        );
+    if (props.presence) {
+        // After `loroCollab`, deliberately: a caret is published as a Loro `Cursor`, and the cursor
+        // for the position just typed at only exists once the character is in the document.
+        extensions.push(presenceCarets(doc, textOf, props.presence));
     }
     return extensions;
 }
@@ -148,7 +144,6 @@ watch(
 );
 
 onBeforeUnmount(() => {
-    disposePresence?.();
     view.value?.destroy();
     view.value = undefined;
 });

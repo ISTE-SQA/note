@@ -263,6 +263,19 @@ function sessionAnswer(url: URL): boolean {
 export const launchHeader = "x-note-desktop";
 export const launchCookie = "note_desktop";
 
+/**
+ * The routes {@link LocalOrigin.answerFromModel} can answer, named once so that everything else
+ * leaves that method before it touches the database. See the comment on the flush inside it.
+ */
+const containerRoutes = new Set<RouteName>([
+    "container",
+    "containerChildren",
+    "containerBatch",
+    "containerText",
+    "containerBlobs",
+    "blobSource"
+]);
+
 export class LocalOrigin {
     private server: Server | undefined;
     private readonly secret = randomBytes(24).toString("base64url");
@@ -825,13 +838,23 @@ export class LocalOrigin {
          * asking are always this close together, and the response cache never had the problem
          * because `store.put` is synchronous.
          *
-         * Cheap where it does not apply: a flush with nothing queued returns without touching the
-         * database, and this whole path only runs when there is no server to ask instead.
+         * **After the route is known, not before**, which is the whole of the placement.
+         *
+         * It was the first thing this method did, and that put a wait on a single-connection database
+         * in front of *every* offline GET — a plugin's JavaScript, a blob's bytes, an avatar — none of
+         * which this method goes on to answer. With a walk running, those flushes are thousands of
+         * queued rows deep and serialised behind each other, so a plugin bundle's dynamic import
+         * timed out and the shell reported the plugin as broken. It read as flakiness because it is
+         * one: which request lost depended on where the walk had got to, and `e2e-offline` failed a
+         * different pair of specs on each run.
          */
-        await this.options.projection?.flush();
         // `match` answers with the route's name and not its parameters; every pattern below puts the
         // id in the fourth segment of the path.
         const route = match("GET", url.pathname);
+        if (!containerRoutes.has(route as RouteName)) {
+            return false;
+        }
+        await this.options.projection?.flush();
         const id = url.pathname.split("/")[3];
 
         if (route === "container" && id) {

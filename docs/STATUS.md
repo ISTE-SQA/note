@@ -2,6 +2,52 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-07, nine of the audit's findings are closed.**
+
+`docs/security-audit-2026-09-07.md` is the whole review and now carries what was taken and what was
+left. The short version, because two of them are half-fixed and the halves matter.
+
+**The desktop app asks before it changes servers**, in a dialog the page cannot draw, and refuses
+plaintext to anything but loopback. `configure` is on the bridge, and the bridge is reachable from
+the page — which is where plugin code runs — so any injection could point the app at a server of its
+choosing and, since updates install themselves, be running native code by the next quit. **The
+builds are still unsigned**, so a hostile instance can still do that half; that was deferred on
+purpose.
+
+**A plugin service no longer sends a file because the payload named it.** The RPC route checks the
+container the envelope names and nothing else, while a service token answers `edit` for any container
+of a type it declares, whoever owns it. Mail and RocketChat now require an attachment to be owned by
+the person sending, or to sit inside the account or channel being sent from.
+
+**A token is only as live as its account.** `ApiTokenService.verify` reads `disabled_at` — the role
+was already re-read on every request and this is the same kind of change — and a password change
+revokes the account's tokens along with its sessions.
+
+**A passkey costs the password.** The registration challenge re-asks it exactly as TOTP enrolment
+does, and for a better reason: a passkey signs in on its own, skips the second factor, and survives
+the password change that was supposed to end everything.
+
+**Mail links are refused twice**: a scheme allowlist in the sanitiser, and another in front of
+`shell.openExternal`, which will start `file:`, `ms-msdt:` and every registered application scheme.
+
+**Redis has a password**, and every pod in the four workload files runs non-root and read-only with
+all capabilities dropped. **Chromium's sandbox is still off in the render service** and was tested
+rather than assumed: it will not start under that securityContext on this host, and separately
+Playwright passes `--no-sandbox` itself unless `chromiumSandbox: true` is given, which
+`renderer.ts` never gives. Turning it on is a code change as well as a config one.
+
+**Electron 44.2.0 and nodemailer 10**, taking `npm audit` from five high to two. The two that remain
+are `lodash-es` and `nanoid` under `@excalidraw/excalidraw`, whose latest release is the one already
+installed — npm's suggested "fix" is a downgrade. **The Electron upgrade is not runtime-verified**:
+no Electron builds a window on this box, 44 and the 38 it replaced both segfault under headless
+Ozone, and `test:desktop` was already red for that reason before any of this. Six of its tests fail
+identically on both versions. Smoke-test on a real desktop before publishing an installer.
+
+**One thing to do by hand.** `infra/docker-compose.yaml` now starts Redis with `--requirepass`, and
+`.env.example` carries the matching URL. A running dev stack keeps working until Redis is recreated;
+at that moment a `.env` whose `REDIS_URL` has no credential gets `NOAUTH` from every queue. Recreate
+the container and update `.env` together.
+
 **2026-09-06, the desktop app says what it is doing.**
 
 ADR 0132. Four long-running things reported a number and nothing else; every fact below already

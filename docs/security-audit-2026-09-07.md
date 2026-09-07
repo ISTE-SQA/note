@@ -14,9 +14,46 @@ path that does not enforce it. The foundations — password hashing, token handl
 the ACL core, sharing, WebSocket authorization, blob handling, secrets sealing, CSP, the Electron
 web preferences and the loopback origin — are sound.
 
+## What was fixed, the same day
+
+Nine of these were taken the day the audit landed. Each is marked below where it appears, and the
+reasoning lives in the code rather than here.
+
+| Fixed                                                                     | Left open, and why                                                       |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| H1 (the confirmation and the plaintext refusal; **not** the code signing) | M9, M10, M11, M13 and every Low, which are decisions rather than defects |
+| M2, M3, M4, M5, M6                                                        | M8's network separation and Postgres TLS, excluded on purpose            |
+| M8's missing Redis password                                               | M12's Chromium sandbox, which does not work on this box                  |
+| M12's pod hardening                                                       | M14's `lodash-es` and `nanoid`, which have no fixed release              |
+| M14's Electron and nodemailer upgrades                                    |                                                                          |
+
+Two of those need saying plainly.
+
+**H1 is half fixed.** The desktop app now asks, in a window the page cannot draw, before it moves to
+another server, and refuses plaintext to anything but loopback. The builds are still unsigned, so a
+compromised or hostile _instance_ can still ship a binary to every desktop that trusts it. That half
+was deferred deliberately; the audit's judgement of it stands.
+
+**M12's sandbox does not close.** Every pod now runs non-root, read-only, with all capabilities
+dropped and a `RuntimeDefault` seccomp profile. Chromium's own sandbox was tested rather than
+assumed and cannot be turned on here: with the securityContext above it dies with `No usable
+sandbox!`, and it dies the same way with seccomp unconfined, because this host sets
+`kernel.apparmor_restrict_unprivileged_userns=1`. A second thing turned up while testing it, and it
+outlives this box: Playwright passes `--no-sandbox` itself unless `chromiumSandbox: true` is given,
+which the render service never gives, so `RENDER_NO_SANDBOX=false` would not have enabled the sandbox
+even where the kernel allowed it.
+
+**The Electron upgrade is not runtime-verified.** It typechecks against the app's whole use of the
+API and takes the advisory count from five high to two, but no Electron builds a window on this
+machine — 44 and the 38 it replaced both segfault under headless Ozone, and the desktop suite was
+already red for that reason before any of this. Smoke-test the app on a real desktop before
+publishing an installer from it.
+
 ## High
 
 ### H1. A compromised renderer can switch the desktop app to an attacker's server and get silent code execution
+
+**Fixed 2026-09-07, apart from the code signing.** A native confirmation before a server change, and plaintext refused to anything but loopback.
 
 - `packages/desktop/preload.cjs:34` exposes `configure(url)` on `window.note` to the whole page,
   including every plugin bundle (plugins are same-origin JS by design, ADR 0004).
@@ -56,6 +93,8 @@ issuing `pluginId`, refuse a redeem from another service.
 
 ### M2. Plugin services fetch payload-named attachments with their type-wide authority (confused deputy)
 
+**Fixed 2026-09-07.** An attachment is read only when the sender owns it or it sits inside the container being sent from.
+
 `packages/plugins/mail/service/main.ts:156-185` (`readAttachments`) and `:512-544` (`send`);
 `packages/plugins/rocketchat/service/main.ts:383-430`. The RPC route ACL-checks only
 `body.containerId` (`plugins/routes.ts:285-289`). The service resolves the account from the envelope
@@ -67,12 +106,16 @@ its parent chain reaches `envelope.containerId`.
 
 ### M3. Disabling an account or changing its password leaves personal access tokens alive
 
+**Fixed 2026-09-07.** `verify()` refuses a disabled account, and a password change revokes the account's tokens.
+
 `packages/server/src/tokens/service.ts:170-194` re-reads `role` per request but never `disabledAt`;
 `auth/service.ts:490-497` (`logoutAll`), `:255-259`, `:400-404` touch sessions only. A stolen
 `releases:write` token keeps publishing desktop releases for up to 365 days after the account is
 disabled. Fix: check `disabledAt` in `verify()`; revoke PATs in `logoutAll`/`changePassword`.
 
 ### M4. Passkey registration needs no password re-authentication
+
+**Fixed 2026-09-07.** The registration challenge costs the password, the way TOTP enrolment does.
 
 `auth/routes.ts:481-514` (`requireUser` only), `passkeys.ts:125-183`. TOTP enrolment re-asks the
 password for exactly this reason (`service.ts:270-279`); a passkey is stronger (login skips TOTP) and
@@ -82,6 +125,8 @@ flow.
 
 ### M5. Mail HTML links reach `shell.openExternal` with any URL scheme
 
+**Fixed 2026-09-07.** A scheme allowlist in the sanitiser, and another in the window that opens what is clicked.
+
 `packages/plugins/mail/src/lib/html.ts:92-97` strips only `javascript:`; `MailHtmlView.vue:404`
 allows popups; `packages/desktop/src/window.ts:124-133` hands any URL to `openExternal`. A mail with
 `file://`, `ms-msdt:`, `search-ms:` or a custom scheme is one click from the OS handler in the desktop
@@ -89,6 +134,8 @@ app. Document and chat links are safe (`editor-model/src/urls.ts:19-36` allowlis
 `http(s):`/`mailto:` in both `window.ts` handlers and in the mail sanitiser.
 
 ### M6. A compromised renderer can redirect the stored VPN password to an arbitrary gateway
+
+**Fixed 2026-09-07.** A gateway change forgets the stored password unless a new one comes with it.
 
 `preload.cjs:75` (`vpn(settings)`), `main.ts:551-568` (`saveVpn` accepts `gateway`, keeps the stored
 password), `vpn/tunnel.ts:341-352`. The page never sees the password but chooses where it is sent;
@@ -105,6 +152,8 @@ SMTP through an internal relay, MediaWiki mirroring internal HTTP content into r
 Fix: mandatory allowlist outside development; add `MAIL_ALLOWED_HOSTS`.
 
 ### M8. Flat in-cluster network, unauthenticated Redis, plaintext Postgres, automounted SA tokens
+
+**Partly fixed 2026-09-07.** Redis has a password. The network separation and Postgres TLS were excluded on purpose.
 
 Live `note-prod`: no NetworkPolicy; `infra/tofu/data-services.tf:140` Redis without `--requirepass`;
 `db/index.ts:22-28` no `ssl`; every pod runs as SA `default` with the token mounted;
@@ -136,6 +185,8 @@ deployment, service and htpasswd Secret; `tofu state rm`; bring tfvars up to the
 
 ### M12. No pod `securityContext`; the render service runs Chromium with `--no-sandbox`
 
+**Partly fixed 2026-09-07.** Every pod is hardened; the Chromium sandbox cannot be turned on here, and the reason is above.
+
 `workloads.tf`, `plugin-services.tf`, `jobs.tf`, `backup.tf` set no `security_context`;
 `workloads.tf:366` `RENDER_NO_SANDBOX=true` → `render-service/src/renderer.ts:158`. That Chromium
 renders user-authored documents while holding `RENDER_SERVICE_TOKEN`. Images do set `USER`; nothing is
@@ -148,6 +199,8 @@ everywhere; keep Chromium's sandbox (needs `unshare`, not privileges).
 Fix: TLS on the gateway or an empty default.
 
 ### M14. Dependency advisories
+
+**Partly fixed 2026-09-07.** Electron 44.2.0 and nodemailer 10; `lodash-es` and `nanoid` have no fixed release to take.
 
 | Package           | Installed                               | Status                                                                                                                                                                                                                                     |
 | ----------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

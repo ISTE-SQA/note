@@ -34,20 +34,23 @@ import type {
  *
  * ## nodemailer's six advisories, and why this file is not on the wrong side of them
  *
- * `npm audit` reports five high and one moderate against `nodemailer <= 9.0.0`, and the fix is
- * `nodemailer@10`, a semver major published 2026-09-04 — inside `.npmrc`'s two-day cooldown, so it is
- * not installable on 2026-09-05 and nothing in the tree may resolve to it yet. It is installable from
- * **2026-09-06**, and the upgrade is one small surface: `createTransport` with host/port/secure/auth/
- * tls, `MailComposer(...).compile().build()`, and `sendMail({ raw, envelope })`. Nothing else here
- * touches the library.
+ * **Taken on 2026-09-07: this is `nodemailer@10`, and the advisories below are history.** They were
+ * against `<= 9.0.0`, and the fix was a semver major published 2026-09-04 — inside `.npmrc`'s
+ * two-day cooldown, so for two days the reasoning that follows was the only thing standing between
+ * this file and them. The upgrade was the small surface it promised to be: `createTransport` with
+ * host/port/secure/auth/tls, `MailComposer(...).compile().build()`, and `sendMail({ raw, envelope })`,
+ * all unchanged. Nothing else here touches the library.
  *
- * Meanwhile, checked one by one rather than assumed, because "audit is noisy" is how a real one gets
- * through. **Five of the six concern an option this file never sets**: `envelope.size` (the envelope
+ * The reasoning is kept because it is the reasoning, not the version, that has to hold: a library
+ * this file composes raw messages through will have advisories again.
+ *
+ * Checked one by one rather than assumed, because "audit is noisy" is how a real one gets
+ * through. **Five of the six concerned an option this file never sets**: `envelope.size` (the envelope
  * here is `{ from, to }`), the transport's `name` option (unset, so no attacker-shaped EHLO), `List-*`
  * header comments (no `List-*` headers), `jsonTransport` (this is SMTP), and the OAuth2 token fetch
  * (authentication is `{ user, pass }` out of the sealed account settings).
  *
- * The sixth is the one to be careful about, because it names something this file **does** use: the
+ * The sixth was the one to be careful about, because it names something this file **does** use: the
  * message-level `raw` option bypassing `disableFileAccess`/`disableUrlAccess`, giving arbitrary file
  * read and a full-response SSRF *in the delivered message*. It does not reach here, and the reason is
  * a property worth keeping: `raw` is always a Buffer this file composed a few lines earlier, never a

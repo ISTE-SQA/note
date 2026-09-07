@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
+import type { FirstCopy } from "@note/protocol";
 import { ChangeFeed } from "../src/containers/changes.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { loadConfig, type Config } from "../src/config.js";
@@ -396,5 +397,112 @@ describe("the feed", () => {
         for (const id of made) {
             expect(together.has(id)).toBe(true);
         }
+    });
+});
+
+/**
+ * The first copy (ADR 0136), which is the half the feed is not.
+ *
+ * The thing worth testing is not that it returns rows — it is that the set it returns is **the set
+ * the guard would say yes to**. It reaches that set by descending from the containers this account
+ * owns or was granted, where the guard reaches its answer by climbing from a candidate to a root; two
+ * directions over one rule, and if they ever disagree this one is wrong. So the assertions below are
+ * mostly comparisons against `filterReadable`.
+ */
+describe("the first copy", () => {
+    it("is scoped to the reader, and a stranger's copy holds none of it", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const mine = await folder(root.id, "mine");
+
+        const theirs = await feed.firstCopy(stranger.id, undefined, 500);
+        expect(theirs.rows.map((row) => row.id)).not.toContain(mine.id);
+
+        const ours = await feed.firstCopy(owner.id, undefined, 500);
+        expect(ours.rows.map((row) => row.id)).toContain(mine.id);
+    });
+
+    it("agrees with the guard about every row it returns, and about the ones it leaves out", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const kept = await folder(root.id, "kept");
+        const trashed = await folder(root.id, "trashed");
+        await service.remove(owner.id, trashed.id);
+
+        const copy = await feed.firstCopy(owner.id, undefined, 1000);
+        const ids = copy.rows.map((row) => row.id);
+
+        // Everything it offered, the guard also allows. This is the direction that matters: a row
+        // here that the guard would refuse is a leak.
+        const readable = await app.server.aclService.filterReadable(owner.id, ids);
+        expect([...readable].sort()).toEqual([...ids].sort());
+
+        expect(ids).toContain(kept.id);
+        // The trash is not part of a first copy: it is what this account can *open*, and a restore
+        // bumps `rev`, so anything coming back arrives on the feed as an ordinary change.
+        expect(ids).not.toContain(trashed.id);
+    });
+
+    it("carries a shared subtree, at the level it was shared with", async () => {
+        const theirRoot = await app.server.containerService.ensureUserRoot(stranger.id);
+        const shared = await service.create(stranger.id, {
+            type: "directory",
+            parentId: theirRoot.id,
+            title: "shared with me",
+            icon: null,
+            config: null
+        });
+        const inside = await service.create(stranger.id, {
+            type: "directory",
+            parentId: shared.id,
+            title: "and its contents",
+            icon: null,
+            config: null
+        });
+        await app.server.sharing.share(stranger.id, shared.id, [{ subjectId: owner.id, level: "edit" }]);
+
+        const copy = await feed.firstCopy(owner.id, undefined, 1000);
+        const byId = new Map(copy.rows.map((row) => [row.id, row]));
+
+        // Both, because readability is inherited down the tree — which is exactly why this walks
+        // downwards from a grant rather than listing the grants.
+        expect(byId.get(shared.id)?.permission).toBe("edit");
+        expect(byId.get(inside.id)?.permission).toBe("edit");
+        // And the grantor's own root is not swept in with it: a grant reaches down, never up.
+        expect(byId.has(theirRoot.id)).toBe(false);
+    });
+
+    it("pages the whole set exactly once, whatever the page size", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const holder = await folder(root.id, "a level to page");
+        for (let index = 0; index < 5; index += 1) {
+            await folder(holder.id, `page me ${index}`);
+        }
+
+        const whole = await feed.firstCopy(owner.id, undefined, 1000);
+        expect(whole.nextCursor).toBeNull();
+
+        const walked: string[] = [];
+        let after: string | undefined;
+        for (let guard = 0; guard < 200; guard += 1) {
+            const page: FirstCopy = await feed.firstCopy(owner.id, after, 2);
+            walked.push(...page.rows.map((row) => row.id));
+            if (page.nextCursor === null) {
+                break;
+            }
+            after = page.nextCursor;
+        }
+        // No gap, no repeat, same order — the property a keyset either has or does not.
+        expect(walked).toEqual(whole.rows.map((row) => row.id));
+        expect(new Set(walked).size).toBe(walked.length);
+    });
+
+    it("hands back a watermark from before the page, so a change during the copy is repeated rather than lost", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const page = await feed.firstCopy(owner.id, undefined, 500);
+
+        // Made *after* the copy read its clock. A reader that kept this watermark asks the feed from
+        // it and is told about this container; one that had taken the clock afterwards would not be.
+        const later = await folder(root.id, "made during the copy");
+        const caught = await feed.since(owner.id, page.now, 500);
+        expect(caught.rows.map((row) => row.container.id)).toContain(later.id);
     });
 });

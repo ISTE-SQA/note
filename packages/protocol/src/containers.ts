@@ -1035,3 +1035,50 @@ export const changesSchema = z.object({
 });
 
 export type Changes = z.infer<typeof changesSchema>;
+
+// --- the first copy (ADR 0136) ------------------------------------------------------------------------
+
+/**
+ * **Everything this account can read, paged over its own containers rather than over the clock.**
+ *
+ * The half {@link changesQuerySchema} says it is not. The feed keeps a copy current and cannot start
+ * one, because its scan is over the **instance** — it takes the next `limit` revisions that exist and
+ * then asks which of them this reader may see. On the development instance, 58,595 containers and a
+ * clock past 620,000, a reader holding nothing pages over a thousand times through other people's
+ * churn to reach three of its own.
+ *
+ * This scans the other way round: the set is decided by the ACL first — the containers this account
+ * owns or has been granted, and everything beneath them — and only then paged. So the number of pages
+ * is a fact about the reader rather than about how busy the instance has been, and it is the same
+ * `limit + 1` keyset every other listing here uses.
+ *
+ * The ordering is by **id**, and that is not laziness. Ids are uuid7, so the order is roughly
+ * creation order, which puts a container's ancestors before it far more often than not — a copy
+ * applying rows in this order mostly has the parent when the child arrives. Nothing depends on it:
+ * the local model has no foreign key precisely so that a row may arrive before the row it points at
+ * (`desktop/src/store/database.ts`). It is a cheaper listing, not an invariant.
+ */
+export const firstCopyQuerySchema = z.object({
+    /** The id of the last row of the previous page. Keyset, as everywhere else here. */
+    after: idSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(1000).default(500)
+});
+
+export const firstCopySchema = z.object({
+    rows: z.array(containerSchema),
+    /** Present when more remain; pass it back as `after`. */
+    nextCursor: idSchema.nullable(),
+    /**
+     * The clock as it stood when this page was answered, over committed rows only — the same value
+     * {@link changesSchema.now} carries, and it is here on **every** page for one reason.
+     *
+     * A reader keeps the one from the **first** page and asks the feed from it once the copy is
+     * complete. Taking it from the last page instead would skip everything that changed while the
+     * copy was running; taking it from the first means those changes are simply delivered again,
+     * which costs a re-application of rows that are already upserts. Later pages carry it so that a
+     * reader which lost the first one can restart honestly rather than guess.
+     */
+    now: z.number().int()
+});
+
+export type FirstCopy = z.infer<typeof firstCopySchema>;

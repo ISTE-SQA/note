@@ -42,6 +42,8 @@ import {
     shareOverviewSchema,
     setSecretsRequestSchema,
     changesQuerySchema,
+    firstCopyQuerySchema,
+    firstCopySchema,
     changesSchema,
     purgeResultSchema,
     trashPageSchema,
@@ -113,8 +115,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
      * One number now does: `container.rev` and `crdt_update.seq` draw from the same sequence, so a
      * reader remembers one watermark and asks one question.
      *
-     * A reader with no watermark is not served by this and should walk instead: a feed reports what
-     * changed, and "everything there is" is a different question.
+     * A reader with no watermark is not served by this and should ask `/api/containers/all` instead:
+     * a feed reports what changed, and "everything there is" is a different question — asked of the
+     * ACL rather than of the clock. See the route below.
      */
     routes.get(
         "/api/containers/changes",
@@ -123,6 +126,26 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             schema: { tags: ["containers"], querystring: changesQuerySchema, response: { 200: changesSchema } }
         },
         async (request) => app.changes.since(request.principal!.userId, request.query.since, request.query.limit)
+    );
+
+    /**
+     * Everything this account can read, for a copy that is starting from nothing (ADR 0136).
+     *
+     * The other half of the feed above, and the reason `since=0` is documented as not being a first
+     * copy: that scan is over the instance's clock, so a reader holding nothing pages through
+     * everybody else's churn to reach its own — about 1,250 pages on the development instance. This
+     * one is scoped by the ACL before it is paged, so the cost is a fact about the reader.
+     *
+     * Static path, before `:id`, for the reason `/roots` establishes. `all` rather than `sync`
+     * because it says what it answers: this is not a protocol, it is a listing with no parent.
+     */
+    routes.get(
+        "/api/containers/all",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["containers"], querystring: firstCopyQuerySchema, response: { 200: firstCopySchema } }
+        },
+        async (request) => app.changes.firstCopy(request.principal!.userId, request.query.after, request.query.limit)
     );
 
     /**

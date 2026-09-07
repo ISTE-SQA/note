@@ -174,3 +174,4 @@ Nothing outstanding.
 | [0133](0133-a-copy-is-read-in-batches.md)                                  | A copy is read in batches                                                                 | accepted   |
 | [0134](0134-the-feed-carries-the-container.md)                             | The change feed carries the container, not its id                                         | accepted   |
 | [0135](0135-a-container-read-is-a-query.md)                                | A container read is a query, not a remembered answer                                      | accepted   |
+| [0136](0136-a-first-copy-is-asked-of-the-acl.md)                           | A first copy is asked of the ACL, not of the clock                                        | accepted   |

@@ -193,6 +193,11 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * Classifying them `copy` would be the mistake this table was built to catch: a route declared
      * copyable that nothing writes is an unconditional 503 wearing the words "not copied yet".
      */
+    /**
+     * The first copy (ADR 0136). `server` for the same reason the feed is: it is how the copy is
+     * *filled*, and a machine with no server has nothing to fill it from.
+     */
+    containerFirstCopy: needsServer,
     containerChildrenBatch: needsServer,
     containerTexts: needsServer,
     containerBlobsBatch: needsServer,

@@ -1,7 +1,7 @@
-import type { Changes } from "@note/protocol";
+import type { Changes, FirstCopy } from "@note/protocol";
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../db/index.js";
-import { containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
+import { aclGrants, containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
 import type { AclService } from "./acl.js";
 import { childCounts, toDto } from "./service.js";
 
@@ -214,6 +214,84 @@ export class ChangeFeed {
      * Bounded by `settleScan`, because this runs on every answer — past that bound the limit frontier
      * in {@link since} is doing the work anyway.
      */
+    /**
+     * **Everything this account can read, one page at a time** (ADR 0136).
+     *
+     * The half {@link since} is not, and cannot be made into. A feed is a scan over the instance's
+     * clock with an ACL filter applied afterwards, which is exactly right for keeping a copy current
+     * — the changes are few and they are recent — and exactly wrong for starting one, because a
+     * reader holding nothing then pages the whole clock to find its own three containers. Measured on
+     * the development instance: 58,595 containers, a clock past 620,000, about 1,250 pages.
+     *
+     * This scans the other way round. The ACL decides the set **first**:
+     *
+     * - the seeds are the containers this account owns and the containers granted to it, at any
+     *   depth — which is precisely the two ways `filterReadable` can answer yes;
+     * - the set is those and everything beneath them, because readability is inherited down the tree.
+     *
+     * So this is the same rule as the guard, run in the other direction, and that is the whole
+     * argument for it being allowed to exist. It decides nothing the guard does not already decide;
+     * it enumerates what the guard would say yes to instead of asking it once per candidate. If the
+     * two ever disagree, this one is wrong.
+     *
+     * Trashed containers are left out. A first copy is what this account can *open*, and a restore
+     * bumps `rev`, so anything that comes back out of the trash arrives on the feed as an ordinary
+     * change.
+     */
+    async firstCopy(userId: string, after: string | undefined, limit: number): Promise<FirstCopy> {
+        // Read before the page rather than after it, for the same reason `since` reads it before its
+        // scan: a reader keeps the watermark from its **first** page, so anything that changes while
+        // the copy is running has to be reported by the feed afterwards rather than fall in the gap.
+        const now = await this.now();
+
+        // `ChangedRow`, not drizzle's `ContainerRow`: a raw `execute` hands back the database's own
+        // snake_case column names, and `rowToContainer` is written against those so that one function
+        // builds every container the platform answers with.
+        const rows = await this.db.execute<ContainerColumns>(sql`
+            with recursive readable(id) as (
+                (
+                    select c.id from ${containers} c where c.owner_id = ${userId}
+                    union
+                    select g.container_id as id
+                    from ${aclGrants} g
+                    where g.subject_type = 'user' and g.subject_id = ${userId}
+                )
+                union
+                select child.id
+                from ${containers} child
+                join readable on child.parent_id = readable.id
+            )
+            select c.*
+            from ${containers} c
+            join readable on readable.id = c.id
+            where c.deleted_at is null
+                ${after ? sql`and c.id > ${after}::uuid` : sql``}
+            order by c.id
+            limit ${limit + 1}
+        `);
+
+        const page = rows.slice(0, limit);
+        // The reader's own level per row, from the same walk the guard uses. Not assumed from the
+        // seed it was reached through: a grant deeper in the tree outranks the one that let this
+        // reader in, and `resolveMany` is the one place that rule lives.
+        const levels = await this.acl.resolveMany(
+            userId,
+            page.map((row) => row.id)
+        );
+        const children = await childCounts(
+            this.db,
+            page.map((row) => row.id)
+        );
+
+        return {
+            rows: page.map((row) =>
+                toDto(rowToContainer(row), levels.get(row.id) ?? "view", children.get(row.id) ?? false)
+            ),
+            nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+            now
+        };
+    }
+
     async now(): Promise<number> {
         const [rows, docs, gone] = await Promise.all([
             this.settledMax(sql`select rev as clock, updated_at as at from ${containers}`),
@@ -255,7 +333,14 @@ const settleScan = 1000;
  * parse against — the same reason the writes in this file carry an explicit `::timestamptz`. The whole
  * row is selected rather than four columns because the feed carries the DTO now (ADR 0134).
  */
-interface ChangedRow extends Record<string, unknown> {
+/**
+ * A container's own columns, as the database names them.
+ *
+ * Split from {@link ChangedRow} so that {@link rowToContainer} asks for exactly what it reads: the
+ * first copy selects the same columns and has no `settled`, which is a fact about a *feed page*
+ * rather than about a container.
+ */
+interface ContainerColumns extends Record<string, unknown> {
     id: string;
     parent_id: string | null;
     deleted_at: string | Date | null;
@@ -271,6 +356,9 @@ interface ChangedRow extends Record<string, unknown> {
     link_target_id: string | null;
     created_at: string | Date;
     updated_at: string | Date;
+}
+
+interface ChangedRow extends ContainerColumns {
     settled: boolean;
 }
 
@@ -279,7 +367,7 @@ interface ChangedRow extends Record<string, unknown> {
  * platform hands out and the feed cannot answer with a subtly different DTO than
  * `GET /api/containers/:id` does.
  */
-function rowToContainer(row: ChangedRow): ContainerRow {
+function rowToContainer(row: ContainerColumns): ContainerRow {
     return {
         id: row.id,
         type: row.type,

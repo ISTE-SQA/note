@@ -11,6 +11,9 @@ import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { OfflineContainers } from "../src/store/containers.js";
 import { loadKey } from "../src/store/crypto.js";
+import { LocalDatabase } from "../src/store/database.js";
+import { ContainerModel } from "../src/store/model.js";
+import { Projection } from "../src/store/projection.js";
 import { Outbox } from "../src/store/outbox.js";
 import { LocalStore } from "../src/store/store.js";
 import { Courier } from "../src/sync/courier.js";
@@ -43,6 +46,8 @@ let outbox: Outbox;
 let origin: LocalOrigin;
 let running: RunningOrigin;
 let courier: Courier;
+let database: LocalDatabase;
+let projection: Projection;
 let upstream: Server | undefined;
 let made: unknown[] = [];
 
@@ -107,13 +112,25 @@ beforeEach(async () => {
         )
     });
 
+    /*
+     * The database, the projection and the model — because `main.ts` never builds one of these
+     * without the others. They are all inside the block that constructs the local copy, so a test
+     * that left them out would be exercising a wiring the product does not ship, and would have gone
+     * on passing after container reads moved off the URL key. See `store/model.ts`.
+     */
+    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    await database.open();
+    projection = new Projection(database, store, documents, log);
+
     const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
     origin = new LocalOrigin({
         session,
         shell,
         log,
         store,
-        containers: new OfflineContainers(store, documents, outbox, log)
+        projection,
+        model: new ContainerModel(database),
+        containers: new OfflineContainers(store, documents, outbox, log, projection)
     });
     running = await origin.start();
 });
@@ -121,6 +138,7 @@ beforeEach(async () => {
 afterEach(async () => {
     courier.stop();
     await origin?.stop();
+    await database?.close();
     outbox?.close();
     store?.close();
     await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
@@ -152,14 +170,23 @@ interface Container {
  */
 describe("the level a container was made in", () => {
     /** What the walk kept while there was a server: the folder, listed, empty. */
-    function listingIs(items: unknown[]): void {
-        // Under the key the copy uses, which is the path with `limit` taken out of it — the walk
-        // fetches with `?limit=200` and the readers ask with 200 and 500. See `store/paths.ts`.
-        store.put(`/api/containers/${folderId}/children`, {
-            status: 200,
-            contentType: "application/json",
-            body: Buffer.from(JSON.stringify({ items, nextCursor: null }))
-        });
+    /**
+     * A level in the copy, put there **the way one gets there**: through the projection.
+     *
+     * This used to write straight into the response cache, under the path with `limit` stripped out
+     * of it, because that was the key the copy used. Nothing in the product ever writes that way —
+     * a listing reaches the copy by being absorbed on its way through the proxy — and once container
+     * reads moved onto rows (`store/model.ts`) the difference stopped being cosmetic: a level the
+     * cache holds and the model has never seen is a level the model correctly declines to answer.
+     * So the fixture goes in as the walk's own answer, at the walk's own URL, and both halves of the
+     * copy learn it.
+     */
+    async function listingIs(items: unknown[]): Promise<void> {
+        const path = `/api/containers/${folderId}/children?limit=200`;
+        const body = Buffer.from(JSON.stringify({ items, nextCursor: null }));
+        store.put(path, { status: 200, contentType: "application/json", body });
+        projection.absorb("application/json", body, path);
+        await projection.flush();
     }
 
     /**
@@ -175,7 +202,7 @@ describe("the level a container was made in", () => {
         };
 
     it("lists what was just made in it", async () => {
-        listingIs([]);
+        await listingIs([]);
         const made = (await (
             await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Offline note" })
         ).json()) as Container;
@@ -194,7 +221,7 @@ describe("the level a container was made in", () => {
     });
 
     it("says the parent has something in it, so the row gets a chevron", async () => {
-        listingIs([]);
+        await listingIs([]);
         store.put(`/api/containers/${folderId}`, {
             status: 200,
             contentType: "application/json",
@@ -210,7 +237,7 @@ describe("the level a container was made in", () => {
     });
 
     it("shows the new title after a rename, not the one it was made with", async () => {
-        listingIs([]);
+        await listingIs([]);
         const made = (await (
             await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "New Document" })
         ).json()) as Container;
@@ -226,7 +253,7 @@ describe("the level a container was made in", () => {
         ).json()) as Container;
         // Stated rather than inherited from the create above, so that this is a test about the
         // delete: the row is in the level, and the question is whether taking it away takes it out.
-        listingIs([made]);
+        await listingIs([made]);
 
         expect((await call("DELETE", `/api/containers/${made.id}`)).status).toBe(204);
 
@@ -263,7 +290,7 @@ describe("the level a container was made in", () => {
      * "this machine does not have a copy of this" under a container the person is looking at.
      */
     it("answers whatever limit the caller asks with, from the one stored level", async () => {
-        listingIs([]);
+        await listingIs([]);
         const made = (await (
             await call("POST", "/api/containers", { type: "document", parentId: folderId, title: "Either way" })
         ).json()) as Container;

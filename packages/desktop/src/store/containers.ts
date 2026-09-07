@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { ContainerTree } from "@note/container-model";
+import type { Container } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { Outbox } from "./outbox.js";
+import type { Projection } from "./projection.js";
 import type { LocalStore } from "./store.js";
 import type { LocalDocuments } from "../sync/documents.js";
 
@@ -54,11 +56,21 @@ export interface OfflineContainer {
 }
 
 export class OfflineContainers {
+    /**
+     * The projection is optional and, where it is present, **not** optional to keep in step.
+     *
+     * Every write below has always gone into the response cache under the URL the server's answer
+     * would have had. Since the model answers container reads first (`store/model.ts`), a write that
+     * reached only the cache is a write the next read cannot see: a container made offline would be
+     * absent from its parent's listing, which is the exact bug `putInParentListing` exists to fix,
+     * one layer down. So both, always, and this class is the reason `Projection.apply` is public.
+     */
     constructor(
         private readonly store: LocalStore,
         private readonly documents: LocalDocuments,
         private readonly outbox: Outbox,
-        private readonly log: Logger
+        private readonly log: Logger,
+        private readonly projection?: Projection
     ) {}
 
     /**
@@ -70,7 +82,12 @@ export class OfflineContainers {
      * means the placement cannot be recorded, and the container is still made — it will land wherever
      * the server puts it, which is under the parent it names.
      */
-    create(request: { type: string; parentId: string; title: string; icon: string | null }): OfflineContainer {
+    async create(request: {
+        type: string;
+        parentId: string;
+        title: string;
+        icon: string | null;
+    }): Promise<OfflineContainer> {
         const id = randomUUID();
         const now = new Date().toISOString();
         const parent = this.read(request.parentId);
@@ -97,11 +114,11 @@ export class OfflineContainers {
             deletedAt: null
         };
 
-        this.remember(container);
+        await this.remember(container);
         // The two answers the sidebar asks for next, which nothing used to write (ADR 0046). See
         // {@link putInParentListing}.
-        this.rememberChildren(id, []);
-        this.putInParentListing(container);
+        await this.rememberChildren(id, []);
+        await this.putInParentListing(container);
         this.outbox.add({
             method: "POST",
             path: "/api/containers",
@@ -120,7 +137,10 @@ export class OfflineContainers {
     }
 
     /** A rename. Not structural, so the tree document has nothing to say about it — only the queue. */
-    update(containerId: string, patch: { title?: string; icon?: string | null }): OfflineContainer | undefined {
+    async update(
+        containerId: string,
+        patch: { title?: string; icon?: string | null }
+    ): Promise<OfflineContainer | undefined> {
         const existing = this.read(containerId);
         if (!existing) {
             return undefined;
@@ -131,8 +151,8 @@ export class OfflineContainers {
             ...(patch.icon !== undefined && { icon: patch.icon }),
             updatedAt: new Date().toISOString()
         };
-        this.remember(updated);
-        this.putInParentListing(updated);
+        await this.remember(updated);
+        await this.putInParentListing(updated);
         this.outbox.add({
             method: "PATCH",
             path: `/api/containers/${containerId}`,
@@ -149,7 +169,11 @@ export class OfflineContainers {
      * columns from it. Queueing a `POST /move` as well would be the same change made twice, by two
      * mechanisms that can disagree.
      */
-    move(containerId: string, parentId: string, index: number | undefined): OfflineContainer | undefined {
+    async move(
+        containerId: string,
+        parentId: string,
+        index: number | undefined
+    ): Promise<OfflineContainer | undefined> {
         const existing = this.read(containerId);
         const docId = this.documentOf(parentId);
         if (!existing || !docId) {
@@ -170,11 +194,11 @@ export class OfflineContainers {
             sortKey: tree.placementOf(containerId)?.sortKey ?? existing.sortKey,
             updatedAt: new Date().toISOString()
         };
-        this.remember(updated);
+        await this.remember(updated);
         if (existing.parentId && existing.parentId !== parentId) {
-            this.dropFromListing(existing.parentId, containerId);
+            await this.dropFromListing(existing.parentId, containerId);
         }
-        this.putInParentListing(updated);
+        await this.putInParentListing(updated);
         return updated;
     }
 
@@ -195,7 +219,7 @@ export class OfflineContainers {
      * Either way the copy loses it now: the row has to go from the tree at once, or the gesture looks
      * like it failed.
      */
-    remove(containerId: string): boolean {
+    async remove(containerId: string): Promise<boolean> {
         const existing = this.read(containerId);
         const docId = this.documentOf(containerId);
         if (docId) {
@@ -227,8 +251,12 @@ export class OfflineContainers {
         for (const path of this.store.pagesOf(`/api/containers/${containerId}/children`)) {
             this.store.forget(path);
         }
+        // Out of the model as well, and by the same rule: the row has to go from the tree at once or
+        // the gesture looks like it failed. `forget` takes the searchable row with it, which a
+        // deleted container should also lose.
+        await this.projection?.forget(containerId);
         if (existing?.parentId) {
-            this.dropFromListing(existing.parentId, containerId);
+            await this.dropFromListing(existing.parentId, containerId);
         }
         return true;
     }
@@ -351,14 +379,14 @@ export class OfflineContainers {
      * A parent with no stored listing at all gets one: an answer of "just this" is right, and beats
      * the 503 that a container the copy has never listed would otherwise get.
      */
-    private putInParentListing(container: OfflineContainer): void {
+    private async putInParentListing(container: OfflineContainer): Promise<void> {
         if (!container.parentId) {
             return;
         }
         const pages = this.pagesOf(container.parentId);
         if (pages.length === 0) {
-            this.rememberChildren(container.parentId, [container]);
-            this.markHasChildren(container.parentId, true);
+            await this.rememberChildren(container.parentId, [container]);
+            await this.markHasChildren(container.parentId, true);
             return;
         }
         const holder = pages.find((page) => page.items.some((item) => item.id === container.id));
@@ -367,11 +395,11 @@ export class OfflineContainers {
             ? target.items.map((item) => (item.id === container.id ? container : item))
             : [...target.items, container];
         this.writePage(target);
-        this.markHasChildren(container.parentId, true);
+        await this.markHasChildren(container.parentId, true);
     }
 
     /** Takes it out again — a move to somewhere else, or the trash. */
-    private dropFromListing(parentId: string, containerId: string): void {
+    private async dropFromListing(parentId: string, containerId: string): Promise<void> {
         const pages = this.pagesOf(parentId);
         let left = 0;
         for (const page of pages) {
@@ -383,7 +411,7 @@ export class OfflineContainers {
             left += page.items.length;
         }
         if (pages.length > 0) {
-            this.markHasChildren(parentId, left > 0);
+            await this.markHasChildren(parentId, left > 0);
         }
     }
 
@@ -427,29 +455,33 @@ export class OfflineContainers {
      * how a directory made offline came up saying it could not load its contents, the emptiest
      * possible container reporting a failure to be empty.
      */
-    private rememberChildren(containerId: string, items: OfflineContainer[]): void {
+    private async rememberChildren(containerId: string, items: OfflineContainer[]): Promise<void> {
         this.store.put(`/api/containers/${containerId}/children`, {
             status: 200,
             contentType: "application/json",
             body: Buffer.from(JSON.stringify({ ...OfflineContainers.emptyPage, items }))
         });
+        // The model's half of the same statement: this level is known in full, which for something
+        // just made is the claim that it is empty. See `database.ts` on `listed`.
+        await this.projection?.markListed(containerId);
     }
 
     /** Keeps the parent's own DTO honest about whether it has anything in it — the chevron reads it. */
-    private markHasChildren(parentId: string, hasChildren: boolean): void {
+    private async markHasChildren(parentId: string, hasChildren: boolean): Promise<void> {
         const parent = this.read(parentId);
         if (parent && parent.hasChildren !== hasChildren) {
-            this.remember({ ...parent, hasChildren });
+            await this.remember({ ...parent, hasChildren });
         }
     }
 
     /** Writes it where the server's answer for it would have been, so the next read finds it. */
-    private remember(container: OfflineContainer): void {
+    private async remember(container: OfflineContainer): Promise<void> {
         this.store.put(`/api/containers/${container.id}`, {
             status: 200,
             contentType: "application/json",
             body: Buffer.from(JSON.stringify(container))
         });
+        await this.projection?.apply([container as Container]);
     }
 
     /**

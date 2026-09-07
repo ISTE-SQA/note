@@ -66,6 +66,8 @@ export class Projection {
     private readonly texts = new Map<string, { text: string; source: string; truncated: boolean }>();
     /** Which blobs a container references, in the order the listing gave them. */
     private readonly attachments = new Map<string, { id: string; body: string }[]>();
+    /** Parents whose children this machine has now seen to the end. See `database.ts` on `listed`. */
+    private readonly levels = new Set<string>();
     private timer: ReturnType<typeof setTimeout> | undefined;
     private flushing: Promise<void> | undefined;
 
@@ -139,6 +141,22 @@ export class Projection {
             }
             return;
         }
+        if (route === "containerChildren") {
+            /*
+             * The end of a level, and nothing else is one.
+             *
+             * `nextCursor: null` says this page is the last, and to be holding this page the walk
+             * must have stored every page before it — cursors come from the page ahead, so there is
+             * no way to be here having skipped one. A **filtered** listing is excluded: a page of
+             * everything matching "budget" ends too, and says nothing about the level.
+             */
+            const page = parsed as { nextCursor?: unknown } | null;
+            const filtered = new URLSearchParams(split === -1 ? "" : path.slice(split + 1)).has("query");
+            if (!filtered && page !== null && typeof page === "object" && page.nextCursor === null) {
+                this.levels.add(containerId);
+            }
+            return;
+        }
         if (route === "containerBlobs" && Array.isArray(parsed)) {
             const rows: { id: string; body: string }[] = [];
             for (const row of parsed) {
@@ -181,6 +199,66 @@ export class Projection {
         const found = this.queued.size;
         await this.flush();
         this.log.info({ containers: found, ms: Date.now() - started }, "harvested the local copy into the database");
+    }
+
+    /**
+     * Containers this machine is **asserting**, rather than ones it read out of an answer.
+     *
+     * Two callers, and a third coming. `OfflineContainers` uses it for the four structural edits made
+     * with no server (ADR 0046) — a container created offline has to appear in its parent's listing
+     * at once, or the gesture looks like it failed. The change feed uses it for rows the server has
+     * pushed. Neither goes through {@link absorb}, because neither is a response.
+     *
+     * Written straight through rather than queued: the caller is about to answer a request with this
+     * row, and a listing read half a second later that does not have it in is the bug this exists to
+     * close.
+     */
+    async apply(containers: readonly Container[]): Promise<void> {
+        for (const container of containers) {
+            try {
+                await this.row(container);
+            } catch (error) {
+                /*
+                 * **A projection that cannot be written must not take the request down** — the rule
+                 * `drain` already follows, and the reason it does. This one needs a second half.
+                 *
+                 * The caller is about to answer a create, a rename or a move, and its other write —
+                 * into the response cache — has already happened. If the model kept answering
+                 * listings for the parent it had just failed to correct, it would answer them
+                 * *without* the change, which is precisely the "the create looked like it failed"
+                 * bug this path exists to prevent, one layer further down. So the level stops being
+                 * one the model will speak for, and the cache answers it instead.
+                 */
+                this.log.warn({ err: error, containerId: container.id }, "could not write a container row");
+                if (container.parentId !== null) {
+                    await this.unlist(container.parentId);
+                }
+            }
+        }
+    }
+
+    /** This level is no longer one the model may answer for. See {@link apply}. */
+    private async unlist(containerId: string): Promise<void> {
+        try {
+            await this.db.write("update container set listed = false where id = $1", [containerId]);
+        } catch (error) {
+            this.log.warn({ err: error, containerId }, "could not withdraw a level from the model");
+        }
+    }
+
+    /**
+     * This container's children are now known in full — because there are none.
+     *
+     * For something just made. Without it the pane that opens on a new container asks for a listing
+     * the model declines to answer, and the emptiest possible container reports a failure to be
+     * empty. See `database.ts` on `listed`.
+     */
+    async markListed(containerId: string): Promise<void> {
+        await this.db.write(
+            `insert into container (id, type, listed) values ($1, '', true)
+             on conflict (id) do update set listed = true`,
+            [containerId]
+        );
     }
 
     /** Writes what has accumulated. Safe to call at any time; does nothing when there is nothing. */
@@ -231,6 +309,7 @@ export class Projection {
         this.bodies.delete(containerId);
         this.texts.delete(containerId);
         this.attachments.delete(containerId);
+        this.levels.delete(containerId);
         await this.db.write("delete from container where id = $1", [containerId]);
         await this.db.write("delete from container_text where container_id = $1", [containerId]);
         await this.db.write("delete from container_blob where container_id = $1", [containerId]);
@@ -253,7 +332,15 @@ export class Projection {
         this.texts.clear();
         const attachments = [...this.attachments];
         this.attachments.clear();
-        if (containers.length === 0 && stale.length === 0 && texts.length === 0 && attachments.length === 0) {
+        const levels = [...this.levels];
+        this.levels.clear();
+        if (
+            containers.length === 0 &&
+            stale.length === 0 &&
+            texts.length === 0 &&
+            attachments.length === 0 &&
+            levels.length === 0
+        ) {
             return;
         }
 
@@ -280,6 +367,16 @@ export class Projection {
                         title = excluded.title,
                         updated_at = excluded.updated_at`,
                     [container.id, container.type, container.title, container.updatedAt]
+                );
+            }
+
+            for (const id of levels) {
+                // `insert … on conflict` rather than an update: a level can be listed before anything
+                // has described the parent itself, and the mark has to survive that order.
+                await this.db.write(
+                    `insert into container (id, type, listed) values ($1, '', true)
+                     on conflict (id) do update set listed = true`,
+                    [id]
                 );
             }
 
@@ -364,13 +461,17 @@ export class Projection {
             [
                 container.id,
                 container.parentId,
-                container.type,
-                container.pluginId,
-                container.title,
+                // `?? ""` on the three not-null text columns, because {@link apply} is also fed by
+                // `OfflineContainers`, whose rows come back out of a response cache that may hold an
+                // answer written by a version of the platform with fewer fields in it. A null here
+                // is a 502 on a rename; an empty string is a column nothing reads.
+                container.type ?? "",
+                container.pluginId ?? "",
+                container.title ?? "",
                 container.icon,
                 container.color,
                 container.ownerId,
-                container.sortKey,
+                container.sortKey ?? "",
                 // Text, and the bytes as they came. See `database.ts` on why this is not `jsonb`.
                 container.config === null ? null : JSON.stringify(container.config),
                 container.linkTo,

@@ -39,6 +39,19 @@ export type OfflineAnswer =
      * a fact about this machine; the route is one the copy is *meant* to hold.
      */
     | "copy"
+    /**
+     * From the local database, as **rows** rather than as a remembered answer (ADR 0061).
+     *
+     * The distinction from `copy` is not where the bytes live, it is whether the question has to have
+     * been asked before. A stored response answers exactly the URL it arrived on; a table answers any
+     * paging, ordering or filtering of what it holds, and a batch read whose subjects are named in
+     * the query string — which no walk can ever have fetched, and which was the whole reason four
+     * routes here were `copy` and permanently 503.
+     *
+     * Still copyable, for {@link servedFromCopy}: a miss is "this machine has not got that yet",
+     * which is the sentence the shell already knows how to show.
+     */
+    | "model"
     /** The app answers it itself, out of something other than the response cache. */
     | "app"
     /** Written into the copy now and sent when there is a server again (ADR 0043). */
@@ -107,11 +120,12 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * Which container these bytes were exported from — what draws an attachment as the thing it is
      * rather than as a filename (§7.7).
      *
-     * `copy`, and the walk now fetches it beside each blob's content. It did not, which is why every
-     * attachment card in a mirrored mail said "Request failed with 503" offline: the route was
-     * declared copyable and nothing had ever written it.
+     * The walk fetches it beside each blob's content — it did not, which is why every attachment
+     * card in a mirrored mail said "Request failed with 503" offline — but it is not read back out of
+     * the cache. `container_blob` already records which container each blob was listed under, so the
+     * answer is one `select` rather than a second copy of the same fact under another key.
      */
-    blobSource: "copy",
+    blobSource: "model",
     blobContentSet: needsServer,
     blobCreate: needsServer,
     blobUpdate: needsServer,
@@ -131,7 +145,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // --- containers ---------------------------------------------------------------------------
     // The heart of it (ADR 0041, 0043, 0046). Reading comes from the copy; the four structural
     // edits are written into the copy and queued; everything else is a computation the server owns.
-    container: "copy",
+    container: "model",
     /**
      * **Composed, not copied** — the ids are in the query string (ADR 0059).
      *
@@ -139,22 +153,32 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * `?ids=a,b,c` and the next one asks `?ids=b,d`, so there is no key a walk could have filled and
      * no launch on which either is a hit. Classified `copy` they were a **guaranteed** 503 — one that
      * read, correctly by the table's own rules, as "not copied yet" and would never become anything
-     * else however long the copy ran. `OfflineContainers.batch`/`.contents` assemble the answer out
-     * of `/api/containers/:id` and this peer's documents, which the walk does fill.
+     * else however long the copy ran.
+     *
+     * `model` now, and the change is more than bookkeeping: this used to be composed out of the
+     * `/api/containers/:id` keys the walk happened to have filled, so it could answer for a container
+     * whose own row had been fetched and not for one that had only ever appeared in its parent's
+     * listing — which is most of them. A `where id = any(...)` has no such gap.
      */
-    containerBatch: "app",
-    containerBlobs: "copy",
+    containerBatch: "model",
+    containerBlobs: "model",
     containerCanEmbed: "copy",
     /**
-     * **Copied per page, and a page is identified by its `limit`.** The walk pages by 200; three
-     * plugin views ask for 500 (mediawiki's page, rocketchat's conversation, literature's index), and
-     * a listing copied under one is not a listing held under the other. The catalogue makes both
-     * sides build the string the same way, which is what stops them drifting further — it does not
-     * make them ask the same question. Until the copy answers a listing by re-paging what it holds
-     * rather than by replaying a stored response, those three views are `copy` in principle and a
-     * miss in practice, and the 503 now says which. See ADR 0108 and CLAUDE.md.
+     * **Re-paged from rows, which is the whole of ADR 0061's second half.**
+     *
+     * This was the worst case of URL keying in the product, and the comment that used to stand here
+     * described the symptom as permanent: a page was identified by its `limit`, the walk stored 200,
+     * the sidebar asked for 200, and the three plugin views that ask for 500 (mediawiki's page,
+     * rocketchat's conversation, literature's index) were "copy in principle and a miss in practice".
+     * A reordered listing was a miss for the same reason, and so was a filtered one.
+     *
+     * None of that survives rows. `ContainerModel.children` runs the server's own query — the same
+     * displayed-title CASE, the same keyset on `(sorted value, id)`, the same `limit + 1` — over
+     * whatever this machine holds, so a level copied once answers every paging, ordering and filter
+     * of itself. What it will **not** do is answer a level it has not seen to the end; see
+     * `database.ts` on `listed`, because a listing that is quietly short is worse than a 503.
      */
-    containerChildren: "copy",
+    containerChildren: "model",
     /*
      * The batched reads the walk fills the copy *with* (ADR 0133), and `server` is the right answer
      * for all four.
@@ -179,7 +203,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerContent: "app",
     containerContents: "app",
     containerRoots: "copy",
-    containerText: "copy",
+    containerText: "model",
     containerTypes: "copy",
 
     containerCreate: "outbox",
@@ -357,6 +381,7 @@ export function whyUnavailable(name: RouteName | undefined): string {
     }
     switch (offline[name]) {
         case "copy":
+        case "model":
             return "There is no server, and this has not been copied to this machine yet.";
         case "outbox":
             return "There is no server. This was queued and will be sent when there is one.";
@@ -367,12 +392,25 @@ export function whyUnavailable(name: RouteName | undefined): string {
     }
 }
 
-/** Whether the copy is meant to be able to answer this at all — for a caller deciding what to say. */
+/**
+ * Whether the copy is meant to be able to answer this at all — for a caller deciding what to say.
+ *
+ * Both storage answers count. Whether a container read is served from a row or a mail's bytes from a
+ * stored response is this app's business; what the shell needs from a 503 is whether waiting for the
+ * copy to finish could ever change it, and for both of these it could.
+ */
 export function servedFromCopy(name: RouteName | undefined): boolean {
-    return name !== undefined && offline[name] === "copy";
+    return name !== undefined && (offline[name] === "copy" || offline[name] === "model");
 }
 
-/** The routes the copy is meant to hold, which is what a walk exists to fill. */
+/**
+ * The routes the copy is meant to hold, which is what a walk exists to fill.
+ *
+ * `model` is in it: a row reaches the database by a response being harvested on its way into the
+ * cache (`projection.ts`), so a route the walk stopped fetching is a table that stops being filled.
+ * Where the answer *comes from* on the way out and what has to be fetched to put it there are two
+ * different questions, and this is the second one.
+ */
 export const copiedRoutes: RouteName[] = (Object.keys(offline) as RouteName[])
-    .filter((name) => offline[name] === "copy" && routes[name].method === "GET")
+    .filter((name) => servedFromCopy(name) && routes[name].method === "GET")
     .sort();

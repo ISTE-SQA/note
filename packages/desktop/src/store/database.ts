@@ -60,7 +60,7 @@ import type { Logger } from "../logger.js";
  * version-4 checkpoint holds seven of a container's columns, which is enough to find a row and not
  * enough to answer with it.
  */
-const schemaVersion = 5;
+const schemaVersion = 6;
 
 /**
  * The projection.
@@ -98,6 +98,18 @@ const schemaVersion = 5;
  * it wrote against the config it reads back is a mirror that never stops writing — which has happened
  * here once already, against the server's own column. The copy hands back the bytes it was given.
  *
+ * ### `listed`, and the short listing it prevents
+ *
+ * A page of children is a page, and the copy is only ever as complete as the copy is — so a level
+ * this machine walked halfway holds rows that are individually correct and, as a *listing*, a lie:
+ * two hundred children where there are five hundred, ending in a `nextCursor` of null because the
+ * table ran out rather than because the folder did. That reads as a folder somebody emptied.
+ *
+ * `listed` is set when a page arrives whose own `nextCursor` is null and which was not filtered by a
+ * query — which is to say, when this machine has seen a level all the way to its end. A listing read
+ * is answered only for a parent that carries it; anything else falls through to the honest 503 that
+ * says the copy does not hold this yet.
+ *
  * `container_text` is the server's own text projection (ADR 0036) — `{text, source, truncated}`, per
  * plugin, with a budget. Nothing on this machine can recompute it, which is why it is stored rather
  * than derived from the document the peer holds; the two are different answers to different
@@ -121,6 +133,7 @@ create table if not exists container (
     has_children boolean not null default false,
     permission text,
     complete boolean not null default false,
+    listed boolean not null default false,
     created_at timestamptz not null default '-infinity',
     updated_at timestamptz not null default '-infinity',
     deleted_at timestamptz

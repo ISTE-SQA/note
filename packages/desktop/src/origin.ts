@@ -4,7 +4,7 @@ import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
-import { match } from "@note/protocol";
+import { childrenQuerySchema, match } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
@@ -14,6 +14,7 @@ import { cacheKey } from "./store/paths.js";
 import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
+import type { ContainerModel } from "./store/model.js";
 import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
 
 /**
@@ -51,13 +52,17 @@ import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup
  */
 
 /** The parts of {@link OriginOptions} that are the local copy's, and come and go with it. */
-export type CopyParts = Pick<OriginOptions, "store" | "gateway" | "outbox" | "search" | "projection" | "containers">;
+export type CopyParts = Pick<
+    OriginOptions,
+    "store" | "gateway" | "outbox" | "search" | "projection" | "containers" | "model"
+>;
 const copyKeys = [
     "store",
     "gateway",
     "outbox",
     "search",
     "projection",
+    "model",
     "containers"
 ] as const satisfies readonly (keyof CopyParts)[];
 
@@ -107,6 +112,12 @@ export interface OriginOptions {
      * for the database.
      */
     projection?: { absorb(contentType: string, body: Buffer, path?: string): void };
+    /**
+     * Container reads, answered from rows (ADR 0061). Tried **before** the response cache and
+     * falling through to it, so this is strictly more than the copy could answer and never less:
+     * a level the model declines is a level the cache may still hold under the URL it arrived on.
+     */
+    model?: ContainerModel;
     /** Makes, renames, moves and deletes containers with no server (ADR 0046). */
     containers?: OfflineContainers;
     /**
@@ -708,6 +719,14 @@ export class LocalOrigin {
             return;
         }
 
+        // Containers, out of rows rather than out of the URL they arrived on (ADR 0061). First,
+        // because a level held as rows answers any paging of itself and a stored page answers only
+        // the paging it was fetched in; and falling through, because the cache may still hold a URL
+        // the model has no rows for.
+        if (await this.answerFromModel(request, url, response)) {
+            return;
+        }
+
         /*
          * The network, not the server. Everything the local copy has is fair game; everything it
          * does not have is an honest failure the shell can show, rather than a hang.
@@ -765,6 +784,74 @@ export class LocalOrigin {
                 copyable
             })
         );
+    }
+
+    /**
+     * Container reads, answered from the model (ADR 0061, superseding the container half of 0041).
+     *
+     * Every route here used to be `copy`, and each of them was wrong in the same way: the copy is
+     * keyed by the URL the shell asked with, and the URL a container read arrives on is decided by
+     * the *caller* rather than by the answer. The sidebar pages a level by 200 and three plugin views
+     * page the same level by 500; a batch read names its subjects in the query string, so no walk can
+     * have fetched a URL any later render asks with; and a listing could only ever be handed back in
+     * the pages it happened to be fetched in. Rows have none of those properties.
+     *
+     * **Every refusal here falls through** rather than answering. That is the whole discipline of the
+     * method: `undefined` from the model means "this machine cannot say", the response cache is asked
+     * next, and only then does the 503 with `copyable` on it get written. Answering an empty listing,
+     * an empty batch or a null blob source instead would be this process asserting something about
+     * the instance that it is in no position to know — the same mistake `answerBatched` documents.
+     *
+     * The query is parsed with the platform's own `childrenQuerySchema`, so the question the model is
+     * asked is the question the server would have been asked, defaults and coercions included.
+     */
+    private async answerFromModel(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+        const model = this.options.model;
+        if (!model || (request.method ?? "GET") !== "GET") {
+            return false;
+        }
+        // `match` answers with the route's name and not its parameters; every pattern below puts the
+        // id in the fourth segment of the path.
+        const route = match("GET", url.pathname);
+        const id = url.pathname.split("/")[3];
+
+        if (route === "container" && id) {
+            const container = await model.get(id);
+            return container !== undefined && this.answeredJson(response, container);
+        }
+        if (route === "containerChildren" && id) {
+            const query = childrenQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+            if (!query.success) {
+                return false;
+            }
+            const page = await model.children(id, query.data);
+            return page !== undefined && this.answeredJson(response, page);
+        }
+        if (route === "containerBatch") {
+            const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+            const items = await model.many(ids);
+            // Nothing at all is not an answer — see {@link answerBatched}, which says why at length.
+            return items.length > 0 && this.answeredJson(response, { items });
+        }
+        if (route === "containerText" && id) {
+            const text = await model.text(id);
+            return text !== undefined && this.answeredJson(response, text);
+        }
+        if (route === "containerBlobs" && id) {
+            const blobs = await model.blobs(id);
+            return blobs !== undefined && this.answeredJson(response, blobs);
+        }
+        if (route === "blobSource" && id) {
+            const containerId = await model.sourceOf(id);
+            return containerId !== undefined && this.answeredJson(response, { containerId });
+        }
+        return false;
+    }
+
+    /** Answers, and says so — so a call site can be a single `x !== undefined && this.answered…`. */
+    private answeredJson(response: ServerResponse, body: unknown): true {
+        this.answerJson(response, 200, body);
+        return true;
     }
 
     /**
@@ -988,7 +1075,7 @@ export class LocalOrigin {
             if (typeof parentId !== "string" || typeof type !== "string") {
                 return false;
             }
-            const made = containers.create({
+            const made = await containers.create({
                 type,
                 parentId,
                 title: typeof parsed.title === "string" ? parsed.title : "",
@@ -1000,7 +1087,7 @@ export class LocalOrigin {
 
         const containerId = single![1]!;
         if (update) {
-            const changed = containers.update(containerId, parsed as { title?: string; icon?: string | null });
+            const changed = await containers.update(containerId, parsed as { title?: string; icon?: string | null });
             this.answerJson(
                 response,
                 changed ? 200 : 503,
@@ -1013,7 +1100,7 @@ export class LocalOrigin {
             if (typeof parentId !== "string") {
                 return false;
             }
-            const moved = containers.move(
+            const moved = await containers.move(
                 containerId,
                 parentId,
                 typeof parsed.index === "number" ? parsed.index : undefined
@@ -1022,7 +1109,7 @@ export class LocalOrigin {
             return true;
         }
         // Delete answers 204, as the platform's route does.
-        const gone = containers.remove(containerId);
+        const gone = await containers.remove(containerId);
         if (gone) {
             response.writeHead(204, { [offlineHeader]: "1" });
             response.end();

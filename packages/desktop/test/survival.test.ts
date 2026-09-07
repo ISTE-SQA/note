@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { Session } from "../src/session.js";
 import { loadKey, Sealer } from "../src/store/crypto.js";
+import { LocalDatabase } from "../src/store/database.js";
+import { ContainerModel } from "../src/store/model.js";
+import { Projection } from "../src/store/projection.js";
 import { Snapshots, snapshotVersion, UnreadableSnapshot, type StoredContainer } from "../src/store/snapshot.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
@@ -58,8 +61,32 @@ let session: Session;
 let store: LocalStore;
 let documents: LocalDocuments;
 let snapshots: Snapshots;
+let database: LocalDatabase;
+let projection: Projection;
 
-beforeEach(() => {
+/**
+ * The fields every real listing carries and no fixture used to.
+ *
+ * A snapshot is built from the model now rather than from a walk over the response cache, and the
+ * model will not serve a container it has only seen *mentioned* — three fields under the right names
+ * are not a container (see `store/database.ts` on `complete`). These fixtures described listings the
+ * platform has never sent, and passed anyway, which is the drift this whole change is about.
+ */
+const asListed = (item: Record<string, unknown>): Record<string, unknown> => ({
+    pluginId: "note.core",
+    sortKey: "a0",
+    color: null,
+    config: null,
+    linkTo: null,
+    icon: null,
+    hasChildren: false,
+    permission: "admin",
+    createdAt: "2026-08-17T10:00:00.000Z",
+    deletedAt: null,
+    ...item
+});
+
+beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), "note-survival-"));
     session = new Session(join(dir, "session.json"), box, log);
     session.setServerUrl("https://note.example.org");
@@ -75,90 +102,96 @@ beforeEach(() => {
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
     documents = new LocalDocuments(store, log);
-    snapshots = new Snapshots(store, documents, session, log);
+    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    await database.open();
+    projection = new Projection(database, store, documents, log);
+    snapshots = new Snapshots(store, documents, session, log, new ContainerModel(database));
 
-    store.put(`/api/containers/${rootId}/children`, {
-        status: 200,
-        contentType: "application/json",
-        body: Buffer.from(
-            JSON.stringify({
-                items: [
-                    {
-                        id: folderId,
-                        type: "directory",
-                        title: "Project",
-                        icon: null,
-                        parentId: rootId,
-                        color: "teal",
-                        ownerId: me,
-                        updatedAt: "2026-08-18T10:00:00.000Z"
-                    },
-                    {
-                        id: pageId,
-                        type: "document",
-                        title: "Notes",
-                        icon: null,
-                        parentId: folderId,
-                        ownerId: me,
-                        updatedAt: "2026-08-19T10:00:00.000Z"
-                    },
-                    // An account container: everything about it that is not a credential is in its
-                    // configuration, and the platform has already taken the credential out (ADR 0010).
-                    {
-                        id: siteId,
-                        type: "mediawiki-site",
-                        title: "Uni wiki",
-                        icon: "book-open",
-                        parentId: folderId,
-                        ownerId: me,
-                        config: { url: "https://wiki.example.org", auth: "password", username: "me" },
-                        updatedAt: "2026-08-19T11:00:00.000Z"
-                    },
-                    // A mirrored page. `pageId` in its config is how the next mirror pass recognises
-                    // it; without that the mirror makes a second row for every page on the wiki.
-                    {
-                        id: wikiPageId,
-                        type: "mediawiki-page",
-                        title: "Main Page",
-                        icon: "file-text",
-                        parentId: siteId,
-                        ownerId: somebodyElse,
-                        config: { pageId: 1, revisionId: 7 },
-                        updatedAt: "2026-08-19T12:00:00.000Z"
-                    },
-                    {
-                        id: linkId,
-                        type: "link",
-                        title: "The notes, again",
-                        icon: null,
-                        parentId: folderId,
-                        ownerId: me,
-                        linkTo: pageId,
-                        updatedAt: "2026-08-19T13:00:00.000Z"
-                    }
-                ]
-            })
-        )
-    });
+    const listing = Buffer.from(
+        JSON.stringify({
+            nextCursor: null,
+            items: [
+                asListed({
+                    id: folderId,
+                    type: "directory",
+                    title: "Project",
+                    icon: null,
+                    parentId: rootId,
+                    color: "teal",
+                    ownerId: me,
+                    updatedAt: "2026-08-18T10:00:00.000Z"
+                }),
+                asListed({
+                    id: pageId,
+                    type: "document",
+                    title: "Notes",
+                    icon: null,
+                    parentId: folderId,
+                    ownerId: me,
+                    updatedAt: "2026-08-19T10:00:00.000Z"
+                }),
+                // An account container: everything about it that is not a credential is in its
+                // configuration, and the platform has already taken the credential out (ADR 0010).
+                asListed({
+                    id: siteId,
+                    type: "mediawiki-site",
+                    title: "Uni wiki",
+                    icon: "book-open",
+                    parentId: folderId,
+                    ownerId: me,
+                    config: { url: "https://wiki.example.org", auth: "password", username: "me" },
+                    updatedAt: "2026-08-19T11:00:00.000Z"
+                }),
+                // A mirrored page. `pageId` in its config is how the next mirror pass recognises
+                // it; without that the mirror makes a second row for every page on the wiki.
+                asListed({
+                    id: wikiPageId,
+                    type: "mediawiki-page",
+                    title: "Main Page",
+                    icon: "file-text",
+                    parentId: siteId,
+                    ownerId: somebodyElse,
+                    config: { pageId: 1, revisionId: 7 },
+                    updatedAt: "2026-08-19T12:00:00.000Z"
+                }),
+                asListed({
+                    id: linkId,
+                    type: "link",
+                    title: "The notes, again",
+                    icon: null,
+                    parentId: folderId,
+                    ownerId: me,
+                    linkTo: pageId,
+                    updatedAt: "2026-08-19T13:00:00.000Z"
+                })
+            ]
+        })
+    );
+    const listingPath = `/api/containers/${rootId}/children?limit=200`;
+    store.put(listingPath, { status: 200, contentType: "application/json", body: listing });
+    projection.absorb("application/json", listing, listingPath);
 
     // What the walk keeps for a container's files: the listing, and the bytes under the URL a client
     // would have asked for them with.
-    store.put(`/api/containers/${pageId}/blobs`, {
-        status: 200,
-        contentType: "application/json",
-        body: Buffer.from(
-            JSON.stringify([
-                {
-                    id: blobId,
-                    sha256: "a".repeat(64),
-                    size: 11,
-                    contentType: "text/plain",
-                    status: "ready",
-                    safety: "safe"
-                }
-            ])
-        )
-    });
+    const blobs = Buffer.from(
+        JSON.stringify([
+            {
+                id: blobId,
+                sha256: "a".repeat(64),
+                size: 11,
+                contentType: "text/plain",
+                status: "ready",
+                safety: "safe",
+                extractionStatus: "ready",
+                createdAt: "2026-08-19T10:00:00.000Z"
+            }
+        ])
+    );
+    const blobsPath = `/api/containers/${pageId}/blobs`;
+    store.put(blobsPath, { status: 200, contentType: "application/json", body: blobs });
+    projection.absorb("application/json", blobs, blobsPath);
+    await projection.flush();
+
     store.put(`/api/blobs/${blobId}/content?containerId=${pageId}`, {
         status: 200,
         contentType: "text/plain",
@@ -171,14 +204,15 @@ beforeEach(() => {
     documents.apply(pageId, "content", peer.export({ mode: "snapshot" }));
 });
 
-afterEach(() => {
+afterEach(async () => {
+    await database?.close();
     store?.close();
 });
 
 describe("writing a snapshot", () => {
-    it("writes the containers, the exact bytes, and the same thing as text", () => {
+    it("writes the containers, the exact bytes, and the same thing as text", async () => {
         const out = join(dir, "snapshot");
-        const result = snapshots.write(out);
+        const result = await snapshots.write(out);
 
         expect(result.containers).toBe(5);
         expect(result.documents).toBe(1);
@@ -198,9 +232,9 @@ describe("writing a snapshot", () => {
      * ADR 0120. A wiki with no address is a row, not a wiki — and every one of these was dropped by a
      * writer that kept six fields.
      */
-    it("keeps what a container is for, not only what it is called", () => {
+    it("keeps what a container is for, not only what it is called", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
         const read = Snapshots.read(out);
 
         const site = read.containers.find((container) => container.id === siteId)!;
@@ -215,9 +249,9 @@ describe("writing a snapshot", () => {
         expect(read.account).toBe(me);
     });
 
-    it("writes the files, once each, with a row per container that references them", () => {
+    it("writes the files, once each, with a row per container that references them", async () => {
         const out = join(dir, "snapshot");
-        const result = snapshots.write(out);
+        const result = await snapshots.write(out);
 
         expect(result.blobs).toBe(1);
         expect(readFileSync(join(out, `blobs/${blobId}`), "utf8")).toBe("the report");
@@ -237,9 +271,9 @@ describe("writing a snapshot", () => {
      * from a newer installation is a sentence rather than a restore that silently drops whatever
      * that version added.
      */
-    it("says which format it is, and refuses one it does not know", () => {
+    it("says which format it is, and refuses one it does not know", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
 
         const manifest = join(out, "manifest.json");
         expect(JSON.parse(readFileSync(manifest, "utf8")).version).toBe(snapshotVersion);
@@ -252,9 +286,9 @@ describe("writing a snapshot", () => {
         expect(() => Snapshots.read(out)).toThrow(/version 2, and this app reads version 1/);
     });
 
-    it("can be read back, and says which files no longer match what was written", () => {
+    it("can be read back, and says which files no longer match what was written", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
 
         expect(Snapshots.read(out).damaged).toEqual([]);
 
@@ -263,9 +297,9 @@ describe("writing a snapshot", () => {
     });
 
     /** A file whose bytes are not what the manifest says is not offered to the restore at all. */
-    it("keeps a damaged file out of the restore", () => {
+    it("keeps a damaged file out of the restore", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
         writeFileSync(join(out, `blobs/${blobId}`), "not those bytes");
 
         const read = Snapshots.read(out);
@@ -281,9 +315,9 @@ describe("writing a snapshot", () => {
  * restored, and a fresh installation restored every container empty and reported no failures.
  */
 describe("taking a snapshot's documents in", () => {
-    it("puts them into a peer that has never seen them", () => {
+    it("puts them into a peer that has never seen them", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
 
         // A machine with nothing on it: the snapshot directory and an empty copy.
         const fresh = mkdtempSync(join(tmpdir(), "note-fresh-"));
@@ -302,9 +336,9 @@ describe("taking a snapshot's documents in", () => {
         store_.close();
     });
 
-    it("is a merge, so absorbing the same snapshot twice changes nothing", () => {
+    it("is a merge, so absorbing the same snapshot twice changes nothing", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
 
         snapshots.absorb(out);
         snapshots.absorb(out);
@@ -316,8 +350,8 @@ describe("taking a snapshot's documents in", () => {
 });
 
 describe("checking the copy", () => {
-    it("reads everything back and finds nothing wrong with a healthy one", () => {
-        const result = snapshots.check();
+    it("reads everything back and finds nothing wrong with a healthy one", async () => {
+        const result = await snapshots.check();
         expect(result.unreadable).toEqual([]);
         expect(result.brokenDocuments).toEqual([]);
         expect(result.documents).toBe(1);
@@ -327,7 +361,7 @@ describe("checking the copy", () => {
      * A backup nobody has ever read is a hypothesis. This is the case it exists to find: a value the
      * key no longer opens, which is what a changed keyring looks like from in here.
      */
-    it("finds a value it can no longer open", () => {
+    it("finds a value it can no longer open", async () => {
         const stranger = new LocalStore(join(dir, "store.sqlite"), new Sealer(Buffer.alloc(32, 9)), log);
         stranger.put("/api/containers/unreadable", {
             status: 200,
@@ -336,7 +370,7 @@ describe("checking the copy", () => {
         });
         stranger.close();
 
-        expect(snapshots.check().unreadable).toContain("/api/containers/unreadable");
+        expect((await snapshots.check()).unreadable).toContain("/api/containers/unreadable");
     });
 });
 
@@ -478,7 +512,7 @@ describe("restoring into a fresh installation", () => {
      */
     it("keeps the ids, and makes parents before children", async () => {
         const adopted: string[] = [];
-        const result = await push(snapshots.containers(), { onRestored: (id: string) => adopted.push(id) });
+        const result = await push(await snapshots.containers(), { onRestored: (id: string) => adopted.push(id) });
 
         expect(result.failed).toEqual([]);
         expect(server.created.map((container) => container.id)).toEqual([folderId, pageId, siteId, wikiPageId, linkId]);
@@ -491,7 +525,7 @@ describe("restoring into a fresh installation", () => {
 
     /** ADR 0120: a container is restored as what it is. */
     it("sends the configuration, the link and the colour with the container", async () => {
-        await push(snapshots.containers());
+        await push(await snapshots.containers());
 
         expect(server.created.find((container) => container.id === siteId)?.config).toEqual({
             url: "https://wiki.example.org",
@@ -508,7 +542,7 @@ describe("restoring into a fresh installation", () => {
 
     /** A link is refused unless what it points at is readable, so the target goes first. */
     it("makes a link after the container it points at", async () => {
-        const containers = snapshots.containers();
+        const containers = await snapshots.containers();
         const link = containers.find((container) => container.id === linkId)!;
         // Worst case: the link is first in the list and its target is last.
         const shuffled = [link, ...containers.filter((container) => container.id !== linkId)];
@@ -521,7 +555,7 @@ describe("restoring into a fresh installation", () => {
 
     it("uploads the files, and sends nothing for bytes the instance already has", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
         const read = Snapshots.read(out);
 
         const result = await push(read.containers, { blobs: read.blobs });
@@ -571,7 +605,7 @@ describe("restoring into a fresh installation", () => {
     it("does not lose the children of a container the server refused", async () => {
         server.refuse.set(folderId, "A Directory cannot be put inside a Directory.");
 
-        const result = await push(snapshots.containers());
+        const result = await push(await snapshots.containers());
 
         expect(result.failed[0]).toEqual({
             id: folderId,
@@ -585,7 +619,7 @@ describe("restoring into a fresh installation", () => {
         server.conflictOn.add(folderId);
 
         const adopted: string[] = [];
-        const result = await push(snapshots.containers(), { onRestored: (id: string) => adopted.push(id) });
+        const result = await push(await snapshots.containers(), { onRestored: (id: string) => adopted.push(id) });
 
         expect(result.skipped).toBe(1);
         expect(result.created).toBe(4);
@@ -601,7 +635,7 @@ describe("restoring into a fresh installation", () => {
     it("waits out the server's rate limit and carries on", async () => {
         server.tooMany = 2;
 
-        const result = await push(snapshots.containers());
+        const result = await push(await snapshots.containers());
 
         expect(result.created).toBe(5);
         expect(result.failed).toEqual([]);
@@ -612,7 +646,7 @@ describe("restoring into a fresh installation", () => {
     it("gives up on one container after being refused too many times", async () => {
         server.tooMany = 40;
 
-        const result = await push([snapshots.containers()[0]!]);
+        const result = await push([(await snapshots.containers())[0]!]);
 
         expect(result.created).toBe(0);
         expect(result.failed[0]?.reason).toContain("429");
@@ -624,7 +658,7 @@ describe("restoring into a fresh installation", () => {
      */
     it("says how much of what it pushed belonged to somebody else", async () => {
         const out = join(dir, "snapshot");
-        snapshots.write(out);
+        await snapshots.write(out);
         const read = Snapshots.read(out);
 
         const result = await push(read.containers, { account: read.account });
@@ -636,7 +670,7 @@ describe("restoring into a fresh installation", () => {
     it("reports the server's own words when it refuses", async () => {
         server.refuse.set(wikiPageId, "A Wiki page cannot be put inside a Directory.");
 
-        const result = await push(snapshots.containers().filter((container) => container.id === wikiPageId));
+        const result = await push((await snapshots.containers()).filter((container) => container.id === wikiPageId));
 
         expect(result.failed).toEqual([
             { id: wikiPageId, reason: "A Wiki page cannot be put inside a Directory. (400)" }

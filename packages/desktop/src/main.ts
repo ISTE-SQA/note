@@ -14,6 +14,7 @@ import { Backfill } from "./store/backfill.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
+import { ContainerModel } from "./store/model.js";
 import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
 import { Snapshots, UnreadableSnapshot } from "./store/snapshot.js";
@@ -80,6 +81,7 @@ let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
 let database: LocalDatabase | undefined;
 let projection: Projection | undefined;
+let model: ContainerModel | undefined;
 
 /** {@link forgetOne}, against this process's copy. See `store/forget.ts` for what it drops and why. */
 function forgetContainer(containerId: string): void {
@@ -292,6 +294,7 @@ function openCopy(account: { id: string; email: string }): void {
      */
     database = new LocalDatabase(join(dir, "index.pglite"), key, log);
     projection = new Projection(database, store, documents, log);
+    model = new ContainerModel(database);
     search = new LocalSearch(database);
     // A document's text moving is a row that needs reading again. The listing half comes through
     // the proxy; this is the half the CRDT peer owns.
@@ -311,7 +314,7 @@ function openCopy(account: { id: string; email: string }): void {
             // what happened before any of this existed. It is not a reason to refuse to start.
             log.error({ err: error }, "the local database could not be opened; searching needs the server");
         });
-    snapshots = new Snapshots(store, documents, held, log);
+    snapshots = new Snapshots(store, documents, held, log, model);
     const openedStore = store;
     gateway = new SyncGateway({
         session: held,
@@ -343,7 +346,7 @@ function openCopy(account: { id: string; email: string }): void {
         }
     });
     outbox = new Outbox(join(dir, "outbox.sqlite"), key, log);
-    offlineContainers = new OfflineContainers(store, documents, outbox, log);
+    offlineContainers = new OfflineContainers(store, documents, outbox, log, projection);
     courier = new Courier({
         session: held,
         outbox,
@@ -365,6 +368,7 @@ function openCopy(account: { id: string; email: string }): void {
         gateway,
         search,
         projection,
+        model,
         containers: offlineContainers,
         outbox: {
             queue: outbox,
@@ -518,6 +522,7 @@ function closeCopy(): Promise<void> | undefined {
     documents = undefined;
     database = undefined;
     projection = undefined;
+    model = undefined;
     search = undefined;
     snapshots = undefined;
     gateway = undefined;
@@ -763,7 +768,7 @@ function registerHandlers(): void {
         const request = (command ?? {}) as { action?: string; rootId?: string };
 
         if (request.action === "check") {
-            return { ok: true, check: snapshots.check() };
+            return { ok: true, check: await snapshots.check() };
         }
 
         if (request.action === "snapshot") {
@@ -776,7 +781,7 @@ function registerHandlers(): void {
                 return { ok: true, cancelled: true };
             }
             const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-            return { ok: true, snapshot: snapshots.write(join(chosen.filePaths[0], `note-snapshot-${stamp}`)) };
+            return { ok: true, snapshot: await snapshots.write(join(chosen.filePaths[0], `note-snapshot-${stamp}`)) };
         }
 
         if (request.action === "restore") {

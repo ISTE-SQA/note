@@ -1,0 +1,251 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Container } from "@note/protocol";
+import { createLogger } from "../src/logger.js";
+import { loadKey } from "../src/store/crypto.js";
+import { LocalDatabase } from "../src/store/database.js";
+import { ContainerModel, type ChildrenSort } from "../src/store/model.js";
+import { Projection } from "../src/store/projection.js";
+import { LocalStore } from "../src/store/store.js";
+import { LocalDocuments } from "../src/sync/documents.js";
+import { Session } from "../src/session.js";
+
+/**
+ * Reading a listing out of rows, the way the server reads one out of its own (ADR 0061).
+ *
+ * The point of the whole change is that a level held here answers **any** paging of itself, in any
+ * order, under any filter — which the response cache could not do, because a page was only ever
+ * handed back in the shape it was fetched in. So the assertions below are mostly about paging: page
+ * a level by two and the concatenation has to be the level, once, in order, for every sort and both
+ * directions. That is the property a cursor either has or does not.
+ */
+
+const log = createLogger({ level: "error", console: false });
+const box = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+    decryptString: (encrypted: Buffer) => encrypted.toString("utf8").replace(/^enc:/, "")
+};
+
+const parent = "01a00000-0000-7000-8000-00000000cccc";
+const id = (n: number) => `01a00000-0000-7000-8000-0000000000${String(n).padStart(2, "0")}`;
+
+function container(overrides: Partial<Container> & { id: string }): Container {
+    return {
+        type: "document",
+        pluginId: "document",
+        parentId: parent,
+        sortKey: "a0",
+        title: "",
+        icon: null,
+        color: null,
+        ownerId: "01a00000-0000-7000-8000-0000000000aa",
+        config: null,
+        linkTo: null,
+        hasChildren: false,
+        permission: "edit",
+        createdAt: "2026-08-17T10:00:00.000Z",
+        updatedAt: "2026-08-18T10:00:00.000Z",
+        deletedAt: null,
+        ...overrides
+    };
+}
+
+let dir: string;
+let store: LocalStore;
+let database: LocalDatabase;
+let projection: Projection;
+let model: ContainerModel;
+
+beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "note-model-"));
+    const session = new Session(join(dir, "session.json"), box, log);
+    const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
+    store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
+    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    await database.open();
+    projection = new Projection(database, store, new LocalDocuments(store, log), log);
+    model = new ContainerModel(database);
+});
+
+afterEach(async () => {
+    await database?.close();
+    store?.close();
+});
+
+/** Absorbs a level exactly as the proxy would: one final page, so the parent is marked listed. */
+async function level(items: Container[], parentId = parent): Promise<void> {
+    projection.absorb(
+        "application/json",
+        Buffer.from(JSON.stringify({ items: [container({ id: parentId, parentId: null }), ...items] })),
+        `/api/containers/${parentId}/children?limit=200`
+    );
+    projection.absorb(
+        "application/json",
+        Buffer.from(JSON.stringify({ items, nextCursor: null })),
+        `/api/containers/${parentId}/children?limit=200`
+    );
+    await projection.flush();
+}
+
+/** The whole level, walked by `size` at a time, as the shell walks one. */
+async function paged(
+    size: number,
+    options: Partial<Parameters<ContainerModel["children"]>[1]> = {}
+): Promise<string[]> {
+    const seen: string[] = [];
+    let after: string | undefined;
+    for (let guard = 0; guard < 50; guard += 1) {
+        const page = await model.children(parent, { limit: size, includeDeleted: false, ...options, after });
+        expect(page).toBeDefined();
+        seen.push(...page!.items.map((item) => item.id));
+        if (page!.nextCursor === null) {
+            return seen;
+        }
+        after = page!.nextCursor;
+    }
+    throw new Error("the listing never ended");
+}
+
+describe("the container model", () => {
+    it("answers nothing for a level this machine has not seen to its end", async () => {
+        // A page that is not the last: the walk was interrupted, or the copy is still running.
+        projection.absorb(
+            "application/json",
+            Buffer.from(JSON.stringify({ items: [container({ id: id(1) })], nextCursor: id(1) })),
+            `/api/containers/${parent}/children?limit=200`
+        );
+        await projection.flush();
+
+        // Not `{items: [...]}`: a listing that is quietly short reads as a folder somebody emptied.
+        expect(await model.children(parent, { limit: 200, includeDeleted: false })).toBeUndefined();
+    });
+
+    it("pages a level in every order, and the pages are the level", async () => {
+        await level([
+            container({ id: id(1), title: "Bread", sortKey: "a1", updatedAt: "2026-08-20T00:00:00.000Z" }),
+            container({ id: id(2), title: "apricot", sortKey: "a2", updatedAt: "2026-08-19T00:00:00.000Z" }),
+            container({ id: id(3), title: "Cider", sortKey: "a0", updatedAt: "2026-08-21T00:00:00.000Z" }),
+            container({ id: id(4), title: "damson", sortKey: "a3", updatedAt: "2026-08-18T00:00:00.000Z" }),
+            container({ id: id(5), title: "Elder", sortKey: "a4", updatedAt: "2026-08-22T00:00:00.000Z" })
+        ]);
+
+        for (const sort of ["tree", "title", "updated", "created"] as ChildrenSort[]) {
+            for (const dir of ["asc", "desc"] as const) {
+                const whole = await paged(200, { sort, dir });
+                expect(whole).toHaveLength(5);
+                // The property the cursor either has or does not: paging small must give the same
+                // sequence as asking for everything — no gap, no repeat, no reordering.
+                expect(await paged(2, { sort, dir })).toEqual(whole);
+                expect(await paged(1, { sort, dir })).toEqual(whole);
+            }
+        }
+    });
+
+    it("orders titles the way the platform's own database does", async () => {
+        /*
+         * The expected order is not a guess. It was **read off the platform's Postgres** — which is
+         * `en_US.utf8` under ICU — for exactly these ten titles, chosen to separate the collations
+         * PGlite offers: mixed case, a leading underscore, digits, a space inside a word, an accent.
+         *
+         * PGlite comes up in `C`, where this order is `10 items, 2 items, Bread, Cider, Zebra,
+         * _under, a b, ab, apricot, élan` — every lower-case title below every upper-case one. Of the
+         * five collations available, `unicode` and `und-x-icu` match the server and `C`,
+         * `pg_unicode_fast` and `en_US` do not. Pinned here because `en_US` is the one that would
+         * survive a review.
+         */
+        const titles = ["Bread", "apricot", "Cider", "élan", "Zebra", "_under", "10 items", "2 items", "a b", "ab"];
+        await level(titles.map((title, index) => container({ id: id(index + 10), title })));
+
+        const ordered = await model.children(parent, { limit: 200, includeDeleted: false, sort: "title", dir: "asc" });
+        expect(ordered?.items.map((item) => item.title)).toEqual([
+            "_under",
+            "10 items",
+            "2 items",
+            "a b",
+            "ab",
+            "apricot",
+            "Bread",
+            "Cider",
+            "élan",
+            "Zebra"
+        ]);
+        // And the same, one page at a time: a keyset compared under a different collation from the
+        // one the order applies is a listing that skips and repeats at every page edge.
+        expect(await paged(3, { sort: "title", dir: "asc" })).toEqual(ordered?.items.map((item) => item.id));
+    });
+
+    it("reads a link's title through its target, for both the order and the filter", async () => {
+        const target = "01a00000-0000-7000-8000-0000000000ff";
+        await level([
+            container({ id: id(1), title: "Zebra" }),
+            container({ id: id(2), title: "", type: "link", linkTo: target })
+        ]);
+        // The target lives elsewhere in the tree; a link's own title column is empty by design.
+        projection.absorb(
+            "application/json",
+            Buffer.from(JSON.stringify(container({ id: target, title: "Apple", parentId: null }))),
+            `/api/containers/${target}`
+        );
+        await projection.flush();
+
+        expect(await paged(1, { sort: "title", dir: "asc" })).toEqual([id(2), id(1)]);
+        const filtered = await model.children(parent, { limit: 200, includeDeleted: false, query: "app" });
+        expect(filtered?.items.map((item) => item.id)).toEqual([id(2)]);
+    });
+
+    it("takes a wildcard in a query as a character, not as a wildcard", async () => {
+        await level([container({ id: id(1), title: "100% cotton" }), container({ id: id(2), title: "10 cotton" })]);
+        const found = await model.children(parent, { limit: 200, includeDeleted: false, query: "100%" });
+        expect(found?.items.map((item) => item.id)).toEqual([id(1)]);
+    });
+
+    it("leaves the trash out unless it is asked for", async () => {
+        await level([
+            container({ id: id(1), title: "here" }),
+            container({ id: id(2), title: "gone", deletedAt: "2026-08-19T00:00:00.000Z" })
+        ]);
+        expect((await model.children(parent, { limit: 200, includeDeleted: false }))?.items.map((c) => c.id)).toEqual([
+            id(1)
+        ]);
+        expect((await model.children(parent, { limit: 200, includeDeleted: true }))?.items.map((c) => c.id)).toEqual([
+            id(1),
+            id(2)
+        ]);
+    });
+
+    it("hands a batch back in the order it was asked for, minus what it does not hold", async () => {
+        await level([container({ id: id(1) }), container({ id: id(2) })]);
+        expect((await model.many([id(2), id(9), id(1), id(2)])).map((c) => c.id)).toEqual([id(2), id(1)]);
+    });
+
+    it("does not serve a container it has only seen mentioned", async () => {
+        projection.absorb(
+            "application/json",
+            Buffer.from(JSON.stringify({ hits: [{ id: id(7), type: "document", title: "Seen" }] }))
+        );
+        await projection.flush();
+
+        // Findable — the search index joins this row — and never handed back as a DTO, because its
+        // permission and its place among its siblings would both be invented.
+        expect(await model.get(id(7))).toBeUndefined();
+        expect(await model.many([id(7)])).toEqual([]);
+    });
+
+    it("round-trips a container through the database unchanged", async () => {
+        const original = container({
+            id: id(1),
+            title: "Wiki",
+            type: "wiki",
+            icon: "book",
+            color: "amber",
+            config: { url: "https://w.example", depth: 2 },
+            hasChildren: true,
+            permission: "admin"
+        });
+        await level([original]);
+        expect(await model.get(id(1))).toEqual(original);
+    });
+});

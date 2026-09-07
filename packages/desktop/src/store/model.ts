@@ -1,0 +1,325 @@
+import type { Container, ContainerText } from "@note/protocol";
+import type { LocalDatabase } from "./database.js";
+
+/**
+ * Container reads answered from rows, rather than replayed from the URL they arrived on
+ * (ADR 0061, superseding the container half of ADR 0041).
+ *
+ * ### What this replaces, and why it was wrong
+ *
+ * The copy is a map from request to answer: a sealed response body keyed by `pathname + search`. For
+ * a *blob* that is exactly right — a request for bytes is the same request every time. For a
+ * container it is wrong in a way that produced no error anybody could act on, because the shape of
+ * the question and the shape of the answer are not the same shape. The same level of the same tree
+ * is four different keys depending on who is asking (`?limit=200` for the sidebar, `?limit=500` for
+ * three plugin views, `?sort=tree&dir=asc` for one caller that had to be told to stop sending it),
+ * a batch read names its subjects in the query string so no walk can ever have fetched the URL a
+ * later render asks with, and a listing could only be handed back in the pages it was fetched in.
+ *
+ * Rows have none of those properties. A level held here answers any paging of itself, in any order,
+ * under any filter, because the question is asked of the data rather than of a cache key.
+ *
+ * ### The rule this inherits
+ *
+ * **Remembering, never deciding.** There is no ACL here and there must never be one: a row is in this
+ * database because the server sent it to this account, which is the whole of its authority. So
+ * `permission` is read out of the row rather than resolved, an id this machine does not hold is
+ * *absent* rather than refused, and the two places where the server's answer depends on something
+ * only the server knows are the two places this declines to answer at all — see {@link children} on
+ * `listed`, and `database.ts` on `complete`.
+ *
+ * ### Fidelity
+ *
+ * This is Postgres (ADR 0061), so the listing below is the server's query rather than an
+ * approximation of it: the same displayed-title CASE that reads a link's title through its target,
+ * the same `ilike … escape`, the same keyset comparison on `(sorted value, id)` with the id as the
+ * tie-break in the same direction, the same `limit + 1` to decide whether there is a next page. A
+ * cursor is a container id on both sides and means the same thing.
+ *
+ * One thing is deliberately not reproduced. The server drops a link that matched only because of a
+ * title its reader may not see (`matchedWithinReach`); here a link's target is either in the copy or
+ * it is not, and a target that is not in the copy contributes an empty string to the order exactly as
+ * an unreadable one does on the server. There is nothing to leak to a reader who is the only reader.
+ */
+
+/** The columns {@link rowToContainer} needs. `select *` gives them all; this names them for the type. */
+interface ContainerRow {
+    id: string;
+    parent_id: string | null;
+    type: string;
+    plugin_id: string;
+    title: string;
+    icon: string | null;
+    color: string | null;
+    owner_id: string | null;
+    sort_key: string;
+    config: string | null;
+    link_to: string | null;
+    has_children: boolean;
+    permission: string | null;
+    created_at: Date | string;
+    updated_at: Date | string;
+    deleted_at: Date | string | null;
+}
+
+/** How a listing may be ordered, as `childrenQuerySchema` defines it. */
+export type ChildrenSort = "tree" | "title" | "updated" | "created";
+
+export interface ChildrenOptions {
+    after?: string | undefined;
+    limit: number;
+    includeDeleted: boolean;
+    query?: string | undefined;
+    sort?: ChildrenSort | undefined;
+    dir?: "asc" | "desc" | undefined;
+}
+
+/**
+ * A link's title is its target's (§2.3), and so is its place in a title ordering.
+ *
+ * Written once and used by both the filter and the order, as on the server, because a listing that
+ * filtered on the displayed title and ordered by the stored one would page incoherently.
+ */
+const displayedTitle = `(case
+    when c.link_to is null then c.title
+    else coalesce((select target.title from container target where target.id = c.link_to), '')
+end)`;
+
+/**
+ * **The collation is load-bearing, and the default one is wrong.**
+ *
+ * The platform's database is `en_US.utf8` under ICU, which sorts the way a person reading a list
+ * expects: case and punctuation are tie-breaks, not the first thing compared. PGlite comes up in `C`
+ * — byte order — so `Bread, Cider, apricot` rather than `apricot, Bread, Cider`, and a title-sorted
+ * folder would be in a visibly different order offline. It is not a rounding error: it moves every
+ * lower-case title below every upper-case one.
+ *
+ * `unicode` is the one that agrees. Measured against the platform's own Postgres over titles chosen
+ * to separate the candidates — mixed case, a leading underscore, digits, a space inside a word and an
+ * accent — `unicode` and `und-x-icu` reproduce its order exactly and `C`, `pg_unicode_fast` and, of
+ * all things, `en_US` do not. PGlite's `en_US` is not ICU's; it behaves like `C`, which makes it the
+ * one that would have looked right in a review and been wrong on the screen.
+ *
+ * Stated once, here, because it has to hold in **two** places at once: the `order by` and the keyset
+ * comparison that pages it. A boundary compared under one collation and an ordering applied under
+ * another is a listing that skips and repeats rows at every page edge, which is why the collation is
+ * inside the expression rather than appended to the clause.
+ *
+ * `ilike` needs none of it — checked, and the platform's ctype and PGlite's fold `é`/`É` alike.
+ */
+const titleCollation = 'collate "unicode"';
+
+function sortExpression(sort: ChildrenSort): string {
+    switch (sort) {
+        case "title":
+            return `(${displayedTitle} ${titleCollation})`;
+        case "updated":
+            return "c.updated_at";
+        case "created":
+            return "c.created_at";
+        case "tree":
+            return "c.sort_key";
+    }
+}
+
+/** Postgres `ilike` wildcards, escaped, exactly as `titleMatches` escapes them server-side. */
+function likePattern(query: string): string {
+    return `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+function asIso(value: Date | string): string {
+    return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+export class ContainerModel {
+    constructor(private readonly db: LocalDatabase) {}
+
+    /** One container, if this machine holds it in full. */
+    async get(containerId: string): Promise<Container | undefined> {
+        const [row] = await this.db.query<ContainerRow>("select * from container c where c.id = $1 and c.complete", [
+            containerId
+        ]);
+        return row && rowToContainer(row);
+    }
+
+    /**
+     * Several, for the batch read (ADR 0059).
+     *
+     * An id this machine does not hold is **left out**, which is what the route's own contract says
+     * happens to an id the caller may not read: the answer's shape already has a place for it.
+     */
+    async many(ids: readonly string[]): Promise<Container[]> {
+        const wanted = [...new Set(ids)];
+        if (wanted.length === 0) {
+            return [];
+        }
+        const rows = await this.db.query<ContainerRow>(
+            "select * from container c where c.id = any($1::uuid[]) and c.complete",
+            [wanted]
+        );
+        const byId = new Map(rows.map((row) => [row.id, rowToContainer(row)]));
+        // In the order they were asked for, which is the order the caller is drawing them in.
+        return wanted.flatMap((id) => {
+            const found = byId.get(id);
+            return found ? [found] : [];
+        });
+    }
+
+    /**
+     * Every container this copy holds in full, for a snapshot (ADR 0120).
+     *
+     * `complete` is doing real work here and not only avoiding a null column: a snapshot is *pushed
+     * into a fresh instance*, so a row that came from a search hit — an id, a type and a title, with
+     * no parent, no config and no link target — would be restored as a container missing everything
+     * that made it one. The old harvest took those; this does not, and that is a correction rather
+     * than a loss.
+     */
+    async all(): Promise<Container[]> {
+        const rows = await this.db.query<ContainerRow>("select * from container c where c.complete");
+        return rows.map(rowToContainer);
+    }
+
+    /**
+     * A page of a container's children, re-paged from rows.
+     *
+     * `undefined` — not an empty page — when this machine has not seen the level to its end. The
+     * difference is the whole reason `listed` exists: a folder holding two hundred of five hundred
+     * children would otherwise answer as a folder holding two hundred children, with a `nextCursor`
+     * of null because the table ran out rather than because the folder did. "The copy does not have
+     * this yet" is a sentence somebody can act on; a listing that is quietly short is not.
+     */
+    async children(
+        parentId: string,
+        options: ChildrenOptions
+    ): Promise<{ items: Container[]; nextCursor: string | null } | undefined> {
+        const [parent] = await this.db.query<{ listed: boolean }>("select listed from container where id = $1", [
+            parentId
+        ]);
+        if (!parent?.listed) {
+            return undefined;
+        }
+
+        const sort = options.sort ?? "tree";
+        const ascending = (options.dir ?? "asc") === "asc";
+        const order = sortExpression(sort);
+        const direction = ascending ? "asc" : "desc";
+        const comparison = ascending ? ">" : "<";
+
+        const conditions = ["c.parent_id = $1", "c.complete"];
+        const params: unknown[] = [parentId];
+        if (!options.includeDeleted) {
+            conditions.push("c.deleted_at is null");
+        }
+        if (options.query) {
+            params.push(likePattern(options.query));
+            conditions.push(`${displayedTitle} ilike $${params.length} escape '\\'`);
+        }
+        // The cursor's own value under this order, so that a page boundary means what the ORDER BY
+        // means. Resolved in the query rather than in a round trip of its own, and left-joined so
+        // that a cursor naming something which is not a child of this parent simply does not
+        // constrain — the same non-answer the server gives a malformed cursor, minus the 400.
+        params.push(options.after ?? null);
+        const cursorParam = `$${params.length}`;
+        params.push(options.limit + 1);
+        const limitParam = `$${params.length}`;
+
+        const rows = await this.db.query<ContainerRow>(
+            `with cursor_row as (
+                 select c.id as id, ${order} as at
+                   from container c
+                  where c.id = ${cursorParam}::uuid and c.parent_id = $1
+             )
+             select c.*
+               from container c
+               left join cursor_row on true
+              where ${conditions.join(" and ")}
+                and (cursor_row.id is null or (${order}, c.id) ${comparison} (cursor_row.at, cursor_row.id))
+              order by ${order} ${direction}, c.id ${direction}
+              limit ${limitParam}`,
+            params
+        );
+
+        const page = rows.slice(0, options.limit);
+        return {
+            items: page.map(rowToContainer),
+            nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
+        };
+    }
+
+    /**
+     * The platform's §5 text projection for a container (ADR 0036).
+     *
+     * Stored rather than derived. A document's text is in the CRDT this peer holds, but a mail's, a
+     * calendar's and a chat's are composed by the plugin that owns the type — server-side, under a
+     * character budget — and nothing on this machine can produce one.
+     */
+    async text(containerId: string): Promise<ContainerText | undefined> {
+        const [row] = await this.db.query<{ text: string; source: string; truncated: boolean }>(
+            "select text, source, truncated from container_text where container_id = $1",
+            [containerId]
+        );
+        return row && { text: row.text, source: row.source as ContainerText["source"], truncated: row.truncated };
+    }
+
+    /**
+     * Which blobs a container references, in the order the server listed them.
+     *
+     * `undefined` for a container whose listing this machine has never seen, because an empty array
+     * is an answer — most containers reference nothing — and asserting it about a container nobody
+     * asked for would draw a mail as one with its attachments removed.
+     */
+    async blobs(containerId: string): Promise<unknown[] | undefined> {
+        const [known] = await this.db.query<{ any: boolean }>(
+            "select true as any from container where id = $1 and complete",
+            [containerId]
+        );
+        if (!known) {
+            return undefined;
+        }
+        const rows = await this.db.query<{ body: string }>(
+            "select body from container_blob where container_id = $1 order by position",
+            [containerId]
+        );
+        return rows.map((row) => JSON.parse(row.body) as unknown);
+    }
+
+    /**
+     * Which container a blob was exported from — what draws an attachment as the thing it is rather
+     * than as a filename (§7.7).
+     *
+     * Derived from the listings this machine already holds rather than stored a second time. The
+     * server answers `{containerId: null}` for a blob whose source the reader may not see; here the
+     * only reason to hold a listing is that this account was given it, so a blob nobody has listed
+     * is `undefined` and falls through rather than answering null — "I do not know" and "it has no
+     * source" being different sentences.
+     */
+    async sourceOf(blobId: string): Promise<string | undefined> {
+        const [row] = await this.db.query<{ container_id: string }>(
+            "select container_id from container_blob where blob_id = $1 limit 1",
+            [blobId]
+        );
+        return row?.container_id;
+    }
+}
+
+/** A row as the platform's DTO. See `database.ts` on why `config` is text and comes back parsed. */
+function rowToContainer(row: ContainerRow): Container {
+    return {
+        id: row.id,
+        type: row.type,
+        pluginId: row.plugin_id,
+        parentId: row.parent_id,
+        sortKey: row.sort_key,
+        title: row.title,
+        icon: row.icon,
+        color: row.color as Container["color"],
+        ownerId: row.owner_id ?? "",
+        config: row.config === null ? null : (JSON.parse(row.config) as Record<string, unknown>),
+        linkTo: row.link_to,
+        hasChildren: row.has_children,
+        permission: (row.permission ?? "view") as Container["permission"],
+        createdAt: asIso(row.created_at),
+        updatedAt: asIso(row.updated_at),
+        deletedAt: row.deleted_at === null ? null : asIso(row.deleted_at)
+    };
+}

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { url } from "@note/protocol";
+import type { ContainerModel } from "./model.js";
 import type { Logger } from "../logger.js";
 import type { LocalStore } from "./store.js";
 import type { LocalDocuments } from "../sync/documents.js";
@@ -117,32 +118,38 @@ export class Snapshots {
         private readonly store: LocalStore,
         private readonly documents: LocalDocuments,
         private readonly session: Session,
-        private readonly log: Logger
+        private readonly log: Logger,
+        private readonly model: ContainerModel
     ) {}
 
     /**
-     * Every container the copy has seen, from wherever it saw it.
+     * Every container the copy holds, out of the model.
      *
-     * Harvested out of cached answers rather than kept in a table of its own, for the same reason the
-     * copy is a response cache at all: there is one shape of truth about a container and it is the
-     * platform's. A second table would be a second thing to keep in step.
+     * This used to walk the response cache and pull out anything with an id, a type and a title —
+     * its own copy of the harvest in `projection.ts`, and the two had drifted by four fields by the
+     * time they were put together. There is one now, it is `containerSchema`, and its output is a
+     * table this can select from.
+     *
+     * The set is also **smaller and more correct**. A snapshot is pushed into a fresh instance, so a
+     * row that was only ever *mentioned* — a search hit, an embed card — would have been restored as
+     * a container with no parent, no config and no link target. Those are excluded now; see
+     * `database.ts` on `complete`.
      */
-    containers(): StoredContainer[] {
-        const found = new Map<string, StoredContainer>();
-        for (const path of this.store.paths()) {
-            const held = this.store.get(path);
-            if (!held || !held.contentType.includes("json")) {
-                continue;
-            }
-            try {
-                for (const container of harvest(JSON.parse(held.body.toString("utf8")))) {
-                    found.set(container.id, container);
-                }
-            } catch {
-                // Not JSON after all, or not a shape with containers in it. Nothing to take.
-            }
-        }
-        return [...found.values()];
+    async containers(): Promise<StoredContainer[]> {
+        return (await this.model.all()).map((container) => ({
+            id: container.id,
+            type: container.type,
+            title: container.title,
+            icon: container.icon,
+            parentId: container.parentId,
+            updatedAt: container.updatedAt,
+            // Taken as it was answered. The platform has already removed the credentials (ADR 0010),
+            // so this is a wiki's address and never its password.
+            config: container.config,
+            linkTo: container.linkTo,
+            color: container.color,
+            ownerId: container.ownerId || null
+        }));
     }
 
     /**
@@ -194,8 +201,8 @@ export class Snapshots {
         return found;
     }
 
-    write(directory: string): SnapshotResult {
-        const containers = this.containers();
+    async write(directory: string): Promise<SnapshotResult> {
+        const containers = await this.containers();
         const digests: Record<string, string> = {};
         let bytes = 0;
 
@@ -307,7 +314,7 @@ export class Snapshots {
     }
 
     /** Reads everything back and says what it could not. */
-    check(): IntegrityResult {
+    async check(): Promise<IntegrityResult> {
         const unreadable: string[] = [];
         let checked = 0;
         for (const path of this.store.paths()) {
@@ -321,7 +328,7 @@ export class Snapshots {
 
         const brokenDocuments: string[] = [];
         let documents = 0;
-        for (const container of this.containers()) {
+        for (const container of await this.containers()) {
             if (!this.documents.has(container.id, "content")) {
                 continue;
             }
@@ -375,41 +382,4 @@ export class Snapshots {
 
         return { containers, blobs, damaged, account: manifest.account };
     }
-}
-
-/** Every container-shaped object anywhere in a cached answer, however it was wrapped. */
-function harvest(value: unknown): StoredContainer[] {
-    if (Array.isArray(value)) {
-        return value.flatMap(harvest);
-    }
-    if (typeof value !== "object" || value === null) {
-        return [];
-    }
-    const record = value as Record<string, unknown>;
-    const found: StoredContainer[] = [];
-    if (typeof record.id === "string" && typeof record.type === "string" && typeof record.title === "string") {
-        found.push({
-            id: record.id,
-            title: record.title,
-            type: record.type,
-            icon: typeof record.icon === "string" ? record.icon : null,
-            parentId: typeof record.parentId === "string" ? record.parentId : null,
-            updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date(0).toISOString(),
-            // Taken as it was answered. The platform has already removed the credentials (ADR 0010),
-            // so this is a wiki's address and never its password.
-            config:
-                typeof record.config === "object" && record.config !== null
-                    ? (record.config as Record<string, unknown>)
-                    : null,
-            linkTo: typeof record.linkTo === "string" ? record.linkTo : null,
-            color: typeof record.color === "string" ? record.color : null,
-            ownerId: typeof record.ownerId === "string" ? record.ownerId : null
-        });
-    }
-    for (const nested of Object.values(record)) {
-        if (Array.isArray(nested) || (typeof nested === "object" && nested !== null)) {
-            found.push(...harvest(nested));
-        }
-    }
-    return found;
 }

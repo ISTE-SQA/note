@@ -311,15 +311,16 @@ describe("warming a path for the walk", () => {
         expect(origin.held("/api/containers/deep/children?limit=200")?.body.toString()).toContain("deep");
 
         /*
-         * Kept under the path **without the limit**, and therefore readable by the callers that ask
-         * with a different one — the sidebar pages with 200, `editor-document` and three plugin views
-         * with 500. A row keyed by the walk's own number is a row two thirds of the product cannot
-         * read, which offline is not a re-fetch but "this machine does not have a copy of this".
-         * See `store/paths.ts`.
+         * Kept under the URL it was fetched with, and nothing clever done to the key.
+         *
+         * This used to assert the opposite — that `limit` was stripped, so that a level stored by the
+         * walk at 200 was readable by the callers that ask for 500. That was a workaround for the
+         * store being keyed by URL at all, and it only ever covered `limit`: the same level asked for
+         * in a different order, or with a title filter, stayed a miss. Container reads come out of
+         * rows now (`store/model.ts`), which answers all three, so the key is the URL again.
          */
-        expect(store.get("/api/containers/deep/children")).toBeDefined();
-        expect(origin.held("/api/containers/deep/children?limit=500")?.body.toString()).toContain("deep");
-        expect(origin.holds("/api/containers/deep/children?limit=1")).toBe(true);
+        expect(store.get("/api/containers/deep/children?limit=200")).toBeDefined();
+        expect(store.get("/api/containers/deep/children")).toBeUndefined();
     });
 
     it("stands down when the window has not authenticated yet", async () => {

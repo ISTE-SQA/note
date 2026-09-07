@@ -54,6 +54,25 @@ changes are delivered again, which costs a re-application of rows that are alrea
 Trashed containers are left out. A first copy is what this account can _open_, and a restore bumps
 `rev`, so anything coming back out of the trash arrives on the feed as an ordinary change.
 
+## What it costs, measured
+
+The recursive ACL scan is **fixed cost per page, not per row**: on the development instance — 64,100
+containers, about 9,700 readable by the account asked about — one page took 245 ms for 500 rows,
+226 ms for 2,000 and 287 ms for 5,000. So the page size is very nearly free throughput, and asking for
+500 meant a first copy paid that fixed cost twenty-one times instead of ten. Both callers now ask for
+the route's own cap of 1,000.
+
+**And 147 ms of that 245 was the JIT.** The same page with `jit = off` takes 88 ms: a recursive CTE
+over a large table estimates expensive and then does comparatively little, which is exactly the shape
+that crosses `jit_above_cost` and loses — thirty-five functions compiled to save less than they cost.
+The query now runs under `SET LOCAL jit = off`, which keeps the decision inside the one query that was
+measured rather than making somebody's `jit_above_cost` an application concern.
+
+Together: a first copy of 10,002 containers over the socket went from **5.2 s to 1.3 s**, and the
+copy is no longer what the clock is waiting for. A `container.root_id` column was considered for this
+and is not needed — it would only have removed the recursion for the owned-tree half, at the price of
+a schema migration and a denormalised column that has to survive every move.
+
 ## Consequences
 
 Measured on the development instance, for the account with 9,649 readable containers of 58,663:

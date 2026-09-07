@@ -244,10 +244,26 @@ export class ChangeFeed {
         // the copy is running has to be reported by the feed afterwards rather than fall in the gap.
         const now = await this.now();
 
+        /*
+         * **Without the JIT, and measured rather than assumed.**
+         *
+         * On the development instance — 64,100 containers, about 9,700 of them readable by the
+         * account asked about — one page of this took **245 ms**, of which the JIT's own
+         * `Generation + Inlining + Optimization + Emission` was **147 ms**. The same page with
+         * `jit = off` takes **88 ms**. A recursive CTE over a large table estimates expensive and
+         * then does comparatively little, which is exactly the shape that crosses `jit_above_cost`
+         * and loses: thirty-five functions are compiled to save less than they cost.
+         *
+         * `SET LOCAL`, so it lasts for this transaction and nothing else — a server-wide
+         * `jit_above_cost` would be somebody's infrastructure decision made from inside one query.
+         * The cost is one transaction around a read that was already a single statement.
+         */
         // `ChangedRow`, not drizzle's `ContainerRow`: a raw `execute` hands back the database's own
         // snake_case column names, and `rowToContainer` is written against those so that one function
         // builds every container the platform answers with.
-        const rows = await this.db.execute<ContainerColumns>(sql`
+        const rows = await this.db.transaction(async (tx) => {
+            await tx.execute(sql`set local jit = off`);
+            return tx.execute<ContainerColumns>(sql`
             with recursive readable(id) as (
                 (
                     select c.id from ${containers} c where c.owner_id = ${userId}
@@ -269,6 +285,7 @@ export class ChangeFeed {
             order by c.id
             limit ${limit + 1}
         `);
+        });
 
         const page = rows.slice(0, limit);
         // The reader's own level per row, from the same walk the guard uses. Not assumed from the

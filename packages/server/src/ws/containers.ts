@@ -80,8 +80,16 @@ const drainGiveUpMs = 60_000;
 /** Containers per frame. Small enough that one frame is far below the socket's 8 MiB `maxPayload`. */
 const rowsPerFrame = 200;
 
-/** Rows read from the source per round. The feed's own page size. */
-const rowsPerRead = 500;
+/**
+ * Rows read from the source per round — **the route's own ceiling, because the read is fixed cost**.
+ *
+ * `firstCopy`'s recursive ACL scan costs about the same whatever the page size: measured on the
+ * development instance it was 245 ms for 500 rows, 226 ms for 2,000 and 287 ms for 5,000. So the page
+ * size is very nearly free throughput, and 500 meant a first copy paid that fixed cost twenty-one
+ * times instead of ten. 1,000 is `firstCopyQuerySchema`'s cap, kept the same here so the socket and
+ * the HTTP walk ask for the same thing.
+ */
+const rowsPerRead = 1000;
 
 /** A bound on one catch-up, so a client that is impossibly far behind cannot pin a connection. */
 const maxRounds = 2_000;

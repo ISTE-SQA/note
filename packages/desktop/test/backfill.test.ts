@@ -1325,7 +1325,7 @@ describe("the first copy", () => {
     /** The fixture's server, plus the one route, so the difference is the only variable. */
     function withFirstCopy(): Map<string, unknown> {
         const map = server();
-        map.set("/api/containers/all?limit=500", { rows, nextCursor: null, now: 900 });
+        map.set("/api/containers/all?limit=1000", { rows, nextCursor: null, now: 900 });
         return map;
     }
 
@@ -1355,7 +1355,7 @@ describe("the first copy", () => {
         // The point of the route: discovery costs one request rather than one per level, and no
         // children listing is fetched at all.
         expect(asked.filter((path) => path.includes("/children"))).toEqual([]);
-        expect(asked).toContain("/api/containers/all?limit=500");
+        expect(asked).toContain("/api/containers/all?limit=1000");
         // The bodies are still fetched, in the batches ADR 0133 introduced.
         expect(asked.some((path) => path.startsWith("/api/containers/texts?"))).toBe(true);
         // And every level is declared known, which is what lets the model answer a listing offline
@@ -1367,7 +1367,7 @@ describe("the first copy", () => {
         const known: string[] = [];
         const map = withFirstCopy();
         // Two pages, and the second never comes: a server that stops answering half way through.
-        map.set("/api/containers/all?limit=500", { rows: rows.slice(0, 1), nextCursor: "root", now: 900 });
+        map.set("/api/containers/all?limit=1000", { rows: rows.slice(0, 1), nextCursor: "root", now: 900 });
         const stored = new Map<string, string>();
         const backfill = new Backfill({
             ...fetching(async (path) => {

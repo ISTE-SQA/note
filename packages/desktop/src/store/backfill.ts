@@ -340,8 +340,14 @@ const changeBatch = 500;
  */
 const maxFeedPages = 100;
 
-/** How many containers a first copy asks for at a time (ADR 0136). */
-const copyBatch = 500;
+/**
+ * How many containers a first copy asks for at a time (ADR 0136) — the route's cap, deliberately.
+ *
+ * The ACL scan behind that route costs about the same whatever the page size (245 ms for 500 rows on
+ * the development instance, 226 ms for 2,000), so asking for half as much means paying the fixed cost
+ * twice as often. `firstCopyQuerySchema` caps it at 1,000.
+ */
+const copyBatch = 1000;
 
 /**
  * How many pages of the first copy one pass will read.

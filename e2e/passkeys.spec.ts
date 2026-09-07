@@ -139,6 +139,10 @@ test.describe("passkeys", () => {
         // Registration. The prompt is answered by the virtual authenticator with no interaction.
         await page.getByTestId("passkey-add").click();
         await page.getByLabel("What should this one be called?").fill(name);
+        // The password buys the challenge: a passkey signs in on its own and outlives a password
+        // change, so a live session alone may not add one (security audit 2026-09-07, M4).
+        await expect(page.getByTestId("passkey-create")).toBeDisabled();
+        await page.getByLabel("Confirm your password to add it").fill(adminPassword);
         await page.getByTestId("passkey-create").click();
 
         await expect(list.getByText(name)).toBeVisible();

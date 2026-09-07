@@ -8,6 +8,7 @@ import {
     inviteRedeemRequestSchema,
     inviteSchema,
     loginRequestSchema,
+    passkeyChallengeRequestSchema,
     passkeyChallengeSchema,
     passkeyLoginRequestSchema,
     passkeyRegisterRequestSchema,
@@ -485,10 +486,18 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
             schema: {
                 tags: ["auth"],
+                body: passkeyChallengeRequestSchema,
                 response: { 200: passkeyChallengeSchema, 400: apiErrorSchema, 401: apiErrorSchema }
             }
         },
-        async (request) => app.passkeys.registrationChallenge(request.principal!.userId)
+        async (request) => {
+            // The password buys the challenge, and the challenge is what `POST /api/auth/passkeys`
+            // spends: single-use, five minutes, bound to this account. Asking here rather than at
+            // registration also puts the question before the authenticator's prompt instead of
+            // after it, which is the order the person is expecting to answer them in.
+            await app.authService.reauthenticate(request.principal!.userId, request.body.password);
+            return app.passkeys.registrationChallenge(request.principal!.userId);
+        }
     );
 
     routes.post(

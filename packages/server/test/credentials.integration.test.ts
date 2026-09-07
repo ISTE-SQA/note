@@ -327,12 +327,34 @@ describe("passkeys", () => {
         expect(response.json()).toEqual({ available: true, reason: "" });
     });
 
+    it("refuses a challenge to a session that cannot produce the password", async () => {
+        // A passkey signs in on its own and survives a password change, so a live token is not
+        // enough on its own to add one (security audit 2026-09-07, M4).
+        const token = await signIn();
+        const wrong = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/passkeys/challenge",
+            headers: as(token),
+            payload: { password: "not-it" }
+        });
+        expect(wrong.statusCode).toBe(401);
+
+        const missing = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/passkeys/challenge",
+            headers: as(token),
+            payload: {}
+        });
+        expect(missing.statusCode).toBe(401);
+    });
+
     it("issues a registration challenge that carries this account, and can be used once", async () => {
         const token = await signIn();
         const challenge = await app.server.inject({
             method: "POST",
             url: "/api/auth/passkeys/challenge",
-            headers: as(token)
+            headers: as(token),
+            payload: { password }
         });
         expect(challenge.statusCode).toBe(200);
         const { challengeId, options } = challenge.json();

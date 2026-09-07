@@ -214,6 +214,78 @@ describe("personal access tokens", () => {
         }
     });
 
+    it("stops working while its holder's account is disabled, and works again after", async () => {
+        // The role is re-read on every request; being switched off is the same kind of change, and
+        // until the audit's M3 it was the one a token never noticed.
+        const created = await mint(adminToken, ["releases:write"]);
+        const publish = (version: string) =>
+            app.server.inject({
+                method: "POST",
+                url: "/api/desktop/releases",
+                headers: { authorization: `Bearer ${created.secret}` },
+                payload: {
+                    version,
+                    platform: "linux-x64",
+                    nativeContract: 1,
+                    size: 4,
+                    fileName: "test.AppImage",
+                    contentType: "application/octet-stream",
+                    channelFile: `version: ${version}\npath: test.AppImage\n`
+                }
+            });
+
+        await db.update(users).set({ disabledAt: new Date() }).where(eq(users.id, adminId));
+        try {
+            const refused = await publish("0.0.4-test");
+            expect(refused.statusCode).toBe(401);
+            expect(refused.json().error.message).toContain("disabled");
+        } finally {
+            await db.update(users).set({ disabledAt: null }).where(eq(users.id, adminId));
+        }
+
+        // Refused while it was off, not revoked: re-enabling the account brings its tokens with it.
+        const allowed = await publish("0.0.5-test");
+        expect(allowed.statusCode, allowed.body).toBe(201);
+    });
+
+    it("is revoked by a password change, along with the sessions", async () => {
+        const created = await mint(adminToken, ["releases:write"]);
+        const changed = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/me/password",
+            headers: { authorization: `Bearer ${adminToken}` },
+            payload: { currentPassword: password, newPassword: `${password}-again` }
+        });
+        expect(changed.statusCode, changed.body).toBe(204);
+
+        try {
+            const response = await app.server.inject({
+                method: "POST",
+                url: "/api/desktop/releases",
+                headers: { authorization: `Bearer ${created.secret}` },
+                payload: {
+                    version: "0.0.6-test",
+                    platform: "linux-x64",
+                    nativeContract: 1,
+                    size: 4,
+                    fileName: "test.AppImage",
+                    contentType: "application/octet-stream",
+                    channelFile: "version: 0.0.6-test\npath: test.AppImage\n"
+                }
+            });
+            expect(response.statusCode).toBe(401);
+            expect(response.json().error.message).toContain("revoked");
+        } finally {
+            // Put the fixture back, so what this test did stays inside it.
+            await app.server.inject({
+                method: "POST",
+                url: "/api/auth/me/password",
+                headers: { authorization: `Bearer ${adminToken}` },
+                payload: { currentPassword: `${password}-again`, newPassword: password }
+            });
+        }
+    });
+
     it("cannot be revoked by somebody else", async () => {
         const created = await mint(adminToken, ["releases:read"]);
         const response = await app.server.inject({

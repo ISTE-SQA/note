@@ -58,9 +58,12 @@ export async function passkeyAvailability(): Promise<PasskeyAvailability> {
 /**
  * Registers a new credential: a challenge from the server, a prompt from the authenticator, and the
  * answer back. The label is a suggestion — the server defaults it when this is blank.
+ *
+ * The password buys the challenge. A passkey signs in on its own and outlives a password change, so
+ * a live session is not enough on its own to add one (security audit 2026-09-07, M4).
  */
-export async function enrolPasskey(label: string): Promise<Passkey> {
-    const { challengeId, options } = await api.passkeyRegistrationChallenge();
+export async function enrolPasskey(label: string, password: string): Promise<Passkey> {
+    const { challengeId, options } = await api.passkeyRegistrationChallenge(password);
     const response = await startRegistration({ optionsJSON: options as never });
     return api.registerPasskey(challengeId, response, label.trim() || undefined);
 }

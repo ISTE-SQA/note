@@ -387,8 +387,8 @@ export class ApiClient {
         return this.request<Passkey[]>("/api/auth/passkeys");
     }
 
-    async passkeyRegistrationChallenge(): Promise<PasskeyChallenge> {
-        return this.request<PasskeyChallenge>("/api/auth/passkeys/challenge", { method: "POST" });
+    async passkeyRegistrationChallenge(password: string): Promise<PasskeyChallenge> {
+        return this.request<PasskeyChallenge>("/api/auth/passkeys/challenge", { method: "POST", body: { password } });
     }
 
     async registerPasskey(challengeId: string, response: unknown, label?: string): Promise<Passkey> {

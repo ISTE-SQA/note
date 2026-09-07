@@ -168,13 +168,21 @@ export class ApiTokenService {
         }
 
         const [row] = await this.db
-            .select({ token: apiTokens, role: users.role })
+            .select({ token: apiTokens, role: users.role, disabledAt: users.disabledAt })
             .from(apiTokens)
             .innerJoin(users, eq(users.id, apiTokens.userId))
             .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, userId)));
 
         if (!row) {
             throw unauthorized("This token has been deleted");
+        }
+        // The account, not only the token. The role is re-read on every request here precisely
+        // because it can change underneath a token that is still perfectly valid, and being switched
+        // off is that same kind of change: disabling an account ends its sessions, and until this
+        // line it left every token it holds answering for up to a year (audit M3). Refused rather
+        // than revoked, so re-enabling the account brings its tokens back with it.
+        if (row.disabledAt) {
+            throw unauthorized("This account is disabled");
         }
         if (row.token.revokedAt) {
             throw unauthorized("This token has been revoked");

@@ -26,6 +26,8 @@ const loading = ref(true);
 const availability = ref<{ available: boolean; reason: string }>({ available: false, reason: "" });
 const adding = ref(false);
 const label = ref("");
+/** Bought with the challenge: a session alone may not add a credential that outlives it (audit M4). */
+const password = ref("");
 const naming = ref(false);
 const busy = ref<string | undefined>(undefined);
 /** The passkey whose label is being edited, and the text so far. */
@@ -44,6 +46,7 @@ onMounted(async () => {
 
 function startAdding(): void {
     label.value = suggestedPasskeyLabel();
+    password.value = "";
     naming.value = true;
 }
 
@@ -59,9 +62,10 @@ async function add(): Promise<void> {
     }
     adding.value = true;
     try {
-        const created = await enrolPasskey(label.value);
+        const created = await enrolPasskey(label.value, password.value);
         passkeys.value = [...passkeys.value, created];
         naming.value = false;
+        password.value = "";
         toast.success(`Added ${created.label}`);
     } catch (caught) {
         const message = passkeyErrorMessage(caught);
@@ -143,14 +147,28 @@ async function remove(passkey: Passkey): Promise<void> {
 
         <form v-if="naming" class="flex flex-col gap-2" @submit.prevent="add">
             <Label for="passkey-label">What should this one be called?</Label>
+            <Input id="passkey-label" v-model="label" class="max-w-xs" :disabled="adding" />
+            <Label for="passkey-password">Confirm your password to add it</Label>
             <div class="flex flex-wrap gap-2">
-                <Input id="passkey-label" v-model="label" class="max-w-xs" :disabled="adding" />
-                <Button type="submit" size="sm" :disabled="adding" data-testid="passkey-create">Continue</Button>
+                <Input
+                    id="passkey-password"
+                    v-model="password"
+                    class="max-w-xs"
+                    type="password"
+                    autocomplete="current-password"
+                    :disabled="adding"
+                />
+                <Button type="submit" size="sm" :disabled="adding || password === ''" data-testid="passkey-create">
+                    Continue
+                </Button>
                 <Button type="button" size="sm" variant="ghost" :disabled="adding" @click="naming = false">
                     Cancel
                 </Button>
             </div>
-            <p class="text-xs text-muted-foreground">Your authenticator will ask for confirmation next.</p>
+            <p class="text-xs text-muted-foreground">
+                A passkey signs in on its own, so adding one is asked for like a password change. Your authenticator
+                will ask for confirmation next.
+            </p>
         </form>
 
         <Skeleton v-if="loading" class="h-12 w-full" />

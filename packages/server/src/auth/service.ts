@@ -13,7 +13,7 @@ import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
 import type { Database } from "../db/index.js";
-import { identities, invites, sessions, users, type UserRow } from "../db/schema.js";
+import { apiTokens, identities, invites, sessions, users, type UserRow } from "../db/schema.js";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { fakeVerify, hashPassword, needsRehash, verifyPassword } from "./passwords.js";
@@ -267,7 +267,17 @@ export class AuthService {
             .set({ passwordHash: await hashPassword(newPassword), updatedAt: new Date() })
             .where(eq(users.id, userId));
         const revoked = await this.revokeOtherFamilies(userId, currentFamilyId);
-        this.log.info({ userId, revoked }, "a password was changed");
+        // And every personal access token, for the reason above carried to its end. If somebody else
+        // has the password then they could mint one, and a token outlives the sessions this method
+        // has just taken away by up to a year — so a password change that left them alive would be a
+        // door closed beside one still open (audit M3). Revoked rather than deleted: the list still
+        // shows what was there and when it stopped.
+        const tokens = await this.db
+            .update(apiTokens)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt)))
+            .returning({ id: apiTokens.id });
+        this.log.info({ userId, revoked, tokens: tokens.length }, "a password was changed");
     }
 
     /**
@@ -650,6 +660,40 @@ export class AuthService {
     }
 
     /** Re-asks for the password before handing out or taking away a second factor. */
+    /**
+     * Proves the person at the keyboard owns the account, before it is handed a lasting credential.
+     *
+     * The same gate `beginTotp` puts in front of a second factor, and a passkey needs it more: one
+     * signs in on its own and skips TOTP (`loginWithPasskey`), and a password change does not remove
+     * it. So until this existed, anything holding a live access token — an unlocked screen, a token
+     * out of a log, plugin code running in the page — could plant a credential that survived the
+     * owner rotating everything they knew about (security audit 2026-09-07, M4).
+     *
+     * An account with no password is the one case this cannot ask: it signs in through an identity
+     * provider or through the passkeys it already has, and demanding a password it has never had
+     * would leave it unable to add a second one. Nothing reachable today creates such an account —
+     * every path sets a password — so this is the branch that keeps the rule honest if one ever does.
+     */
+    async reauthenticate(userId: string, password: string | undefined): Promise<void> {
+        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!user) {
+            throw unauthorized("Account no longer exists");
+        }
+        if (!user.passwordHash) {
+            this.log.info({ userId }, "an account with no password of its own was let past re-authentication");
+            return;
+        }
+        if (!password) {
+            // Equalised with a wrong one, so that "this account has no password" is not something a
+            // caller can learn by leaving the field out.
+            await fakeVerify();
+            throw unauthorized("That is not your password");
+        }
+        if (!(await verifyPassword(user.passwordHash, password))) {
+            throw unauthorized("That is not your password");
+        }
+    }
+
     private async requirePassword(userId: string, password: string): Promise<UserRow> {
         const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
         if (!user) {

@@ -322,6 +322,23 @@ export type Passkey = z.infer<typeof passkeySchema>;
  */
 const webauthnPayloadSchema = z.record(z.string(), z.unknown());
 
+/**
+ * Asking for a registration challenge, which is where enrolling a passkey is paid for.
+ *
+ * The password is re-asked the way TOTP enrolment re-asks it, and for a stronger reason: a passkey
+ * signs in on its own and skips the second factor, and changing the password does not remove one. A
+ * session alone must therefore not be enough to add a credential that outlives the session.
+ *
+ * Optional in the wire type only because an account may have no password at all to be asked for —
+ * one that signs in through an identity provider, or through the passkeys it already holds. The
+ * server decides; an account that has a password does not get to omit it.
+ */
+export const passkeyChallengeRequestSchema = z.object({
+    password: z.string().min(1).max(1024).optional()
+});
+
+export type PasskeyChallengeRequest = z.infer<typeof passkeyChallengeRequestSchema>;
+
 export const passkeyChallengeSchema = z.object({
     /** Single-use, five minutes, and the row is deleted whether the answer verifies or not. */
     challengeId: idSchema,

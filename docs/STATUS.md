@@ -12046,3 +12046,51 @@ Gate: build, lint, format, and every unit suite green (server, client 617, plugi
 desktop+protocol 319), plus all 23 `test:offline` specs. The browser e2e suite was **not** run: the
 change is confined to `packages/desktop` and `docs/`, and `test:e2e` attaches to the running dev stack
 and deletes its fixtures.
+
+## 2026-09-07 — a first copy stops being a walk
+
+ADR 0134 measured the gap the change feed leaves: it keeps a copy current and cannot start one,
+because its scan is over the instance's clock. On the development instance — a clock past 636,000
+against 58,663 live containers, of which the account in question can read 9,649 — a reader holding
+nothing would page about **1,273 times** through other people's churn to deliver twenty pages' worth
+of rows.
+
+`GET /api/containers/all` (ADR 0136) scans the other way round: the ACL decides the set first, by
+running the guard's own rule backwards. The guard climbs from a candidate to its root and says yes if
+the chain holds something you own or were granted, so the seeds are exactly those two things and the
+set is them plus everything beneath. **One rule, two directions — and if the two ever disagree, this
+one is wrong**, which is what the test asserts rather than assumes: every id the route returns goes
+back through `filterReadable`, and the sets must match.
+
+Measured: ~1,273 pages becomes 20, at 338 ms each. The recursive CTE is recomputed per page, so a
+whole first copy is about seven seconds of database time. Left there on purpose — the next step is
+`container.root_id`, which exists and is indexed and would turn the descent into a lookup for every
+reader whose grants are all at root level, and that is worth doing when a first copy is measured end
+to end over the socket rather than now.
+
+On the desktop the walk's whole job was discovery, so a first pass now fetches **no children listing
+at all** — only bodies, for rows already in hand. Two things had to be got right:
+
+- **A partial copy may claim nothing.** Rows from this route come from no listing, so `listed` has to
+  be set another way, and that is only true because the set is closed: a copy holding every container
+  this account can read holds every child of every one of them. Said once, after the paging
+  completes, and not at all if the pass was cut short. The watermark follows the same rule.
+- **`live<T>` casts what it parsed and does not check it.** A 404 body cast to a `FirstCopy` has no
+  `rows`, which threw out of the middle of a pass and reported `failed` for a copy that should simply
+  have walked instead. Found because the fixture server answers `{}` for anything it does not know —
+  which is exactly what an older instance does, and the desktop app talks to whichever server it is
+  pointed at.
+
+The walk is not vestigial: it is the fallback for an older instance, and it is still how
+`reconcileShares` copies a subtree that has just become readable.
+
+**The offline harness was scoped for the third time.** It pretends the roots and the share list to
+keep a pass inside its fixture; a first copy ignores both, so a spec that used to copy two containers
+copied the signed-in account's nine and a half thousand and timed out. It now scopes the new route by
+doing what the route does and narrowing it — because answering 404 there would have been less work
+and would have left the suite exercising only the fallback, which is the mistake this harness has
+made twice in one day.
+
+What is still to do, in order: the socket push (rows arriving without being asked for), the shell
+reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
+win inside the first-copy query when it matters.

@@ -133,14 +133,14 @@ describe("the feed", () => {
         const made = await folder(root.id, "after the watermark");
 
         const changes = await feed.since(owner.id, before, 500);
-        const ids = changes.rows.map((row) => row.id);
+        const ids = changes.rows.map((row) => row.container.id);
         expect(ids).toContain(made.id);
         expect(changes.complete).toBe(true);
         expect(changes.watermark).toBeGreaterThanOrEqual(await revOf(made.id));
 
         // And asking again from the new watermark reports nothing at all, which is the point of it.
         const second = await feed.since(owner.id, changes.watermark, 500);
-        expect(second.rows.map((row) => row.id)).not.toContain(made.id);
+        expect(second.rows.map((row) => row.container.id)).not.toContain(made.id);
     });
 
     it("reports a container going to the trash, so a copy can drop it", async () => {
@@ -150,9 +150,9 @@ describe("the feed", () => {
         await service.remove(owner.id, doomed.id);
 
         const changes = await feed.since(owner.id, before, 500);
-        const entry = changes.rows.find((row) => row.id === doomed.id);
+        const entry = changes.rows.find((row) => row.container.id === doomed.id);
         expect(entry).toBeDefined();
-        expect(entry!.deletedAt).not.toBeNull();
+        expect(entry!.container.deletedAt).not.toBeNull();
     });
 
     /**
@@ -173,7 +173,7 @@ describe("the feed", () => {
 
         const changes = await feed.since(owner.id, before, 500);
         // Not in `rows` — there is no row — and that is exactly why there is a second list.
-        expect(changes.rows.map((row) => row.id)).not.toContain(gone.id);
+        expect(changes.rows.map((row) => row.container.id)).not.toContain(gone.id);
         expect(changes.removed).toContain(gone.id);
     });
 
@@ -243,7 +243,7 @@ describe("the feed", () => {
         const patient = new ChangeFeed(db, app.server.aclService, 3600);
         const answer = await patient.since(owner.id, before, 500);
 
-        expect(answer.rows.map((row) => row.id)).not.toContain(fresh.id);
+        expect(answer.rows.map((row) => row.container.id)).not.toContain(fresh.id);
         expect(answer.watermark).toBeLessThan(await revOf(fresh.id));
         // And it is not "incomplete": nothing was cut short by the limit, and a reader that looped on
         // this would spin until the window passed.
@@ -279,10 +279,99 @@ describe("the feed", () => {
         const mine = await folder(root.id, "private");
 
         const theirs = await feed.since(stranger.id, before, 500);
-        expect(theirs.rows.map((row) => row.id)).not.toContain(mine.id);
+        expect(theirs.rows.map((row) => row.container.id)).not.toContain(mine.id);
         // And the watermark still moved, or an account that can read none of a busy instance would
         // never get past it.
         expect(theirs.watermark).toBeGreaterThanOrEqual(await revOf(mine.id));
+    });
+
+    /*
+     * ---------------------------------------------------------------------------------------------
+     * The feed carries rows (ADR 0134).
+     *
+     * It used to carry `{id, parentId, deletedAt, rev}`, and that is the whole reason a *walk*
+     * existed: a reader was told which containers had moved and had to fetch each one back, four
+     * requests apiece. What is asserted below is the two things that made the four fields safe and
+     * have to stay true of a whole row — that it is the **same** DTO the single route answers, and
+     * that `permission` is the **reader's** rather than the container's.
+     * ---------------------------------------------------------------------------------------------
+     */
+
+    it("carries the container itself, exactly as its own route would answer it", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const made = await folder(root.id, "carried whole");
+        const changes = await feed.since(owner.id, (await revOf(made.id)) - 1, 500);
+        const entry = changes.rows.find((row) => row.container.id === made.id);
+        expect(entry).toBeDefined();
+        // Field for field against `containers.get`, which is what `GET /api/containers/:id` answers.
+        // A drift here is a copy that disagrees with the server it was filled from.
+        expect(entry!.container).toEqual(await service.get(owner.id, made.id));
+    });
+
+    /**
+     * `hasChildren` is the field the feed has no business guessing at: a container that claims none
+     * and has some draws no expander, and the folder cannot be opened. Shared with the service rather
+     * than reimplemented, and this is what says so.
+     */
+    it("answers hasChildren truthfully for a container that has some", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const parent = await folder(root.id, "a parent");
+        const child = await folder(parent.id, "a child");
+        const changes = await feed.since(owner.id, (await revOf(parent.id)) - 1, 500);
+        const entry = changes.rows.find((row) => row.container.id === parent.id);
+        // The parent's own row moved too — creating a child touches it — and it must now say so.
+        if (entry) {
+            expect(entry.container.hasChildren).toBe(true);
+        }
+        expect(changes.rows.find((row) => row.container.id === child.id)?.container.hasChildren).toBe(false);
+    });
+
+    /**
+     * **`permission` belongs to the reader, not to the container**, which is the one field of the DTO
+     * that cannot be resolved once and broadcast. Two accounts reading the same container over the
+     * same feed must be told different things.
+     */
+    it("tells each reader their own permission for the same container", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await folder(root.id, "shared out");
+        await app.server.sharing.share(owner.id, shared.id, [{ subjectId: stranger.id, level: "view" }]);
+        // The rev immediately below this container's own, rather than `feed.now()`: the clock holds
+        // back by the settle scan, which on an instance with any churn on it is thousands of revisions
+        // and turns "just before what I did" into "somewhere in the recent past".
+        const before = (await revOf(shared.id)) - 1;
+
+        const mine = await feed.since(owner.id, before, 500);
+        expect(mine.rows.find((row) => row.container.id === shared.id)?.container.permission).toBe("admin");
+
+        const theirs = await feed.since(stranger.id, before, 500);
+        expect(theirs.rows.find((row) => row.container.id === shared.id)?.container.permission).toBe("view");
+    });
+
+    /**
+     * **A feed of rows is still not a first copy**, and this is the measurement that says so.
+     *
+     * Carrying the row was supposed to make `since=0` the answer for a reader holding nothing. It is
+     * not, and the reason is that the scan is over the **instance's clock** while the filter is over
+     * *this account*: `since` takes the next `limit` revisions that exist and then asks which of them
+     * this user may see. On the development instance — 58,595 containers, a clock past 620,000 — a new
+     * account paging from zero at 500 a page walks more than a thousand pages of other people's churn
+     * to reach its own three containers, doing a recursive ACL walk over 500 ids each time.
+     *
+     * So the first copy still needs a walk scoped to what the reader can read, and the feed is what
+     * keeps it current afterwards. That is the next piece of work, not a defect in this one.
+     */
+    it("pages the whole instance clock from zero, not just this account's containers", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const made = await folder(root.id, "from zero");
+
+        const first = await feed.since(owner.id, 0, 500);
+        // The watermark moves by the *scan*, not by what survived the filter — which is the property
+        // that stops a quiet account getting stuck behind a busy region, and equally the reason this
+        // is an expensive way to arrive at a first copy.
+        expect(first.watermark).toBeGreaterThan(0);
+        expect(first.watermark).toBeLessThan(await revOf(made.id));
+        // Nothing of this account's in the first page, on an instance with any history at all.
+        expect(first.rows.map((row) => row.container.id)).not.toContain(made.id);
     });
 
     /**
@@ -303,7 +392,7 @@ describe("the feed", () => {
 
         // Reading on from where it stopped reaches the rest, with nothing in between lost.
         const rest = await feed.since(owner.id, changes.watermark, 500);
-        const together = new Set([...changes.rows, ...rest.rows].map((row) => row.id));
+        const together = new Set([...changes.rows, ...rest.rows].map((row) => row.container.id));
         for (const id of made) {
             expect(together.has(id)).toBe(true);
         }

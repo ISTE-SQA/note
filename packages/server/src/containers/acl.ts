@@ -661,6 +661,70 @@ export class AclService {
         }
         return readable;
     }
+
+    /**
+     * The same walk as {@link filterReadable}, answering **how strongly** rather than whether.
+     *
+     * The change feed needs this: it carries whole container rows now (ADR 0134), and `permission` is
+     * a field of the DTO that belongs to the reader rather than to the container. Deciding readability
+     * already climbed every chain; taking `max(rank)` and `bool_or(owner)` out of the same grouping is
+     * the same query with two more aggregates, not a second walk.
+     *
+     * An id absent from the map is one this user may not read — the same meaning `filterReadable`'s
+     * absence has, so callers can use either without learning a second convention. The verdict matches
+     * {@link resolve} exactly: owning anything in the chain is `admin`, otherwise the strongest grant
+     * anywhere on it.
+     */
+    async resolveMany(userId: string, containerIds: readonly string[]): Promise<Map<string, PermissionLevel>> {
+        const levels = new Map<string, PermissionLevel>();
+        if (containerIds.length === 0) {
+            return levels;
+        }
+
+        const candidates = sql.join(
+            [...new Set(containerIds)].map((id) => sql`${id}::uuid`),
+            sql`, `
+        );
+        const rows = await this.db.execute<{ origin: string; owns: boolean | null; level: number | null }>(sql`
+            with recursive chain as (
+                select c.id as origin, c.id, c.parent_id, c.owner_id
+                from ${containers} c
+                where c.id in (${candidates})
+                union all
+                select chain.origin, parent.id, parent.parent_id, parent.owner_id
+                from ${containers} parent
+                join chain on parent.id = chain.parent_id
+            )
+            select
+                chain.origin as origin,
+                bool_or(chain.owner_id = ${userId}) as owns,
+                -- Inlined against the alias rather than the shared grantRank fragment, which names
+                -- the grant table in full and so cannot be used inside a join that aliases it. Same
+                -- ladder as resolve() above.
+                max(
+                    case g.level
+                        when 'admin' then 3
+                        when 'edit' then 2
+                        when 'view' then 1
+                        else 0
+                    end
+                ) as level
+            from chain
+            left join ${aclGrants} g
+                on g.container_id = chain.id
+                and g.subject_type = 'user'
+                and g.subject_id = ${userId}
+            group by chain.origin
+        `);
+
+        for (const row of rows) {
+            const level = row.owns ? "admin" : levelFromRank(row.level);
+            if (level) {
+                levels.set(row.origin, level);
+            }
+        }
+        return levels;
+    }
 }
 
 /**

@@ -933,16 +933,34 @@ export type PurgeResult = z.infer<typeof purgeResultSchema>;
 // --- the change feed (ADR 0124) -----------------------------------------------------------------------
 
 /**
- * One container row that has changed since a watermark. Deliberately not the whole `Container`: what a
- * reader does with this is decide what to re-ask for, and the three fields below are what that decision
- * needs. Sending the row itself would make the feed as expensive as the listings it exists to avoid.
+ * One container that has changed since a watermark — **the whole row**, as this reader may see it.
+ *
+ * It used to be four fields, on the reasoning that a reader only needs to decide what to re-ask for
+ * and "sending the row itself would make the feed as expensive as the listings it exists to avoid".
+ * That was true of a reader that then went and asked. It was also the entire reason a *walk* existed:
+ * the feed said which containers moved and the desktop copy had to fetch each one, four requests
+ * apiece, ~235,000 of them for one pass over 58,595 containers.
+ *
+ * Carrying the row instead makes a *catch-up* free: a reader that has the row does not ask for
+ * anything, so the listings the four fields were avoiding are avoided more completely rather than
+ * less. It does **not** make `since=0` a first copy — that is a property of the scan, not of the
+ * payload, and {@link changesQuerySchema} has the measurement.
+ *
+ * `permission` is this reader's, which is why the feed has always been per-user (`ChangeService.since`
+ * takes a `userId` and walks the ACL to filter). Resolving the level costs the same walk that deciding
+ * readability already cost.
  */
 export const containerChangeSchema = z.object({
-    id: idSchema,
-    /** Where it is now — the listing a reader has to refresh. */
-    parentId: idSchema.nullable(),
-    /** Set when it is in the trash. A reader drops it rather than re-asking for it. */
-    deletedAt: z.iso.datetime().nullable(),
+    /**
+     * The container exactly as `GET /api/containers/:id` answers it for this reader.
+     *
+     * It subsumes the three fields this carried before — `id`, `parentId` and `deletedAt` are all on
+     * the DTO — so a reader that only wants to know what to refresh still reads them here, and one
+     * that wants the row no longer has to ask. A **trashed** container arrives as a row with
+     * `deletedAt` set, which is what makes a deletion a change rather than a removal; a container that
+     * has been purged has no row left and appears in `removed` instead.
+     */
+    container: containerSchema,
     /** Its place on the instance's clock. */
     rev: z.number().int()
 });
@@ -959,9 +977,18 @@ export type DocumentChange = z.infer<typeof documentChangeSchema>;
 
 export const changesQuerySchema = z.object({
     /**
-     * The watermark from the last answer. `0` — the default — means "I have nothing", and the honest
-     * answer to that is still not this route: a feed says what *changed*, and a reader holding nothing
-     * needs what there *is*. That first copy is the one walk that remains (ADR 0125).
+     * The watermark from the last answer. `0` — the default — means "I have nothing", and **that is
+     * still not what this route is for**, even now that it carries whole rows.
+     *
+     * The reason is not the payload, it is the scan: the feed takes the next `limit` revisions that
+     * exist on the **instance** and then asks which of them this account may see. So a reader holding
+     * nothing pages the whole clock rather than its own subtree — measured on the development
+     * instance, 58,595 containers and a clock past 620,000, that is over a thousand pages of other
+     * people's churn to reach three of your own, with a recursive ACL walk over 500 ids per page.
+     *
+     * A first copy is therefore still a walk scoped to what the reader can read (ADR 0125), and this
+     * is what keeps it current afterwards. What carrying the row *did* change is that keeping current
+     * no longer costs four requests per changed container — see {@link containerChangeSchema}.
      */
     since: z.coerce.number().int().min(0).default(0),
     limit: z.coerce.number().int().min(1).max(1000).default(500)

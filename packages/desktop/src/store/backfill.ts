@@ -1,4 +1,4 @@
-import { CONTENTS_LIMIT, url } from "@note/protocol";
+import { CONTENTS_LIMIT, url, type Changes } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse as WarmedAnswer } from "../origin.js";
 
@@ -521,13 +521,7 @@ export class Backfill {
 
         for (; pages < maxFeedPages && !this.cancelled; pages += 1) {
             const watermark = Number(this.options.store.meta(watermarkKey) ?? 0);
-            const feed = await this.live<{
-                rows: { id: string; parentId: string | null; deletedAt: string | null }[];
-                documents: { containerId: string; kind: "content" | "tree" }[];
-                removed: string[];
-                watermark: number;
-                complete: boolean;
-            }>(url("containerChanges", { since: watermark, limit: changeBatch }));
+            const feed = await this.live<Changes>(url("containerChanges", { since: watermark, limit: changeBatch }));
             if (!feed) {
                 // No answer at all: no bearer, no server, or a refusal. Not a failure and not a reason
                 // to walk — the watermark stands, and the next pass asks the same question.
@@ -578,22 +572,38 @@ export class Backfill {
         return Number(this.options.store.meta(watermarkKey) ?? 0);
     }
 
-    /** One page of the feed, applied to the copy. */
-    private async apply(feed: {
-        rows: { id: string; parentId: string | null; deletedAt: string | null }[];
-        documents: { containerId: string; kind: "content" | "tree" }[];
-        removed: string[];
-    }): Promise<void> {
-        const gone = feed.rows.filter((row) => row.deletedAt !== null);
-        const live = feed.rows.filter((row) => row.deletedAt === null);
+    /**
+     * One page of the feed, applied to the copy.
+     *
+     * Typed as the protocol's own `Changes` rather than a local guess at its shape. It used to be an
+     * inline structural type, which compiled perfectly on the day the feed stopped carrying
+     * `deletedAt` at the top level — every container would have read as live, and nothing anywhere
+     * would have said so.
+     */
+    private async apply(feed: Pick<Changes, "rows" | "documents" | "removed">): Promise<void> {
+        // Truthiness, not `!== null`: a row is in the trash when it says so, and anything else — null,
+        // or a field an older server did not send — is a live container. The strict comparison read a
+        // missing `deletedAt` as a deletion, which is the one direction this must never guess wrong in.
+        const gone = feed.rows.filter((row) => Boolean(row.container.deletedAt));
+        const live = feed.rows.filter((row) => !row.container.deletedAt);
         // The parents whose listings this invalidates: where a changed container is now, and — for a
         // container that has gone — where it was, which is the listing that has lost a row.
         const parents = new Set<string>();
         for (const row of feed.rows) {
-            if (row.parentId) {
-                parents.add(row.parentId);
+            if (row.container.parentId) {
+                parents.add(row.container.parentId);
             }
         }
+
+        /*
+         * **The rows themselves, straight into the copy** (ADR 0134).
+         *
+         * The feed carries whole containers now, so this is the platform's own answer for each one,
+         * delivered without asking — the same trick {@link rows} has always played with the rows a
+         * listing carried, applied to the feed. Before this the walk knew only which ids had moved and
+         * had to fetch each one back.
+         */
+        this.rows(live.map((row) => row.container));
 
         /*
          * **Destroyed, and merely in the trash, are both forgotten here — and they are not the same.**
@@ -608,7 +618,7 @@ export class Backfill {
             this.options.forget?.(id);
         }
         for (const row of gone) {
-            this.options.forget?.(row.id);
+            this.options.forget?.(row.container.id);
         }
         // Batched exactly as the walk is (ADR 0133). A quiet instance makes this one request instead
         // of one; a busy one — or a first catch-up after a long time away — is where it tells.
@@ -620,7 +630,7 @@ export class Backfill {
             // the staleness this whole mechanism is about.
             this.rows(await this.children(chunk));
         }
-        for (const chunk of inChunks(live.map((row) => row.id))) {
+        for (const chunk of inChunks(live.map((row) => row.container.id))) {
             if (this.cancelled) {
                 return;
             }

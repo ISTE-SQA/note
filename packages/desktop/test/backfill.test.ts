@@ -895,7 +895,14 @@ describe("the local copy's clock", () => {
         it_.meta.set(walkKey, String(walkVersion));
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
-            rows: [{ id: "doc", parentId: "root", deletedAt: null }],
+            // The feed carries the whole container now (ADR 0134), which is what lets the walk file
+            // the row without asking for it back.
+            rows: [
+                {
+                    container: { id: "doc", type: "document", title: "A document", parentId: "root", deletedAt: null },
+                    rev: 950
+                }
+            ],
             documents: [{ containerId: "doc", kind: "content" }],
             removed: [],
             watermark: 950,
@@ -918,6 +925,43 @@ describe("the local copy's clock", () => {
         expect(it_.meta.get(watermarkKey)).toBe("950");
     });
 
+    /**
+     * **A row that no listing covers** (ADR 0134).
+     *
+     * The rest of a catch-up's rows arrive twice over: the feed carries them, and re-listing the
+     * parent they hang under carries them again, so it is hard to tell whether the feed's copy was
+     * used. A **root** has no parent and therefore no listing — before the feed carried rows, a root
+     * renamed on another machine was simply not refreshed by a catch-up at all, because the only thing
+     * that ever fetched one was the first walk.
+     */
+    it("files a renamed root from the feed, which no listing would have carried", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [
+                {
+                    container: { id: "root", type: "directory", title: "Renamed elsewhere", parentId: null },
+                    rev: 950
+                }
+            ],
+            documents: [],
+            removed: [],
+            watermark: 950,
+            now: 950,
+            complete: true
+        });
+
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).not.toContain("/api/containers/root");
+        expect(it_.asked).not.toContain("/api/containers/roots");
+        expect(it_.kept.get("/api/containers/root")?.body.toString()).toContain("Renamed elsewhere");
+    });
+
     it("drops a container the feed says has gone to the trash", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
@@ -925,7 +969,18 @@ describe("the local copy's clock", () => {
         it_.known.add("doc");
         const rows = server();
         rows.set("/api/containers/changes?limit=500&since=900", {
-            rows: [{ id: "doc", parentId: "root", deletedAt: new Date().toISOString() }],
+            rows: [
+                {
+                    container: {
+                        id: "doc",
+                        type: "document",
+                        title: "A document",
+                        parentId: "root",
+                        deletedAt: new Date().toISOString()
+                    },
+                    rev: 950
+                }
+            ],
             documents: [],
             removed: [],
             watermark: 950,

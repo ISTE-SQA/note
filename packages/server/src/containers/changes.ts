@@ -1,8 +1,9 @@
 import type { Changes } from "@note/protocol";
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../db/index.js";
-import { containerRemovals, containers, crdtUpdates } from "../db/schema.js";
+import { containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
 import type { AclService } from "./acl.js";
+import { childCounts, toDto } from "./service.js";
 
 /**
  * What has changed on this instance since a watermark (ADR 0124, ADR 0125).
@@ -74,14 +75,12 @@ export class ChangeFeed {
         // `deleted_at` comes back as a string rather than a `Date`: a raw template has no column type
         // for the driver to parse against, which is the same reason the writes in this codebase carry
         // an explicit `::timestamptz`. Formatted below rather than trusted to have a method.
-        const rowCandidates = await this.db.execute<{
-            id: string;
-            parent_id: string | null;
-            deleted_at: string | Date | null;
-            rev: string;
-            settled: boolean;
-        }>(sql`
-            select id, parent_id, deleted_at, rev, updated_at < now() - ${this.settleInterval} as settled
+        const rowCandidates = await this.db.execute<ChangedRow>(sql`
+            select
+                id, parent_id, deleted_at, rev,
+                type, plugin_id, sort_key, title, icon, color, owner_id, config, link_target_id,
+                created_at, updated_at,
+                updated_at < now() - ${this.settleInterval} as settled
             from ${containers}
             where rev > ${watermark}
             order by rev asc
@@ -166,19 +165,29 @@ export class ChangeFeed {
          * whole page in one walk. Advancing the watermark by what survived the filter would mean an
          * account that can read none of a busy region never gets past it.
          */
-        const readable = await this.acl.filterReadable(userId, [
+        const readable = await this.acl.resolveMany(userId, [
             ...new Set([...rows.map((row) => row.id), ...documents.map((row) => row.container_id)])
         ]);
 
+        /*
+         * `hasChildren`, for the rows that survived — one query for the page, not one per row.
+         *
+         * It is the field a DTO cannot be assembled without and the one the feed has no business
+         * guessing at: a container that claims none and has some draws no expander, and the folder
+         * simply cannot be opened. Shared with `ContainerService` rather than reimplemented, because
+         * two of these would drift and only the sidebar would ever notice.
+         */
+        const visible = rows.filter((row) => readable.has(row.id));
+        const children = await childCounts(
+            this.db,
+            visible.map((row) => row.id)
+        );
+
         return {
-            rows: rows
-                .filter((row) => readable.has(row.id))
-                .map((row) => ({
-                    id: row.id,
-                    parentId: row.parent_id,
-                    deletedAt: row.deleted_at === null ? null : new Date(row.deleted_at).toISOString(),
-                    rev: Number(row.rev)
-                })),
+            rows: visible.map((row) => ({
+                container: toDto(rowToContainer(row), readable.get(row.id)!, children.get(row.id) ?? false),
+                rev: Number(row.rev)
+            })),
             documents: documents
                 .filter((row) => readable.has(row.container_id))
                 .map((row) => ({ containerId: row.container_id, kind: row.doc_kind as "content" | "tree" })),
@@ -238,3 +247,57 @@ export class ChangeFeed {
 
 /** How far back {@link ChangeFeed.now} looks for unsettled rows. See its comment. */
 const settleScan = 1000;
+
+/**
+ * A container as the raw feed query selects it.
+ *
+ * Snake case and strings, because `db.execute` on a raw template has no column types for the driver to
+ * parse against — the same reason the writes in this file carry an explicit `::timestamptz`. The whole
+ * row is selected rather than four columns because the feed carries the DTO now (ADR 0134).
+ */
+interface ChangedRow extends Record<string, unknown> {
+    id: string;
+    parent_id: string | null;
+    deleted_at: string | Date | null;
+    rev: string;
+    type: string;
+    plugin_id: string;
+    sort_key: string;
+    title: string;
+    icon: string | null;
+    color: string | null;
+    owner_id: string;
+    config: unknown;
+    link_target_id: string | null;
+    created_at: string | Date;
+    updated_at: string | Date;
+    settled: boolean;
+}
+
+/**
+ * The raw row in the shape {@link toDto} takes, so that one function builds every container the
+ * platform hands out and the feed cannot answer with a subtly different DTO than
+ * `GET /api/containers/:id` does.
+ */
+function rowToContainer(row: ChangedRow): ContainerRow {
+    return {
+        id: row.id,
+        type: row.type,
+        pluginId: row.plugin_id,
+        parentId: row.parent_id,
+        sortKey: row.sort_key,
+        title: row.title,
+        icon: row.icon,
+        color: row.color,
+        ownerId: row.owner_id,
+        config: row.config,
+        linkTargetId: row.link_target_id,
+        createdAt: asDate(row.created_at),
+        updatedAt: asDate(row.updated_at),
+        deletedAt: row.deleted_at === null ? null : asDate(row.deleted_at)
+    } as ContainerRow;
+}
+
+function asDate(value: string | Date): Date {
+    return value instanceof Date ? value : new Date(value);
+}

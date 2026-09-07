@@ -1211,22 +1211,7 @@ export class ContainerService {
     }
 
     private async childCounts(parentIds: readonly string[]): Promise<Map<string, boolean>> {
-        const result = new Map<string, boolean>();
-        if (parentIds.length === 0) {
-            return result;
-        }
-        const rows = await this.db
-            .select({ parentId: containers.parentId, total: count() })
-            .from(containers)
-            .where(and(inArray(containers.parentId, [...parentIds]), isNull(containers.deletedAt)))
-            .groupBy(containers.parentId);
-
-        for (const row of rows) {
-            if (row.parentId) {
-                result.set(row.parentId, row.total > 0);
-            }
-        }
-        return result;
+        return childCounts(this.db, parentIds);
     }
 
     /**
@@ -1280,6 +1265,33 @@ export class ContainerService {
         const after = siblings[index]?.sortKey ?? null;
         return between(before, after);
     }
+}
+
+/**
+ * Which of these parents have a live child — the `hasChildren` every DTO carries.
+ *
+ * A free function rather than a method because the change feed builds DTOs too (ADR 0134) and a
+ * second implementation of this would drift from the sidebar's expander in a way nothing would catch:
+ * a container that claims no children and has some draws no chevron, and the only symptom is a folder
+ * nobody can open.
+ */
+export async function childCounts(db: Database, parentIds: readonly string[]): Promise<Map<string, boolean>> {
+    const result = new Map<string, boolean>();
+    if (parentIds.length === 0) {
+        return result;
+    }
+    const rows = await db
+        .select({ parentId: containers.parentId, total: count() })
+        .from(containers)
+        .where(and(inArray(containers.parentId, [...parentIds]), isNull(containers.deletedAt)))
+        .groupBy(containers.parentId);
+
+    for (const row of rows) {
+        if (row.parentId) {
+            result.set(row.parentId, row.total > 0);
+        }
+    }
+    return result;
 }
 
 export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildren = false): Container {

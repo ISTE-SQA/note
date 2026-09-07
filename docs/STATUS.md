@@ -12095,6 +12095,63 @@ What is still to do, in order: the socket push (rows arriving without being aske
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
 
+## 2026-09-07 — the socket carries four writes, not every route
+
+`app.inject` is gone. The first version of ADR 0138 carried a method and a path and dispatched them
+through the real route stack, which cannot drift from it — a sound argument for a design that was
+still wrong in two ways that only showed up written down. It made **every** write route on the
+instance reachable over a second transport, to save a connection setup on four of them. And it was
+HTTP-shaped: `inject` reports loopback for everything, so the rate limiter had to be handed the
+socket's real address by hand or one account silently got two write budgets, and request ids, audit
+lines and tracing were the same problem waiting.
+
+What replaced it is a registry of four operations — `containerCreate`, `containerUpdate`,
+`containerMove`, `containerDelete` — named in the protocol, so an operation nobody added is a frame
+that does not parse rather than a missing case in a switch. The drift the router protected against
+turned out to be small, because the handlers it stood in for are one line each onto a service: the
+schema is the route's own object out of `@note/protocol`, the ACL is inside `ContainerService`, and
+the error shape is the error handler's own `AppError` branch, extracted rather than restated.
+
+**Narrowing it made a promise keepable that the router version could not make.** An `error` frame now
+means nothing ran; a `response` means it did, refusal included. Every check happens before the one
+call that touches state. That is what lets a client fall back to HTTP with no chance of writing twice
+— and it deleted a list of "codes that mean it did not run" that had been agreed by comment across two
+packages.
+
+Verified in a browser: creating a container from the tree's context menu and renaming it made zero
+HTTP writes, and both are on the server.
+
+### The rest of the migration
+
+- **`containerRoots` comes out of rows.** It was the last container read still keyed by the URL it
+  arrived on, and it only worked because that URL has no query string — a coincidence rather than a
+  design, so a root renamed or shared while the machine was away stayed wrong until it was next
+  online. The model reproduces `ContainerService.roots` without needing to know anything about the
+  ACL: a first copy holds everything the account can read, and a shared folder _inside_ somebody
+  else's tree keeps the real `parent_id` it was given, so "no parent" is exactly the set the route
+  returns.
+- **Plugins read the shell's store.** `containerApi` is one object handed to every plugin by
+  reference and it went straight to the network for every call, with no cache anywhere, while the
+  shell beside it held the row and was being kept current by the push — a calendar drawing thirty
+  entries asked thirty times for containers the window already had. `get` is `ensureContainer` now and
+  `many` checks the store for the whole set before one batch for the rest.
+- **Listings deliberately stay a request.** A level is ordered by the platform's collation and paged
+  by a keyset cursor on it. Answering that from memory would mean a _third_ implementation of the
+  order, in JavaScript, beside the server's SQL and the desktop copy's — and `Intl.Collator` is not
+  Postgres ICU. A folder that sorted one way online and another in a plugin's panel would be worse
+  than the request it saved.
+- **Dead HTTP removed:** `api.me()` and `api.emitNotification()` had no callers at all, and `cacheKey`
+  had become the identity function called at six sites. Three comments still told callers to omit
+  `sort`/`dir` "because the desktop copy keys listings by URL" — half true, and now says which half:
+  the primary path is rows, and it is the _fallback_ for a level the model has not seen to its end
+  that still turns on the URL.
+
+The harness needed one honest change to go with the roots: it pretends the fixture is a root to scope
+itself, and that pretence lived in the response cache, which the shell no longer reads. It now covers
+the model too, with a lifetime that matches the copy rather than the pass.
+
+Green: build, lint, format, server 651, client-side 1782, `test:offline` 23 of 23, browser e2e 149.
+
 ## 2026-09-07 — a write is a frame, and the offline suite stopped racing
 
 Stage 5, and the end of the plan the last four entries have been working through. `request`/`cancel`

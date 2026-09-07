@@ -38,8 +38,6 @@ import type {
     Invite,
     InviteCreateRequest,
     MoveContainerRequest,
-    Notification,
-    NotificationEmitRequest,
     NotificationListResponse,
     NotificationMute,
     Passkey,
@@ -56,6 +54,7 @@ import type {
     ShareOverview,
     SessionSummary,
     SetActiveNodeRequest,
+    SocketWriteOp,
     SortDirection,
     TotpEnrolment,
     UpdateChatRequest,
@@ -68,7 +67,7 @@ import type {
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
 } from "@note/protocol";
-import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, socketRequestMethods, url } from "@note/protocol";
+import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, url } from "@note/protocol";
 import { ref, type Ref } from "vue";
 
 /**
@@ -168,26 +167,23 @@ export interface ApiClientOptions {
     /** Called whenever the session ends involuntarily, so the shell can fall back to the login view. */
     onSessionLost?: () => void;
     /**
-     * The socket, when writes may go over it (ADR 0138).
+     * The socket, for the four writes that may go over it (ADR 0138).
      *
      * Handed in rather than imported: `lib/connection` reaches for `api` to get a token, and a client
      * that imported it back would close a cycle for the sake of one call. Absent means every request
      * goes over `fetch`, which is what the export view, the tests and the desktop all do.
      *
-     * Resolves with the route's own status and JSON — **a refusal resolves**; it rejects only when
-     * there was no answer to be had, and its `retryable` says whether the write may safely be made
-     * again on `fetch`.
+     * Resolves with the operation's own status and JSON — **a refusal resolves**; it rejects only
+     * when there was no answer to be had, and its `retryable` says whether the write may safely be
+     * made again on `fetch`.
      */
     socket?: (
-        method: string,
-        path: string,
+        op: SocketWriteOp,
+        containerId: string | undefined,
         body: unknown,
         signal: AbortSignal | undefined
     ) => Promise<{ status: number; body: unknown }>;
 }
-
-/** The verbs that may go over the socket. Mirrors the protocol's `socketRequestMethods`. */
-const writeMethods = new Set<string>(socketRequestMethods);
 
 interface RequestOptions {
     method?: string;
@@ -274,6 +270,17 @@ export class ApiClient {
             }
         }
 
+        return this.readAnswer<T>(response, options);
+    }
+
+    /**
+     * What an answer means, whichever transport brought it.
+     *
+     * Split out when writes moved onto the socket (ADR 0138): a status and a body have nothing to do
+     * with how they arrived, and a client that read them two ways would be two clients. The 401
+     * refresh stays above this, in {@link request}, because retrying is a transport's business.
+     */
+    private async readAnswer<T>(response: Response, options: RequestOptions = {}): Promise<T> {
         if (response.status === 204) {
             return undefined as T;
         }
@@ -325,10 +332,6 @@ export class ApiClient {
         } finally {
             this.clearSession();
         }
-    }
-
-    async me(): Promise<User> {
-        return this.request<User>("/api/auth/me");
     }
 
     /** Merges a patch into this user's platform preferences and answers with the whole user. */
@@ -555,10 +558,12 @@ export class ApiClient {
                 after: options.after,
                 limit: options.limit,
                 query: options.query,
-                // Left off entirely for the default order rather than sent as `tree`/`asc`, because
-                // the desktop copy keys what it holds by the URL a client asked for (`store/paths.ts`)
-                // — an extra pair of parameters on the ordinary listing would be a cache miss for
-                // every folder the backfill has ever walked.
+                // Left off entirely for the default order rather than sent as `tree`/`asc`. The
+                // primary reason is gone — the desktop answers listings from rows now (ADR 0135), so
+                // the URL no longer decides what it can serve — but its **fallback** for a level the
+                // model has not seen to its end is still the response cache, keyed by the URL the
+                // walk stored it under. Sending two extra parameters on the ordinary listing would
+                // miss every one of those.
                 sort: options.sort === "tree" ? undefined : options.sort,
                 dir: options.dir === "asc" ? undefined : options.dir
             })
@@ -616,11 +621,15 @@ export class ApiClient {
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {
-        return this.request<Container>(url("containerCreate"), { method: "POST", body: request });
+        return this.viaSocket<Container>("containerCreate", undefined, request, () =>
+            this.request<Container>(url("containerCreate"), { method: "POST", body: request })
+        );
     }
 
     async updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container> {
-        return this.request<Container>(url("container", { id }), { method: "PATCH", body: patch });
+        return this.viaSocket<Container>("containerUpdate", id, patch, () =>
+            this.request<Container>(url("container", { id }), { method: "PATCH", body: patch })
+        );
     }
 
     /**
@@ -682,15 +691,19 @@ export class ApiClient {
     }
 
     async moveContainer(id: string, request: MoveContainerRequest): Promise<Container> {
-        return this.request<Container>(url("containerMoveCreate", { id }), {
-            method: "POST",
-            body: request
-        });
+        return this.viaSocket<Container>("containerMove", id, request, () =>
+            this.request<Container>(url("containerMoveCreate", { id }), {
+                method: "POST",
+                body: request
+            })
+        );
     }
 
     /** Soft delete: the container and its subtree go to the trash. */
     async deleteContainer(id: string): Promise<void> {
-        await this.request<void>(url("container", { id }), { method: "DELETE" });
+        await this.viaSocket<void>("containerDelete", id, undefined, () =>
+            this.request<void>(url("container", { id }), { method: "DELETE" })
+        );
     }
 
     async restoreContainer(id: string): Promise<Container> {
@@ -909,14 +922,6 @@ export class ApiClient {
         return this.request<NotificationListResponse>(`/api/notifications${suffix}`);
     }
 
-    /**
-     * Emits one. A plugin's *backend* is the usual caller and uses its service token through the SDK;
-     * this exists for the shell's own notices and for a browser plugin notifying the person looking at
-     * it — with a user token the server refuses to address anybody else.
-     */
-    async emitNotification(request: NotificationEmitRequest): Promise<Notification> {
-        return this.request<Notification>("/api/notifications", { method: "POST", body: request });
-    }
 
     async markNotificationsRead(request: { ids?: string[]; all?: boolean }): Promise<{ unreadCount: number }> {
         return this.request<{ unreadCount: number }>("/api/notifications/read", { method: "POST", body: request });
@@ -1047,11 +1052,6 @@ export class ApiClient {
     // --- internals ---------------------------------------------------------------------------------
 
     private async send(path: string, options: RequestOptions): Promise<Response> {
-        const overSocket = await this.trySocket(path, options);
-        if (overSocket) {
-            return overSocket;
-        }
-
         const headers: Record<string, string> = {};
         if (options.body !== undefined) {
             headers["content-type"] = "application/json";
@@ -1078,46 +1078,32 @@ export class ApiClient {
     }
 
     /**
-     * The write, over the socket, as a `Response` (ADR 0138).
+     * One of the four writes the socket carries, with `fetch` behind it (ADR 0138).
      *
-     * **A `Response` and not a new return type**, because everything {@link request} does afterwards
-     * — refreshing on a 401 and trying again, `204`, mapping a body to `ApiRequestError` — is about a
-     * status and a body and has nothing to do with how they arrived. Building one here means the
-     * socket becomes a transport rather than a second code path, and the day it is switched off
-     * nothing above this line changes.
+     * **Named at each call site rather than sniffed from the path**, which is the whole difference
+     * between this and what it replaced: an operation goes over the socket because a person decided
+     * it should and wrote a schema for it, not because its verb happened to match. Everything else
+     * this client does is untouched and stays on HTTP.
      *
-     * Returns `undefined` when the socket is not a usable transport for this call, and the caller
-     * falls through to `fetch`.
+     * The answer is turned into a `Response` so that what follows — refreshing on a 401 and trying
+     * again, the 204, mapping a body to `ApiRequestError` — is the code that was already there. The
+     * socket is a transport, not a second path, and the day it is switched off nothing above that
+     * line changes.
      */
-    private async trySocket(path: string, options: RequestOptions): Promise<Response | undefined> {
+    private async viaSocket<T>(
+        op: SocketWriteOp,
+        containerId: string | undefined,
+        body: unknown,
+        overHttp: () => Promise<T>
+    ): Promise<T> {
         const socket = this.options.socket;
-        const method = options.method ?? "GET";
-        if (!socket || !writeMethods.has(method)) {
-            return undefined;
-        }
-        /*
-         * Three exclusions, each for its own reason:
-         *
-         * - `skipAuth` is the refresh and the logout: a socket write replays this client's bearer
-         *   token, which is exactly the thing those two calls are about not having.
-         * - `keepalive` is the layout flush during unload. Its whole point is outliving the page, and
-         *   a socket does not.
-         * - `/api/auth/` the protocol refuses anyway; sending a doomed frame to find that out would
-         *   cost a round trip and an error frame.
-         */
-        if (options.skipAuth || options.keepalive || path.startsWith("/api/auth/")) {
-            return undefined;
+        if (!socket) {
+            return overHttp();
         }
 
+        let answer: { status: number; body: unknown };
         try {
-            const answer = await socket(method, path, options.body, options.signal);
-            return new Response(
-                answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body),
-                {
-                    status: answer.status,
-                    headers: answer.body === undefined ? {} : { "content-type": "application/json" }
-                }
-            );
+            answer = await socket(op, containerId, body, undefined);
         } catch (error) {
             // An abort is the caller's own doing and means the call is over, not that the transport
             // failed — retrying it on `fetch` would restart the very thing that was cancelled.
@@ -1133,8 +1119,17 @@ export class ApiClient {
                  */
                 throw new ApiRequestError("network", "Cannot reach the server", 0, { cause: error.message });
             }
-            return undefined;
+            return overHttp();
         }
+
+        const response = new Response(
+            answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body),
+            {
+                status: answer.status,
+                headers: answer.body === undefined ? {} : { "content-type": "application/json" }
+            }
+        );
+        return this.readAnswer<T>(response);
     }
 
     private async parse(response: Response): Promise<unknown> {

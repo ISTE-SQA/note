@@ -337,7 +337,7 @@ export const childrenQuerySchema = z.object({
      * sibling — for every order rather than only for the default.
      *
      * A caller that leaves both off gets exactly the bytes it got before this existed, which is what
-     * keeps the desktop copy's cache keys (`store/paths.ts`) unchanged for the default listing.
+     * keeps the desktop copy's fallback cache keys unchanged for the default listing (ADR 0135).
      */
     sort: z.enum(childrenSorts).default("tree"),
     dir: z.enum(sortDirections).default("asc")

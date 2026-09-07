@@ -196,6 +196,30 @@ export class ContainerModel {
     }
 
     /**
+     * The tops of the trees this account can see (ADR 0135, 0136).
+     *
+     * The last container read that was still keyed by the URL it arrived on, and the odd one out for
+     * no better reason than that its URL has no query string — so the single stale body it kept
+     * happened to be answerable. That is a coincidence rather than a design, and a root renamed or
+     * shared while this machine was away was wrong until the next time it was online.
+     *
+     * Reproduces `ContainerService.roots`: this account's own root first, then whatever is shared
+     * with it at top level, by sort key. A first copy holds every container the account can read
+     * (ADR 0136), and a shared folder *inside* somebody else's tree keeps the real `parent_id` it was
+     * given — which is not null even when the parent itself is unreadable and absent here. So "no
+     * parent" is exactly the set the route returns, without needing to know anything about the ACL.
+     */
+    async roots(ownerId: string | undefined): Promise<Container[]> {
+        const rows = await this.db.query<ContainerRow>(
+            `select * from container c
+             where c.parent_id is null and c.deleted_at is null and c.complete
+             order by (case when c.owner_id = $1 then 0 else 1 end), c.sort_key, c.id`,
+            [ownerId ?? ""]
+        );
+        return rows.map(rowToContainer);
+    }
+
+    /**
      * Every container this copy holds in full, for a snapshot (ADR 0120).
      *
      * `complete` is doing real work here and not only avoiding a null column: a snapshot is *pushed

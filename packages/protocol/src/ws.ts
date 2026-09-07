@@ -88,18 +88,28 @@ export const clientPingSchema = z.object({
     type: z.literal("ping")
 });
 
+export const serverPongSchema = z.object({
+    channel: z.literal("system"),
+    type: z.literal("pong")
+});
+
 /**
- * The methods a socket request may use — **writes, and nothing else** (ADR 0138).
+ * What a socket write may ask for (ADR 0138) — **an allowlist, not a bridge**.
  *
- * `GET` is deliberately absent. Reads are answered from the client's own store since ADR 0135, so a
- * read over the socket would be a third way of asking for something the shell already has; and the
- * ones that are left are the large ones — a document's text, a blob's bytes, a plugin's bundle —
- * which is exactly the traffic a frame budget under `maxPayload` cannot carry and HTTP handles
- * without being asked to. Keeping the verb list to writes is what bounds a frame to something a
- * person typed.
+ * The names are the route catalogue's own (`routes.ts`), so each one greps straight to the HTTP call
+ * it stands for. Four of them, and the number is the point: these are the writes the shell makes
+ * constantly, where a person is waiting and the connection is already open. Everything else — every
+ * administrative route, every setting, every share — stays on HTTP, where it has always been and
+ * where it costs nothing to leave it.
+ *
+ * The earlier design carried a method and a path and dispatched them through the router, which made
+ * *every* write route on the instance reachable over a second transport with its own bookkeeping.
+ * That is a much wider door than anything here needed, and it left the socket path carrying
+ * HTTP-shaped concerns — content types, synthetic addresses — that had to be patched in one at a
+ * time. Adding an operation here is a deliberate act with a schema and a test.
  */
-export const socketRequestMethods = ["POST", "PUT", "PATCH", "DELETE"] as const;
-export type SocketRequestMethod = (typeof socketRequestMethods)[number];
+export const socketWriteOps = ["containerCreate", "containerUpdate", "containerMove", "containerDelete"] as const;
+export type SocketWriteOp = (typeof socketWriteOps)[number];
 
 /**
  * A write, sent over the socket and answered by id (ADR 0138).
@@ -109,30 +119,21 @@ export type SocketRequestMethod = (typeof socketRequestMethods)[number];
  * milestones; it is now one of the two ways a request is answered, the other being
  * {@link serverResponseSchema}.
  *
- * The path is the route, spelled the way HTTP spells it. It is not a route *name* from the catalogue
- * (`routes.ts`) because the server dispatches it through the same stack an HTTP request goes through
- * — same hooks, same validation, same rate limit, same ACL — and that stack takes a URL. Building the
- * URL is still the catalogue's job on the client side; nothing here should ever be hand-written.
+ * **The two answers mean different things, and the difference is load-bearing.** A `response` means
+ * the operation ran — whatever status it carries, including a refusal. An `error` means it did not:
+ * the server refuses before dispatching or not at all. That is what lets a client fall back to HTTP
+ * on an `error` without any risk of making the write twice, and it is a rule the server has to keep
+ * rather than a hint (`ws/requests.ts`).
  */
 export const clientRequestSchema = z.object({
     channel: z.literal("system"),
     type: z.literal("request"),
     /** The client's own id for this call. Echoed as `replyTo` on whatever answers it. */
     id: z.string().min(8).max(64),
-    method: z.enum(socketRequestMethods),
-    /**
-     * An absolute API path, query string included. Constrained here rather than at the handler so
-     * that a frame which could never be dispatched is refused by the protocol: `/api/auth/*` is
-     * excluded because those routes are about establishing a session and read the refresh cookie,
-     * which a socket does not carry — a socket is authenticated by the credential it already holds.
-     */
-    path: z
-        .string()
-        .min(5)
-        .max(2048)
-        .refine((value) => value.startsWith("/api/"), { message: "path must be under /api/" })
-        .refine((value) => !value.startsWith("/api/auth/"), { message: "auth routes are not on the socket" }),
-    /** JSON, as the route's own schema describes it. Absent for a bodiless call such as a delete. */
+    op: z.enum(socketWriteOps),
+    /** The container the operation is about. Absent only for `containerCreate`, which makes one. */
+    containerId: idSchema.optional(),
+    /** The same body the matching HTTP route takes, validated against the same schema. */
     body: z.unknown().optional()
 });
 
@@ -151,20 +152,15 @@ export const clientCancelSchema = z.object({
     id: z.string().min(8).max(64)
 });
 
-/** The answer to a {@link clientRequestSchema}. A failure arrives as {@link serverErrorSchema}. */
+/** The answer to a {@link clientRequestSchema}: the operation ran, and this is what it said. */
 export const serverResponseSchema = z.object({
     channel: z.literal("system"),
     type: z.literal("response"),
     /** The `id` of the request this answers. */
     replyTo: z.string(),
     status: z.number().int().min(100).max(599),
-    /** The route's own JSON. Absent for a `204`, and for a route that answers with nothing. */
+    /** The route's own JSON. Absent for a `204`, which is what a delete answers. */
     body: z.unknown().optional()
-});
-
-export const serverPongSchema = z.object({
-    channel: z.literal("system"),
-    type: z.literal("pong")
 });
 
 export const clientMessageSchema = z.discriminatedUnion("type", [
@@ -211,6 +207,7 @@ export type ClientMessage = z.infer<typeof clientMessageSchema>;
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
 export type ClientHello = z.infer<typeof clientHelloSchema>;
 export type ClientRequest = z.infer<typeof clientRequestSchema>;
+export type ClientCancel = z.infer<typeof clientCancelSchema>;
 export type ServerResponse = z.infer<typeof serverResponseSchema>;
 export type ServerWelcome = z.infer<typeof serverWelcomeSchema>;
 

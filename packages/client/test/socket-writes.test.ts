@@ -2,9 +2,12 @@ import { ApiClient, ApiRequestError } from "@/lib/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Writes over the socket, from the client's side (ADR 0138).
+ * The four writes the socket carries, from the client's side (ADR 0138).
  *
- * Two rules carry the weight here and neither is about the happy path.
+ * Three rules carry the weight here and none is about the happy path.
+ *
+ * **An operation is named, not sniffed.** Only the four go over the socket; everything else this
+ * client does is untouched, and the test for that is a write that is not one of them.
  *
  * **A refusal is an answer.** A 4xx that arrives as a frame has to become the same `ApiRequestError`
  * the identical HTTP call produces, or every caller in the shell grows a second way of reading a
@@ -48,18 +51,35 @@ function clientWith(socket: ReturnType<typeof vi.fn>): ApiClient {
 }
 
 describe("writes over the socket", () => {
-    it("sends a write as a frame, and never asks the network", async () => {
+    it("names the operation, and never asks the network", async () => {
         const socket = vi.fn().mockResolvedValue({ status: 201, body: { id: "made" } });
         const api = clientWith(socket);
 
-        const made = await api.request<{ id: string }>("/api/containers", {
-            method: "POST",
-            body: { type: "directory" }
-        });
+        const made = await api.createContainer({ type: "directory", parentId: "parent" });
 
         expect(made).toEqual({ id: "made" });
-        expect(socket).toHaveBeenCalledWith("POST", "/api/containers", { type: "directory" }, undefined);
+        expect(socket).toHaveBeenCalledWith(
+            "containerCreate",
+            undefined,
+            { type: "directory", parentId: "parent" },
+            undefined
+        );
         expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("carries the container the operation is about", async () => {
+        const socket = vi.fn().mockResolvedValue({ status: 200, body: { id: "abc" } });
+        const api = clientWith(socket);
+
+        await api.updateContainer("abc", { title: "renamed" });
+        await api.moveContainer("abc", { parentId: "elsewhere" });
+        await api.deleteContainer("abc");
+
+        expect(socket.mock.calls.map((call) => [call[0], call[1]])).toEqual([
+            ["containerUpdate", "abc"],
+            ["containerMove", "abc"],
+            ["containerDelete", "abc"]
+        ]);
     });
 
     it("leaves reads alone", async () => {
@@ -72,16 +92,18 @@ describe("writes over the socket", () => {
         expect(fetchMock).toHaveBeenCalledOnce();
     });
 
-    it("leaves the calls a socket cannot stand in for alone", async () => {
+    it("leaves every write that is not one of the four alone", async () => {
         const socket = vi.fn();
         const api = clientWith(socket);
 
-        // The refresh and the logout: a socket write replays the very credential they are about.
+        /*
+         * The point of the allowlist. These are ordinary writes and they stay on HTTP, where they
+         * have always been — the earlier design put every write route in the instance on the socket
+         * because its verb matched, which is a far wider door than anything asked for.
+         */
+        await api.request("/api/layout", { method: "PUT", body: {} });
+        await api.request("/api/containers/abc/restore", { method: "POST" });
         await api.request("/api/auth/logout", { method: "POST", skipAuth: true });
-        // The layout flush during unload, whose whole point is outliving the page.
-        await api.request("/api/layout", { method: "PUT", body: {}, keepalive: true });
-        // And an auth route even without `skipAuth`, which the protocol refuses anyway.
-        await api.request("/api/auth/passkeys", { method: "POST", body: {} });
 
         expect(socket).not.toHaveBeenCalled();
         expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -94,7 +116,7 @@ describe("writes over the socket", () => {
         });
         const api = clientWith(socket);
 
-        const failure = await api.request("/api/containers", { method: "POST", body: {} }).catch((error) => error);
+        const failure = await api.createContainer({ type: "directory", parentId: "p" }).catch((error) => error);
 
         expect(failure).toBeInstanceOf(ApiRequestError);
         expect((failure as ApiRequestError).code).toBe("forbidden");
@@ -108,14 +130,14 @@ describe("writes over the socket", () => {
         const socket = vi.fn().mockResolvedValue({ status: 204, body: undefined });
         const api = clientWith(socket);
 
-        await expect(api.request("/api/containers/abc", { method: "DELETE" })).resolves.toBeUndefined();
+        await expect(api.deleteContainer("abc")).resolves.toBeUndefined();
     });
 
     it("falls back to the network when the frame was never dispatched", async () => {
         const socket = vi.fn().mockRejectedValue(unavailable("the socket is not open", true));
         const api = clientWith(socket);
 
-        await expect(api.request("/api/containers", { method: "POST", body: {} })).resolves.toEqual({ from: "http" });
+        await expect(api.createContainer({ type: "directory", parentId: "p" })).resolves.toEqual({ from: "http" });
         expect(fetchMock).toHaveBeenCalledOnce();
     });
 
@@ -123,7 +145,7 @@ describe("writes over the socket", () => {
         const socket = vi.fn().mockRejectedValue(unavailable("the socket was dropped", false));
         const api = clientWith(socket);
 
-        const failure = await api.request("/api/containers", { method: "POST", body: {} }).catch((error) => error);
+        const failure = await api.createContainer({ type: "directory", parentId: "p" }).catch((error) => error);
 
         /*
          * **The assertion is `fetch`, not the error.** The server may have made the row and lost the
@@ -139,9 +161,7 @@ describe("writes over the socket", () => {
         const socket = vi.fn().mockRejectedValue(new DOMException("Aborted", "AbortError"));
         const api = clientWith(socket);
 
-        const failure = await api
-            .request("/api/containers", { method: "POST", body: {}, signal: new AbortController().signal })
-            .catch((error) => error);
+        const failure = await api.createContainer({ type: "directory", parentId: "p" }).catch((error) => error);
 
         expect((failure as Error).name).toBe("AbortError");
         expect(fetchMock).not.toHaveBeenCalled();

@@ -207,7 +207,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // a URL of its own, so `copy` was a 503 for every reader that is not an editor.
     containerContent: "app",
     containerContents: "app",
-    containerRoots: "copy",
+    containerRoots: "model",
     containerText: "model",
     containerTypes: "copy",
 

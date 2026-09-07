@@ -7,7 +7,7 @@ import {
     type BinaryFrame,
     type ClientMessage,
     type ServerMessage,
-    type SocketRequestMethod
+    type SocketWriteOp
 } from "@note/protocol";
 import { ref, type Ref } from "vue";
 import { randomUUID } from "@note/ui/lib/ids";
@@ -107,12 +107,16 @@ export class SocketUnavailable extends Error {
     /**
      * Whether the write may safely be made again on another transport.
      *
-     * **The only field here that matters, and getting it wrong makes containers in pairs.** True
-     * means the frame was never dispatched — the socket was not open, or the server refused it
-     * before running anything. False means it may have been: a socket that died after the frame
-     * left, silence past the timeout, a server that failed part way. In that case the write may
-     * already have committed, and a fallback to `fetch` would be a second create nobody asked for.
-     * So a failure after dispatch is the caller's to see, not the transport's to paper over.
+     * **Getting this wrong makes containers in pairs**, so it is decided by the protocol rather than
+     * by guessing: an `error` frame means the server refused before running anything (ADR 0138), and
+     * a write that ran always comes back as a `response`, refusal included. So every server refusal
+     * is retryable, and the only things that are not are local: a socket that died with the frame
+     * already gone, and silence past the timeout. In those two the write may have committed, and a
+     * fallback to `fetch` would be a second create nobody asked for.
+     *
+     * An earlier version had the client hold a list of codes that meant "did not run", agreed by
+     * comment across two packages. Narrowing the socket to a registry of four operations is what
+     * made the promise keepable and the list unnecessary.
      */
     readonly retryable: boolean;
 
@@ -122,15 +126,6 @@ export class SocketUnavailable extends Error {
         this.retryable = retryable;
     }
 }
-
-/**
- * Server error codes that are refusals *before* anything is dispatched (`ws/requests.ts`).
- *
- * Listed rather than inferred, because the distinction is not visible in the frame and the cost of
- * assuming wrongly is a duplicated write. Both halves are small and both are commented; a new code
- * that refuses before dispatch belongs here, and one that does not must stay out.
- */
-const refusedBeforeDispatch = new Set(["busy", "unauthorized"]);
 
 export class Connection {
     readonly state: Ref<ConnectionState> = ref("idle");
@@ -310,22 +305,17 @@ export class Connection {
     /**
      * A write, over the socket, answered by id (ADR 0138).
      *
-     * Resolves with whatever the route answered — **a 4xx resolves**, because a refusal is an answer
-     * and the caller has always been the one that reads a status. It rejects only when there was no
-     * answer to be had: no socket, the socket dying underneath it, the caller's own `AbortSignal`, or
-     * silence past {@link requestTimeoutMs}.
+     * Resolves with whatever the operation answered — **a 4xx resolves**, because a refusal is an
+     * answer and the caller has always been the one that reads a status. It rejects only when there
+     * was no answer to be had: no socket, the socket dying underneath it, a server refusal that says
+     * nothing ran, the caller's own `AbortSignal`, or silence past {@link requestTimeoutMs}.
      *
      * Cancellation is cooperative and the frame says so: a `cancel` asks the server to drop the
      * answer, and a write that has already committed stays committed. That is weaker than aborting a
      * `fetch`, and it is the trade this transport makes — the long cancellable calls were reads, and
      * reads are not on this channel.
      */
-    request(
-        method: SocketRequestMethod,
-        path: string,
-        body?: unknown,
-        signal?: AbortSignal
-    ): Promise<SocketAnswer> {
+    request(op: SocketWriteOp, containerId?: string, body?: unknown, signal?: AbortSignal): Promise<SocketAnswer> {
         if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) {
             return Promise.reject(new SocketUnavailable("the socket is not open", true));
         }
@@ -366,8 +356,8 @@ export class Connection {
                 channel: "system",
                 type: "request",
                 id,
-                method,
-                path,
+                op,
+                ...(containerId !== undefined && { containerId }),
                 ...(body !== undefined && { body })
             });
         });
@@ -451,9 +441,7 @@ export class Connection {
                      * resolving, and `api` falls back to HTTP.
                      */
                     if (message.replyTo && this.pending.has(message.replyTo)) {
-                        this.pending
-                            .get(message.replyTo)
-                            ?.reject(new SocketUnavailable(message.message, refusedBeforeDispatch.has(message.code)));
+                        this.pending.get(message.replyTo)?.reject(new SocketUnavailable(message.message, true));
                         break;
                     }
                     logger.warn("server error frame", message.code, message.message);

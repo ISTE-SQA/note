@@ -295,6 +295,80 @@ describe("the container model", () => {
         expect(await model.many([id(7)])).toEqual([]);
     });
 
+    it("names the tops of the trees, this account's own first", async () => {
+        const me = "01a00000-0000-7000-8000-0000000000aa";
+        /*
+         * What `ContainerService.roots` answers: this account's own root, then whatever is shared
+         * with it at top level, by sort key. The shared folder deeper in somebody else's tree is the
+         * one that must **not** appear — it keeps the `parent_id` it was given even though the parent
+         * itself is unreadable and absent here, which is exactly what makes "no parent" the right
+         * question to ask.
+         */
+        projection.absorb(
+            "application/json",
+            Buffer.from(
+                JSON.stringify({
+                    items: [
+                        container({
+                            id: id(2),
+                            parentId: null,
+                            ownerId: "01a00000-0000-7000-8000-0000000000bb",
+                            sortKey: "b0",
+                            title: "Zed"
+                        }),
+                        container({ id: id(1), parentId: null, ownerId: me, sortKey: "z9", title: "Home" }),
+                        container({
+                            id: id(3),
+                            parentId: null,
+                            ownerId: "01a00000-0000-7000-8000-0000000000bb",
+                            sortKey: "a0",
+                            title: "Abe"
+                        }),
+                        container({
+                            id: id(4),
+                            parentId: "01a00000-0000-7000-8000-0000000000ff",
+                            ownerId: "01a00000-0000-7000-8000-0000000000bb"
+                        })
+                    ],
+                    nextCursor: null
+                })
+            ),
+            `/api/containers/${parent}/children?limit=200`
+        );
+        await projection.flush();
+
+        const roots = await model.roots(me);
+
+        // Own root first whatever its sort key says, then the shared ones in the server's order.
+        expect(roots.map((root) => root.title)).toEqual(["Home", "Abe", "Zed"]);
+    });
+
+    it("leaves a deleted root out of the tops", async () => {
+        const me = "01a00000-0000-7000-8000-0000000000aa";
+        projection.absorb(
+            "application/json",
+            Buffer.from(
+                JSON.stringify({
+                    items: [
+                        container({ id: id(1), parentId: null, ownerId: me, title: "Home" }),
+                        container({
+                            id: id(2),
+                            parentId: null,
+                            ownerId: "01a00000-0000-7000-8000-0000000000bb",
+                            title: "Withdrawn",
+                            deletedAt: "2026-09-01T00:00:00.000Z"
+                        })
+                    ],
+                    nextCursor: null
+                })
+            ),
+            `/api/containers/${parent}/children?limit=200`
+        );
+        await projection.flush();
+
+        expect((await model.roots(me)).map((root) => root.title)).toEqual(["Home"]);
+    });
+
     it("round-trips a container through the database unchanged", async () => {
         const original = container({
             id: id(1),

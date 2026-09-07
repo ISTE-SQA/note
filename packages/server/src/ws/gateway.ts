@@ -134,15 +134,6 @@ export async function registerWebSocketGateway(
         let connection: Connection | undefined;
         let service: ServiceConnection | undefined;
         let alive = true;
-        /**
-         * The access token this socket authenticated with, kept because writes replay it (ADR 0138).
-         *
-         * The principal alone is not enough: `inject` runs the real `authenticate` hook, which wants
-         * a bearer token, and handing it a token is what keeps a socket write subject to the same
-         * expiry check as the HTTP call it stands for. Replaced by `reauth`, so a refreshed window
-         * refreshes what its writes are made with.
-         */
-        let credential: string | undefined;
         let requests: SocketRequests | undefined;
 
         /**
@@ -307,7 +298,6 @@ export async function registerWebSocketGateway(
                     }
 
                     clearTimeout(handshakeTimer);
-                    credential = message.accessToken;
                     connection = {
                         socket,
                         clientId: message.clientId,
@@ -320,7 +310,7 @@ export async function registerWebSocketGateway(
                         close: (code, reason) => socket.close(code, reason)
                     };
                     registry.add(connection);
-                    requests = new SocketRequests(app, connection, () => credential, request.ip, log);
+                    requests = new SocketRequests(app, connection, () => connection!.principal, log);
                     log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
                     connection.send({
                         channel: "system",
@@ -383,7 +373,6 @@ export async function registerWebSocketGateway(
                                 sync.detach(owner);
                             }
                             owner.principal = refreshed;
-                            credential = message.accessToken;
                         });
                         return;
                     case "ping":

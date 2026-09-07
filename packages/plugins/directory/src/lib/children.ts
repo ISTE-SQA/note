@@ -48,8 +48,9 @@ export async function loadChildPage(
         limit: pageSize,
         ...(options.after ? { after: options.after } : {}),
         ...(options.query ? { query: options.query } : {}),
-        // Left off for the tree's own order, so the ordinary listing asks the same URL it always has —
-        // which is what the desktop copy has a row for (`store/paths.ts`).
+        // Left off for the tree's own order, so the ordinary listing asks the same URL it always has.
+        // The desktop answers this from rows now (ADR 0135); what still turns on the URL is the
+        // fallback for a level its copy has not seen to its end.
         ...(options.sort && options.sort !== "tree" ? { sort: options.sort } : {}),
         ...(options.dir && options.dir !== "asc" ? { dir: options.dir } : {})
     });

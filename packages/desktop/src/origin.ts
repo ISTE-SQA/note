@@ -10,7 +10,6 @@ import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
 import { servedFromCopy, whyUnavailable } from "./store/offline.js";
 import type { LocalStore } from "./store/store.js";
-import { cacheKey } from "./store/paths.js";
 import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
@@ -269,6 +268,7 @@ export const launchCookie = "note_desktop";
  */
 const containerRoutes = new Set<RouteName>([
     "container",
+    "containerRoots",
     "containerChildren",
     "containerBatch",
     "containerText",
@@ -503,9 +503,22 @@ export class LocalOrigin {
         }
 
         const hasBody = request.method !== "GET" && request.method !== "HEAD";
-        // The key, not the URL: a children listing's `limit` is the caller's preference and must not
-        // split one stored level into three rows nobody reads. See `store/paths.ts`.
-        const path = cacheKey(url.pathname + url.search);
+        /*
+         * **Path and query, and no rewriting of either.**
+         *
+         * There used to be a carve-out here: `limit` was stripped from a children listing's key,
+         * because the sidebar pages by 200 and three plugin views ask for 500, so the same level
+         * was a miss for two callers out of three. It worked and it was a workaround for the shape
+         * of the store rather than a fact about the data — and it only ever covered `limit`, never a
+         * different order or a title filter, which no key rewriting can reach.
+         *
+         * Container reads come out of rows now (`store/model.ts`, ADR 0135), where paging, ordering
+         * and filtering are `where` clauses over a level the copy holds. What is left keyed by URL is
+         * a body whose URL genuinely identifies it — a blob, a plugin's asset — and the listings this
+         * store still answers as the model's fallback. The next person to notice that two URLs mean
+         * the same thing should reach for the model rather than for a key.
+         */
+        const path = url.pathname + url.search;
         const store = this.storeFor(request, url);
 
         // A content-hashed plugin asset cannot have changed, so the cached copy is the answer whether
@@ -857,6 +870,16 @@ export class LocalOrigin {
         await this.options.projection?.flush();
         const id = url.pathname.split("/")[3];
 
+        if (route === "containerRoots") {
+            /*
+             * The tops of the trees, from rows rather than from the body the last online launch
+             * happened to leave in the cache. It was the last container read still keyed by its URL,
+             * and it only worked because that URL has no query string — a coincidence, not a design,
+             * and one that answered a rename or a new share with whatever was true last time.
+             */
+            const roots = await model.roots(this.options.session.user()?.id);
+            return roots.length > 0 && this.answeredJson(response, route, roots);
+        }
         if (route === "container" && id) {
             const container = await model.get(id);
             return container !== undefined && this.answeredJson(response, route, container);
@@ -1465,7 +1488,7 @@ export class LocalOrigin {
         const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
         if (keep) {
             try {
-                store.put(cacheKey(path), { status: 200, contentType, body });
+                store.put(path, { status: 200, contentType, body });
             } catch (error) {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
@@ -1487,7 +1510,7 @@ export class LocalOrigin {
             return;
         }
         try {
-            store.put(cacheKey(path), { status: 200, contentType, body });
+            store.put(path, { status: 200, contentType, body });
         } catch (error) {
             this.options.log.warn({ err: error, path }, "could not keep a response");
         }
@@ -1496,7 +1519,7 @@ export class LocalOrigin {
 
     /** What the copy holds for a path, so a walk can skip fetching what it already has. */
     held(path: string): { body: Buffer; fetchedAt: number } | undefined {
-        const row = this.options.store?.get(cacheKey(path));
+        const row = this.options.store?.get(path);
         return row && { body: row.body, fetchedAt: row.fetchedAt };
     }
 
@@ -1508,7 +1531,7 @@ export class LocalOrigin {
      * restamp every row it touched — telling the eviction that the whole bundle was just used.
      */
     holds(path: string): boolean {
-        return this.options.store?.has(cacheKey(path)) ?? false;
+        return this.options.store?.has(path) ?? false;
     }
 
     private rememberBearer(header: string | null): void {

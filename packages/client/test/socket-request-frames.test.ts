@@ -96,8 +96,8 @@ describe("the request channel", () => {
     it("answers each call with its own answer, whatever order they come back in", async () => {
         const connection = await welcomed();
 
-        const first = connection.request("POST", "/api/containers", { title: "one" });
-        const second = connection.request("PATCH", "/api/containers/abc", { title: "two" });
+        const first = connection.request("containerCreate", undefined, { title: "one" });
+        const second = connection.request("containerUpdate", "abc", { title: "two" });
 
         const sent = requests();
         expect(sent).toHaveLength(2);
@@ -116,7 +116,7 @@ describe("the request channel", () => {
     it("refuses before sending anything when the socket is not open", async () => {
         const connection = new Connection();
 
-        const failure = await connection.request("POST", "/api/containers", {}).catch((error: unknown) => error);
+        const failure = await connection.request("containerCreate", undefined, {}).catch((error: unknown) => error);
 
         expect(failure).toBeInstanceOf(SocketUnavailable);
         // Retryable, and that is the load-bearing half: nothing was dispatched, so `api` may safely
@@ -129,7 +129,7 @@ describe("the request channel", () => {
         const connection = await welcomed();
         const controller = new AbortController();
 
-        const call = connection.request("DELETE", "/api/containers/abc", undefined, controller.signal);
+        const call = connection.request("containerDelete", "abc", undefined, controller.signal);
         const [sent] = requests();
         controller.abort();
 
@@ -144,7 +144,7 @@ describe("the request channel", () => {
 
     it("breaks what a dropped socket was carrying, rather than leaving it unanswered", async () => {
         const connection = await welcomed();
-        const call = connection.request("POST", "/api/containers", {});
+        const call = connection.request("containerCreate", undefined, {});
 
         // What a heartbeat that has run out of patience does: the socket is dropped where it stands.
         socket.emit("close", {});
@@ -164,7 +164,7 @@ describe("the request channel", () => {
     it("passes a refusal on as an answer, and only a transport failure as a break", async () => {
         const connection = await welcomed();
 
-        const refused = connection.request("POST", "/api/containers", {});
+        const refused = connection.request("containerCreate", undefined, {});
         const refusedId = requests()[0]!.id;
         socket.deliver({
             channel: "system",
@@ -176,7 +176,7 @@ describe("the request channel", () => {
         // A 403 is something the server decided, so the promise keeps it: the caller reads statuses.
         await expect(refused).resolves.toMatchObject({ status: 403 });
 
-        const broken = connection.request("POST", "/api/containers", {});
+        const broken = connection.request("containerCreate", undefined, {});
         const brokenId = requests()[1]!.id;
         socket.deliver({
             channel: "system",

@@ -14,7 +14,7 @@ import {
     type ServerResponse
 } from "node:http";
 import type { Socket } from "node:net";
-import { routes, url } from "@note/protocol";
+import { routes, url, type Container } from "@note/protocol";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -570,6 +570,23 @@ export async function startHarness(): Promise<Harness> {
      * reconnecting was therefore about a socket the desktop app does not have — including a fix that
      * measured beautifully here and did nothing at all on the reporter's machine.
      */
+    /**
+     * The real model, with one answer this suite has to be able to scope.
+     *
+     * `pretendRoots` is how every spec here keeps a pass inside its fixture: the walk asks the server
+     * what the roots are, and this stands in front of that. Since ADR 0135 the *shell* asks the model
+     * rather than the response cache, and the model holds the signed-in account's real roots the
+     * moment anybody signs in — so without this the tree offline draws the instance's Home, whose
+     * children were never copied, instead of the fixture that was.
+     *
+     * Only `roots` is overridden, and only while a pass is scoping itself. Everything else — the
+     * levels, the batches, the text — is the real model answering out of the real rows, which is the
+     * whole point of the suite.
+     */
+    const realModel = new ContainerModel(database);
+    const scopedModel = Object.create(realModel) as ContainerModel;
+    scopedModel.roots = async (ownerId) => (copiedRoots as Container[] | undefined) ?? realModel.roots(ownerId);
+
     const gateway = new SyncGateway({
         session,
         documents,
@@ -599,7 +616,7 @@ export async function startHarness(): Promise<Harness> {
         containers,
         gateway,
         projection,
-        model: new ContainerModel(database),
+        model: scopedModel,
         search: new LocalSearch(database),
         // The same wiring as `main.ts`, down to where the answer comes from: which actions may wait is
         // the plugin's own declaration, read out of the registry the copy is holding. Without this the
@@ -621,6 +638,16 @@ export async function startHarness(): Promise<Harness> {
      * which is what keeps the walk inside the fixture instead of copying the whole dev instance.
      */
     let pretendRoots: unknown[] | undefined;
+    /**
+     * The same roots, for as long as the copy they scoped exists.
+     *
+     * {@link pretendRoots} is cleared the moment a pass ends, because it stands in for the *server's*
+     * answer and the walk is the only thing that asks. This one is what the **shell** sees, and it has
+     * to outlive the pass exactly as the row `local.keep` writes below does — the specs read the tree
+     * long after the copy was made. Two variables rather than one lifetime for both: a pass that
+     * pretended for the whole spec would have the walk scoping itself on the next tick as well.
+     */
+    let copiedRoots: unknown[] | undefined;
 
     /**
      * The two answers this suite substitutes for the server's, whichever door the walk comes through.
@@ -851,6 +878,7 @@ export async function startHarness(): Promise<Harness> {
             store.setMeta("backfill.walk", "0");
             store.setMeta("backfill.shares", "");
             pretendRoots = from;
+            copiedRoots = from;
             // Seeded as well as answered. The walk reads the server for this now, so the seed is not
             // what scopes the pass any more — but the *shell* has already cached the instance's real
             // roots by signing in, and leaving that row in place would have the sidebar draw the
@@ -884,6 +912,7 @@ export async function startHarness(): Promise<Harness> {
          */
         catchUp: async (from) => {
             pretendRoots = from;
+            copiedRoots = from;
             try {
                 backfill.start();
                 for (let i = 0; i < 600; i += 1) {

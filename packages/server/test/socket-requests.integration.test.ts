@@ -11,10 +11,11 @@ import { buildApp, type App } from "../src/http/app.js";
 /**
  * Writes over the socket (ADR 0138).
  *
- * The claim is that a write sent as a frame is the *same* write — same routing, same validation, same
- * ACL, same status — and that the answer reaches the one connection that asked for it. So the
- * assertions are mostly about sameness: what a stranger is told, what a malformed body is told, and
- * what a second socket is not told.
+ * Two claims. That a write sent as a frame is the *same* write — same schema, same ACL, same status
+ * as the HTTP route it stands for, because it shares all three rather than restating them. And the
+ * invariant the client's fallback depends on: **an `error` frame means nothing ran, a `response`
+ * means it did**, refusal included. A server that broke that rule would have clients making some
+ * writes twice, and nothing else in the system would notice.
  */
 
 const prefix = `sockreq-${Date.now()}`;
@@ -167,8 +168,7 @@ describe("writes over the socket", () => {
                 channel: "system",
                 type: "request",
                 id: requestId,
-                method: "POST",
-                path: "/api/containers",
+                op: "containerCreate",
                 body: { type: "directory", parentId: rootId, title: "Made over the socket" }
             });
 
@@ -200,8 +200,7 @@ describe("writes over the socket", () => {
                 channel: "system",
                 type: "request",
                 id: requestId,
-                method: "POST",
-                path: "/api/containers",
+                op: "containerCreate",
                 body: { type: "directory", parentId: rootId, title: "For one socket only" }
             });
 
@@ -231,8 +230,7 @@ describe("writes over the socket", () => {
                 channel: "system",
                 type: "request",
                 id: id(),
-                method: "POST",
-                path: "/api/containers",
+                op: "containerCreate",
                 body: { type: "directory", parentId: rootId, title: "Not yours" }
             });
             // The ACL is the route's, reached through the route: not 200, and not a socket-level
@@ -250,18 +248,41 @@ describe("writes over the socket", () => {
         }
     });
 
-    it("validates the body the way the route does, rather than accepting it and failing later", async () => {
+    it("refuses a body the route's schema rejects, and says nothing ran", async () => {
         const client = await connect(owner.token);
         try {
             const answer = await client.ask({
                 channel: "system",
                 type: "request",
                 id: id(),
-                method: "POST",
-                path: "/api/containers",
+                op: "containerCreate",
                 body: { type: "directory" }
             });
-            expect(answer.status).toBe(400);
+            /*
+             * **An `error`, not a 400 `response`** — the distinction the client's fallback rests on.
+             * The schema is the route's own object out of `@note/protocol`, so what is rejected here
+             * is what the HTTP call rejects; the difference is only that this one can promise the
+             * caller nothing happened.
+             */
+            expect(answer.type).toBe("error");
+            expect(answer.code).toBe("bad_request");
+        } finally {
+            client.close();
+        }
+    });
+
+    it("refuses an operation with no container, without touching anything", async () => {
+        const client = await connect(owner.token);
+        try {
+            const answer = await client.ask({
+                channel: "system",
+                type: "request",
+                id: id(),
+                op: "containerUpdate",
+                body: { title: "nowhere" }
+            });
+            expect(answer.type).toBe("error");
+            expect(answer.code).toBe("bad_request");
         } finally {
             client.close();
         }
@@ -279,8 +300,8 @@ describe("writes over the socket", () => {
                 channel: "system",
                 type: "request",
                 id: id(),
-                method: "DELETE",
-                path: `/api/containers/${made.id}`
+                op: "containerDelete",
+                containerId: made.id
             });
             expect(answer.status).toBe(204);
             expect(answer.body).toBeUndefined();
@@ -298,8 +319,7 @@ describe("writes over the socket", () => {
                 channel: "system",
                 type: "request",
                 id: requestId,
-                method: "POST",
-                path: "/api/containers",
+                op: "containerCreate",
                 body: { type: "directory", parentId: rootId, title }
             });
             // In the same breath, which is the only way to be inside the round trip the write costs.
@@ -325,31 +345,28 @@ describe("writes over the socket", () => {
         }
     });
 
-    it("will not carry a read, or a route that establishes a session", async () => {
+    it("carries the four operations and nothing else", async () => {
         const client = await connect(owner.token);
         try {
             for (const frame of [
-                { channel: "system", type: "request", id: id(), method: "GET", path: "/api/containers/roots" },
-                {
-                    channel: "system",
-                    type: "request",
-                    id: id(),
-                    method: "POST",
-                    path: "/api/auth/login",
-                    body: { email: owner.email, password }
-                }
+                // A read. Reads are local since ADR 0135; the ones left are large and belong on HTTP.
+                { channel: "system", type: "request", id: id(), op: "containerChildren" },
+                // An ordinary write that is simply not on the allowlist.
+                { channel: "system", type: "request", id: id(), op: "containerRestore", containerId: rootId },
+                // And the shape the first version of this channel took, which is now nothing at all.
+                { channel: "system", type: "request", id: id(), method: "POST", path: "/api/containers", body: {} }
             ]) {
                 client.send(frame);
             }
             await new Promise((resolve) => setTimeout(resolve, 400));
 
             /*
-             * Refused by the envelope, before anything is dispatched: both are `bad_frame` rather
-             * than a status, because the protocol's own schema is what says a socket does not carry
-             * reads and does not carry the routes that read the refresh cookie.
+             * Refused by the envelope, before the server has a handler to look for: `op` is an enum
+             * of four in `@note/protocol`, so an operation nobody added is not a missing case in a
+             * switch, it is a frame that does not parse.
              */
             const refusals = client.frames.filter((frame) => frame.type === "error" && frame.code === "bad_frame");
-            expect(refusals).toHaveLength(2);
+            expect(refusals).toHaveLength(3);
             expect(client.frames.some((frame) => frame.type === "response")).toBe(false);
         } finally {
             client.close();

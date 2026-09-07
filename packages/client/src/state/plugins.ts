@@ -498,17 +498,63 @@ const containerApi: ContainerApi = {
      * to a plugin asking "does this container exist?". The calendar answered "yes, that invitation is
      * this event of yours" for an event somebody had deleted, and the message drew a broken box.
      */
-    async get(id) {
-        const container = await api.getContainer(id);
-        if (container.deletedAt) {
-            throw new Error("That container has been deleted");
-        }
-        return container;
-    },
+    /*
+     * **Out of the shell's own store, and only then off the wire** (ADR 0135, 0137).
+     *
+     * This object is handed to every plugin by reference, so where it reads from is the transport for
+     * all of them at once — and it was a round trip *per call*, with no cache anywhere, while the
+     * shell beside it already held the row and was being kept current by the push. A calendar drawing
+     * thirty entries asked thirty times for containers the window had in memory.
+     *
+     * `ensureContainer` is the shell's own reader and carries the rule with it: a soft-deleted row is
+     * readable on purpose and is not a container anybody may be handed, so it throws rather than
+     * returning one. That check used to be duplicated here and is now where it belongs.
+     */
+    get: (id) => ensureContainer(id),
+    /**
+     * Listings stay a request, deliberately.
+     *
+     * A level is ordered by the platform's collation and paged by a keyset cursor on it, and the
+     * shell holds no ordering of its own — answering this from memory would mean a *third*
+     * implementation of that order, in JavaScript, next to the server's SQL and the desktop copy's.
+     * `Intl.Collator` is not the same thing as Postgres ICU, and a folder that sorted one way online
+     * and another in a plugin's panel would be worse than the request it saved. The shell's tree
+     * already serves repeat reads of a level from memory; what is left here is the first one.
+     */
     children: (id, options) => api.listChildren(id, options ?? {}),
     content: (id) => api.getContent(id),
     contents: (ids) => api.getContents(ids),
-    many: (ids) => api.getContainers(ids),
+    /**
+     * The same store first, then **one** batch for whatever is left.
+     *
+     * The store lookup happens for the whole set before anything is fetched, deliberately: asking per
+     * id — even through a helper that reads the cache first — turns a set of thirty into thirty
+     * requests the moment the cache is cold, which is the shape this method exists to avoid (ADR
+     * 0059). A set is also allowed to come back short: the batch route answers with what the caller
+     * may read, so "not yours" is an id missing from the map rather than an error.
+     */
+    many: async (ids) => {
+        const answer = new Map<string, Container>();
+        const missing: string[] = [];
+        for (const id of ids) {
+            const known = containersById.get(id);
+            if (known) {
+                answer.set(id, known);
+            } else {
+                missing.push(id);
+            }
+        }
+        if (missing.length > 0) {
+            for (const [id, container] of await api.getContainers(missing)) {
+                // Soft-deleted rows are readable and are not containers anybody may be handed — the
+                // same rule `ensureContainer` and `cache` keep, applied to the set.
+                if (!container.deletedAt) {
+                    answer.set(id, container);
+                }
+            }
+        }
+        return answer;
+    },
     create: (request) => api.createContainer(request),
     update: (id, patch) => api.updateContainer(id, patch),
     move: (id, request) => api.moveContainer(id, request),

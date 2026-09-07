@@ -77,6 +77,30 @@ export function registerErrorHandler(app: FastifyInstance): void {
 }
 
 /**
+ * What an error becomes, for a transport that is not HTTP (ADR 0138).
+ *
+ * **The same mapping the handler above uses**, for the branch a socket write can actually reach: the
+ * services throw `AppError` and nothing else, so a container write refused over the socket answers
+ * with the status, code and message the identical HTTP call would produce. Extracted rather than
+ * reimplemented — an error shape that agreed with the contract on one transport and not the other
+ * would be worse than either transport not existing.
+ *
+ * Anything that is not an `AppError` is somebody's bug, not the caller's, and is a 500 here as it is
+ * there. The caller logs it; this only says what to send.
+ */
+export function answerFor(error: unknown): { status: number; body: ApiError } {
+    if (error instanceof AppError) {
+        return {
+            status: error.statusCode,
+            body: {
+                error: { code: error.code, message: error.message, ...(error.details && { details: error.details }) }
+            }
+        };
+    }
+    return { status: 500, body: { error: { code: "internal", message: "Internal server error" } } };
+}
+
+/**
  * `Retry-After` for a rate-limited response, in seconds. Automated callers — plugin services above
  * all — honour it exactly, so it is capped below a minute: a client that parks for longer than that
  * is indistinguishable from one that has hung, and the rate limiter's window is a minute anyway.

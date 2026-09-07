@@ -1,7 +1,7 @@
 import { ApiClient, ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { runningInDesktop } from "@/lib/window-controls";
-import type { AuthResult, SocketRequestMethod, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
+import type { AuthResult, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
 import { computed, readonly, ref, shallowRef } from "vue";
 
 /**
@@ -30,14 +30,12 @@ export const api = new ApiClient({
      * Imported lazily so `lib/connection` is not pulled into the export view or any test that only
      * wants an API client, and so this module does not close an import cycle with it.
      */
-    socket: (method, path, body, signal) => {
+    socket: (op, containerId, body, signal) => {
         if (runningInDesktop()) {
             // Falls through to `fetch`, which in that app is this machine's own origin.
             return Promise.reject(new Error("the desktop writes through its local origin"));
         }
-        return import("@/lib/connection").then(({ connection }) =>
-            connection.request(method as SocketRequestMethod, path, body, signal)
-        );
+        return import("@/lib/connection").then(({ connection }) => connection.request(op, containerId, body, signal));
     },
     onSessionLost() {
         // Something invalidated the session out from under us (revoked device, expired refresh

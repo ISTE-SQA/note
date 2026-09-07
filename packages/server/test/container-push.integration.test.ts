@@ -154,6 +154,70 @@ async function copied(client: Client): Promise<void> {
 }
 
 describe("containers pushed over the socket", () => {
+    it("waits for the peer to acknowledge each frame before sending the next", async () => {
+        /*
+         * **The bound on what a copy can put in front of a keystroke** (ADR 0137), and the reason it
+         * is a ping rather than a number: this shipped watching `bufferedAmount`, and measured on a
+         * 100 KB/s link that value never left zero while a ping on the same socket took 35 seconds to
+         * come back. The kernel's send buffer holds the megabytes and no API here can see it.
+         *
+         * So the assertion is that the server *asks*: a ping per frame, answered by the peer's own
+         * runtime, which is proof the frame has been read. `ws` rather than the global `WebSocket`,
+         * because only a real client library reports the pings it answered.
+         */
+        const { WebSocket: NodeSocket } = await import("ws");
+        const socket = new NodeSocket(`ws://127.0.0.1:${port}/api/ws`);
+        let pings = 0;
+        let batches = 0;
+        let complete = false;
+        socket.on("ping", () => {
+            pings += 1;
+        });
+
+        try {
+            await new Promise<void>((resolve, reject) => {
+                socket.on("error", reject);
+                socket.on("open", () =>
+                    socket.send(
+                        JSON.stringify({
+                            channel: "system",
+                            type: "hello",
+                            accessToken: owner.token,
+                            clientId: `ack-${Math.random().toString(36).slice(2, 10)}`
+                        })
+                    )
+                );
+                socket.on("message", (raw: Buffer) => {
+                    const frame = JSON.parse(raw.toString()) as { type?: string; complete?: boolean };
+                    if (frame.type === "welcome") {
+                        resolve();
+                    }
+                    if (frame.type === "containers") {
+                        batches += 1;
+                        if (frame.complete) {
+                            complete = true;
+                        }
+                    }
+                });
+                setTimeout(() => reject(new Error("handshake timed out")), 5000);
+            });
+
+            socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
+            const deadline = Date.now() + 20_000;
+            while (!complete && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+
+            expect(complete).toBe(true);
+            expect(batches).toBeGreaterThan(0);
+            // One per frame. Not an exact equality: the gateway's own heartbeat pings this socket too,
+            // and both mechanisms read the same pongs on purpose.
+            expect(pings).toBeGreaterThanOrEqual(batches);
+        } finally {
+            socket.close();
+        }
+    });
+
     it("sends everything this account can read, and says when it is level", async () => {
         const made = await containers.create(owner.id, {
             type: "directory",

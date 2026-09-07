@@ -34,29 +34,42 @@ import type { Logger } from "../logger.js";
  * that assumption: without a bound, the entire copy is written into the send buffer as fast as the
  * loop can run, and every CRDT delta queued behind it waits for the buffer to drain.
  *
- * So the loop watches {@link WebSocket.bufferedAmount} and stops while it is above
- * {@link bufferedCeiling}. That number is the latency budget, not a memory limit: whatever is in the
- * buffer is what a keystroke has to get behind, so at 64 KiB a live frame waits about 50 ms on a
- * 10 Mbit link and 5 ms on 100 Mbit. A megabyte would be 800 ms on the same link, which is the
- * difference between an app that feels normal while it is copying and one that does not.
+ * ### The bound is an acknowledgement, because `bufferedAmount` is not one
+ *
+ * This watched {@link WebSocket.bufferedAmount} against a 64 KiB ceiling, and the reasoning was that
+ * whatever is in the buffer is what a keystroke has to get behind. **Measured, that number never
+ * moved.** A copy of about five megabytes to a client on a 100 KB/s link took 51 seconds, and across
+ * the whole of it `bufferedAmount` read `0` and the loop never waited once — while a `ping` on the
+ * same socket took **35 seconds** to come back, against 5 ms on an idle one.
+ *
+ * The reason is that `bufferedAmount` counts what *this process* has queued, and this process had
+ * queued nothing: the kernel's send buffer accepted every write. Megabytes sit there, beneath
+ * anything the library can see, and only once the kernel pushes back does Node begin to buffer and
+ * the number begin to mean something. On loopback that threshold is several megabytes; on a real
+ * link it is smaller, and either way it is not a latency budget anybody chose.
+ *
+ * So the loop asks the **peer** instead. After each frame it sends a WebSocket ping and waits for the
+ * pong, which is returned only after the peer has read everything sent before it — a genuine
+ * end-to-end acknowledgement, in the protocol every client already implements, with no frame of ours
+ * to negotiate. What can be ahead of a live frame is then one batch rather than a whole workspace.
  *
  * It is deliberately **not** a two-lane send queue. Live frames are sent synchronously by their own
- * paths, so the only thing that can delay one is bytes already handed to the socket — which is
- * exactly what this bounds. A queue would add a scheduler to achieve what a ceiling achieves by
- * arithmetic.
+ * paths, so the only thing that can delay one is bytes already in flight — which is exactly what this
+ * bounds. A queue would add a scheduler to achieve what one round trip achieves by arithmetic.
  */
 
 /**
- * How much may sit in a socket's send buffer before the push waits. See the class comment: this is a
- * latency budget for everything else on the socket, not a memory limit.
+ * How long to wait for the peer to acknowledge a frame before sending the next.
+ *
+ * Generous, because it is not a health check — the gateway's own heartbeat is that, and it runs on
+ * the same pings. This only paces the copy: a peer that has not answered in this long is either very
+ * slow or gone, and in both cases carrying on is the wrong thing for whatever else is on the socket.
+ * A copy against a peer that never answers still completes, one batch per {@link ackTimeoutMs}.
  */
-const bufferedCeiling = 64 * 1024;
-
-/** How long to wait before looking at the buffer again. Short enough not to throttle a fast link. */
-const drainPollMs = 25;
+const ackTimeoutMs = 10_000;
 
 /**
- * How long the push will wait for a socket that never drains before giving up on it.
+ * How long the push will wait for a socket that never acknowledges before giving up on it.
  *
  * A client that has stopped reading is not distinguishable from a slow one except by how long it goes
  * on doing it. Ending the push rather than the socket is deliberate: the client still has whatever it
@@ -154,6 +167,7 @@ export class ContainerPush {
     private async pushEverything(connection: Connection, userId: string): Promise<number> {
         let after: string | undefined;
         let watermark: number | undefined;
+        const quiet = { since: 0 };
         let sent = 0;
 
         for (let round = 0; round < maxRounds; round += 1) {
@@ -165,11 +179,12 @@ export class ContainerPush {
 
             for (const [index, batch] of chunk(page.rows, rowsPerFrame).entries()) {
                 const lastOfPage = index === Math.ceil(page.rows.length / rowsPerFrame) - 1;
-                if (!(await this.drained(connection))) {
-                    return sent;
-                }
                 connection.sendRaw(this.frame({ rows: batch, watermark, complete: last && lastOfPage }));
                 sent += batch.length;
+                // After the frame, not before it: what is being bounded is what is in flight.
+                if (!(await this.acknowledged(connection, quiet))) {
+                    return sent;
+                }
             }
             // A page with nothing in it still has to be answered, or a reader with nothing readable
             // waits for a `complete` that never comes.
@@ -188,6 +203,7 @@ export class ContainerPush {
     private async pushChanges(connection: Connection, userId: string, since: number): Promise<number> {
         let watermark = since;
         let sent = 0;
+        const quiet = { since: 0 };
 
         for (let round = 0; round < maxRounds; round += 1) {
             const changes = await this.feed.since(userId, watermark, rowsPerRead);
@@ -196,9 +212,6 @@ export class ContainerPush {
 
             const batches = chunk(rows, rowsPerFrame);
             for (const [index, batch] of batches.entries()) {
-                if (!(await this.drained(connection))) {
-                    return sent;
-                }
                 const lastOfPage = index === batches.length - 1;
                 connection.sendRaw(
                     this.frame({
@@ -212,6 +225,9 @@ export class ContainerPush {
                     })
                 );
                 sent += batch.length;
+                if (!(await this.acknowledged(connection, quiet))) {
+                    return sent;
+                }
             }
             if (batches.length === 0) {
                 connection.sendRaw(
@@ -250,31 +266,84 @@ export class ContainerPush {
     }
 
     /**
-     * Waits until the socket's send buffer is small enough to add to, or says it has given up.
+     * Waits for the peer to say it has read what was sent, or says it has given up.
      *
-     * The first `bufferedAmount` check in this repository — `grep` found none before this — which is
-     * why the comment on {@link bufferedCeiling} is longer than the code. Returns false when the
-     * socket has closed or has stopped draining for {@link drainGiveUpMs}, and the caller stops
-     * pushing rather than closing the socket: what the client has applied is still good, and asking
-     * again is one frame.
+     * **A WebSocket ping, and the pong is the acknowledgement.** A pong is returned only after the
+     * peer has read the ping, and a ping is read only after everything sent before it — so a pong is
+     * proof that the previous frame has left the wire and been taken in. Nothing in this repository
+     * can learn that any other way: `bufferedAmount` is this process's own queue, and the kernel's
+     * send buffer sits underneath it holding megabytes that no API here exposes. See the class
+     * comment for what that cost when this was a `bufferedAmount` ceiling.
+     *
+     * Using the protocol's own ping rather than a frame of ours is what makes this work against every
+     * client that already exists: answering a ping is the runtime's job, not the application's, so
+     * there is nothing to negotiate and nothing an older peer can fail to implement.
+     *
+     * Returns false when the socket has closed or has not answered for {@link drainGiveUpMs}, and the
+     * caller stops pushing rather than closing the socket: what the client has applied is still good,
+     * and asking again is one frame.
      */
-    private async drained(connection: Connection): Promise<boolean> {
+    private async acknowledged(connection: Connection, quiet: { since: number }): Promise<boolean> {
         const socket = connection.socket;
-        const deadline = Date.now() + drainGiveUpMs;
-        while (socket.bufferedAmount > bufferedCeiling) {
-            if (socket.readyState !== socket.OPEN) {
-                return false;
-            }
-            if (Date.now() > deadline) {
-                this.log.warn(
-                    { userId: connection.principal.userId, buffered: socket.bufferedAmount },
-                    "a socket stopped draining; abandoning the container push"
-                );
-                return false;
-            }
-            await new Promise((resolve) => setTimeout(resolve, drainPollMs));
+        if (socket.readyState !== socket.OPEN) {
+            return false;
         }
-        return socket.readyState === socket.OPEN;
+
+        const answered = await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const done = (value: boolean) => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                socket.off("pong", onPong);
+                socket.off("close", onClose);
+                resolve(value);
+            };
+            const onPong = () => done(true);
+            const onClose = () => done(false);
+            /*
+             * The gateway's heartbeat pings this socket too, and its pongs land here as well — which
+             * is harmless and slightly helpful: either way the peer has read up to that point, which
+             * is the only thing being asked. Listening rather than owning the ping is what keeps the
+             * two mechanisms from having to know about each other.
+             */
+            const timer = setTimeout(() => done(false), ackTimeoutMs);
+            socket.on("pong", onPong);
+            socket.on("close", onClose);
+            socket.ping();
+        });
+
+        if (answered) {
+            quiet.since = 0;
+            return socket.readyState === socket.OPEN;
+        }
+        if (socket.readyState !== socket.OPEN) {
+            return false;
+        }
+        /*
+         * **Slow is not gone, and the two need telling apart.**
+         *
+         * One unanswered ping is a peer on a bad link, and it still deserves its copy — one batch per
+         * {@link ackTimeoutMs}, which is slow but finishes. A peer that has answered nothing for
+         * {@link drainGiveUpMs} is a socket that is open and dead, and carrying on would hold this
+         * loop for hours against a client that will never read any of it. So the silence is timed
+         * from when it started rather than counted per ping.
+         */
+        quiet.since ||= Date.now();
+        if (Date.now() - quiet.since > drainGiveUpMs) {
+            this.log.warn(
+                { userId: connection.principal.userId },
+                "a socket stopped acknowledging; abandoning the container push"
+            );
+            return false;
+        }
+        this.log.info(
+            { userId: connection.principal.userId },
+            "a socket is slow to acknowledge; pacing the container push"
+        );
+        return true;
     }
 }
 

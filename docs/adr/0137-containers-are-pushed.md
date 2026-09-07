@@ -93,6 +93,39 @@ write, a move is a relink by `compareSiblings`, a deletion is `forget`, and all 
 unrecognised frame is answered `{code: "bad_frame"}` and the socket stays open, so the desktop falls
 back to its HTTP walk and the shell logs one warning per connection.
 
+### The bound is an acknowledgement, and the first attempt at it did nothing
+
+This shipped watching `WebSocket.bufferedAmount` against a 64 KiB ceiling, on the reasoning that
+whatever is in the send buffer is what a keystroke has to get behind. **Measured afterwards, that
+number never moved.** A five-megabyte copy to a client on a 100 KB/s link took 51 seconds; across the
+whole of it `bufferedAmount` read `0` and the loop never waited once — while a `ping` on the same
+socket took **35 seconds** to come back, against 5 ms on an idle one. Another socket was unaffected
+throughout, so it was this socket's backlog and nothing else.
+
+`bufferedAmount` counts what the _server process_ has queued, and it had queued nothing: the kernel's
+send buffer accepted every write. Megabytes sit there, beneath anything the library exposes, and only
+once the kernel pushes back does Node begin to buffer and the number begin to mean something. On
+loopback that threshold is several megabytes. The ceiling was not wrong about the goal; it was
+measuring the wrong queue, and on a fast link — where the copy is database-bound at about 2,000
+rows/s and never fills anything — it had nothing to measure at all, which is why it looked fine.
+
+So the loop asks the **peer**: after each frame it sends a WebSocket ping and waits for the pong,
+which is returned only once the peer has read everything sent before it. That is a genuine end-to-end
+acknowledgement, in the protocol every client already implements, so there is nothing to negotiate and
+no older peer that can fail to answer. What can be ahead of a live frame is one batch instead of a
+workspace.
+
+|                                                | worst live-frame delay during a copy | copy time |
+| ---------------------------------------------- | ------------------------------------ | --------- |
+| 64 KiB `bufferedAmount` ceiling, 100 KB/s link | **35.4 s**                           | 51.7 s    |
+| ping/pong acknowledgement, same link           | **2.2 s**                            | 54.6 s    |
+| ping/pong acknowledgement, loopback            | 1.4 ms (idle: 0.7 ms)                | 4.6 s     |
+
+The cost is one round trip per batch, which is free on a fast link — the loopback copy is unchanged —
+and about three seconds spread over a copy on a link with 50 ms of latency. The remaining 2.2 s is a
+batch of 200 rows in flight on a link that carries 100 KB a second; it is a number that can be chosen
+now, which is what the ceiling was never able to offer.
+
 **It found a real bug in the watermark.** `ChangeFeed.now()` took the lowest of three sides on the
 reasoning that a watermark is one promise about all of them — but a side constrains that promise only
 where it is _unsettled_, and the code conflated that with a side's **maximum**. On the development

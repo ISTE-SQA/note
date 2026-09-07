@@ -12140,6 +12140,47 @@ the end of a long session. The fix is the same one, and ADR 0139 records how.
 
 Green: build, lint, format, server 652, `test:offline` 24 of 24.
 
+## 2026-09-08 — the row push was single-instance
+
+Found by answering a question rather than by a test: does an open desktop app track other devices
+live, or only every few hours? It tracks them live — container rows arrive on the socket and are
+applied to PGlite at once, and a document that changes is named on the feed and `adopt`ed, so the
+CRDT reconcile pulls its body without anybody opening it. The six-hour figure belongs to the
+**backfill walk**, which now carries only what the push does not: bodies of documents that have not
+changed since your watermark and were never copied, blob bytes, and the §5 text projection — and it
+runs once per launch regardless of the gate.
+
+**The gap the question uncovered.** `ContainerPush.announce` was wired to `ContainerService.onChange`,
+an in-process emitter, and iterated the local connection registry. What crossed the Redis bus was the
+older `containerChanged` **nudge**, not the row. At `server_replicas: 1` — the default — nothing was
+wrong. At 2, a reader attached to the instance that did not make the change would have been told
+something changed and never sent what it changed to: a browser stale until it reconnected, a desktop
+copy stale until its next backfill pass, hours later. It was harmless while the shell re-fetched on
+the nudge and stopped being harmless when reads moved into the client's own store (ADR 0135), because
+the row is now the delivery rather than a hint that one is available.
+
+Closed as the second half of the fan-out the hub already does for presence and CRDT deltas. The bus
+never delivers to its own publisher, so `containerService.onChange` is exactly the local half and
+`SyncHub.onContainerChanged` exactly the remote one, and neither can double the other. The change
+kind is narrowed rather than cast on the way through: a rolling upgrade means the publishing instance
+need not be this build, and a kind this one has never heard of is not something it can decide a push
+for. Three tests on the branch and one that drives the real seam on a live socket — create a
+container, rename it straight in the database so the local listener cannot fire, and assert the new
+title arrives. It fails with the wiring removed. ADR 0137 amended.
+
+**Also fixed, and not mine:** `survival.test.ts` asserted a rate-limit wait of exactly 38,000 ms, and
+the value is a real-clock subtraction — `read` stores `Date.now() + 37s`, `untilReset` takes
+`resetAt - Date.now()`. A millisecond between the two makes it 37,999 and the gate red for nothing.
+Now a range.
+
+**The desktop release needed nothing.** 1.0.0 win-x64 is published and current: the artefact in
+`dist/desktop` has the same sha512 as the published row and as the 130,611,712 bytes downloaded
+through the update route, and it was built five minutes _after_ `f55824ff`, the last commit to touch
+`packages/desktop`. Everything since is `packages/client` and `packages/server`, neither of which the
+app bundles — the shell comes from the server (ADR 0039).
+
+Green: build, lint, format, e2e, server 658, the workspace unit suites, `test:offline` 24 of 24.
+
 ## 2026-09-08 — and what if a hundred accounts are large?
 
 The right question to ask of the entry above, which was measured on an instance of 65,376 containers

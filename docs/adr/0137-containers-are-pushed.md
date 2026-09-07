@@ -61,6 +61,24 @@ to achieve what arithmetic achieves.
 socket, as the nudge fan-out already did — and two people looking at the same container are sent two
 different rows.
 
+### Every instance, not only the one that made the change
+
+Amended 2026-09-08. The push began wired to `ContainerService.onChange`, which is an in-process
+emitter, and iterated the **local** connection registry. What crossed the Redis bus was the older
+`containerChanged` nudge, not the row — so at two replicas a reader attached to the instance that did
+not make the change would have been told something changed and never sent what it changed to.
+
+That was invisible rather than harmless. `server_replicas` defaults to 1, and while the shell still
+reacted to the nudge by re-fetching, a nudge was enough. Since reads come out of the client's own
+store (ADR 0135) it is not: the row **is** the delivery. A browser would have shown the old title
+until it reconnected, and a desktop copy until its next backfill pass — hours.
+
+The fix is the second half of the same fan-out the hub already does for presence and CRDT updates:
+the bus never delivers to its own publisher, so `SyncHub.onContainerChanged` is exactly the remote
+half and the two cannot double each other. The kind is narrowed rather than cast on the way through —
+a rolling upgrade means the publishing instance need not be this build, and a kind this one has never
+heard of is not something it can decide a push for.
+
 ### What a client must not do with a pushed row
 
 The server sends a row to everyone who may read it, which is not the same set as everyone who wants it

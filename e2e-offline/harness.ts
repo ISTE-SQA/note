@@ -14,6 +14,7 @@ import {
     type ServerResponse
 } from "node:http";
 import type { Socket } from "node:net";
+import { routes, url } from "@note/protocol";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -616,12 +617,75 @@ export async function startHarness(): Promise<Harness> {
         return undefined;
     };
 
+    /**
+     * And the third frontier, which is the whole of one since ADR 0136.
+     *
+     * A first copy no longer descends from the roots — it asks `/api/containers/all` for everything
+     * this account can read — so pretending the roots no longer scopes it, and a spec that used to
+     * copy two containers copied the signed-in account's nine and a half thousand and timed out.
+     *
+     * Scoped by doing what the route does and then narrowing it: page the real answer, then keep only
+     * the rows reachable from the pretend roots by `parentId`. That is exactly the set the route
+     * would return for an account holding nothing but this fixture, so the suite exercises the path
+     * the app actually takes rather than the fallback — which is the mistake this harness has now
+     * made twice.
+     */
+    const scopedFirstCopy = async (path: string): Promise<{ status: number; body: Buffer } | undefined> => {
+        if (!pretendRoots || !path.startsWith(`${routes.containerFirstCopy.pattern}?`)) {
+            return undefined;
+        }
+        const rows: { id: string; parentId: string | null }[] = [];
+        let after: string | undefined;
+        let now = 0;
+        for (let page = 0; page < 200; page += 1) {
+            const answer = await local.peek(
+                url("containerFirstCopy", { ...(after !== undefined && { after }), limit: 500 })
+            );
+            if (answer?.status !== 200) {
+                return undefined;
+            }
+            const parsed = JSON.parse(answer.body.toString("utf8")) as {
+                rows: { id: string; parentId: string | null }[];
+                nextCursor: string | null;
+                now: number;
+            };
+            now = page === 0 ? parsed.now : now;
+            rows.push(...parsed.rows);
+            if (parsed.nextCursor === null) {
+                break;
+            }
+            after = parsed.nextCursor;
+        }
+
+        // Reachability from the pretend roots. Repeated until nothing new is added rather than in one
+        // pass, because the rows arrive in id order and a child can precede its parent.
+        const keep = new Set((pretendRoots as { id: string }[]).map((root) => root.id));
+        for (let round = 0; round < 64; round += 1) {
+            const before = keep.size;
+            for (const row of rows) {
+                if (row.parentId !== null && keep.has(row.parentId)) {
+                    keep.add(row.id);
+                }
+            }
+            if (keep.size === before) {
+                break;
+            }
+        }
+        return {
+            status: 200,
+            body: Buffer.from(JSON.stringify({ rows: rows.filter((row) => keep.has(row.id)), nextCursor: null, now }))
+        };
+    };
+
     // The walk behind "Everything" (ADR 0041), wired exactly as `main.ts` wires it.
     const backfill = new Backfill({
-        warm: async (path) => scoped(path) ?? (await local.warm(path)),
-        peek: async (path) => scoped(path) ?? (await local.peek(path)),
+        warm: async (path) => scoped(path) ?? (await scopedFirstCopy(path)) ?? (await local.warm(path)),
+        peek: async (path) => scoped(path) ?? (await scopedFirstCopy(path)) ?? (await local.peek(path)),
         held: (path) => local.held(path),
         keep: (path, contentType, body) => local.keep(path, contentType, body),
+        // As `main.ts` wires it: a first copy that holds the whole readable set says so, and without
+        // this every folder in a fresh copy refuses its listing offline (ADR 0135, 0136).
+        levelsKnown: (containerIds) => projection.markManyListed(containerIds),
         store,
         documents,
         log,

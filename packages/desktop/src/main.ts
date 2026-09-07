@@ -405,6 +405,7 @@ function openCopy(account: { id: string; email: string }): void {
         // What the change feed's removals drop. See `forgetContainer`.
         forget: forgetContainer,
         // And what a withdrawn share drops, which is the one disappearance no feed reports.
+        levelsKnown: async (containerIds) => projection?.markManyListed(containerIds),
         descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [containerId],
         // Only the ends of a pass: `report` fires on every request, and a line per request in
         // the log would be the copy's own noise drowning out everything it was copying past.

@@ -1,4 +1,4 @@
-import { CONTENTS_LIMIT, url, type Changes } from "@note/protocol";
+import { CONTENTS_LIMIT, url, type Changes, type FirstCopy } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse as WarmedAnswer } from "../origin.js";
 
@@ -176,6 +176,16 @@ export interface BackfillOptions {
     peek(path: string): Promise<WarmedAnswer | undefined>;
     /** Keeps a body the walk already has, under the URL a client would have fetched it from. */
     keep(path: string, contentType: string, body: Buffer): void;
+    /**
+     * Every container's children are now known in full, because the copy holds the whole readable set.
+     *
+     * Only a **complete** first copy may say this, and it is why {@link initial} says it at the end
+     * rather than per page. A listing is answered from rows now (ADR 0135), and the model refuses a
+     * level it has not seen to its end — which, when the rows arrive from `/api/containers/all`
+     * rather than from listings, is every level. This is the claim that the set is closed: if the
+     * copy has every container this account can read, then it has every child of every one of them.
+     */
+    levelsKnown?(containerIds: readonly string[]): Promise<void>;
     /** What the copy holds for a path, so the walk can skip fetching what it already has. */
     held(path: string): { body: Buffer; fetchedAt: number } | undefined;
     /** The store's small key/value table, for the watermark. */
@@ -329,6 +339,18 @@ const changeBatch = 500;
  * copy is a hundred pages further on rather than back where it started.
  */
 const maxFeedPages = 100;
+
+/** How many containers a first copy asks for at a time (ADR 0136). */
+const copyBatch = 500;
+
+/**
+ * How many pages of the first copy one pass will read.
+ *
+ * `limit=500`, so this is half a million containers — far past anything an account holds, and there
+ * to bound a loop rather than to express a policy. The development instance's busiest account reads
+ * about twenty pages.
+ */
+const maxCopyPages = 1000;
 
 /** How long a copy of a path is trusted before a pass fetches it again. */
 const freshFor = 24 * 60 * 60 * 1000;
@@ -714,6 +736,21 @@ export class Backfill {
      */
     private async initial(): Promise<void> {
         /*
+         * **The share list, which is the one thing neither route carries.**
+         *
+         * `/api/containers/all` returns the shared containers themselves; what it does not say is
+         * *which* of them were the grants, and that is what the next pass diffs against to notice a
+         * share that has been withdrawn (ADR 0125). Fetched first, because a copy that recorded a
+         * watermark without it would treat every share it just copied as newly granted.
+         */
+        const shares = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
+
+        if (await this.copyEverything()) {
+            this.options.store.setMeta(sharesKey, JSON.stringify((shares?.withMe ?? []).map((row) => row.id)));
+            return;
+        }
+
+        /*
          * **The clock, read before the walk rather than after it** (ADR 0124).
          *
          * What this pass is about to copy is the instance as it stands now, so the watermark it earns
@@ -742,7 +779,6 @@ export class Backfill {
          * {@link listing} applies to it exactly. The answer is also what the shell reads back for its
          * Shared section, names and all, so copying it is both halves of the job.
          */
-        const shares = await this.listing<{ withMe?: WalkedContainer[] }>(url("containerShares"));
         // De-duplicated against the roots: a *root* somebody shared is in both answers, and visiting
         // it twice would copy an entire second account's tree a second time.
         const ownIds = new Set(own.map((container) => container.id));
@@ -767,6 +803,115 @@ export class Backfill {
         if (clock?.now !== undefined) {
             this.options.store.setMeta(watermarkKey, String(clock.now));
         }
+    }
+
+    /**
+     * **The first copy, asked of the ACL rather than discovered by descending** (ADR 0136).
+     *
+     * `GET /api/containers/all` is every container this account can read, keyset-paged. So the
+     * discovery half of a first pass — a listing per level, which is what a walk *is* — stops
+     * existing: there is nothing to find out, only bodies to fetch for rows already in hand.
+     *
+     * Measured on the development instance, for an account that can read 9,649 of 58,663 containers:
+     * twenty pages here against the ~1,273 the change feed would need from `since=0`, and against a
+     * walk whose page count is the shape of the tree.
+     *
+     * Returns whether it worked. An instance that has never heard of the route answers 404 and this
+     * says so rather than throwing, because the desktop app talks to whichever server it is pointed
+     * at and that server may be older than it is — the caller falls back to the walk, which is still
+     * here for {@link reconcileShares} in any case.
+     */
+    private async copyEverything(): Promise<boolean> {
+        const all: WalkedContainer[] = [];
+        let after: string | undefined;
+        let watermark: number | undefined;
+        let complete = false;
+
+        for (let page = 0; page < maxCopyPages && !this.cancelled; page += 1) {
+            const answer = await this.live<FirstCopy>(
+                url("containerFirstCopy", { ...(after !== undefined && { after }), limit: copyBatch })
+            );
+            /*
+             * **Not just "did something come back".**
+             *
+             * `live` casts what it parsed; it does not check it. An instance that has never heard of
+             * this route answers a 404 body, a proxy in the way answers its own page, and either one
+             * cast to a `FirstCopy` has no `rows` — which threw out of the middle of the pass and
+             * reported `failed` for a copy that should simply have walked instead. The shape is the
+             * evidence that this is the route's answer, so it is what is checked.
+             */
+            if (!answer || !Array.isArray(answer.rows)) {
+                return false;
+            }
+            /*
+             * **The watermark from the first page, and only the first.**
+             *
+             * Every page carries the clock as it stood when that page was read. Keeping the last
+             * one would claim everything that changed while the copy was running; keeping the first
+             * means those changes arrive on the next feed instead, which costs a re-application of
+             * rows that are already upserts. See ADR 0136.
+             */
+            watermark ??= answer.now;
+            this.rows(answer.rows);
+            all.push(...answer.rows);
+            this.report({
+                ...this.progressState,
+                containers: all.length,
+                discovered: all.length,
+                ...(answer.rows[0] && {
+                    current: {
+                        id: answer.rows[0].id,
+                        ...(answer.rows[0].title && { title: answer.rows[0].title })
+                    }
+                })
+            });
+            if (typeof answer.nextCursor !== "string") {
+                // Anything that is not a cursor ends the paging, and only `null` — the shape the
+                // route documents — is allowed to mean it ended *completely*.
+                complete = answer.nextCursor === null;
+                break;
+            }
+            after = answer.nextCursor;
+        }
+
+        if (!complete || this.cancelled) {
+            return false;
+        }
+
+        // The bodies, in the same batches the walk uses (ADR 0133) — the half of a pass that is
+        // about content rather than about structure, and the only half left to do.
+        for (const chunk of inChunks(all)) {
+            if (this.cancelled) {
+                return false;
+            }
+            await this.texts(chunk.map((container) => container.id));
+            await this.blobs(chunk.map((container) => container.id));
+            await this.documents(chunk);
+        }
+        if (this.cancelled) {
+            return false;
+        }
+
+        /*
+         * **Every level is now known, and this is the only place that may say so.**
+         *
+         * A listing is answered from rows (ADR 0135), and the model refuses a level it has not seen
+         * to its end — a rule that exists because a half-walked folder answering as a whole one reads
+         * as a folder somebody emptied. Rows arriving from this route come from no listing at all, so
+         * without this every folder in a fresh copy would refuse offline.
+         *
+         * It is true because the set is **closed**: the copy holds every container this account can
+         * read, so it holds every child of every one of them. That is why it is said after the paging
+         * completed rather than per page, and not at all if the pass was cancelled — a partial copy
+         * making this claim is exactly the lie the rule was written to stop.
+         */
+        await this.options.levelsKnown?.(all.map((container) => container.id));
+
+        if (watermark !== undefined) {
+            this.options.store.setMeta(watermarkKey, String(watermark));
+        }
+        this.options.log.info({ containers: all.length, watermark }, "the local copy took everything it can read");
+        return true;
     }
 
     /**

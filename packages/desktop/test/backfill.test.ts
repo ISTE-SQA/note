@@ -1307,3 +1307,93 @@ describe("what a pass says while it runs", () => {
         expect(seen.some((one) => one.phase === "walking")).toBe(false);
     });
 });
+
+/**
+ * A first copy asked of the ACL rather than discovered by descending (ADR 0136).
+ *
+ * The fake server above answers `{}` for anything it does not know, which is what an instance
+ * without this route does with a 404 body — so every other test in this file exercises the fallback,
+ * and these two exercise the route.
+ */
+describe("the first copy", () => {
+    const rows = [
+        { id: "root", type: "directory", title: "Home", hasChildren: true },
+        { id: "doc", type: "document", title: "A document", hasChildren: false },
+        { id: "file", type: "file", title: "A file", hasChildren: false }
+    ];
+
+    /** The fixture's server, plus the one route, so the difference is the only variable. */
+    function withFirstCopy(): Map<string, unknown> {
+        const map = server();
+        map.set("/api/containers/all?limit=500", { rows, nextCursor: null, now: 900 });
+        return map;
+    }
+
+    it("takes the whole readable set without listing a single level", async () => {
+        const asked: string[] = [];
+        const map = withFirstCopy();
+        const known: string[] = [];
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                asked.push(path);
+                const value = map.get(path);
+                return {
+                    status: 200,
+                    body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value))
+                };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async (ids) => void known.push(...ids),
+            store: { meta: () => undefined, setMeta: () => {} },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().state).toBe("done");
+        // The point of the route: discovery costs one request rather than one per level, and no
+        // children listing is fetched at all.
+        expect(asked.filter((path) => path.includes("/children"))).toEqual([]);
+        expect(asked).toContain("/api/containers/all?limit=500");
+        // The bodies are still fetched, in the batches ADR 0133 introduced.
+        expect(asked.some((path) => path.startsWith("/api/containers/texts?"))).toBe(true);
+        // And every level is declared known, which is what lets the model answer a listing offline
+        // for rows that arrived from no listing (ADR 0135).
+        expect([...known].sort()).toEqual(["doc", "file", "root"]);
+    });
+
+    it("does not claim the levels are known when the copy was cut short", async () => {
+        const known: string[] = [];
+        const map = withFirstCopy();
+        // Two pages, and the second never comes: a server that stops answering half way through.
+        map.set("/api/containers/all?limit=500", { rows: rows.slice(0, 1), nextCursor: "root", now: 900 });
+        const stored = new Map<string, string>();
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                const value = map.get(path);
+                if (path.startsWith("/api/containers/all?") && path.includes("after=")) {
+                    return undefined;
+                }
+                return {
+                    status: 200,
+                    body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value))
+                };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async (ids) => void known.push(...ids),
+            store: { meta: (key) => stored.get(key), setMeta: (key, value) => void stored.set(key, value) },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        // A partial copy claiming its levels are complete is the lie `database.ts` describes under
+        // `listed`: it would answer a half-copied folder as a folder somebody emptied.
+        expect(known).toEqual([]);
+        // And it claims no watermark either, which is the same rule about the other half: a
+        // watermark says "everything below this is already here", and it is not.
+        expect(stored.get(watermarkKey)).toBeUndefined();
+    });
+});

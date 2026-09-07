@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import type { FirstCopy } from "@note/protocol";
 import { ChangeFeed } from "../src/containers/changes.js";
@@ -512,6 +512,74 @@ describe("the first copy", () => {
         // No gap, no repeat, same order — the property a keyset either has or does not.
         expect(walked).toEqual(whole.rows.map((row) => row.id));
         expect(new Set(walked).size).toBe(walked.length);
+    });
+
+    it("derives the readable set once for a whole copy, not once per page", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const holder = await folder(root.id, "a level to count descents over");
+        for (let index = 0; index < 5; index += 1) {
+            await folder(holder.id, `count me ${index}`);
+        }
+
+        // The descent is the only thing `firstCopy` puts in a transaction, which is what makes this
+        // countable without reaching into the query text. Put the derivation back inside the page and
+        // this is one per page instead of one for the copy.
+        const descents = vi.spyOn(db, "transaction");
+        try {
+            let after: string | undefined;
+            let pages = 0;
+            for (let guard = 0; guard < 200; guard += 1) {
+                const page: FirstCopy = await feed.firstCopy(owner.id, after, 2);
+                pages += 1;
+                if (page.nextCursor === null) {
+                    break;
+                }
+                after = page.nextCursor;
+            }
+            expect(pages).toBeGreaterThan(2);
+            expect(descents).toHaveBeenCalledTimes(1);
+        } finally {
+            descents.mockRestore();
+        }
+    });
+
+    it("holds the set still for the length of a copy, and starts again from the first page", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const holder = await folder(root.id, "a level that grows mid-copy");
+        for (let index = 0; index < 5; index += 1) {
+            await folder(holder.id, `steady ${index}`);
+        }
+
+        const first = await feed.firstCopy(owner.id, undefined, 2);
+        expect(first.nextCursor).not.toBeNull();
+
+        // Created between two pages of a copy in progress. It must not appear in the rest of it: the
+        // reader kept the clock from the first page, so this container is the feed's to report, and a
+        // page that slipped it in silently would hand over a row nothing ever mentions again.
+        const during = await folder(holder.id, "appeared mid-copy");
+
+        const rest: string[] = [];
+        let after: string | undefined = first.nextCursor ?? undefined;
+        for (let guard = 0; guard < 200 && after; guard += 1) {
+            const page: FirstCopy = await feed.firstCopy(owner.id, after, 2);
+            rest.push(...page.rows.map((row) => row.id));
+            after = page.nextCursor ?? undefined;
+        }
+        expect(rest).not.toContain(during.id);
+        expect((await feed.since(owner.id, first.now, 500)).rows.map((row) => row.container.id)).toContain(during.id);
+
+        // And a copy that begins again gets the instance as it is now, not as it was.
+        const restarted: string[] = [];
+        let cursor: string | undefined;
+        for (let guard = 0; guard < 200; guard += 1) {
+            const page: FirstCopy = await feed.firstCopy(owner.id, cursor, 2);
+            restarted.push(...page.rows.map((row) => row.id));
+            if (page.nextCursor === null) {
+                break;
+            }
+            cursor = page.nextCursor;
+        }
+        expect(restarted).toContain(during.id);
     });
 
     it("hands back a watermark from before the page, so a change during the copy is repeated rather than lost", async () => {

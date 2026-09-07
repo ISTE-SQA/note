@@ -81,13 +81,14 @@ const drainGiveUpMs = 60_000;
 const rowsPerFrame = 200;
 
 /**
- * Rows read from the source per round — **the route's own ceiling, because the read is fixed cost**.
+ * Rows read from the source per round — the route's own ceiling.
  *
- * `firstCopy`'s recursive ACL scan costs about the same whatever the page size: measured on the
- * development instance it was 245 ms for 500 rows, 226 ms for 2,000 and 287 ms for 5,000. So the page
- * size is very nearly free throughput, and 500 meant a first copy paid that fixed cost twenty-one
- * times instead of ten. 1,000 is `firstCopyQuerySchema`'s cap, kept the same here so the socket and
- * the HTTP walk ask for the same thing.
+ * This used to be the *whole* argument for reading a thousand at a time: `firstCopy` derived the
+ * readable set on every page, so the page size bought that fixed cost back and 500 meant paying it
+ * twenty-one times instead of ten. The set is now derived once per copy, so the per-page read is
+ * proportional to the page and the choice is no longer load-bearing — what remains is one round trip
+ * and one settle per page rather than two. 1,000 is `firstCopyQuerySchema`'s cap, kept the same here
+ * so the socket and the HTTP walk ask for the same thing.
  */
 const rowsPerRead = 1000;
 

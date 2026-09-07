@@ -97,12 +97,27 @@ import { childCounts, toDto } from "./service.js";
  * | 10,068 | 990 ms | **28 ms** |
  * | 15,565 | 1,536 ms | **42 ms** |
  *
- * ### The dedupe that is not here
- *
- * Containment is a tree — one parent per container, no cycles (ADR 0040) — so descending can never
- * reach a container twice and a `seen` set would only cost time. The loop is bounded anyway, because
- * a corrupt parent chain must not be able to spin a request for ever.
+ * A descent still dedupes, for a reason that is not about cycles — see the comment on `seen` below.
+ * The loop is bounded anyway, because a corrupt parent chain must not be able to spin a request for
+ * ever.
  */
+/**
+ * How long a copy's readable set is kept between its pages, and how many ids may be held at once.
+ *
+ * The set is derived per **copy**, not per page, and this is what makes that possible without a
+ * session: a page arrives, finds the set its predecessor left, and slices it. Five minutes is far
+ * longer than the gap between two pages of a copy that is making progress and far shorter than
+ * anything a stale set could survive into — and a miss costs correctness nothing, only the descent
+ * again.
+ *
+ * The cap is the real bound. A uuid string is about eighty bytes in the heap, so a million ids is
+ * some eighty megabytes, and without a ceiling a handful of very large accounts copying at once
+ * would be a memory leak with a five-minute fuse. Past it the least recently used sets are dropped,
+ * and those copies simply pay per page again.
+ */
+const copySetTtlMs = 5 * 60_000;
+const copySetIdCap = 1_000_000;
+
 /** The index of the first id strictly greater than `after`, by binary search. */
 function upperBound(sorted: readonly string[], after: string): number {
     let low = 0;
@@ -188,6 +203,21 @@ async function readableIds(tx: Executor, userId: string): Promise<string[]> {
 
 export class ChangeFeed {
     private readonly settleInterval: SQL;
+
+    /**
+     * The readable set of each copy that is in progress, keyed by reader.
+     *
+     * Not a cache of a query — a **snapshot of one copy**, which is the reason it is allowed to be
+     * stale. `firstCopy` reads the clock before its first page and the reader keeps that watermark,
+     * so everything that happens while the copy runs is the feed's to report afterwards; a page that
+     * quietly noticed a container created two pages ago would be reporting it *without* advancing
+     * anything, which is how a copy ends up holding a row the feed will never mention again. A fixed
+     * set for the length of a copy is the stronger guarantee, not the weaker one.
+     *
+     * Per process, and deliberately: two servers behind a load balancer each derive it once, which
+     * is a miss, not a fault. Nothing is shared and nothing has to be invalidated.
+     */
+    private readonly copySets = new Map<string, { ids: string[]; touched: number }>();
 
     constructor(
         private readonly db: Database,
@@ -374,46 +404,30 @@ export class ChangeFeed {
         // the copy is running has to be reported by the feed afterwards rather than fall in the gap.
         const now = await this.now();
 
-        /*
-         * **Without the JIT, and measured rather than assumed.**
-         *
-         * On the development instance — 64,100 containers, about 9,700 of them readable by the
-         * account asked about — one page of this took **245 ms**, of which the JIT's own
-         * `Generation + Inlining + Optimization + Emission` was **147 ms**. The same page with
-         * `jit = off` takes **88 ms**. A recursive CTE over a large table estimates expensive and
-         * then does comparatively little, which is exactly the shape that crosses `jit_above_cost`
-         * and loses: thirty-five functions are compiled to save less than they cost.
-         *
-         * `SET LOCAL`, so it lasts for this transaction and nothing else — a server-wide
-         * `jit_above_cost` would be somebody's infrastructure decision made from inside one query.
-         * The cost is one transaction around a read that was already a single statement.
-         */
         // `ChangedRow`, not drizzle's `ContainerRow`: a raw `execute` hands back the database's own
         // snake_case column names, and `rowToContainer` is written against those so that one function
         // builds every container the platform answers with.
-        const rows = await this.db.transaction(async (tx) => {
-            await tx.execute(sql`set local jit = off`);
-            const readable = await readableIds(tx, userId);
-            /*
-             * **The page is chosen here and only then fetched.**
-             *
-             * Asking the database for `id = any(<the whole readable set>) order by id limit n` makes
-             * every page hash ten thousand ids to hand back a thousand. The set is already in hand and
-             * already in the database's own order, so the page is a slice of it and the query fetches
-             * exactly the rows the slice names.
-             */
-            const first = after ? upperBound(readable, after) : 0;
-            const wanted = readable.slice(first, first + limit + 1);
-            if (wanted.length === 0) {
-                return [];
-            }
-            return tx.execute<ContainerColumns>(sql`
-            select c.*
-            from ${containers} c
-            where c.id = any(${sql.param(wanted)}::uuid[])
-            order by c.id
-        `);
-        });
+        const readable = await this.readableSet(userId, after);
+
+        /*
+         * **The page is chosen here and only then fetched.**
+         *
+         * Asking the database for `id = any(<the whole readable set>) order by id limit n` makes
+         * every page hash ten thousand ids to hand back a thousand. The set is already in hand and
+         * already in the database's own order, so the page is a slice of it and the query fetches
+         * exactly the rows the slice names.
+         */
+        const first = after ? upperBound(readable, after) : 0;
+        const wanted = readable.slice(first, first + limit + 1);
+        const rows =
+            wanted.length === 0
+                ? []
+                : await this.db.execute<ContainerColumns>(sql`
+                      select c.*
+                      from ${containers} c
+                      where c.id = any(${sql.param(wanted)}::uuid[])
+                      order by c.id
+                  `);
 
         const page = rows.slice(0, limit);
         // The reader's own level per row, from the same walk the guard uses. Not assumed from the
@@ -435,6 +449,82 @@ export class ChangeFeed {
             nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
             now
         };
+    }
+
+    /**
+     * The readable set for this page of a copy — derived once, then reused until the copy ends.
+     *
+     * ### Why this is not per page
+     *
+     * The descent is cheap in the size of the *instance* and linear in the size of what **this**
+     * account can read, which is the right shape (ADR 0139) and still the wrong total: a copy is a
+     * page at a time, so deriving it per page makes a whole copy quadratic in the account's own size.
+     * Measured against a million-container instance holding one account of 100,000: the descent is
+     * 356 ms, and a copy at a thousand rows a page ran it a hundred times — **35.6 seconds** spent
+     * deciding the same thing over and over, to hand back rows that cost a fraction of it to fetch.
+     * Once per copy it is 0.36 s.
+     *
+     * ### What a page without `after` means
+     *
+     * The first page of a copy, so it always derives afresh. That is what makes a restarted copy
+     * honest — a reader that begins again gets the instance as it is now, not as it was when it gave
+     * up — and it is why this needs no expiry beyond the one that reclaims memory.
+     */
+    private async readableSet(userId: string, after: string | undefined): Promise<string[]> {
+        const now = Date.now();
+        for (const [key, held] of this.copySets) {
+            if (now - held.touched > copySetTtlMs) {
+                this.copySets.delete(key);
+            }
+        }
+
+        const held = after === undefined ? undefined : this.copySets.get(userId);
+        if (held) {
+            // Deleted and re-inserted rather than updated in place, so that a Map's insertion order
+            // is genuinely least-recently-used and the eviction below cannot drop a copy that is
+            // still running in favour of one that stalled.
+            held.touched = now;
+            this.copySets.delete(userId);
+            this.copySets.set(userId, held);
+            return held.ids;
+        }
+
+        /*
+         * **Without the JIT, and measured rather than assumed.**
+         *
+         * On the development instance — 64,100 containers, about 9,700 of them readable by the
+         * account asked about — this took **245 ms**, of which the JIT's own `Generation + Inlining
+         * + Optimization + Emission` was **147 ms**; with `jit = off`, 88 ms. A read that estimates
+         * expensive and then does comparatively little is exactly the shape that crosses
+         * `jit_above_cost` and loses: thirty-five functions compiled to save less than they cost.
+         *
+         * `SET LOCAL`, so it lasts for this transaction and nothing else — a server-wide
+         * `jit_above_cost` would be somebody's infrastructure decision made from inside one query.
+         * The cost is one transaction around a read that is now made once per copy.
+         */
+        const ids = await this.db.transaction(async (tx) => {
+            await tx.execute(sql`set local jit = off`);
+            return readableIds(tx, userId);
+        });
+
+        this.copySets.delete(userId);
+        this.copySets.set(userId, { ids, touched: now });
+
+        // Least recently used first, and never this copy's own set — an account whose set is larger
+        // than the whole cap keeps it and every other copy pays per page, which is the right way
+        // round: the alternative is one account that can never finish a copy at all.
+        let total = 0;
+        for (const set of this.copySets.values()) {
+            total += set.ids.length;
+        }
+        for (const [key, set] of this.copySets) {
+            if (total <= copySetIdCap || key === userId) {
+                break;
+            }
+            total -= set.ids.length;
+            this.copySets.delete(key);
+        }
+        return ids;
     }
 
     async now(): Promise<number> {

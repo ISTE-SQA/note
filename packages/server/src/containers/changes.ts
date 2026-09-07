@@ -1,6 +1,18 @@
 import type { Changes, FirstCopy } from "@note/protocol";
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../db/index.js";
+
+/** What both a `Database` and a transaction handed to `db.transaction` can do. */
+type Executor = Pick<Database, "execute">;
+
+/**
+ * How far a descent will follow parents before deciding the tree is broken.
+ *
+ * The real ones are single digits — the deepest account on the development instance is seven. This
+ * is not a limit on how deep anybody may nest; it is the thing that stops a corrupt parent chain
+ * turning one request into an endless one.
+ */
+const maxTreeDepth = 64;
 import { aclGrants, containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
 import type { AclService } from "./acl.js";
 import { childCounts, toDto } from "./service.js";
@@ -56,6 +68,124 @@ import { childCounts, toDto } from "./service.js";
  * costs is that a reader is at most a minute behind — which for a background copy is nothing. It is
  * why `container_removal` carries a `created_at` at all.
  */
+/**
+ * Every container an account may read: the seeds, and everything beneath them.
+ *
+ * ### Why this is a loop and not a recursive CTE
+ *
+ * It was one, and the rule it expressed was right — the seeds are what this account owns and what has
+ * been granted to it, and readability is inherited down the tree. What was wrong was what Postgres
+ * did with it. A recursive CTE's cardinality is guessed at ten times the seed, so for an account
+ * owning ten thousand containers the recursive term is estimated at **712,789 rows against 2,677
+ * actual**, and against an estimate like that a merge join looks cheaper than index lookups. The plan
+ * it chose sequentially scanned and *externally sorted the entire `container` table* once per level
+ * of depth — `Seq Scan on container child (actual rows=65341)`, `Sort Method: external sort
+ * Disk: 2944kB`, `loops=4` — and did it again for every page of the copy.
+ *
+ * That is a cliff rather than a slope: for an account with one container the planner picks the index
+ * and the same query costs 1.3 ms, and it is only once *your own* set is large that it gives up and
+ * reads the instance. So the cost of a big account's copy was set by how much **everybody else** had,
+ * which is exactly backwards.
+ *
+ * A level at a time, the frontier is a real array rather than an estimate, so every level is an index
+ * range scan on `container_parent_sort_idx` over the frontier — and nothing outside the readable set
+ * is ever touched. Measured on the development instance (64,100 containers), whole readable set:
+ *
+ * | readable | as a CTE, per copy | as a descent |
+ * |---|---|---|
+ * | 5,276 | 492 ms | **23 ms** |
+ * | 10,068 | 990 ms | **28 ms** |
+ * | 15,565 | 1,536 ms | **42 ms** |
+ *
+ * ### The dedupe that is not here
+ *
+ * Containment is a tree — one parent per container, no cycles (ADR 0040) — so descending can never
+ * reach a container twice and a `seen` set would only cost time. The loop is bounded anyway, because
+ * a corrupt parent chain must not be able to spin a request for ever.
+ */
+/** The index of the first id strictly greater than `after`, by binary search. */
+function upperBound(sorted: readonly string[], after: string): number {
+    let low = 0;
+    let high = sorted.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (sorted[middle]! <= after) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+async function readableIds(tx: Executor, userId: string): Promise<string[]> {
+    const seeds = await tx.execute<{ id: string; live: boolean }>(sql`
+        select c.id, c.deleted_at is null as live from ${containers} c where c.owner_id = ${userId}
+        union
+        select c.id, c.deleted_at is null as live
+        from ${aclGrants} g
+        join ${containers} c on c.id = g.container_id
+        where g.subject_type = 'user' and g.subject_id = ${userId}
+    `);
+
+    /*
+     * **Descended through, and returned only if live.**
+     *
+     * A container in the trash is still a parent: its children are readable, and a copy that stopped
+     * at it would silently lose whole subtrees the moment somebody deleted a folder. So the frontier
+     * carries everything and the answer carries what a copy may hold — which is the same distinction
+     * the old query drew with a `where` clause after the recursion.
+     *
+     * ### The dedupe, which containment being a tree does *not* make unnecessary
+     *
+     * It is tempting to leave this out: one parent per container and no cycles (ADR 0040) means a
+     * descent cannot reach anything twice. That is true of the descent and false of the whole, because
+     * **the seeds nest**. Own a folder and also own the document inside it — the ordinary case, since
+     * everything you make is yours — and that document is both a seed and a descendant of one. The
+     * recursive CTE this replaced deduped with `union` and never had to say so.
+     *
+     * The version without it shipped for as long as it took one test to run: every page of the copy
+     * held the same rows twice, so the keyset cursor jumped, and paging a set of 27 by two returned 2.
+     */
+    const seen = new Set<string>();
+    const live: string[] = [];
+    const take = (row: { id: string; live: boolean }): boolean => {
+        if (seen.has(row.id)) {
+            return false;
+        }
+        seen.add(row.id);
+        if (row.live) {
+            live.push(row.id);
+        }
+        return true;
+    };
+
+    let frontier = seeds.filter(take).map((row) => row.id);
+
+    // A tree deep enough to reach this is a corrupt one; the bound is what stops a cycle spinning.
+    for (let level = 0; level < maxTreeDepth && frontier.length > 0; level += 1) {
+        /*
+         * `sql.param`, because drizzle spreads a bare array into one placeholder per element — which
+         * for a frontier of ten thousand is ten thousand parameters and, at the first level of a real
+         * account, a syntax error where the cast should be. One parameter, one array, one plan.
+         */
+        const next = await tx.execute<{ id: string; live: boolean }>(sql`
+            select c.id, c.deleted_at is null as live
+            from ${containers} c
+            where c.parent_id = any(${sql.param(frontier)}::uuid[])
+        `);
+        frontier = next.filter(take).map((row) => row.id);
+    }
+
+    /*
+     * Sorted here rather than by the database, so that a page is a slice of an array instead of a
+     * filter over the whole set. Postgres orders `uuid` by its sixteen bytes and the canonical text
+     * is those bytes in hex with dashes at fixed positions, so the two orders are the same one — the
+     * keyset cursor a client hands back still means what it meant.
+     */
+    return live.sort();
+}
+
 export class ChangeFeed {
     private readonly settleInterval: SQL;
 
@@ -263,27 +393,25 @@ export class ChangeFeed {
         // builds every container the platform answers with.
         const rows = await this.db.transaction(async (tx) => {
             await tx.execute(sql`set local jit = off`);
+            const readable = await readableIds(tx, userId);
+            /*
+             * **The page is chosen here and only then fetched.**
+             *
+             * Asking the database for `id = any(<the whole readable set>) order by id limit n` makes
+             * every page hash ten thousand ids to hand back a thousand. The set is already in hand and
+             * already in the database's own order, so the page is a slice of it and the query fetches
+             * exactly the rows the slice names.
+             */
+            const first = after ? upperBound(readable, after) : 0;
+            const wanted = readable.slice(first, first + limit + 1);
+            if (wanted.length === 0) {
+                return [];
+            }
             return tx.execute<ContainerColumns>(sql`
-            with recursive readable(id) as (
-                (
-                    select c.id from ${containers} c where c.owner_id = ${userId}
-                    union
-                    select g.container_id as id
-                    from ${aclGrants} g
-                    where g.subject_type = 'user' and g.subject_id = ${userId}
-                )
-                union
-                select child.id
-                from ${containers} child
-                join readable on child.parent_id = readable.id
-            )
             select c.*
             from ${containers} c
-            join readable on readable.id = c.id
-            where c.deleted_at is null
-                ${after ? sql`and c.id > ${after}::uuid` : sql``}
+            where c.id = any(${sql.param(wanted)}::uuid[])
             order by c.id
-            limit ${limit + 1}
         `);
         });
 

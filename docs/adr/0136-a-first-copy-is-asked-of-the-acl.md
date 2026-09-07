@@ -91,11 +91,46 @@ indexed. Rewriting the predicate around it returns the identical set (10,068 eit
 1.6× faster for one account and no faster at all for another, because the cost is not the recursion
 so much as doing it `R/B` times.
 
-The fix is the one [ADR 0133](0133-a-copy-is-read-in-batches.md) already named and deferred: compute
-the readable set **once per copy** and stream it, rather than once per page. That is
-Θ(N log N + R) for the whole copy instead of Θ((R/B) · N log N) — eleven scans becoming one at this
-size, a hundred becoming one at ten times it. 0133 said it was "the better answer if the batch sizes
-here ever stop being enough"; this is the measurement that says when.
+### What was done: descend explicitly, so the frontier is a value and not an estimate
+
+The rule the CTE expressed was right. What was wrong was what Postgres did with it, and no cost knob
+reaches it: `random_page_cost` at 4.0, 1.1 and 0.5 all keep the merge join, because the problem is
+cardinality rather than cost. Disabling the join types does flip the recursion to the index and
+poisons the outer query instead — 92 ms becomes 1,112 ms.
+
+So the descent is now a loop: the seeds, then one query per level over the frontier. The frontier is a
+real array, so every level is costed on what it actually is:
+
+| frontier | per level | plan       |
+| -------- | --------- | ---------- |
+| 1        | 0.073 ms  | index      |
+| 10       | 0.100 ms  | index      |
+| 100      | 1.163 ms  | index      |
+| 500      | 6.292 ms  | sequential |
+
+**That is the property this ADR wanted.** An account with little touches only its own rows, and other
+people's containers cost it nothing beyond the depth of an index. An account large enough to tip a
+level onto a sequential scan is one about to read a large fraction of the table anyway, and it is its
+_own_ size that decides, which is the difference from before. The set is identical to the recursive
+CTE's, which the existing "agrees with the guard" test checks and which was verified against three
+accounts by hand.
+
+The page is chosen in the application and only then fetched — asking for
+`id = any(<the whole readable set>) order by id limit n` makes every page hash ten thousand ids to
+hand back a thousand. Postgres orders `uuid` by its sixteen bytes and the canonical text is those
+bytes in hex at fixed positions, so a slice of the sorted array is the same page the database would
+have chosen, and the keyset cursor still means what it meant.
+
+**One thing the tree being a tree does not buy: the dedupe.** A descent cannot reach a container twice
+— one parent, no cycles — but the _seeds_ nest. Own a folder and also own the document inside it, which
+is the ordinary case since everything you make is yours, and that document is both a seed and a
+descendant of one. The CTE deduped with `union` and never had to mention it. Without it every page
+held the same rows twice, the cursor jumped, and paging a set of 27 by two returned 2. One test found
+it immediately.
+
+A first copy of 10,068 containers: **1.0 s**, from 5.2 s before any of this and 1.3 s after the page
+size and the JIT. Still Θ(R) per page and so Θ(R²/B) over a copy — computing the set once per copy
+rather than once per page is the next lever, and it is now the only one left that is about the shape.
 
 The steady state is already right: every pass after the first reads the change feed, which uses
 `container_rev_idx` and cost **0.289 ms** for a page — **Θ(Δ)**, independent of both N and R.

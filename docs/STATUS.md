@@ -12132,10 +12132,15 @@ server too, once there is one again`. 21 of 23 pass. What is known:
 - **One real contributing bug was found and fixed** (`b7aace7c`): `answerFromModel` awaited a
   projection flush before matching the route, so every offline GET — plugin code, blob bytes, avatars
   — waited on a single-connection database. It is not sufficient on its own.
-- The next thing to check is whether the harness gaining PGlite (`927d02f6`) shifted the timing enough
-  that the plugin imports straddle `goOffline`, and whether `Projection.absorb` — which now runs
-  `containerSchema.safeParse` over every object of every stored JSON response — is heavy enough on the
-  proxy's response path to matter.
+- **Measured since:** at `goOffline` the copy holds the code of exactly four plugins — `directory`,
+  `document`, `file`, `probe` — in the failing spec _and_ in the passing one beside it. Nothing in
+  this suite ever copies the other ten, so any offline import of them 503s; the only reason these
+  specs used to pass is that the shell did not import them. So the question is not why the assets are
+  missing, it is **what now makes the shell import a dozen plugin bundles while offline**, and the
+  assertion `expect(problems).toEqual([])` was always one step from failing.
+- The next thing to check is which code path pulls those bundles in — the context menu's list of
+  creatable types is the obvious suspect, since both failing specs open one — and whether the copy
+  should be holding every plugin's code in this suite anyway.
 
 Everything else is green: build, lint, format, and every unit suite (server 965, client+ui 797,
 plugins 858, desktop+protocol). The browser e2e suite was not run.

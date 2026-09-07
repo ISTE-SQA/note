@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "./logger.js";
+import { buildDefaults } from "./build-defaults.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
 import { Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
@@ -140,7 +141,7 @@ async function start(): Promise<void> {
         session,
         log
     });
-    origin = new LocalOrigin({ session, shell: shellSource, log, route: vpn });
+    origin = new LocalOrigin({ session, shell: shellSource, log, route: vpn, setup: buildDefaults() });
 
     updater = new Updater({
         session,

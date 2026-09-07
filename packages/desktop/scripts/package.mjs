@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, rmSync } from "node:fs";
+import { cpSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -37,6 +37,41 @@ if (!existsSync(join(clientDist, "index.html"))) {
 
 rmSync(shell, { recursive: true, force: true });
 cpSync(clientDist, shell, { recursive: true });
+
+/*
+ * What this installer knows about the instance it is for (ADR 0101).
+ *
+ * An installer is published *to* an instance and downloaded *from* it, so the address is a fact the
+ * build has and the person running it should not have to retype. `NOTE_VPN_REQUIRED` is the second
+ * half of the same idea: a server inside the university answers a correct address typed at home with
+ * "could not reach a Note server at that address", and the reason was folded away behind a summary.
+ *
+ * Written **beside the compiled main process** rather than compiled into it, because the same
+ * `dist/` is packaged for more than one instance — see `src/build-defaults.ts`. Always written, so
+ * that a build for one server can never leave the previous build's answer lying next to it: with no
+ * `NOTE_SERVER_URL` this is `{}`, which is the first-run page as it has always been.
+ */
+const serverUrl = (process.env.NOTE_SERVER_URL ?? "").trim();
+if (serverUrl) {
+    try {
+        // Parsed here, where the failure is a build that stops, rather than in an installed app where
+        // it is a field prefilled with something that cannot be connected to.
+        new URL(serverUrl);
+    } catch {
+        console.error(`NOTE_SERVER_URL is not a URL: ${serverUrl}`);
+        process.exit(1);
+    }
+}
+const defaults = {
+    ...(serverUrl && { url: serverUrl }),
+    ...(process.env.NOTE_VPN_REQUIRED === "1" && { vpnRequired: true })
+};
+writeFileSync(join(root, "dist", "build-defaults.json"), `${JSON.stringify(defaults, undefined, 4)}\n`);
+console.log(
+    serverUrl
+        ? `Built for ${serverUrl}${defaults.vpnRequired ? " (behind the university VPN)" : ""}.`
+        : "Built with no server configured; the app will ask on first run."
+);
 
 const asked = process.argv.slice(2);
 if (process.env.NOTE_SKIP_TUNNEL !== "1") {

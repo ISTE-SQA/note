@@ -33,6 +33,8 @@ icon: build/icon.png
 # up as `ERR_MODULE_NOT_FOUND` in an installed app. `scripts/verify-package.mjs` runs after every
 # build and looks for exactly that.
 files:
+  # `dist/**` carries `build-defaults.json` beside the compiled main process — what this installer
+  # was built knowing about its instance, written by `scripts/package.mjs`. See `src/build-defaults.ts`.
   - dist/**/*
   - preload.cjs
   - package.json

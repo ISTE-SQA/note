@@ -103,6 +103,22 @@ ENV ELECTRON_CACHE=/opt/cache/electron
 
 # The helper is already built and copied in; building it again here would need Go in this image.
 ENV NOTE_SKIP_TUNNEL=1
+
+# Which instance this installer is for (ADR 0101).
+#
+# Declared here rather than globally on purpose: only this stage packages, and an `ARG` above the
+# first `FROM` would be in scope for the Go stage too, invalidating its cache whenever the address
+# changed. Empty is the default and means "ask on first run", which is what a build with no
+# `--server` produces — `scripts/package.mjs` writes `{}` and the app behaves as it always has.
+#
+# **After the `npm ci` and the workspace build, so changing the address does not rebuild either.**
+# Docker invalidates every layer below a changed `ARG`, and putting these at the top of the stage
+# would turn a one-line change of address into a seven-minute rebuild of the whole workspace.
+ARG NOTE_SERVER_URL=
+ARG NOTE_VPN_REQUIRED=
+ENV NOTE_SERVER_URL=${NOTE_SERVER_URL}
+ENV NOTE_VPN_REQUIRED=${NOTE_VPN_REQUIRED}
+
 RUN npm run -w @note/desktop package -- --win --publish never
 
 # The output stage: nothing but the artefacts, so `--output type=local` writes exactly them.

@@ -14,7 +14,7 @@ import { cacheKey } from "./store/paths.js";
 import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
 import type { OfflineContainers } from "./store/containers.js";
-import { setupHtml, setupPolicy, setupScript } from "./setup-page.js";
+import { setupHtml, setupPolicy, setupScript, type SetupDefaults } from "./setup-page.js";
 
 /**
  * The desktop app's own origin (ADR 0039).
@@ -92,6 +92,13 @@ export interface OriginOptions {
     };
     /** Answers `/api/search` out of what this machine holds when the server cannot (ADR 0044). */
     search?: LocalSearch;
+    /**
+     * What the first-run page starts out knowing, from the build that made this installer.
+     *
+     * Absent in a checkout and in an installer built without `--server`, which is the state the page
+     * has always been in: it asks, and nothing is prefilled.
+     */
+    setup?: SetupDefaults;
     /**
      * Where a stored response is turned into rows (ADR 0061).
      *
@@ -373,7 +380,7 @@ export class LocalOrigin {
                 "content-type": "text/html; charset=utf-8",
                 "content-security-policy": setupPolicy
             });
-            response.end(setupHtml);
+            response.end(setupHtml(this.options.setup));
             return;
         }
         if (url.pathname === "/__setup.js") {

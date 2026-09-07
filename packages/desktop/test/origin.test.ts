@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
+import type { SetupDefaults } from "../src/setup-page.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
@@ -37,6 +38,7 @@ const seen: {
 }[] = [];
 
 let origin: LocalOrigin;
+let shell: ShellSource;
 let running: RunningOrigin;
 let session: Session;
 let dir: string;
@@ -99,7 +101,7 @@ beforeAll(async () => {
 
     session = new Session(join(dir, "session.json"), box, log);
     session.setServerUrl(upstreamUrl);
-    const shell = new ShellSource({
+    shell = new ShellSource({
         bundled: join(dir, "bundled"),
         cacheRoot: join(dir, "cache"),
         session,
@@ -216,6 +218,75 @@ describe("the first-run page", () => {
         const response = await withSecret("/__setup.js");
         expect(response.status).toBe(200);
         expect(await response.text()).toContain("window.note.configure");
+    });
+
+    /*
+     * The palette is the product's, transcribed (see `setup-page.ts`). It was a set of invented hexes
+     * — an indigo where the brand is blue, its own greys, a smaller radius — so the first window an
+     * installation ever draws visibly belonged to a different application than the sign-in screen it
+     * hands over to a second later. This is the cheap half of that guarantee: nothing here can tell
+     * whether the values *match* `index.css`, but it can tell that the page stopped carrying a
+     * palette of its own.
+     */
+    it("draws itself in the product's own tokens", async () => {
+        const html = await (await withSecret("/__setup")).text();
+        expect(html).toContain("--radius: 0.625rem");
+        expect(html).toContain("--background: oklch(1 0 0)");
+        expect(html).toContain("--brand: oklch(0.55 0.24 260)");
+        // The dark half is a media query here and a class in the shell, because on this page there is
+        // no account yet to have chosen one.
+        expect(html).toContain("prefers-color-scheme: dark");
+        expect(html).not.toMatch(/#4f46e5|#18181b|#71717a/);
+    });
+
+    it("asks, when the build knew nothing about an instance", async () => {
+        const html = await (await withSecret("/__setup")).text();
+        expect(html).not.toContain(' value="https://');
+        expect(html).toContain('<details id="vpn-details">');
+    });
+});
+
+/**
+ * What an installer built for one instance starts out knowing (ADR 0101).
+ *
+ * The address is a fact the build had — the installer is published to that instance and downloaded
+ * from it — so asking for it back is asking a question whose answer we know. The VPN half is the
+ * same idea and costs more when it is missing: a server inside the university answers a *correct*
+ * address typed at home with "could not reach a Note server at that address", and the reason was
+ * folded away behind a summary nobody had a reason to open.
+ */
+describe("the first-run page, built for an instance", () => {
+    async function pageFor(setup: SetupDefaults): Promise<string> {
+        const built = new LocalOrigin({ session, shell, log, setup });
+        const there = await built.start();
+        try {
+            const response = await fetch(`http://127.0.0.1:${there.port}/__setup`, {
+                headers: { [launchHeader]: there.secret }
+            });
+            return await response.text();
+        } finally {
+            await built.stop();
+        }
+    }
+
+    it("opens with the address already in the field", async () => {
+        expect(await pageFor({ url: "https://note.example.org" })).toContain('value="https://note.example.org"');
+    });
+
+    it("opens the VPN section when that server needs it", async () => {
+        const html = await pageFor({ url: "https://note.uni.example", vpnRequired: true });
+        expect(html).toContain('<details id="vpn-details" open>');
+        expect(html).toContain("This server is inside the university network");
+    });
+
+    /*
+     * The value goes into an attribute, and a build script is exactly the kind of input that is
+     * trusted right up until somebody pastes something odd into it.
+     */
+    it("escapes what it was given rather than closing the attribute", async () => {
+        const html = await pageFor({ url: 'https://x/"><script>alert(1)</script>' });
+        expect(html).not.toContain("<script>alert(1)</script>");
+        expect(html).toContain("&quot;&gt;&lt;script&gt;");
     });
 });
 

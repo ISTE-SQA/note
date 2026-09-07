@@ -545,7 +545,7 @@ export async function create(parentId: string, type: string, title: string): Pro
         const created = await api.createContainer({ parentId, type, title });
         cache(created);
         expanded.add(parentId);
-        await loadChildren(parentId, true);
+        await place(created);
         return created;
     } catch (error) {
         report("Could not create that container", error);
@@ -571,7 +571,7 @@ export async function createConfigured(
         const created = await api.createContainer({ parentId, type, title, config });
         cache(created);
         expanded.add(parentId);
-        await loadChildren(parentId, true);
+        await place(created);
         return created;
     } catch (error) {
         report("Could not create that container", error);
@@ -604,7 +604,7 @@ export async function copy(id: string, parentId: string, index?: number): Promis
         const created = await api.copyContainer(id, index === undefined ? { parentId } : { parentId, index });
         cache(created);
         expanded.add(parentId);
-        await loadChildren(parentId, true);
+        await place(created);
     } catch (error) {
         report("Could not copy that container", error);
     }
@@ -619,13 +619,14 @@ export async function copy(id: string, parentId: string, index?: number): Promis
  */
 export async function link(targetId: string, parentId: string, index?: number): Promise<void> {
     try {
-        const created = await api.createContainer({ parentId, type: "link", title: "", linkTo: targetId });
+        let created = await api.createContainer({ parentId, type: "link", title: "", linkTo: targetId });
         cache(created);
         if (index !== undefined) {
-            cache(await api.moveContainer(created.id, { parentId, index }));
+            created = await api.moveContainer(created.id, { parentId, index });
+            cache(created);
         }
         expanded.add(parentId);
-        await loadChildren(parentId, true);
+        await place(created);
     } catch (error) {
         report("Could not link that container", error);
     }
@@ -684,11 +685,8 @@ export async function move(id: string, parentId: string, index?: number): Promis
     try {
         const moved = await api.moveContainer(id, index === undefined ? { parentId } : { parentId, index });
         cache(moved);
-        if (previousParentId && previousParentId !== parentId && loadedChildren.has(previousParentId)) {
-            await loadChildren(previousParentId, true);
-        }
         expanded.add(parentId);
-        await loadChildren(parentId, true);
+        await place(moved, previousParentId, true);
     } catch (error) {
         report("Could not move that container", error);
     }
@@ -784,6 +782,32 @@ function applyPushed(batch: SyncContainers): void {
  * The ordering is `compareSiblings`, the same comparison a listing is sorted by, so a container
  * created elsewhere lands where the next listing would have put it rather than at the end.
  */
+/**
+ * Puts a row this window has just been handed into the level it belongs to.
+ *
+ * **Rather than re-listing that level**, which is what these four did and what the push made
+ * unnecessary: the server's answer to a create, a copy, a link or a move *is* the authoritative row,
+ * sort key and all, so the position it should take is already known here. Re-fetching asked the same
+ * question twice — and `loadChildren(force)` replays every page the level had, so making something in
+ * a folder somebody had scrolled deep into cost up to fifty requests for one new row.
+ *
+ * It is the same {@link relink} the push uses, which is the point: one placement rule, whether a row
+ * arrived because this window asked for it or because somebody else changed it.
+ *
+ * **With one thing `relink` alone will not do**, and it cost five browser tests to find: a row whose
+ * level this window has never listed is *not* added there, only counted, because a pushed row for a
+ * folder nobody has opened has no business loading it. That is right for the push and wrong here —
+ * these four callers have just put something into a level they are about to show, and dropping a
+ * container onto a closed folder left the folder with a chevron and nothing under it. So when the
+ * level is unknown it is fetched: **one page**, not the fifty a forced reload would replay.
+ */
+async function place(row: Container, previousParentId: string | null = null, wasKnown = false): Promise<void> {
+    relink(row, previousParentId, wasKnown);
+    if (row.parentId !== null && !loadedChildren.has(row.parentId)) {
+        await ensureChildren(row.parentId);
+    }
+}
+
 function relink(row: Container, previousParentId: string | null, wasKnown: boolean): void {
     if (previousParentId !== null && previousParentId !== row.parentId) {
         const siblings = childIds.get(previousParentId);

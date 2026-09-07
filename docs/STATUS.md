@@ -12095,6 +12095,43 @@ What is still to do, in order: the socket push (rows arriving without being aske
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
 
+## 2026-09-07 — a create costs no requests at all
+
+The last thing the plan named that had not been done: "delete the page replay in
+`loadChildren(force)`". Four callers — create, copy, link, move — each answered the server's own
+authoritative row by throwing it away and re-listing the level it went into, and `loadChildren(force)`
+replays _every page_ the level had. Making something in a folder somebody had scrolled deep into cost
+up to fifty requests for one new row.
+
+They place the row instead, with the same `relink` the push uses — one placement rule whether a row
+arrived because this window asked for it or because somebody else changed it. Measured in a browser:
+creating into an open folder now costs **zero requests**, and into a folder that has never been
+listed, one page.
+
+**It cost five browser tests to get right**, which is the part worth keeping. `relink` deliberately
+does _not_ add a row to a level this window has never listed — it only counts it — because a pushed
+row for a folder nobody has opened has no business loading it. That is right for the push and wrong
+for these four, which have just put something into a level they are about to show: dropping a
+container onto a closed folder left the folder with a chevron and nothing under it. Every unit suite
+was green through all of it.
+
+Two forced reloads are left and are deliberate: the reconnect resync, which re-lists the expanded
+levels because a reconnect is exactly when this window does not know what it missed, and `restore`,
+which is rare and already guards on the level being loaded.
+
+### Also closed
+
+- **The offline paging spec the plan asked for.** It pages a level two at a time through the cursor
+  and asks for it backwards by title — shapes no walk ever stored, because a cursor is a value the
+  copy would have had to answer to know. Checked both ways: passes against the model, fails against
+  the response cache.
+- **Two ADRs that contradicted themselves.** 0137 still stated the 64 KiB `bufferedAmount` ceiling as
+  its mechanism four paragraphs above the section explaining that the ceiling measured zero and was
+  replaced; 0133's addendum repeated the claim while using it to dismiss an objection that deserved
+  more credit. A correction that leaves the original claim standing is worse than no correction.
+
+Green: build, lint, format, server 652, client-side 1786, `test:offline` 24 of 24, browser e2e 149.
+
 ## 2026-09-07 — the measurement the plan asked for, and what it found
 
 The plan's own verification list had one item nobody had done: typing latency in another window

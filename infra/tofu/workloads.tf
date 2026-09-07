@@ -36,6 +36,24 @@ resource "kubernetes_deployment" "plugin_origin" {
           name  = "nginx"
           image = local.image.plugin_origin
 
+          # nginxinc/nginx-unprivileged already declares `USER 101` — numerically, which is what lets
+          # the kubelet verify `runAsNonRoot` before the container starts. `run_as_user` is restated
+          # anyway so that a base-image change cannot quietly turn this into a root container.
+          #
+          # Read-only root filesystem with only /tmp writable: the unprivileged image's nginx.conf
+          # puts the pid file and all five *_temp_path directories under /tmp and nothing else in the
+          # tree is written. Verified on 2026-09-07 by running this image with `--read-only --tmpfs
+          # /tmp --user 101 --cap-drop ALL` and asking it for /healthz and /.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 101
+            run_as_group               = 101
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           port {
             name           = "http"
             container_port = 8080
@@ -61,6 +79,18 @@ resource "kubernetes_deployment" "plugin_origin" {
           resources {
             requests = { cpu = "10m", memory = "32Mi", "ephemeral-storage" = "64Mi" }
             limits   = { cpu = "500m", memory = "256Mi", "ephemeral-storage" = "512Mi" }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "64Mi"
           }
         }
       }
@@ -125,6 +155,26 @@ resource "kubernetes_deployment" "server" {
           name  = "server"
           image = local.image.server
 
+          # The image declares `USER node`, which is uid 1000 — but by *name*, and the kubelet cannot
+          # resolve a name against an image's /etc/passwd, so `runAsNonRoot` alone would refuse to
+          # start the pod with "container has runAsNonRoot and image has non-numeric user (node)".
+          # The number is what makes the check possible. It was read off the image
+          # (`docker run --entrypoint sh <server image> -c id`) on 2026-09-07, not assumed.
+          #
+          # Read-only root filesystem with an emptyDir at /tmp. Verified on 2026-09-07 by running
+          # this image with `--read-only --tmpfs /tmp --user 1000 --cap-drop ALL
+          # --security-opt no-new-privileges` against a throwaway Postgres, Redis and rustfs:
+          # /api/health and /api/health/ready both answered 200.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           port {
             name           = "http"
             container_port = 8080
@@ -184,6 +234,18 @@ resource "kubernetes_deployment" "server" {
           resources {
             requests = var.server_resources.requests
             limits   = var.server_resources.limits
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "256Mi"
           }
         }
 
@@ -257,6 +319,17 @@ resource "kubernetes_deployment" "client" {
           name  = "nginx"
           image = local.image.client
 
+          # Same base image and the same reasoning as the plugin origin above.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 101
+            run_as_group               = 101
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           port {
             name           = "http"
             container_port = 8080
@@ -282,6 +355,18 @@ resource "kubernetes_deployment" "client" {
           resources {
             requests = { cpu = "10m", memory = "32Mi", "ephemeral-storage" = "64Mi" }
             limits   = { cpu = "500m", memory = "256Mi", "ephemeral-storage" = "512Mi" }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "64Mi"
           }
         }
       }
@@ -349,11 +434,29 @@ resource "kubernetes_deployment" "render" {
           name  = "render"
           image = local.image.render
 
+          # The image declares `USER pwuser`, created by `useradd` in the render stage, which lands
+          # on uid 1001 — by name, so the number has to be restated here or the kubelet cannot verify
+          # `runAsNonRoot`. Read off the image on 2026-09-07, not assumed.
+          #
+          # Read-only root filesystem: Chromium's writable state is all under the user-data directory
+          # Playwright makes in /tmp, and /dev/shm is its own volume below. Verified on 2026-09-07 by
+          # running this image with `--read-only --tmpfs /tmp --tmpfs /dev/shm --user 1001 --cap-drop
+          # ALL --security-opt no-new-privileges` — the service reported "render service ready",
+          # answered /health with 200, and a launched Chromium produced both a PDF and a screenshot.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1001
+            run_as_group               = 1001
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           dynamic "env" {
             for_each = {
               NODE_ENV   = "production"
               LOG_LEVEL  = var.log_level
-              REDIS_URL  = local.redis_url
               API_ORIGIN = local.server_url
 
               # Defaults to 127.0.0.1, which would refuse every probe the kubelet makes while the
@@ -361,8 +464,40 @@ resource "kubernetes_deployment" "render" {
               RENDER_HEALTH_HOST = "0.0.0.0"
               RENDER_HEALTH_PORT = "8090"
 
-              # Chromium's sandbox needs privileges this pod does not have and should not be given.
-              # The page it renders is the platform's own export view, not hostile input.
+              # ## Chromium's sandbox: tested on 2026-09-07, and it does not work here.
+              #
+              # The 2026-09-07 audit (M12) proposed keeping Chromium's own sandbox on the grounds
+              # that it needs `unshare` rather than privileges, and that an unprivileged user
+              # namespace survives `RuntimeDefault` seccomp and `drop: ["ALL"]`. That was measured
+              # rather than argued, and it is wrong on this cluster:
+              #
+              #   * As a Pod in this namespace, with exactly the securityContext above
+              #     (`runAsUser: 1001`, `runAsNonRoot`, `drop: ["ALL"]`, `allowPrivilegeEscalation:
+              #     false`, `seccompProfile: RuntimeDefault`), Chromium dies before its first page:
+              #     `FATAL zygote_host_impl_linux.cc:128] No usable sandbox!`
+              #   * The same Pod with `seccompProfile: Unconfined` and nothing else changed fails
+              #     identically, so seccomp is not the only thing in the way here — the k3s node runs
+              #     inside a container on an Ubuntu 24.04 host with
+              #     `kernel.apparmor_restrict_unprivileged_userns = 1`, which is what Chromium's own
+              #     error message points at.
+              #   * Under plain Docker on the same host the picture is cleaner and worth recording:
+              #     with `--cap-drop ALL --security-opt no-new-privileges --user 1001` the sandbox
+              #     works when seccomp is unconfined (the renderer really does land in its own user
+              #     and pid namespace) and fails with Docker's default profile. So it is seccomp that
+              #     blocks it there, and something above the kubelet as well as seccomp here.
+              #
+              # So this stays on, honestly rather than aspirationally. Two things would have to
+              # change to remove it: an unprivileged-userns policy on the node, and a seccomp profile
+              # that permits `clone`/`unshare` with `CLONE_NEWUSER` — which is a localhost seccomp
+              # profile, not `RuntimeDefault`. Re-run the check before trusting either.
+              #
+              # One more thing found while testing, because it changes what this flag is worth:
+              # **Playwright disables the sandbox on its own.** `chromiumSandbox` defaults to `false`
+              # in `browserType.launch()` and Playwright appends `--no-sandbox` itself, and
+              # `packages/render-service/src/renderer.ts` never passes the option. Turning this
+              # variable off therefore does not turn the sandbox on — it only drops
+              # `--disable-dev-shm-usage`. Enabling the sandbox is a code change there as well as a
+              # change here.
               RENDER_NO_SANDBOX = "true"
             }
             content {
@@ -371,12 +506,17 @@ resource "kubernetes_deployment" "render" {
             }
           }
 
-          env {
-            name = "RENDER_SERVICE_TOKEN"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret.app.metadata[0].name
-                key  = "RENDER_SERVICE_TOKEN"
+          # The Redis URL carries a password now, so it comes out of the Secret rather than out of
+          # `local.redis_url` inline. See secrets.tf and env.tf.
+          dynamic "env" {
+            for_each = toset(["RENDER_SERVICE_TOKEN", "REDIS_URL"])
+            content {
+              name = env.value
+              value_from {
+                secret_key_ref {
+                  name = kubernetes_secret.app.metadata[0].name
+                  key  = env.value
+                }
               }
             }
           }
@@ -408,12 +548,27 @@ resource "kubernetes_deployment" "render" {
             name       = "dshm"
             mount_path = "/dev/shm"
           }
+
+          # The root filesystem is read-only, and this is where Chromium's profile goes: Playwright
+          # creates `/tmp/playwright_chromiumdev_profile-*` per launch. Bigger than the other /tmp
+          # volumes here because a rendered page's cache lives in it.
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
         }
 
         volume {
           name = "dshm"
           empty_dir {
             medium     = "Memory"
+            size_limit = "512Mi"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
             size_limit = "512Mi"
           }
         }

@@ -48,6 +48,30 @@ resource "kubernetes_deployment" "plugin_service" {
           image   = local.plugin_image[each.key]
           command = ["tsx", "packages/plugins/${each.key}/service/main.ts"]
 
+          # These eight are the least-trusted workloads in the namespace — they are the only ones
+          # that dial arbitrary IMAP and HTTP servers — so they are the ones this matters most for
+          # (security audit 2026-09-07, M12).
+          #
+          # `USER node` in the plugin-service stage is uid 1000, by name; the kubelet cannot resolve
+          # a name out of the image, so `runAsNonRoot` needs the number or the pod never starts.
+          # Read off the image on 2026-09-07 rather than assumed.
+          #
+          # Read-only root filesystem with an emptyDir at /tmp. The service is TypeScript run by
+          # `tsx`, which transpiles at startup and caches under the temp directory — verified on
+          # 2026-09-07 by running the mail image with `--read-only --tmpfs /tmp --user 1000
+          # --cap-drop ALL --security-opt no-new-privileges`: tsx compiled the whole service, the SDK
+          # opened its event stream and the run got as far as the platform rejecting a deliberately
+          # bogus token, with no EROFS or EACCES anywhere.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           port {
             name           = "rpc"
             container_port = each.value.port
@@ -109,6 +133,18 @@ resource "kubernetes_deployment" "plugin_service" {
           resources {
             requests = { cpu = "25m", memory = "128Mi", "ephemeral-storage" = "64Mi" }
             limits   = { cpu = "1", memory = "768Mi", "ephemeral-storage" = "512Mi" }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "128Mi"
           }
         }
       }

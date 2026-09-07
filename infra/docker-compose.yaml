@@ -56,11 +56,30 @@ services:
       timeout: 5s
       retries: 20
 
+  # Redis ran with no authentication at all until 2026-09-07, here and in `infra/tofu`, which is
+  # M8 of that day's security audit. It is bound to 127.0.0.1, so this is the smaller half of that
+  # finding — but a password costs nothing and keeps development the same shape as a deployment,
+  # which is the point of this file.
+  #
+  # `REDIS_PASSWORD` has a default so a clean checkout still works with no `.env`; the value is
+  # published in this repository and is a development value, exactly like `note`/`note` above.
+  #
+  # **An existing dev stack does not pick this up until its container is recreated**
+  # (`docker compose -f infra/docker-compose.yaml up -d redis`), and the moment it does, a `.env`
+  # whose `REDIS_URL` has no credential gets `NOAUTH Authentication required.` from every queue and
+  # every bus subscription. `.env.example` carries the matching URL.
   redis:
     logging: *default-logging
     image: redis:8-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-notedev}"]
+    environment:
+      # What makes the healthcheck below work: an authenticated Redis answers an unauthenticated
+      # PING with `NOAUTH Authentication required.` and a non-zero exit, so without this the
+      # container never becomes healthy and every `depends_on: service_healthy` waits for ever.
+      # `REDISCLI_AUTH` rather than `redis-cli -a`, because the flag prints a warning about
+      # passwords on the command line and puts one there.
+      REDISCLI_AUTH: "${REDIS_PASSWORD:-notedev}"
     ports:
       - "127.0.0.1:6379:6379"
     volumes:

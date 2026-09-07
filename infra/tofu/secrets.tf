@@ -28,6 +28,23 @@ resource "random_password" "s3_secret_access_key" {
   keepers = { rotation = var.s3_credential_rotation }
 }
 
+# Redis's password. Generated for the same reason as the pair above — nothing outside the cluster
+# ever needs it — and added because there was none: `redis-server` was started with no
+# `--requirepass` at all, so anything that could open a TCP connection to the pod could enqueue
+# BullMQ jobs, read every queued payload and publish on the WebSocket fan-out bus as the platform.
+# The eight plugin backends are on that flat network and are the least-trusted workloads there
+# (security audit 2026-09-07, M8).
+#
+# `special = false` is not cosmetic here. This value is carried to every client **inside a URL** —
+# `redis://:<password>@host:6379` — and a generated `!`, `#`, `/` or `@` would either need
+# percent-encoding at every use site or silently truncate the URL at the first `@`. An alphanumeric
+# 48 characters is ~285 bits and needs no encoding anywhere.
+resource "random_password" "redis_password" {
+  length  = 48
+  special = false
+  keepers = { rotation = var.redis_credential_rotation }
+}
+
 locals {
   # A fingerprint of the credential material in `note-app`, stamped onto every pod template that
   # reads it, so that changing a credential actually restarts the things holding it.
@@ -68,6 +85,11 @@ locals {
     s3_access_key_id       = var.s3_access_key_id
     s3_secret_access_key   = var.s3_secret_access_key
     s3_credential_rotation = var.s3_credential_rotation
+
+    # The generated Redis password, by its rotation lever rather than by its value, for exactly the
+    # reason the object-store pair is: a generated password is unknown at plan time, and an unknown
+    # annotation on a StatefulSet produces no diff at all. `note-redis` is a StatefulSet.
+    redis_credential_rotation = var.redis_credential_rotation
   })))
 }
 
@@ -84,6 +106,17 @@ resource "kubernetes_secret" "app" {
       S3_ACCESS_KEY_ID     = local.s3_access_key_id
       S3_SECRET_ACCESS_KEY = local.s3_secret_access_key
       RENDER_SERVICE_TOKEN = random_password.render_service_token.result
+
+      # The whole URL rather than the password alone, because that is the shape every client reads
+      # (`REDIS_URL`, one variable, in the server, the renderer and each bootstrap job). It lives in
+      # a Secret rather than in `local.data_env` because it now carries a credential, and a value in
+      # a pod template is readable by anyone with `get deployments` — a strictly wider set than
+      # `get secrets`.
+      REDIS_URL = local.redis_url
+
+      # The password on its own, for the two places that cannot use a URL: `redis-server
+      # --requirepass` and `redis-cli`'s `REDISCLI_AUTH`. See data-services.tf.
+      REDIS_PASSWORD = random_password.redis_password.result
     },
     # Left out entirely rather than set empty: the server's own rule is that an absent SECRETS_KEY
     # means "derive one from AUTH_SECRET", and an empty string would take the same path by accident

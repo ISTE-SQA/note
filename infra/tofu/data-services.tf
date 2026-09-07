@@ -125,6 +125,12 @@ resource "kubernetes_stateful_set" "redis" {
     template {
       metadata {
         labels = merge(local.labels, { "app.kubernetes.io/name" = "redis" })
+        # Redis enforces the password it was *started* with, and every client reads REDIS_URL through
+        # a `secretKeyRef`, which reaches a pod only at start. So a rotation has to restart both
+        # sides, and this is what restarts this side. Same annotation and same reasoning as rustfs
+        # below; see secrets.tf. Not `note/revision` — this is a published image, not one built from
+        # this tree.
+        annotations = { "note/secrets" = local.app_secret_checksum }
       }
 
       spec {
@@ -135,9 +141,51 @@ resource "kubernetes_stateful_set" "redis" {
         container {
           name  = "redis"
           image = "redis:8-alpine"
-          # Same flag development uses. The queues are durable work, not a cache: a render job lost to
-          # a restart is an export that never arrives and never reports a failure either.
-          command = ["redis-server", "--appendonly", "yes", "--dir", "/data"]
+
+          # `sh -c` rather than a plain argv, because `--requirepass` has to name the password and
+          # the password must not be a literal in the pod template. The shell expands the variable
+          # the kubelet put in the environment out of `note-app`, and `exec` keeps redis as PID 1 so
+          # it still receives SIGTERM directly.
+          #
+          # It does not end up in `/proc/1/cmdline` either: redis-server rewrites its own argv to
+          # `redis-server *:6379` at startup, which was checked on redis:8-alpine on 2026-09-07
+          # rather than assumed.
+          #
+          # `--appendonly yes` is the same flag development uses. The queues are durable work, not a
+          # cache: a render job lost to a restart is an export that never arrives and never reports a
+          # failure either.
+          command = [
+            "sh",
+            "-c",
+            "exec redis-server --appendonly yes --dir /data --requirepass \"$REDIS_PASSWORD\""
+          ]
+
+          env {
+            name = "REDIS_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.app.metadata[0].name
+                key  = "REDIS_PASSWORD"
+              }
+            }
+          }
+
+          # The probes below are `redis-cli ping`, and an authenticated Redis answers an
+          # unauthenticated PING with `NOAUTH Authentication required.` — a non-zero exit, so the pod
+          # would never become ready and the StatefulSet rollout would simply never finish. This is
+          # what stops that, and it is deliberately `REDISCLI_AUTH` rather than `redis-cli -a`: the
+          # environment variable is the one form that puts nothing on a command line and raises no
+          # "using a password on the command line may not be safe" warning. An exec probe runs with
+          # the container's environment, so the probe commands themselves need no change.
+          env {
+            name = "REDISCLI_AUTH"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.app.metadata[0].name
+                key  = "REDIS_PASSWORD"
+              }
+            }
+          }
 
           port {
             name           = "redis"

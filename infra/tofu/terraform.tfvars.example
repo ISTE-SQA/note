@@ -39,6 +39,11 @@ auth_secret = ""
 # and restarts the two workloads that hold them, in one apply.
 # s3_credential_rotation = "1"
 
+# Redis's password is generated too — there is nothing to set here, only a lever to rotate it.
+# Changing this regenerates the password and restarts Redis together with every client of it, which
+# is a short pause on exports and live fan-out rather than a rolling update.
+# redis_credential_rotation = "1"
+
 # The first account. An installation is invitation-only, so without one there is no way in.
 seed_admin_email    = ""
 seed_admin_password = ""

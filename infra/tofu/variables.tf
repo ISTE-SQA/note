@@ -381,6 +381,24 @@ variable "s3_secret_access_key" {
   }
 }
 
+variable "redis_credential_rotation" {
+  description = <<-EOT
+    Bump this to rotate Redis's generated password — any string, "1" to "2" will do.
+
+    Same arrangement as `s3_credential_rotation`, and for the same reason: it is the `keepers` value
+    on `random_password.redis_password` and part of the checksum stamped on every pod that reads
+    `note-app`, so one change regenerates the password **and** restarts Redis together with every
+    client of it. They have to move together — Redis enforces the password it was started with, and
+    a client reads `REDIS_URL` through `secretKeyRef`, which reaches a pod only at start.
+
+    A rotation is a short outage rather than a rolling one: the queues and the fan-out bus are
+    unreachable between Redis restarting and the last client having done so. Nothing is lost — the
+    append-only file survives and the jobs are durable — but exports and live fan-out pause.
+  EOT
+  type        = string
+  default     = "1"
+}
+
 # ---------------------------------------------------------------------------------------------
 # The LLM gateway — external, not deployed here.
 # ---------------------------------------------------------------------------------------------

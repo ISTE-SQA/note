@@ -54,6 +54,22 @@ resource "kubernetes_job_v1" "ensure_bucket" {
           image   = local.image.server
           command = ["node", "packages/server/dist/cli/ensure-bucket.js"]
 
+          # Every container in this file is the server image, whose `USER node` is uid 1000 — by name,
+          # which the kubelet cannot resolve, so `runAsNonRoot` needs the number restated or the pod
+          # refuses to start. The long form of the reasoning is on the server Deployment in
+          # workloads.tf; the read-only root filesystem was verified for this image on 2026-09-07 by
+          # running the migrate CLI under `--read-only --tmpfs /tmp --user 1000 --cap-drop ALL
+          # --security-opt no-new-privileges` against a throwaway Postgres.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           dynamic "env" {
             for_each = merge(local.data_env, local.storage_env)
             content {
@@ -63,8 +79,10 @@ resource "kubernetes_job_v1" "ensure_bucket" {
           }
 
           # The CLI loads the whole config, which insists on these whether or not it uses them.
+          # REDIS_URL is in the list for exactly that reason and because it carries a password now,
+          # so it is no longer part of `local.data_env` above.
           dynamic "env" {
-            for_each = toset(["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"])
+            for_each = toset(["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "REDIS_URL"])
             content {
               name = env.value
               value_from {
@@ -74,6 +92,18 @@ resource "kubernetes_job_v1" "ensure_bucket" {
                 }
               }
             }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "128Mi"
           }
         }
       }
@@ -124,6 +154,17 @@ resource "kubernetes_job_v1" "migrate" {
           image   = local.image.server
           command = ["node", "packages/server/dist/cli/migrate.js"]
 
+          # As above: uid 1000 by number, nothing writable but /tmp.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           dynamic "env" {
             for_each = local.data_env
             content {
@@ -133,15 +174,31 @@ resource "kubernetes_job_v1" "migrate" {
           }
 
           # The migrate CLI loads the full config, which insists on an AUTH_SECRET even though it
-          # never signs anything here.
-          env {
-            name = "AUTH_SECRET"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret.app.metadata[0].name
-                key  = "AUTH_SECRET"
+          # never signs anything here — and on a REDIS_URL, which carries a password now and so comes
+          # from the Secret rather than from `local.data_env`.
+          dynamic "env" {
+            for_each = toset(["AUTH_SECRET", "REDIS_URL"])
+            content {
+              name = env.value
+              value_from {
+                secret_key_ref {
+                  name = kubernetes_secret.app.metadata[0].name
+                  key  = env.value
+                }
               }
             }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "128Mi"
           }
         }
       }
@@ -192,6 +249,17 @@ resource "kubernetes_job_v1" "plugins_sync" {
           image   = local.image.server
           command = ["node", "packages/server/dist/cli/sync-plugins.js"]
 
+          # As above: uid 1000 by number, nothing writable but /tmp.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           dynamic "env" {
             for_each = merge(local.data_env, {
               PLUGIN_ORIGIN_URL = local.plugin_origin_url
@@ -202,14 +270,31 @@ resource "kubernetes_job_v1" "plugins_sync" {
             }
           }
 
-          env {
-            name = "AUTH_SECRET"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret.app.metadata[0].name
-                key  = "AUTH_SECRET"
+          # AUTH_SECRET because the config demands it; REDIS_URL because it carries a password now
+          # and this job publishes `plugin.changed` on the bus.
+          dynamic "env" {
+            for_each = toset(["AUTH_SECRET", "REDIS_URL"])
+            content {
+              name = env.value
+              value_from {
+                secret_key_ref {
+                  name = kubernetes_secret.app.metadata[0].name
+                  key  = env.value
+                }
               }
             }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "128Mi"
           }
         }
       }
@@ -308,6 +393,17 @@ resource "kubernetes_job_v1" "issue_service_tokens" {
           image   = local.image.server
           command = ["node", "bootstrap/issue-service-tokens.mjs"]
 
+          # As above: uid 1000 by number, nothing writable but /tmp.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           dynamic "env" {
             for_each = merge(local.data_env, {
               TOKEN_SECRET_NAME = kubernetes_secret.plugin_service_tokens.metadata[0].name
@@ -341,6 +437,7 @@ resource "kubernetes_job_v1" "issue_service_tokens" {
 
           # The token is sealed with the secret box before it is stored, so this job needs the same
           # key the server has or the platform could not make its own outbound calls (ADR 0010).
+          # REDIS_URL rides along in this list too.
           dynamic "env" {
             for_each = local.app_secret_keys
             content {
@@ -352,6 +449,18 @@ resource "kubernetes_job_v1" "issue_service_tokens" {
                 }
               }
             }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "128Mi"
           }
         }
       }
@@ -404,6 +513,17 @@ resource "kubernetes_job_v1" "seed_admin" {
           image   = local.image.server
           command = ["node", "packages/server/dist/cli/seed-admin.js"]
 
+          # As above: uid 1000 by number, nothing writable but /tmp.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 1000
+            run_as_group               = 1000
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           dynamic "env" {
             for_each = local.data_env
             content {
@@ -423,6 +543,18 @@ resource "kubernetes_job_v1" "seed_admin" {
                 }
               }
             }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "128Mi"
           }
         }
       }

@@ -7,8 +7,13 @@
 
 locals {
   database_url = data.kubernetes_secret.postgres_app.data["uri"]
-  redis_url    = "redis://note-redis.${local.namespace}.svc.cluster.local:6379"
-  s3_endpoint  = "http://note-rustfs.${local.namespace}.svc.cluster.local:9000"
+  # The credential travels in the URL, which is the only shape every client here reads: ioredis
+  # (the server and the renderer) and BullMQ both take one string. `random_password.redis_password`
+  # is generated with `special = false`, so the password is alphanumeric and needs no
+  # percent-encoding — see secrets.tf, where this value is stored in `note-app` rather than being
+  # inlined into a pod template.
+  redis_url   = "redis://:${random_password.redis_password.result}@note-redis.${local.namespace}.svc.cluster.local:6379"
+  s3_endpoint = "http://note-rustfs.${local.namespace}.svc.cluster.local:9000"
 
   # Set, or generated. See the resources in secrets.tf for why generating is the default.
   s3_access_key_id     = var.s3_access_key_id != "" ? var.s3_access_key_id : random_password.s3_access_key_id.result
@@ -19,7 +24,16 @@ locals {
     NODE_ENV     = "production"
     LOG_LEVEL    = var.log_level
     DATABASE_URL = local.database_url
-    REDIS_URL    = local.redis_url
+
+    # REDIS_URL is deliberately **not** here any more. It carries a password since the 2026-09-07
+    # audit (M8), and a value in `data_env` is a literal in the pod template — readable by anyone
+    # with `get deployments`, which is a wider set than `get secrets`. It comes from `note-app`
+    # through a `secretKeyRef` instead; `local.app_secret_keys` names it, and the three bootstrap
+    # Jobs that do not use that list ask for it by name.
+    #
+    # DATABASE_URL is still a literal here, and that is a known gap rather than a decision: it comes
+    # out of the CloudNativePG-managed Secret already assembled and moving it would mean composing
+    # the URL here, which is exactly what reading `note-pg-app` exists to avoid.
   }
 
   # The object store. Shared with the job that provisions the bucket, because a job pointed at a
@@ -81,7 +95,7 @@ locals {
   # nowhere at all, so the deployment that set ENCRYPTION_KEY was deriving the sealing key from
   # AUTH_SECRET while believing it had separated the two.
   app_secret_keys = concat(
-    ["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RENDER_SERVICE_TOKEN"],
+    ["AUTH_SECRET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RENDER_SERVICE_TOKEN", "REDIS_URL"],
     var.secrets_key != "" ? ["SECRETS_KEY"] : [],
     var.llm_api_key != "" ? ["LLM_API_KEY"] : []
   )

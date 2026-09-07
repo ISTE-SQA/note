@@ -123,6 +123,25 @@ resource "kubernetes_job_v1" "ensure_backup_bucket" {
           name  = "ensure-backup-bucket"
           image = var.rclone_image
 
+          # rclone/rclone is one of the two images here that runs as **root** by default — it declares
+          # no USER at all — so `runAsNonRoot` needs a uid of its own rather than a restatement of
+          # one the image already has. 65532 is the conventional `nonroot` uid and rclone needs no
+          # account: with the remotes defined entirely by `RCLONE_CONFIG_*` variables it writes
+          # nothing but a `Config file "/.rclone.conf" not found - using defaults` notice.
+          #
+          # Verified on 2026-09-07 by running `rclone mkdir` and `rclone lsd` against a throwaway
+          # rustfs under `--read-only --tmpfs /tmp --user 65532 --cap-drop ALL --security-opt
+          # no-new-privileges`: both succeeded.
+          security_context {
+            run_as_non_root            = true
+            run_as_user                = 65532
+            run_as_group               = 65532
+            allow_privilege_escalation = false
+            read_only_root_filesystem  = true
+            capabilities { drop = ["ALL"] }
+            seccomp_profile { type = "RuntimeDefault" }
+          }
+
           # **Not** `ensure-bucket.js`, which is what the instance's own bucket uses. That CLI runs in
           # the server image and calls `loadConfig()`, which requires `DATABASE_URL` — a value that
           # comes from the secret CloudNativePG writes once the Cluster is healthy. The Cluster now
@@ -166,6 +185,18 @@ resource "kubernetes_job_v1" "ensure_backup_bucket" {
                 }
               }
             }
+          }
+
+          volume_mount {
+            name       = "tmp"
+            mount_path = "/tmp"
+          }
+        }
+
+        volume {
+          name = "tmp"
+          empty_dir {
+            size_limit = "64Mi"
           }
         }
       }
@@ -317,6 +348,17 @@ resource "kubernetes_cron_job_v1" "rustfs_backup" {
               name  = "sync"
               image = var.rclone_image
 
+              # Same image, same reasoning as the bucket job above.
+              security_context {
+                run_as_non_root            = true
+                run_as_user                = 65532
+                run_as_group               = 65532
+                allow_privilege_escalation = false
+                read_only_root_filesystem  = true
+                capabilities { drop = ["ALL"] }
+                seccomp_profile { type = "RuntimeDefault" }
+              }
+
               # rclone rather than the AWS CLI: one static binary, an image a tenth the size, and
               # `copy` (as against `sync`) is non-deleting by default, which is the semantics wanted
               # here rather than a flag somebody can drop.
@@ -405,6 +447,20 @@ resource "kubernetes_cron_job_v1" "rustfs_backup" {
                   memory            = "512Mi"
                   ephemeral-storage = "1Gi"
                 }
+              }
+
+              # `rclone copy` streams object to object and buffers in memory, but it writes its
+              # transfer state under the temp directory, and the root filesystem is read-only.
+              volume_mount {
+                name       = "tmp"
+                mount_path = "/tmp"
+              }
+            }
+
+            volume {
+              name = "tmp"
+              empty_dir {
+                size_limit = "256Mi"
               }
             }
           }

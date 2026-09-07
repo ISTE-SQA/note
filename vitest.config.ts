@@ -50,18 +50,28 @@ export default defineConfig({
         testTimeout: 30_000,
         hookTimeout: 30_000,
         /**
-         * Files run in parallel, one worker per core.
+         * **One file at a time.**
          *
-         * They share one Postgres, which is the reason this used to be off — but sharing a database
-         * is not the same as colliding in it. Every integration suite already namespaces what it
-         * makes behind a `const prefix = \`<suite>-${Date.now()}\`` and deletes by that prefix in its
-         * `afterAll`, precisely so that a failed run leaves nothing for the next one to trip over. A
-         * suite therefore cannot see, let alone delete, another suite's rows, and running them at the
-         * same time asks nothing new of that invariant.
+         * This was `true`, on the argument that a per-suite `const prefix = \`<suite>-${Date.now()}\``
+         * makes sharing one Postgres safe. The prefixes do work, and the argument is still wrong,
+         * because **not everything a suite touches is under its prefix**. Two kinds of state are not:
          *
-         * Within a file, tests are still ordered — several of them depend on it, and a file is the
-         * unit of isolation the prefixes are drawn around.
+         *  - **The instance's own singletons.** `containerTypes.ready()` is the registry of installed
+         *    plugins — one list, for the instance — so `sharing.integration.test.ts` asserting which
+         *    types carry credentials is reading a value another file is free to change while it does.
+         *    `instance_settings` is a single row for the same reason. Neither can be namespaced by a
+         *    suite, because neither belongs to one.
+         *  - **The search index**, which is global by construction and is meant to be.
+         *
+         * What that produced was not a suite going red. It was **one failure per run, in a different
+         * file each time**, in files the change under test never touched — the most expensive kind of
+         * red there is, because every one of them has to be investigated before it can be dismissed,
+         * and `npm run check` is this repo's only gate. Three consecutive runs on 2026-09-08 failed
+         * `trash`, then `search` + `sharing`, then nothing twice serially.
+         *
+         * The wall clock is the price and it is worth paying. Within a file tests were already
+         * ordered, and several depend on it.
          */
-        fileParallelism: true
+        fileParallelism: false
     }
 });

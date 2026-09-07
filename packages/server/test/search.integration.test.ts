@@ -19,18 +19,33 @@ import { buildApp, type App } from "../src/http/app.js";
  * Every fixture body carries {@link nonce}, a word that exists nowhere else in the database, so a
  * query for it returns this run's rows and nothing another suite left behind. It is letters only
  * because the `simple` configuration splits on punctuation and would tokenise a timestamp oddly.
+ *
+ * ### Random, and not the clock's digits
+ *
+ * It was `String(Date.now())` mapped through an alphabet, which is unique and **not distinct**: two
+ * runs an hour apart differ in one or two characters, so this suite's own spelling correction reaches
+ * the previous run's word. That only matters if the previous run left anything behind, and a run that
+ * is interrupted does — `afterAll` never happens. Found with five orphaned `search-…` owners in the
+ * development database, one of them holding `Folder bhihjjhefiehdquokka`, `Fox` and `Silver`: a
+ * `type=document` query for this run's nonce returned that run's fixtures, and the failure read as a
+ * parallelism flake because it needs a leftover to appear at all.
+ *
+ * Random over a thirteen-letter alphabet, so two runs cannot resemble each other by construction
+ * rather than by nobody having been interrupted lately.
  */
+const word = (alphabet: string): string =>
+    Array.from({ length: 13 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+
 const prefix = `search-${Date.now()}`;
-const nonce = [...String(Date.now())].map((digit) => "abcdefghij"[Number(digit)]).join("");
+const nonce = word("abcdefghijklm");
 /**
  * A second nonce, for the one test that is about **similarity** rather than about matching.
  *
  * It has to be unique in a database several suites share, and it must not resemble `nonce` — half the
- * titles in this file contain that, and a trigram search for a typo of it would find all of them. The
- * digits are mapped through a different alphabet, so the two strings share their length and nothing
- * else.
+ * titles in this file contain that, and a trigram search for a typo of it would find all of them. A
+ * disjoint alphabet, so the two share their length and not one trigram.
  */
-const spellNonce = [...String(Date.now())].map((digit) => "klmnopqrst"[Number(digit)]).join("");
+const spellNonce = word("nopqrstuvwxyz");
 const password = "test-password-not-secret";
 
 let config: Config;

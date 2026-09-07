@@ -41,6 +41,34 @@ describe("sanitiseMailHtml", () => {
         expect(html).toContain("https://example.test/x");
     });
 
+    it("removes links the operating system would open, and keeps the ones it should", () => {
+        // The desktop app hands a clicked link to `shell.openExternal`, which starts far more than a
+        // browser (security audit 2026-09-07, M5).
+        const { html } = sanitiseMailHtml(
+            [
+                '<a href="file://share.test/evil.exe">a</a>',
+                '<a href="ms-msdt:/id">b</a>',
+                '<a href="smb://host/share">c</a>',
+                '<a href="mailto:someone@example.test">d</a>',
+                '<a href="/inside">e</a>',
+                '<a href="#anchor">f</a>'
+            ].join("")
+        );
+        expect(html).not.toContain("file://");
+        expect(html).not.toContain("ms-msdt:");
+        expect(html).not.toContain("smb:");
+        expect(html).toContain("mailto:someone@example.test");
+        expect(html).toContain('href="/inside"');
+        expect(html).toContain('href="#anchor"');
+    });
+
+    it("removes a scheme hidden behind control characters", () => {
+        // A browser normalises `java\nscript:` back into one that runs, so the scheme is read after
+        // the control characters come out rather than before.
+        const { html } = sanitiseMailHtml('<a href="java\nscript:steal()">a</a>');
+        expect(html).not.toContain("steal()");
+    });
+
     it("opens links away from the reader, without a referrer", () => {
         const { html } = sanitiseMailHtml('<a href="https://example.test/x">b</a>');
         expect(html).toContain('target="_blank"');

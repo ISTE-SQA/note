@@ -225,6 +225,42 @@ interface OutboundFile {
     contentType: string;
 }
 
+/** How far above a file its channel can sit: the message it was posted in, and room for a change. */
+const ATTACHMENT_DEPTH = 8;
+
+/**
+ * Whether the person this call is running for may post this file at all.
+ *
+ * The platform checks the container the envelope names — the channel — and nothing else in the
+ * payload, while this service's token answers `edit` for any container of a type it declares,
+ * whoever owns it (ADR 0010). So a `containerId` in an attachment is not a permission, and naming a
+ * stranger's file here would once have posted it into a channel of the caller's choosing (security
+ * audit 2026-09-07, M2).
+ *
+ * Two ways to be allowed: the person owns it, which by ADR 0116 is the whole of their own space and
+ * covers both a file already in their tree and an export the composer just made for them; or it is
+ * already inside the channel being posted to, which whoever may act on that channel can read. A
+ * parent that cannot be read ends the walk as a refusal — the question is whether the file is
+ * demonstrably reachable, and an unreadable ancestor does not demonstrate it.
+ */
+async function mayPost(container: Container, envelope: PluginRpcEnvelope): Promise<boolean> {
+    if (container.ownerId === envelope.userId) {
+        return true;
+    }
+    let parentId = container.parentId;
+    for (let hop = 0; parentId !== null && hop < ATTACHMENT_DEPTH; hop += 1) {
+        if (parentId === envelope.containerId) {
+            return true;
+        }
+        try {
+            parentId = (await service.client.getContainer(parentId)).parentId;
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
 /** How many of a room's messages its projection carries. The last N, not the first N — see below. */
 const maxRoomMessages = 80;
 
@@ -404,6 +440,14 @@ const rpc = serveRpc({
                     posted = await source.send(channelId, markdown, { threadId: payload.threadId });
                 } else {
                     for (const [index, attachment] of attachments.entries()) {
+                        const holder = await service.client.getContainer(attachment.containerId);
+                        if (!(await mayPost(holder, envelope))) {
+                            logger.warn(
+                                `refused attachment ${attachment.containerId}: not ${envelope.userId}'s ` +
+                                    `to post in ${channel.id}`
+                            );
+                            throw new Error("That attachment is not yours to send.");
+                        }
                         const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
                         const id = await source.upload(
                             channelId,

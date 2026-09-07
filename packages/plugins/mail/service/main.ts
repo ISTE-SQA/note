@@ -143,6 +143,50 @@ function markSubject(subject: string, query: string): string {
     return `${safe.slice(0, at)}<mark>${safe.slice(at, at + length)}</mark>${safe.slice(at + length)}`;
 }
 
+/** How far above a file its account can sit: message, folder, and a folder's folders. */
+const ATTACHMENT_DEPTH = 8;
+
+/**
+ * A file that is not the sender's to send.
+ *
+ * Its own type because it travels out through the same `catch` that forgives an attachment which
+ * could not be fetched, and the two must not be confused: one is a mail that goes without a file,
+ * the other is a mail that does not go.
+ */
+class RefusedAttachment extends Error {}
+
+/**
+ * Whether the person this call is running for may send this file at all.
+ *
+ * Two ways to be allowed, and a file needs one of them:
+ *
+ * - **They own it.** Ownership follows the tree (ADR 0116), so this covers the whole of their own
+ *   space — which is what a forward out of one of their accounts through another one is.
+ * - **It is inside the account being sent from.** Whoever may act on that account may read what is
+ *   underneath it, and the platform established that at `edit` before it forwarded this call. This
+ *   is the shared-account case (ADR 0117), where the files belong to the person who shared it.
+ *
+ * A parent that cannot be read ends the walk as a refusal rather than an error: the question is
+ * whether this file is demonstrably reachable, and an unreadable ancestor does not demonstrate it.
+ */
+async function mayAttach(container: Container, envelope: PluginRpcEnvelope): Promise<boolean> {
+    if (container.ownerId === envelope.userId) {
+        return true;
+    }
+    let parentId = container.parentId;
+    for (let hop = 0; parentId !== null && hop < ATTACHMENT_DEPTH; hop += 1) {
+        if (parentId === envelope.containerId) {
+            return true;
+        }
+        try {
+            parentId = (await service.client.getContainer(parentId)).parentId;
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
 /**
  * The bytes behind a set of file containers, for a mail that is forwarding them.
  *
@@ -150,14 +194,25 @@ function markSubject(subject: string, query: string): string {
  * a forward that made the reader upload them again would move a 20MB attachment twice across the
  * network to end up where it started — on a connection that is usually the slowest of the three.
  *
- * The platform checks this service's token against the container on the way in, so a crafted list of
- * ids gets the same answer any other unauthorised read would.
+ * **Whose files, though.** The platform checks the container the envelope names — the account — and
+ * nothing else in the payload, and this service's token answers `edit` for any container of a type
+ * it declares, whoever owns it (ADR 0010). So an id in this list carries no permission of its own,
+ * and until {@link mayAttach} it did not need to: naming a stranger's attachment here would mail
+ * their file to whoever asked (security audit 2026-09-07, M2). The same shape was already closed
+ * once in `loadImages`, which intersects with the message's own HTML for the same reason.
  */
-async function readAttachments(ids: string[]): Promise<MailAttachment[]> {
+async function readAttachments(ids: string[], envelope: PluginRpcEnvelope): Promise<MailAttachment[]> {
     const attachments: MailAttachment[] = [];
     for (const id of ids.slice(0, MAX_ATTACHMENTS)) {
         try {
             const container = await service.client.getContainer(id);
+            if (!(await mayAttach(container, envelope))) {
+                logger.warn(`refused attachment ${id}: not ${envelope.userId}'s to send from ${envelope.containerId}`);
+                // Thrown rather than skipped, and rethrown past the tolerance below. A file that
+                // could not be read is a mail that goes without it; a file that was never this
+                // person's is a mail that does not go.
+                throw new RefusedAttachment("That attachment is not yours to send.");
+            }
             const config = (container.config as Record<string, unknown> | null) ?? {};
             const blobId = typeof config.blobId === "string" ? config.blobId : undefined;
             if (!blobId) {
@@ -175,6 +230,9 @@ async function readAttachments(ids: string[]): Promise<MailAttachment[]> {
                 content: new Uint8Array(await response.arrayBuffer())
             });
         } catch (error) {
+            if (error instanceof RefusedAttachment) {
+                throw error;
+            }
             // A forward whose attachment cannot be read still goes: the words are the message, and a
             // send that fails outright because of one file is a worse outcome than one that arrives
             // with a note missing.
@@ -540,7 +598,7 @@ const rpc = serveRpc({
                     markdown: payload.markdown ?? "",
                     inReplyTo: payload.inReplyTo,
                     references: payload.references,
-                    attachments: await readAttachments(payload.attachmentIds ?? [])
+                    attachments: await readAttachments(payload.attachmentIds ?? [], envelope)
                 });
             } finally {
                 await provider.close();

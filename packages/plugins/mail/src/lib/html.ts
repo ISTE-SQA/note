@@ -54,6 +54,45 @@ function isRemote(url: string): boolean {
  */
 const PLACEHOLDER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
+/**
+ * The schemes each URL-bearing attribute may name.
+ *
+ * `href` is the one that leaves the application. A mail is the only document here written by
+ * somebody who is not the reader, and the desktop app hands a clicked link to the operating system,
+ * which opens far more than web pages: `file:` reaches a network share, `ms-msdt:` and `search-ms:`
+ * reach Windows itself, and every installed application registers schemes of its own (security audit
+ * 2026-09-07, M5). The window refuses those too now; a stranger's markup is worth refusing twice.
+ *
+ * `src` keeps two more, and both stay inside the document: `cid:` is a part of this very mail, which
+ * `resolveCidImages` below turns into a `data:` URI, and `data:` is already inline. Neither reaches
+ * the network, which the frame's own `img-src data:` is what actually holds.
+ *
+ * `action` belongs to a `form`, which `FORBIDDEN` removes outright; it is named here so that the
+ * rule does not depend on that staying true.
+ */
+const ALLOWED_SCHEMES: Record<string, RegExp> = {
+    href: /^(https?|mailto):/,
+    src: /^(https?|data|cid):/,
+    action: /^https?:/
+};
+
+/**
+ * Whether a URL-bearing attribute may keep its value.
+ *
+ * Control characters come out before the scheme is read, because `java\nscript:` is a URL a
+ * browser normalises back into one — the same reason `@note/editor-model` strips them. A value with
+ * no scheme of its own is kept: a fragment, a path or `//host` resolves against the frame, and can
+ * only ever be http(s).
+ */
+function schemeAllowed(attribute: "href" | "src" | "action", value: string): boolean {
+    // eslint-disable-next-line no-control-regex
+    const normalised = value.replace(/[\u0000-\u001f\u007f]/g, "").trim().toLowerCase();
+    if (!/^[a-z][a-z0-9+.-]*:/.test(normalised)) {
+        return true;
+    }
+    return ALLOWED_SCHEMES[attribute].test(normalised);
+}
+
 /** Strips remote `url(...)` out of a style declaration or stylesheet, leaving the rest of it alone. */
 function stripRemoteUrls(css: string): string {
     return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (whole, _quote: string, url: string) =>
@@ -91,9 +130,13 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
             if (name === "style") {
                 element.setAttribute("style", stripRemoteUrls(attribute.value));
             }
-            // `javascript:` in any URL-bearing attribute. The sandbox would refuse to run it; removing
-            // it means the link is visibly dead rather than silently doing nothing when clicked.
-            if ((name === "href" || name === "src" || name === "action") && /^\s*javascript:/i.test(attribute.value)) {
+            // What a URL-bearing attribute may address. The attribute is removed rather than
+            // rewritten, so a refused link draws as dead text rather than silently doing nothing
+            // when it is clicked.
+            if (
+                (name === "href" || name === "src" || name === "action") &&
+                !schemeAllowed(name, attribute.value)
+            ) {
                 element.removeAttribute(attribute.name);
             }
         }

@@ -4,6 +4,33 @@ import { launchHeader } from "./origin.js";
 import type { WindowBounds } from "./session.js";
 
 /**
+ * The schemes this app is willing to hand to the operating system.
+ *
+ * `openExternal` is the operating system's front door, and it opens onto more than a browser:
+ * `file:` reaches a network share, `ms-msdt:` and `search-ms:` reach Windows itself, and every
+ * installed application registers schemes of its own. The link arriving here is not always ours —
+ * a mail is HTML somebody else wrote, and the mail view forces every link in one to open out
+ * (security audit 2026-09-07, M5) — so what may be opened is a list rather than everything.
+ *
+ * It is the list `@note/editor-model` lets a document address, less `blob:`, which names memory in
+ * the renderer that this process is not inside and could not read anyway.
+ */
+const openable = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+/** Hands a link to the operating system, if it is the kind of link we open at all. */
+function openExternally(target: string): void {
+    let scheme: string;
+    try {
+        scheme = new URL(target).protocol.toLowerCase();
+    } catch {
+        return;
+    }
+    if (openable.has(scheme)) {
+        void electronShell.openExternal(target);
+    }
+}
+
+/**
  * The application window.
  *
  * ### No title bar, no menu bar
@@ -123,13 +150,13 @@ export function createWindow(options: WindowOptions): BrowserWindow {
     // A link to somewhere else is somewhere else's business. Opening it in this window would replace
     // the application with a web page and leave no way back.
     window.webContents.setWindowOpenHandler(({ url }) => {
-        void electronShell.openExternal(url);
+        openExternally(url);
         return { action: "deny" };
     });
     window.webContents.on("will-navigate", (event, url) => {
         if (!url.startsWith("http://127.0.0.1:")) {
             event.preventDefault();
-            void electronShell.openExternal(url);
+            openExternally(url);
         }
     });
 

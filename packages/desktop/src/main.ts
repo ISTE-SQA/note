@@ -579,7 +579,49 @@ function saveVpn(input: Record<string, unknown>): { ok: boolean; message?: strin
         username: typeof input.username === "string" ? input.username.trim() : current.username
     };
     const password = input.password === null ? null : typeof input.password === "string" ? input.password : undefined;
-    return session.setVpn(settings, password);
+    // A gateway is not a setting like the others: it is the machine the password is handed to. Moving
+    // it without a new password to go with it would spend the one on file on a server it was never
+    // typed for, so the password does not follow the gateway — it is forgotten and asked for again.
+    // The page cannot read the password (`status()` only ever says whether one is held), but until
+    // this line it could choose where the tunnel offered it (security audit 2026-09-07, M6).
+    const moving = settings.gateway !== current.gateway;
+    const carried = moving && (password === undefined || password === "") ? null : password;
+    return session.setVpn(settings, carried);
+}
+
+/** An address on this machine, where plaintext costs nothing because nothing is on a wire. */
+function loopback(hostname: string): boolean {
+    const host = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+    return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/**
+ * Asks about a server change in a window the page cannot draw.
+ *
+ * `configure` is on the bridge, and the bridge is reachable from the page — which is where plugin
+ * code runs (D4) and where any injection would land. Everything this app executes comes from the
+ * server it is pointed at: the shell, every plugin bundle, and through the updater's feed the next
+ * installer. So the one thing a page must not be able to do quietly is move it (audit H1).
+ *
+ * Cancel is the default button and the escape route, because the safe answer to a question nobody
+ * asked is no.
+ */
+async function confirmServerChange(from: string, to: string): Promise<boolean> {
+    const options = {
+        type: "warning" as const,
+        buttons: ["Cancel", "Connect"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: "Connect to a different server?",
+        message: `Connect this app to ${to}?`,
+        detail:
+            `It is connected to ${from}. This app loads its interface, its plugins and its own updates ` +
+            `from whichever server it is connected to, so a server you did not choose can replace the app ` +
+            `itself. Connecting also deletes the copy of ${from} kept on this machine.`
+    };
+    const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+    return response === 1;
 }
 
 function registerHandlers(): void {
@@ -599,6 +641,27 @@ function registerHandlers(): void {
             url = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
         } catch {
             return { ok: false, message: "That does not look like a web address." };
+        }
+
+        // Plaintext is refused unless the server is on this machine. An address anything on the path
+        // can rewrite is an address that can replace the application, because the shell, the plugins
+        // and the installer all come from it — and the update is downloaded and installed without
+        // anybody watching (ADR 0104). The development instance is `http://localhost:4242`, which is
+        // why loopback stays allowed and why this is not simply "https only".
+        if (url.protocol !== "https:" && !loopback(url.hostname)) {
+            return { ok: false, message: "A Note server has to be reached over https." };
+        }
+
+        // Moving an app that already has a server is asked about first, and asked outside the page.
+        // The shell never calls `configure`; the first-run page does, and only ever when there is no
+        // server to change. So a request to move an app that has one did not come from the person
+        // using it, and the dialog is what tells them so.
+        const configured = session?.serverUrl();
+        if (configured && configured !== url.origin) {
+            if (!(await confirmServerChange(configured, url.origin))) {
+                log.warn({ from: configured, to: url.origin }, "a server change was refused at the dialog");
+                return { ok: false, message: "The app is still connected to its original server." };
+            }
         }
 
         if (request.vpn) {

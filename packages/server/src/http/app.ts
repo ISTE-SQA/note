@@ -599,6 +599,14 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         });
     };
     sync.onPluginChanged = () => containerTypes.invalidate();
+    // The row push, for a change made on another instance. The local half is wired to
+    // `containerService.onChange` below; the bus never delivers to its own publisher, so these two
+    // are exactly the two halves and neither doubles the other.
+    sync.onContainerChanged = (event) => {
+        void containerPush.announce(event).catch((error: unknown) => {
+            server.log.error({ err: error, event }, "failed to push a container row from the bus");
+        });
+    };
 
     server.get(
         "/api/health",

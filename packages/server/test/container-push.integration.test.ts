@@ -290,6 +290,54 @@ describe("containers pushed over the socket", () => {
         }
     });
 
+    it("pushes a change that another instance made, not only its nudge", async () => {
+        /*
+         * The bus never delivers to its own publisher, so an instance's local sockets are fed by
+         * `containerService.onChange` and every other instance's by `SyncHub.onContainerChanged`.
+         * This is that second half, driven at the seam the bus branch calls: without the wiring in
+         * `app.ts` the hook is undefined and no row is sent, which is exactly what a second replica
+         * would have looked like.
+         */
+        const client = await connect(owner.token);
+        try {
+            await copied(client);
+
+            const elsewhere = await containers.create(owner.id, {
+                type: "directory",
+                parentId: rootId,
+                title: "made on another instance",
+                icon: null,
+                config: null
+            });
+            await client.waitFor(
+                (batches) => batches.flatMap((batch) => batch.rows).some((row) => row.id === elsewhere.id),
+                "the local push"
+            );
+
+            // Renamed straight in the database, so the local `onChange` listener never fires and the
+            // only thing that can deliver the new title is the cross-instance hook.
+            await db.execute(
+                sql`update container set title = 'renamed on another instance' where id = ${elsewhere.id}::uuid`
+            );
+            expect(app.server.syncHub.onContainerChanged).toBeTypeOf("function");
+            app.server.syncHub.onContainerChanged?.({
+                containerId: elsewhere.id,
+                parentId: rootId,
+                change: "updated"
+            });
+
+            await client.waitFor(
+                (batches) =>
+                    batches
+                        .flatMap((batch) => batch.rows)
+                        .some((row) => row.id === elsewhere.id && row.title === "renamed on another instance"),
+                "the row a second instance's change produces"
+            );
+        } finally {
+            client.close();
+        }
+    });
+
     it("gives each reader their own permission for the same container", async () => {
         const shared = await containers.create(owner.id, {
             type: "directory",

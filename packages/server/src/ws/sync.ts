@@ -63,6 +63,17 @@ const presenceTtlMs = 5 * 60 * 1000;
 /** And how many peers one container retains. A document nobody could read has no cursors worth keeping. */
 const maxRetainedPeers = 50;
 
+/**
+ * The change kinds this server knows, as a guard over a value that arrived as JSON from another
+ * instance. A rolling upgrade means the two processes need not be the same build, and a kind this one
+ * has never heard of is not something it can decide a push for.
+ */
+const changeKinds = new Set(["created", "updated", "moved", "deleted", "restored", "aclChanged"]);
+
+function isChangeKind(value: unknown): value is ContainerChangeEvent["change"] {
+    return typeof value === "string" && changeKinds.has(value);
+}
+
 export class SyncHub {
     /** document → the connections on this instance watching it. */
     private readonly subscribers = new Map<DocKey, Set<Connection>>();
@@ -86,6 +97,18 @@ export class SyncHub {
      * map above all) drop what they were holding. Set by the app; the hub itself owns no caches.
      */
     onPluginChanged: (() => void) | undefined;
+    /**
+     * Called when **another instance** reports a container change, so this one pushes the row to its
+     * own sockets (ADR 0137).
+     *
+     * The nudge below crosses the bus and the row did not, which was invisible while
+     * `server_replicas` was 1 and would not have been at 2: the shell and the desktop copy are fed
+     * by the row now, so a reader attached to the instance that did *not* make the change would
+     * have gone on showing the old title until it reconnected — or, for the desktop, until the next
+     * backfill pass hours later. Set by the app, for the same reason `onPluginChanged` is: the hub
+     * knows what a change means and owns no way to answer with a container.
+     */
+    onContainerChanged: ((event: ContainerChangeEvent) => void) | undefined;
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -146,6 +169,17 @@ export class SyncHub {
                         header.change === "created" && typeof parentId === "string" ? parentId : containerId;
                     void this.sendToPermitted(subject, header);
                     void this.sendToServices(containerId, header);
+                    // And the row itself, on the same terms the instance that made the change sends
+                    // it locally. `change` is narrowed rather than cast: it arrives as JSON from
+                    // another process, and an unrecognised one is a message from a newer instance
+                    // that this one should ignore rather than push a row for.
+                    if (isChangeKind(header.change)) {
+                        this.onContainerChanged?.({
+                            containerId,
+                            parentId: typeof parentId === "string" ? parentId : null,
+                            change: header.change
+                        });
+                    }
                     // And the same revocation. A grant revoked on one instance has to close the
                     // subscriptions held by every other one, or the guard is only as good as which
                     // process the revoked reader's socket happens to be attached to.

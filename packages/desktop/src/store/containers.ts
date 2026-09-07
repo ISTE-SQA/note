@@ -255,6 +255,65 @@ export class OfflineContainers {
         }
     }
 
+    /**
+     * The batch read routes, answered from what this machine already has (ADR 0108, 0059).
+     *
+     * **Why these cannot be `copy`.** The copy is keyed by the URL the shell asked with, and these two
+     * carry their ids *in the query string* — a set assembled at render time out of whatever a view
+     * happens to be drawing. `/api/containers/contents?ids=a,b,c` is a different key from
+     * `?ids=a,b` and from `?ids=b,c`, so there is no URL a walk could fetch in advance that any later
+     * render would ask for again. Classified `copy` they were an unconditional 503: a mail's
+     * attachment cards said "Request failed with 503" and a RocketChat conversation drew no message
+     * text at all, on a machine holding a complete copy of both.
+     *
+     * The rows are here either way, under the keys the walk *does* fill — `/api/containers/:id` for
+     * each container and this peer's own documents for each body — so the answer is composed rather
+     * than copied. An id this machine does not hold is **left out**, which is exactly what the server
+     * does with an id the caller may not read: the shape of the answer already has a place for it.
+     */
+    batch(ids: readonly string[]): { items: OfflineContainer[] } {
+        const items: OfflineContainer[] = [];
+        for (const id of new Set(ids)) {
+            const container = this.read(id);
+            if (container) {
+                items.push(container);
+            }
+        }
+        return { items };
+    }
+
+    /** The same for bodies, out of the peer rather than the cache — see {@link batch}. */
+    contents(ids: readonly string[]): { items: { id: string; text: string }[] } {
+        const items: { id: string; text: string }[] = [];
+        for (const id of new Set(ids)) {
+            const text = this.content(id);
+            if (text !== undefined) {
+                items.push({ id, text });
+            }
+        }
+        return { items };
+    }
+
+    /**
+     * One container's markdown, as `GET /api/containers/:id/content` answers it.
+     *
+     * The server reads `doc.getText("content")` out of the CRDT for a writable type and answers `""`
+     * for the rest; this peer holds that same document for every container the walk reached (ADR
+     * 0042), so the two agree. A container whose document has never been here is `undefined` — not
+     * an empty string, which would read as a container somebody had emptied.
+     */
+    content(containerId: string): string | undefined {
+        if (!this.documents.has(containerId, "content")) {
+            return undefined;
+        }
+        try {
+            return this.documents.open(containerId, "content").getText("content").toString();
+        } catch (error) {
+            this.log.debug({ err: error, containerId }, "could not read a document for a content read");
+            return undefined;
+        }
+    }
+
     /** The copy's answer for one container, if it has one. */
     private read(containerId: string): OfflineContainer | undefined {
         const held = this.store.get(`/api/containers/${containerId}`);

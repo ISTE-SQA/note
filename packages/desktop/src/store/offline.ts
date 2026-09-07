@@ -103,6 +103,14 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // against object storage (ADR 0005), which is not something this app can issue or stand in for.
     blob: "copy",
     blobContent: "copy",
+    /**
+     * Which container these bytes were exported from — what draws an attachment as the thing it is
+     * rather than as a filename (§7.7).
+     *
+     * `copy`, and the walk now fetches it beside each blob's content. It did not, which is why every
+     * attachment card in a mirrored mail said "Request failed with 503" offline: the route was
+     * declared copyable and nothing had ever written it.
+     */
     blobSource: "copy",
     blobContentSet: needsServer,
     blobCreate: needsServer,
@@ -124,7 +132,17 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // The heart of it (ADR 0041, 0043, 0046). Reading comes from the copy; the four structural
     // edits are written into the copy and queued; everything else is a computation the server owns.
     container: "copy",
-    containerBatch: "copy",
+    /**
+     * **Composed, not copied** — the ids are in the query string (ADR 0059).
+     *
+     * `copy` is the wrong answer for a route whose URL is decided at render time: a view asks
+     * `?ids=a,b,c` and the next one asks `?ids=b,d`, so there is no key a walk could have filled and
+     * no launch on which either is a hit. Classified `copy` they were a **guaranteed** 503 — one that
+     * read, correctly by the table's own rules, as "not copied yet" and would never become anything
+     * else however long the copy ran. `OfflineContainers.batch`/`.contents` assemble the answer out
+     * of `/api/containers/:id` and this peer's documents, which the walk does fill.
+     */
+    containerBatch: "app",
     containerBlobs: "copy",
     containerCanEmbed: "copy",
     /**
@@ -137,8 +155,11 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * miss in practice, and the 503 now says which. See ADR 0108 and CLAUDE.md.
      */
     containerChildren: "copy",
-    containerContent: "copy",
-    containerContents: "copy",
+    // The body of one container, out of the same place `containerContents` gets a page of them —
+    // this peer's `content` document (ADR 0042), which is what the server reads too. Never walked as
+    // a URL of its own, so `copy` was a 503 for every reader that is not an editor.
+    containerContent: "app",
+    containerContents: "app",
     containerRoots: "copy",
     containerText: "copy",
     containerTypes: "copy",

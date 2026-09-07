@@ -723,6 +723,13 @@ export class LocalOrigin {
             this.answerFromStore(response, held);
             return;
         }
+
+        // The batched reads, composed from rows this machine holds under other keys. See
+        // {@link OfflineContainers.batch} for why a stored response can never answer them.
+        if (this.answerBatched(request, url, response)) {
+            return;
+        }
+
         /*
          * **Which of the three this is** (ADR 0108).
          *
@@ -751,6 +758,59 @@ export class LocalOrigin {
                 copyable
             })
         );
+    }
+
+    /**
+     * The three reads whose answer is assembled here rather than replayed (ADR 0059, 0108).
+     *
+     * `batch` and `contents` name their subjects in the query string, so the URL a view asks with is
+     * decided at render time and no walk can have fetched it. `content` is the single-container form
+     * of the second, and comes from the same place. All three used to be `copy`, which made them an
+     * unconditional 503 on a machine holding every row they asked about — a mail's attachment cards
+     * and a whole RocketChat conversation, offline, on a complete copy.
+     *
+     * Returns whether it answered, so the caller falls through to the honest 503 when there is no
+     * `containers` — an installation with no local copy — or the route is something else.
+     */
+    private answerBatched(request: IncomingMessage, url: URL, response: ServerResponse): boolean {
+        const containers = this.options.containers;
+        if (!containers || (request.method ?? "GET") !== "GET") {
+            return false;
+        }
+        const route = match("GET", url.pathname);
+        if (route === "containerBatch" || route === "containerContents") {
+            const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+            const answer = route === "containerBatch" ? containers.batch(ids) : containers.contents(ids);
+            /*
+             * **Nothing at all is not an answer.** A partial one is: the route's own contract is that
+             * an id the caller may not read is absent, so a page drawing what this machine has is the
+             * shape the shell already handles. But `{ items: [] }` for a set of which *none* is held
+             * asserts something this app cannot know — that none of them exist, or that none may be
+             * read — when what is true is only that it cannot reach the server. That falls through to
+             * the 503, which is the sentence with the right subject in it.
+             */
+            if (answer.items.length === 0 && ids.length > 0) {
+                return false;
+            }
+            this.options.log.debug(
+                { path: url.pathname, asked: ids.length, found: answer.items.length },
+                "composed a batched read"
+            );
+            this.answerJson(response, 200, answer);
+            return true;
+        }
+        if (route === "containerContent") {
+            // `/api/containers/:id/content` — `match` answers with the route's name, not its
+            // parameters, and the pattern puts the id in the fourth segment.
+            const id = url.pathname.split("/")[3];
+            const text = id === undefined ? undefined : containers.content(id);
+            if (text === undefined) {
+                return false;
+            }
+            this.answerJson(response, 200, { text });
+            return true;
+        }
+        return false;
     }
 
     private answerRefreshOffline(response: ServerResponse): void {

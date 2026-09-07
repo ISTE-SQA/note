@@ -62,6 +62,7 @@ function server(): Map<string, unknown> {
         ["/api/containers/file/text", { text: "a file", source: "platform" }],
         ["/api/containers/file/blobs", [{ id: "blob-1", size: 4 }]],
         ["/api/blobs/blob-1/content?containerId=file", "PDF!"],
+        ["/api/blobs/blob-1/source?containerId=file", { containerId: "doc" }],
         ["/api/containers/file/children?limit=200", { items: [], nextCursor: null }],
         // The documents. A container with no document of a kind answers with an empty snapshot,
         // which is the ordinary case and must not be applied as if it were one.
@@ -227,6 +228,17 @@ describe("the local copy's walk", () => {
         // is keyed by path *and* query and any other URL is a row nothing will ever read.
         expect(it_.asked).toContain("/api/blobs/blob-1/content?containerId=file");
         expect(it_.kept.has("/api/blobs/blob-1/content?containerId=file")).toBe(true);
+        /*
+         * And what the bytes are a copy *of*, which is a different route and was not walked at all.
+         *
+         * An attachment card asks this to draw a mirrored file as the container it came from, and
+         * `store/offline.ts` has always called it copyable — so with no server every card in a mail
+         * answered 503 saying it had not been copied yet, on a machine that had copied the mail, the
+         * blob and the container it names. Declared copyable and never written is the one state the
+         * table cannot describe; the walk is the half that makes the declaration true.
+         */
+        expect(it_.asked).toContain("/api/blobs/blob-1/source?containerId=file");
+        expect(it_.kept.has("/api/blobs/blob-1/source?containerId=file")).toBe(true);
         // Snapshots go into the peer, not into the response cache.
         const applied = it_.applied.map((entry) => `${entry.id}:${entry.kind}`);
         expect(applied).toContain("doc:content");

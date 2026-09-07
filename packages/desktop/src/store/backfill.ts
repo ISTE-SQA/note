@@ -869,6 +869,15 @@ export class Backfill {
             if (answer) {
                 this.report({ ...this.progressState, bytes: before + answer.body.length });
             }
+            /*
+             * And what the bytes are a copy *of*, which is a separate route and was never walked.
+             *
+             * An attachment card asks this to draw a mirrored file as the container it came from, so
+             * with no server every card in a mail became "Request failed with 503" — on a machine
+             * that had just finished copying the mail, the blob and the container it names. Small
+             * (one id or `null`) and asked with the same URL `lib/blobs.ts` builds.
+             */
+            await this.fetch(url("blobSource", { id: blob.id }, { containerId: id }));
         }
     }
 

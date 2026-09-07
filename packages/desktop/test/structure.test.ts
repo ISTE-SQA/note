@@ -403,3 +403,100 @@ describe("when there is a server", () => {
         expect(outbox.count().waiting).toBe(0);
     });
 });
+
+/**
+ * The batched reads, with no server (ADR 0059).
+ *
+ * These were the last routes declared copyable that nothing could ever copy: their subjects are in
+ * the query string, so the URL a view asks with is composed at render time out of whatever it happens
+ * to be drawing. The copy is keyed by that URL, so every one of them was a miss — reported, honestly
+ * and uselessly, as "this has not been copied to this machine yet". What it cost was a mail whose
+ * attachment cards all read "Request failed with 503" and a RocketChat conversation with no message
+ * text in it, on a machine holding every row and every document they were asking about.
+ */
+describe("reading many at once with no server", () => {
+    /** A container in the copy and, when it has one, a document in the peer holding its markdown. */
+    function hold(id: string, title: string, text?: string): void {
+        store.put(`/api/containers/${id}`, {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from(JSON.stringify({ id, type: "document", title, parentId: folderId, ownerId: "me" }))
+        });
+        if (text === undefined) {
+            return;
+        }
+        const doc = new LoroDoc();
+        doc.getText("content").insert(0, text);
+        doc.commit();
+        documents.apply(id, "content", doc.export({ mode: "snapshot" }));
+    }
+
+    const one = "01a00000-0000-7000-8000-00000000b001";
+    const two = "01a00000-0000-7000-8000-00000000b002";
+    const unknown = "01a00000-0000-7000-8000-00000000b0ff";
+
+    beforeEach(() => {
+        hold(one, "First", "the first message");
+        hold(two, "Second", "the second message");
+    });
+
+    it("assembles a batch of containers out of the rows it holds one by one", async () => {
+        const response = await call("GET", `/api/containers/batch?ids=${one},${two}`);
+        expect(response.status).toBe(200);
+        expect(response.headers.get(offlineHeader)).toBe("1");
+        const { items } = (await response.json()) as { items: { id: string; title: string }[] };
+        expect(items.map((item) => item.title).sort()).toEqual(["First", "Second"]);
+    });
+
+    it("assembles a page of bodies out of the documents this peer holds", async () => {
+        const response = await call("GET", `/api/containers/contents?ids=${one},${two}`);
+        expect(response.status).toBe(200);
+        const { items } = (await response.json()) as { items: { id: string; text: string }[] };
+        expect(new Map(items.map((item) => [item.id, item.text])).get(two)).toBe("the second message");
+    });
+
+    it("answers one body the same way", async () => {
+        const response = await call("GET", `/api/containers/${one}/content`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ text: "the first message" });
+    });
+
+    /*
+     * The half that is not a convenience: the route's contract is that an id the caller may not read
+     * is **absent from the answer**, not an error status. That is what lets a partial copy draw the
+     * part it has instead of failing the whole screen — and it is why the shell needs no branch here.
+     */
+    it("leaves out what it does not hold rather than failing the request", async () => {
+        const containers = await call("GET", `/api/containers/batch?ids=${one},${unknown}`);
+        expect(containers.status).toBe(200);
+        expect(((await containers.json()) as { items: unknown[] }).items).toHaveLength(1);
+
+        const bodies = await call("GET", `/api/containers/contents?ids=${one},${unknown}`);
+        expect(bodies.status).toBe(200);
+        expect(((await bodies.json()) as { items: unknown[] }).items).toHaveLength(1);
+    });
+
+    /*
+     * The other half of the same rule. A partial answer is the route's own contract; an empty one for
+     * a set of which nothing is held would be this app asserting that none of them exist — which is
+     * the one thing it is in no position to say. Offline is the true statement, so it makes it.
+     */
+    it("says it is offline rather than answering that nothing was found", async () => {
+        for (const path of [`/api/containers/batch?ids=${unknown}`, `/api/containers/contents?ids=${unknown}`]) {
+            const response = await call("GET", path);
+            expect(response.status).toBe(503);
+            expect(await response.json()).toMatchObject({ code: "offline" });
+        }
+    });
+
+    /*
+     * A container whose document has never been here is `undefined`, not `""`. The difference is the
+     * whole point: an empty string is the answer for a container somebody emptied, and answering it
+     * for one that was simply never copied is this app inventing a fact about somebody's work.
+     */
+    it("says it cannot answer for a single body it has never held", async () => {
+        const response = await call("GET", `/api/containers/${unknown}/content`);
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({ code: "offline" });
+    });
+});

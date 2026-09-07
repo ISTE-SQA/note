@@ -177,6 +177,67 @@ describe("the container model", () => {
         expect(await paged(3, { sort: "title", dir: "asc" })).toEqual(ordered?.items.map((item) => item.id));
     });
 
+    it("sorts German the way the platform does, umlauts and eszett included", async () => {
+        /*
+         * The content this instance holds is mostly English with some German, so the German half is
+         * pinned separately — and this order was read off the platform's own database too.
+         *
+         * It is German **dictionary** order (DIN 5007-1): the umlaut is a tie-break on its base
+         * letter rather than a letter of its own, and `ß` ties with `ss`. Asking for a German locale
+         * would change none of it, because the rule is in ICU's root collation — `de` and `en` give
+         * an identical order for these words. The one convention that differs is the *phonebook*
+         * order, which sorts `ä` as `ae` and would put `Müller` before `Muller`; that is for
+         * directories of names, and the platform has no such collation.
+         *
+         * Under the collation PGlite comes up with, every one of these umlaut titles lands in a clump
+         * at the end of the folder — `Bär` after `Berlin`, `Öl` and `über` below `_draft`.
+         */
+        const titles = [
+            "Apfel",
+            "Äpfel",
+            "apfel",
+            "Bar",
+            "Bär",
+            "Berlin",
+            "Mueller",
+            "Muller",
+            "Müller",
+            "Ober",
+            "Oel",
+            "Öl",
+            "Strasse",
+            "Straße",
+            "Uber",
+            "über",
+            "Zucker",
+            "Zürich"
+        ];
+        await level(titles.map((title, index) => container({ id: id(index + 30), title })));
+
+        const ordered = await model.children(parent, { limit: 200, includeDeleted: false, sort: "title", dir: "asc" });
+        expect(ordered?.items.map((item) => item.title)).toEqual([
+            "apfel",
+            "Apfel",
+            "Äpfel",
+            "Bar",
+            "Bär",
+            "Berlin",
+            "Mueller",
+            "Muller",
+            "Müller",
+            "Ober",
+            "Oel",
+            "Öl",
+            "Strasse",
+            "Straße",
+            "Uber",
+            "über",
+            "Zucker",
+            "Zürich"
+        ]);
+        expect(await paged(4, { sort: "title", dir: "asc" })).toEqual(ordered?.items.map((item) => item.id));
+    });
+
     it("reads a link's title through its target, for both the order and the filter", async () => {
         const target = "01a00000-0000-7000-8000-0000000000ff";
         await level([

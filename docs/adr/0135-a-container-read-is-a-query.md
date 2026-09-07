@@ -77,6 +77,19 @@ that would have survived a review. It has to hold in two places — the `order b
 pages it — or the listing skips and repeats a row at every page edge, so it lives inside the sort
 expression rather than being appended to the clause.
 
+`unicode` is also right for the German half of this instance's content, which was checked rather than
+assumed: what ICU `en_US` gives is German dictionary order (DIN 5007-1) — the umlaut a tie-break on
+its base letter, `ß` tying with `ss` — and ICU `de` produces an identical order, because the rule is
+in the root collation. The one German convention that differs is the phonebook order, which sorts `ä`
+as `ae`; it is for directories of names and the platform has no such collation.
+
+**Natural numeric ordering is deliberately not adopted.** `Chapter 1, Chapter 10, Chapter 2` is worse
+than what a file manager gives, an ICU collation with `-u-kn-true` fixes it, and the platform's
+Postgres honours that keyword while PGlite silently ignores it — it accepts the collation, records
+the provider as ICU, and sorts as though the keyword were absent. Taking it server-side alone would
+reintroduce exactly the online/offline divergence this ADR removes, so both sides move together or
+neither does.
+
 **A projection that answers reads may not be behind.** The 750 ms write batch was free while the
 table only fed search and is not free now: a pass finishes, the window reloads, and the sidebar draws
 the level as it was before the pass, because its rows are still queued. Measured at 320 ms in

@@ -106,6 +106,36 @@ end)`;
  * inside the expression rather than appended to the clause.
  *
  * `ilike` needs none of it — checked, and the platform's ctype and PGlite's fold `é`/`É` alike.
+ *
+ * ### It is right for German too, which is not a coincidence but is worth having checked
+ *
+ * The content here is mostly English with some German, and `unicode` reproduces the platform's order
+ * for both — verified against the running instance over umlauts, eszett and the `ue`/`ü` cases that
+ * separate the two conventions. What that order **is**, is German dictionary order (DIN 5007-1): `ä`
+ * sorts with `a`, `ö` with `o`, `ü` with `u`, and `ß` with `ss`, each as a tie-break rather than as a
+ * separate letter — so `Apfel, Äpfel`, `Bar, Bär, Berlin`, `Strasse, Straße`, `Uber, über`.
+ *
+ * Asking for a German locale would change nothing: ICU `de` and `en` produce an identical order for
+ * this content, because the umlaut rule is in the root collation. The one German convention that
+ * *does* differ is the **phonebook** order (`de-DE-u-co-phonebk`), which sorts `ä` as `ae` and so puts
+ * `Müller` before `Muller`. That is a convention for directories of names, it is wrong for a tree of
+ * documents, and the platform's database has no such collation anyway.
+ *
+ * The wrong collations are wrong in a way nobody could miss once it is on screen, which is worth
+ * saying because they are the default: under `C`, every umlaut title lands in a clump at the very
+ * end, after `_draft` and `apfel` — `Bär` after `Berlin`, `Öl` and `über` at the bottom of the folder.
+ *
+ * ### What is deliberately *not* done: numeric ordering
+ *
+ * `Chapter 1, Chapter 10, Chapter 2` is what this gives, and a file manager would say
+ * `Chapter 1, Chapter 2, Chapter 10`. ICU can do it — a collation with `-u-kn-true` — and **the
+ * platform's Postgres honours it. PGlite does not.** It accepts `create collation … locale =
+ * 'en-u-kn-true'`, records the provider as ICU, and then sorts as though the keyword were not there;
+ * its build carries three ICU collations and evidently not the keyword machinery.
+ *
+ * So adopting it would mean a folder that sorts one way online and another way offline, which is the
+ * exact class of divergence this file exists to remove. Recorded rather than adopted, and the day
+ * PGlite gains it, both sides move together or neither does.
  */
 const titleCollation = 'collate "unicode"';
 

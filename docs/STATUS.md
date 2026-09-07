@@ -12116,31 +12116,48 @@ Two things came out of building it that are worth carrying:
   re-read a range it already had; not harmless once the server pushes, because a reconnecting client
   was sent its whole workspace again. A fully settled side constrains nothing now.
 
-### Open: two `e2e-offline` specs are failing, and the cause is not found
+### The two `e2e-offline` specs, and what they were actually measuring
 
-`renames one with no server, and the tree shows the new name after a reload` and `takes it off the
-server too, once there is one again`. 21 of 23 pass. What is known:
+Both fixed; the suite is 23 of 23, twice, and about two minutes faster than it was. Neither cause was
+in the read path the specs were pointing at, and both were the same kind of thing: **the harness is a
+third copy of `main.ts`'s wiring, and it was missing two guarantees the application has never been
+without.**
 
-- **They are ours.** The full suite is green at `559e6c83` (before this session's desktop work) against
-  the same stack, and red from `d3fe4b1d` onwards — so it comes from the model/first-copy change, not
-  from the socket work. At `d3fe4b1d` a _different_ set of three failed, which says timing rather than
-  logic.
-- **The visible symptom is plugin assets 503ing offline** — the shell dynamically imports a dozen
-  plugin bundles _after_ the harness has gone offline, and the copy does not hold them. Nothing in
-  this suite calls `PluginAssets.run()` before those specs; they have always depended on the proxy
-  having stored the bundles during the online phase.
-- **One real contributing bug was found and fixed** (`b7aace7c`): `answerFromModel` awaited a
-  projection flush before matching the route, so every offline GET — plugin code, blob bytes, avatars
-  — waited on a single-connection database. It is not sufficient on its own.
-- **Measured since:** at `goOffline` the copy holds the code of exactly four plugins — `directory`,
-  `document`, `file`, `probe` — in the failing spec _and_ in the passing one beside it. Nothing in
-  this suite ever copies the other ten, so any offline import of them 503s; the only reason these
-  specs used to pass is that the shell did not import them. So the question is not why the assets are
-  missing, it is **what now makes the shell import a dozen plugin bundles while offline**, and the
-  assertion `expect(problems).toEqual([])` was always one step from failing.
-- The next thing to check is which code path pulls those bundles in — the context menu's list of
-  creatable types is the obvious suspect, since both failing specs open one — and whether the copy
-  should be holding every plugin's code in this suite anyway.
+- **The plugins' code was never copied.** `main.ts` runs `PluginAssets` on its own timer for every
+  setting that keeps anything (ADR 0105), so the machine holds every enabled plugin's bundle long
+  before anybody goes anywhere. The harness built one and ran it only inside `copyEverything`. So the
+  only plugin code in the copy was whatever the _shell_ had finished importing — and the shell imports
+  all fifteen bundles at startup, taking about two seconds over it. Every spec here was pulling the
+  plug in the middle of that: the copy held four bundles out of fifteen, the shell's next refresh pass
+  re-imported the other eleven, and eleven `503`s landed in a console two specs assert on. It passed
+  for as long as it did because the shell was a little ahead of the test — until reads started being
+  answered locally, which made expanding a level fast enough to arrive _before_ the plugins did. The
+  fix is `plugins.run()` on the way offline, which is what a real machine has done by then.
 
-Everything else is green: build, lint, format, and every unit suite (server 965, client+ui 797,
-plugins 858, desktop+protocol). The browser e2e suite was not run.
+- **The copy never learned that a container had been deleted.** A fixture root is a child of Home, and
+  each spec deleted its own in a `finally` — on the server. Nothing told the copy: the gateway was
+  constructed without `onContainerGone` (ADR 0124's live half), and the walk's end-of-pass sweep, the
+  other half, does not run in this suite. So the _offline_ tree drew every fixture the run had ever
+  made. That was invisible while listings came from the instance, which of course knew they were gone.
+
+  What turned three phantom rows into a failure is that **the sidebar is a virtual list**:
+  `SidebarRows` mounts the first `viewport / row + 12` rows and no more. At twenty-nine children of
+  Home it drew twenty-eight, and the one it left out was the newest — which, sorting last, is the row
+  every spec here is looking for. The model had all twenty-nine the whole time. Nothing about the
+  failure looks like a stale fixture, and the specs that fell over moved around the file between runs
+  because what mattered was how many fixtures had accumulated by then.
+
+  `onContainerGone` is now wired, because the harness should be wired like `main.ts` — but it is not
+  what makes this deterministic: the delete happens a moment after asking for the network back, and
+  the gateway's socket has usually not finished reconnecting, so six of a run's twenty-three frames
+  were still being missed. The cleanup says what it means instead and drops the row itself. This suite
+  tests offline reads; removal propagation has its own tests.
+
+The general lesson is the one this file keeps relearning: **a harness that leaves out one of the
+application's background guarantees does not fail, it becomes a race**, and the race is won by
+whichever side is currently slower. Making reads local made the shell faster, and two assertions that
+had always been one step from failing took the step.
+
+Everything else is green: build, lint, format, every unit suite (server 643, and 1766 across
+client, ui, plugins, desktop, protocol and container-model) and `test:offline` at 23 of 23. The
+browser e2e suite was not run.

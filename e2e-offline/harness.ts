@@ -26,6 +26,7 @@ import { ShellSource } from "../packages/desktop/src/shell-source.js";
 import { Backfill } from "../packages/desktop/src/store/backfill.js";
 import { OfflineContainers } from "../packages/desktop/src/store/containers.js";
 import { LocalDatabase } from "../packages/desktop/src/store/database.js";
+import { forgetContainer } from "../packages/desktop/src/store/forget.js";
 import { ContainerModel } from "../packages/desktop/src/store/model.js";
 import { Projection } from "../packages/desktop/src/store/projection.js";
 import { LocalSearch } from "../packages/desktop/src/store/search.js";
@@ -165,6 +166,17 @@ export interface Harness {
     store: LocalStore;
     outbox: Outbox;
     containers: OfflineContainers;
+    /**
+     * Drops one container from the copy, exactly as the socket's `containerChanged deleted` and the
+     * walk's end-of-pass sweep do (ADR 0124, `store/forget.ts`).
+     *
+     * Both of those are wired or wirable, and neither is dependable *here*: a spec deletes its
+     * fixture in a `finally`, a moment after asking for the network back, and the gateway's socket
+     * has usually not finished reconnecting — measured, six of a run's twenty-three fixtures were
+     * still in the copy at the end. This suite is testing offline reads, not removal propagation, so
+     * its cleanup says so directly rather than racing a frame.
+     */
+    forget: (containerId: string) => void;
     courier: Courier;
     /** The peer that terminates the window's socket and holds the one to the server (ADR 0042). */
     gateway: SyncGateway;
@@ -200,7 +212,12 @@ export interface Harness {
      * which is the same thing it does with no network.
      */
     setToken: (token: string) => void;
-    /** Stops forwarding, so the origin can reach nothing. */
+    /**
+     * Stops forwarding, so the origin can reach nothing.
+     *
+     * Copies the plugins' code first, which is what a real machine has done by the time it is offline
+     * — see the implementation for why leaving it out made this whole suite a race.
+     */
     goOffline: () => Promise<void>;
     /**
      * **Something answers, and it is not the server.** A forwarded port whose far end has gone
@@ -553,7 +570,26 @@ export async function startHarness(): Promise<Harness> {
      * reconnecting was therefore about a socket the desktop app does not have — including a fix that
      * measured beautifully here and did nothing at all on the reporter's machine.
      */
-    const gateway = new SyncGateway({ session, documents, log });
+    const gateway = new SyncGateway({
+        session,
+        documents,
+        log,
+        /*
+         * **The live half of ADR 0124, which this harness did not have and `main.ts` has never been
+         * without.** A container deleted while the app is running leaves the copy when the frame
+         * says so; the walk's sweep is the other half, for what went while nobody was listening, and
+         * this suite runs neither on a timer.
+         *
+         * Without it the copy kept every container it had ever seen deleted, which for this file
+         * means every earlier spec's fixture root — all of them children of the busiest level in the
+         * instance. The tree is a virtual list (`SidebarRows`, `OVERSCAN`), so it mounts the first
+         * `viewport / row + 12` rows and no more: at twenty-nine children of Home it drew
+         * twenty-eight, and the one it left out was the newest, which is the one every spec here is
+         * looking for. It surfaced now because reads stopped going to the server — a listing used to
+         * be answered by the instance, which of course knew the earlier fixtures were gone.
+         */
+        onContainerGone: (containerId) => forgetContainer(containerId, store, projection)
+    });
 
     const local = new LocalOrigin({
         session,
@@ -694,7 +730,7 @@ export async function startHarness(): Promise<Harness> {
 
     /*
      * The plugins' own code (ADR 0105), which `main.ts` runs on every setting that keeps anything and
-     * this harness did not run at all.
+     * this harness runs on the way offline — see {@link Harness.goOffline}.
      *
      * Leaving it out makes the copy a different product in the way that matters most here: a document
      * whose bytes are in the peer still opens **blank** if the code that draws documents is not on the
@@ -757,6 +793,28 @@ export async function startHarness(): Promise<Harness> {
             }
         },
         goOffline: async () => {
+            /*
+             * **A plugin copy pass first, because the real application has always had one.**
+             *
+             * `main.ts` runs `PluginAssets` on its own timer for every setting that keeps anything
+             * (ADR 0105): the machine holds every enabled plugin's code long before anybody goes
+             * anywhere, independently of which bundles a window happened to import. This harness
+             * built one and never ran it, so the only plugin code in the copy was whatever the shell
+             * had finished fetching — and the shell imports all fifteen bundles at startup, taking
+             * about two seconds over it.
+             *
+             * That left every spec here racing: a test that signed in, expanded a level and cut the
+             * network was pulling the plug in the middle of the shell's own startup, and the copy
+             * held four bundles out of fifteen. It passed for as long as it did because the shell was
+             * always a little ahead — until reads started being answered locally, which made
+             * expanding a level fast enough to arrive before the plugins did. The specs that broke
+             * were the two that assert on the console.
+             *
+             * So this is the fidelity fix rather than a wait: a machine that is about to be offline
+             * has copied the plugins, and asserting on a console that is racing startup is not a test
+             * of anything. Cheap after the first pass — the fingerprints have not moved (ADR 0131).
+             */
+            await plugins.run();
             if (proxy) {
                 await shut(proxy);
                 proxy = undefined;
@@ -776,6 +834,7 @@ export async function startHarness(): Promise<Harness> {
             proxy = await startProxy(port);
         },
         gateway,
+        forget: (containerId: string) => forgetContainer(containerId, store, projection),
         copyEverything: async (from) => {
             /*
              * **A first copy, every time**, which is what this method has always meant.

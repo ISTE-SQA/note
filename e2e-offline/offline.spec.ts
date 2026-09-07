@@ -101,6 +101,17 @@ async function removeFixture(id: string, token: string): Promise<void> {
         method: "DELETE",
         headers: { authorization: `Bearer ${token}` }
     }).catch(() => undefined);
+    /*
+     * **And out of the copy**, which is not tidiness — see {@link Harness.forget}.
+     *
+     * A fixture root is a child of Home, the busiest level in the instance, and the sidebar is a
+     * virtual list: it mounts the first `viewport / row + 12` rows and no more. Every fixture this
+     * suite leaves behind in the copy is a row the *offline* tree draws and the server does not, so
+     * the level grows by one a spec until the row the next spec is looking for — the newest, and
+     * therefore the last — is below the window and simply not in the DOM. Twenty-nine children was
+     * enough. Nothing about it looks like a stale fixture from the outside.
+     */
+    harness.forget(id);
 }
 
 test("makes a directory with no server: it appears in the tree, named, and opens nothing", async ({ page }) => {

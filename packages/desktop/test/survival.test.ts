@@ -639,8 +639,19 @@ describe("restoring into a fresh installation", () => {
 
         expect(result.created).toBe(5);
         expect(result.failed).toEqual([]);
-        // The reset the server named, plus the second that stops it asking again a moment too early.
-        expect(waits).toEqual([38_000, 38_000]);
+        /*
+         * The reset the server named, plus the second that stops it asking again a moment too early.
+         *
+         * A range, because the wait is a real-clock subtraction: `read` stores `Date.now() + 37s` and
+         * `untilReset` takes `resetAt - Date.now()`, so a millisecond spent between them is a
+         * millisecond off the answer. Asserting 38,000 exactly made this test fail roughly whenever
+         * the two calls straddled a tick — the flake is 37,999, and it says nothing is wrong.
+         */
+        expect(waits).toHaveLength(2);
+        for (const wait of waits) {
+            expect(wait).toBeGreaterThan(37_900);
+            expect(wait).toBeLessThanOrEqual(38_000);
+        }
     });
 
     it("gives up on one container after being refused too many times", async () => {

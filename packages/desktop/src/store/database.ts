@@ -7,8 +7,8 @@ import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
 /**
- * The local copy's **database** (ADR 0061): Postgres, compiled to WebAssembly, held in memory and
- * checkpointed to disk as one sealed file.
+ * The local copy's **database** (ADR 0061, widened by ADR 0135): Postgres, compiled to WebAssembly,
+ * held in memory and checkpointed to disk as one sealed file.
  *
  * ### Why this exists at all
  *

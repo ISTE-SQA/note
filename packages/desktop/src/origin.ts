@@ -113,7 +113,7 @@ export interface OriginOptions {
      */
     projection?: { absorb(contentType: string, body: Buffer, path?: string): void; flush(): Promise<void> };
     /**
-     * Container reads, answered from rows (ADR 0061). Tried **before** the response cache and
+     * Container reads, answered from rows (ADR 0135). Tried **before** the response cache and
      * falling through to it, so this is strictly more than the copy could answer and never less:
      * a level the model declines is a level the cache may still hold under the URL it arrived on.
      */
@@ -719,7 +719,7 @@ export class LocalOrigin {
             return;
         }
 
-        // Containers, out of rows rather than out of the URL they arrived on (ADR 0061). First,
+        // Containers, out of rows rather than out of the URL they arrived on (ADR 0135). First,
         // because a level held as rows answers any paging of itself and a stored page answers only
         // the paging it was fetched in; and falling through, because the cache may still hold a URL
         // the model has no rows for.
@@ -787,7 +787,7 @@ export class LocalOrigin {
     }
 
     /**
-     * Container reads, answered from the model (ADR 0061, superseding the container half of 0041).
+     * Container reads, answered from the model (ADR 0135, superseding the container half of 0041).
      *
      * Every route here used to be `copy`, and each of them was wrong in the same way: the copy is
      * keyed by the URL the shell asked with, and the URL a container read arrives on is decided by

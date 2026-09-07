@@ -4,6 +4,10 @@
 - **Date:** 2026-08-24
 - **Amended by:** [ADR 0066](0066-the-word-you-are-still-typing.md) — the offline index gave up
   prefix matching here so the two would agree; both have it now
+- **Amended by:** [ADR 0135](0135-a-container-read-is-a-query.md) (2026-09-07) — the database built
+  here for search becomes the read surface as well, which is what this ADR argued for and stopped
+  short of doing. The `container` table gains the nine columns a DTO has and the projection stops
+  being a thing only search reads.
 - **Supersedes:** [ADR 0044](0044-offline-search-is-over-what-you-have.md)
 - **Amends:** [ADR 0041](0041-the-local-copy.md) — the encryption decision, and the shape of the store
 - **Follows:** [ADR 0042](0042-the-peer-in-the-middle.md), [ADR 0045](0045-a-copy-you-can-live-on.md)

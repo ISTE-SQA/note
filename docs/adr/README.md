@@ -172,3 +172,5 @@ Nothing outstanding.
 | [0131](0131-a-cache-asks-what-changed.md)                                  | A cache asks what changed, not what it has                                                | accepted   |
 | [0132](0132-a-copy-says-what-it-is-doing.md)                               | A copy says what it is doing, not that it is doing something                              | accepted   |
 | [0133](0133-a-copy-is-read-in-batches.md)                                  | A copy is read in batches                                                                 | accepted   |
+| [0134](0134-the-feed-carries-the-container.md)                             | The change feed carries the container, not its id                                         | accepted   |
+| [0135](0135-a-container-read-is-a-query.md)                                | A container read is a query, not a remembered answer                                      | accepted   |

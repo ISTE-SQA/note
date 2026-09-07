@@ -6,6 +6,11 @@
 - **Amended by:** [ADR 0061](0061-the-local-copy-is-a-database.md) (2026-08-24) — the store
   becomes relational and the whole of it is sealed; the native-module constraint behind
   per-value encryption no longer holds
+- **Superseded in part by:** [ADR 0135](0135-a-container-read-is-a-query.md) (2026-09-07) — container
+  reads leave the response cache and become queries over rows. The key-by-URL decision below stands
+  for what is left in it: blob bytes, plugin assets, and the handful of answers whose URL is the whole
+  question. It does not stand for containers, where the caller's page size, ordering and filter are
+  all in the key and none of them is a fact about the answer.
 
 ## Context
 

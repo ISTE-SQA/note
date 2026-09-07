@@ -3,7 +3,7 @@ import type { LocalDatabase } from "./database.js";
 
 /**
  * Container reads answered from rows, rather than replayed from the URL they arrived on
- * (ADR 0061, superseding the container half of ADR 0041).
+ * (ADR 0135, superseding the container half of ADR 0041).
  *
  * ### What this replaces, and why it was wrong
  *
@@ -30,7 +30,7 @@ import type { LocalDatabase } from "./database.js";
  *
  * ### Fidelity
  *
- * This is Postgres (ADR 0061), so the listing below is the server's query rather than an
+ * This is Postgres (ADR 0061), so the listing below is the server's own query rather than an
  * approximation of it: the same displayed-title CASE that reads a link's title through its target,
  * the same `ilike … escape`, the same keyset comparison on `(sorted value, id)` with the id as the
  * tie-break in the same direction, the same `limit + 1` to decide whether there is a next page. A

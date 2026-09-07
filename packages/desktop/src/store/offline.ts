@@ -143,7 +143,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     chatUpdate: needsServer,
 
     // --- containers ---------------------------------------------------------------------------
-    // The heart of it (ADR 0041, 0043, 0046). Reading comes from the copy; the four structural
+    // The heart of it (ADR 0135, 0043, 0046). Reading comes from rows; the four structural
     // edits are written into the copy and queued; everything else is a computation the server owns.
     container: "model",
     /**
@@ -164,7 +164,7 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerBlobs: "model",
     containerCanEmbed: "copy",
     /**
-     * **Re-paged from rows, which is the whole of ADR 0061's second half.**
+     * **Re-paged from rows** (ADR 0135).
      *
      * This was the worst case of URL keying in the product, and the comment that used to stand here
      * described the symptom as permanent: a page was identified by its `limit`, the walk stored 200,

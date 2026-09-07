@@ -293,13 +293,36 @@ export class ChangeFeed {
     }
 
     async now(): Promise<number> {
-        const [rows, docs, gone] = await Promise.all([
-            this.settledMax(sql`select rev as clock, updated_at as at from ${containers}`),
-            this.settledMax(sql`select seq as clock, created_at as at from ${crdtUpdates}`),
-            this.settledMax(sql`select rev as clock, created_at as at from ${containerRemovals}`)
+        const sources = [
+            sql`select rev as clock, updated_at as at from ${containers}`,
+            sql`select seq as clock, created_at as at from ${crdtUpdates}`,
+            sql`select rev as clock, created_at as at from ${containerRemovals}`
+        ];
+        const [ceilings, highest] = await Promise.all([
+            Promise.all(sources.map((source) => this.settledCeiling(source))),
+            this.highest(sources)
         ]);
-        // The *lowest* of the three, because a watermark is one promise about all of them.
-        return Math.min(rows, docs, gone);
+        /*
+         * **The lowest ceiling, floored by what actually exists.**
+         *
+         * A watermark is one promise about all three sides, so the *lowest* of them decides — but a
+         * side constrains the promise only where it is **unsettled**, and this used to conflate that
+         * with a side's maximum. The two are not the same, and on a quiet side they are far apart:
+         * measured on the development instance, `crdt_update` peaked at 454,892 while `container`
+         * was at 645,700, because nobody had edited a document in a while. Nothing had gone wrong —
+         * there simply are no document revisions in that range — and yet the watermark was dragged
+         * to a number 190,000 revisions old, so every reader was told it stood far behind where it
+         * really did.
+         *
+         * That was invisible while the only consumer polled a feed, which simply re-read a range it
+         * already had. It stopped being invisible when the server started *pushing*: a client that
+         * reconnected with such a watermark was sent its whole workspace again, every time.
+         *
+         * So a fully settled side answers `Infinity` — it constrains nothing, the same reasoning
+         * {@link settledCeiling} already applied to an empty one — and the floor is the highest
+         * number that exists anywhere, because a watermark may not promise past the end of the clock.
+         */
+        return Math.min(...ceilings, highest);
     }
 
     /**
@@ -310,16 +333,38 @@ export class ChangeFeed {
      * whole tail is settled. Empty table answers `Infinity`: a side with nothing in it constrains
      * nothing, and answering `0` would peg the clock at zero for every reader on a new instance.
      */
-    private async settledMax(source: SQL): Promise<number> {
+    private async settledCeiling(source: SQL): Promise<number> {
         const rows = await this.db.execute<{ value: string | null }>(sql`
             with tail as (select clock, at from (${source}) s order by clock desc limit ${settleScan})
-            select coalesce(
-                (select min(clock) - 1 from tail where at >= now() - ${this.settleInterval}),
-                (select max(clock) from tail)
-            ) as value
+            select (select min(clock) - 1 from tail where at >= now() - ${this.settleInterval}) as value
         `);
         const value = rows[0]?.value;
+        // No young row in the tail — or no rows at all — means this side has nothing in flight, so
+        // it puts no ceiling on the watermark. It used to answer its own maximum here, which reads as
+        // a ceiling and is not one: a side that has been quiet for a month would hold every reader a
+        // month back. See {@link now}.
         return value === null || value === undefined ? Number.POSITIVE_INFINITY : Number(value);
+    }
+
+    /**
+     * The highest number that exists on any of the three sides.
+     *
+     * The floor under {@link now}: with every side settled there is no ceiling at all, and a
+     * watermark of `Infinity` is a promise about revisions that have not been handed out. Read from
+     * the same tails rather than as three `max()` scans — the newest row of a table is the first row
+     * of its `rev` index either way.
+     */
+    private async highest(sources: readonly SQL[]): Promise<number> {
+        const maxima = await Promise.all(
+            sources.map(async (source) => {
+                const rows = await this.db.execute<{ value: string | null }>(
+                    sql`select (select max(clock) from (${source}) s) as value`
+                );
+                const value = rows[0]?.value;
+                return value === null || value === undefined ? 0 : Number(value);
+            })
+        );
+        return Math.max(0, ...maxima);
     }
 }
 

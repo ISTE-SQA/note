@@ -63,6 +63,7 @@ import { ViewGroupService } from "../shell/view-groups.js";
 import { AgentHub } from "../ws/agent.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
+import { ContainerPush } from "../ws/containers.js";
 import { NotifyHub } from "../ws/notify.js";
 import { SyncHub } from "../ws/sync.js";
 import { registerErrorHandler } from "./error-handler.js";
@@ -363,7 +364,17 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     server.decorate("trash", trash);
-    server.decorate("changes", new ChangeFeed(db, acl, config.CHANGE_SETTLE_SECONDS));
+    const changes = new ChangeFeed(db, acl, config.CHANGE_SETTLE_SECONDS);
+    server.decorate("changes", changes);
+    /*
+     * Containers, pushed rather than asked for (ADR 0137).
+     *
+     * Built beside the feed because it is the feed's other end: the same rows, delivered without
+     * being requested. It needs the connection registry and the container service, both of which
+     * exist by here.
+     */
+    const containerPush = new ContainerPush(connections, changes, containerService, acl, server.log);
+    server.decorate("containerPush", containerPush);
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
     server.decorate("syncHub", sync);
@@ -567,6 +578,12 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         void sync.announceContainerChange(event).catch((error: unknown) => {
             server.log.error({ err: error, event }, "failed to announce a container change");
         });
+        // And the row itself, to everyone who may see it (ADR 0137). Beside the nudge rather than
+        // instead of it: a shell older than this server still listens for `containerChanged`, and
+        // the two are cheap enough to send together until nothing is left that wants the nudge.
+        void containerPush.announce(event).catch((error: unknown) => {
+            server.log.error({ err: error, event }, "failed to push a container row");
+        });
         // The platform's own workflow triggers (`container.created`, `container.changed`) are raised
         // from the same event every other structural consumer already sees.
         void workflows!.onContainerChanged(event).catch((error: unknown) => {
@@ -645,7 +662,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerPluginRoutes(server);
     await registerAgentRoutes(server);
     await registerWorkflowRoutes(server);
-    await registerWebSocketGateway(server, connections, sync, agent);
+    await registerWebSocketGateway(server, connections, sync, agent, containerPush);
 
     // Awaited so a development or e2e instance has its plugins before the first request arrives.
     // Every failure inside is logged and swallowed, and every fetch has a deadline, so the worst case

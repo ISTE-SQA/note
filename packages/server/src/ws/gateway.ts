@@ -5,6 +5,7 @@ import type { AuthPrincipal, ServicePrincipal } from "../auth/principal.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import type { AgentHub } from "./agent.js";
 import type { SyncHub } from "./sync.js";
+import type { ContainerPush } from "./containers.js";
 
 /**
  * The single multiplexed socket (D16). One authenticated connection carries `system`, `sync`,
@@ -124,7 +125,8 @@ export async function registerWebSocketGateway(
     app: FastifyInstance,
     registry: ConnectionRegistry,
     sync: SyncHub,
-    agent: AgentHub
+    agent: AgentHub,
+    containers: ContainerPush
 ): Promise<void> {
     app.get("/api/ws", { websocket: true }, (socket, request) => {
         const log = request.log.child({ scope: "ws" });
@@ -378,6 +380,19 @@ export async function registerWebSocketGateway(
                         return;
                     case "unsubscribe":
                         inOrder(() => sync.unsubscribe(owner, message));
+                        return;
+                    case "containersSince":
+                        /*
+                         * **Outside the ordered chain, on purpose.**
+                         *
+                         * A first copy is minutes of work. Put in the chain it would hold every
+                         * later frame on this socket behind it — the heartbeat, a subscribe, the
+                         * edit somebody is making while their machine copies — which is the exact
+                         * stutter the push's backpressure exists to avoid, reintroduced one layer
+                         * up. Nothing it does depends on frame order: every batch is an upsert
+                         * keyed by id.
+                         */
+                        void containers.catchUp(owner, message.since);
                         return;
                     case "awareness":
                         inOrder(() => sync.presence(owner, message));

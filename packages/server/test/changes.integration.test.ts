@@ -125,6 +125,25 @@ describe("the clock", () => {
         const [handedOut] = await db.execute<{ value: string }>(sql`select last_value as value from note_change_seq`);
         expect(await feed.now()).toBeLessThanOrEqual(Number(handedOut!.value));
     });
+
+    it("is not held back by a side that has simply been quiet", async () => {
+        /*
+         * The watermark is the lowest **ceiling** of the three sides, and a side puts a ceiling on it
+         * only where it is unsettled. That used to be conflated with a side's *maximum*, which is a
+         * different number entirely on a side nobody has touched: measured on the development
+         * instance, `crdt_update` peaked 190,000 revisions below `container`, because nobody had
+         * edited a document in a while — and every reader was told it stood that far back.
+         *
+         * Harmless while the only consumer polled a feed and simply re-read a range it already had.
+         * Not harmless once the server pushes (ADR 0137): a client reconnecting with such a watermark
+         * was sent its entire workspace again, every time. Caught exactly that way.
+         */
+        const root = await service.ensureUserRoot(owner.id);
+        const made = await folder(root.id, "after the quiet side");
+
+        // The clock has to cover a row that is committed, whatever the other two sides last did.
+        expect(await feed.now()).toBeGreaterThanOrEqual(await revOf(made.id));
+    });
 });
 
 describe("the feed", () => {

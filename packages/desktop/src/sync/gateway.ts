@@ -9,6 +9,7 @@ import {
     decodeVersion,
     type ClientMessage,
     type DocKind,
+    type SyncContainers,
     wsCloseCodes
 } from "@note/protocol";
 import type { LocalDocuments } from "./documents.js";
@@ -107,6 +108,19 @@ export interface GatewayOptions {
      * anyone had ever deleted.
      */
     onContainerGone?: (containerId: string) => void;
+    /**
+     * The copy's end of the container push (ADR 0137).
+     *
+     * Absent on an installation with no local copy — a box with no keyring — in which case this
+     * process asks for nothing and the windows are on their own, which is what they already are
+     * there. Present, it is the whole container read path: one `containersSince` per connection, and
+     * batches applied as they arrive.
+     */
+    containers?: {
+        /** Where the copy stands. `0` means it holds nothing and wants everything. */
+        since(): number;
+        apply(batch: SyncContainers): Promise<void>;
+    };
     /**
      * Where the plugin registry's version is kept between launches. See {@link SyncGateway.registryVersion}.
      *
@@ -516,6 +530,27 @@ export class SyncGateway {
                 const [containerId = "", kind = "content"] = key.split("|") as [string, DocKind];
                 this.sendSubscribe(containerId, kind);
             }
+            /*
+             * **Ask once, and then stop asking** (ADR 0137).
+             *
+             * One frame per connection is the whole of the container read path now: this process
+             * says where its copy stands and the server pushes until it is level, then keeps pushing
+             * as things change. `since: 0` — a machine holding nothing — is answered from the
+             * ACL-scoped scan rather than the feed, and which of the two it is is the server's
+             * decision, not this one's.
+             *
+             * Sent on every welcome, including a reconnection, because a reconnection is exactly when
+             * a copy has fallen behind and does not know by how much.
+             */
+            if (this.options.containers) {
+                this.toUpstream(
+                    JSON.stringify({
+                        channel: "sync",
+                        type: "containersSince",
+                        since: this.options.containers.since()
+                    })
+                );
+            }
             // And whatever somebody asked for while there was nobody to ask. After the subscriptions,
             // so that an agent turn opens against a document this peer is already watching.
             const held = this.held.splice(0);
@@ -552,6 +587,23 @@ export class SyncGateway {
             // for the same document would have it reconcile against a version vector that is this
             // process's business rather than its own.
             return;
+        }
+
+        /*
+         * Containers, pushed (ADR 0137). Applied here **and** forwarded on.
+         *
+         * Applied, because this process holds the copy and a row that reached only the windows is a
+         * row that is gone at the next launch. Forwarded, because the windows keep their own
+         * in-memory store and reading it is what makes the shell stop re-fetching.
+         *
+         * Awaited before forwarding would be wrong twice over — it would put a database write on the
+         * path of every frame, and a window that has the row before the copy does is not a problem,
+         * because the copy is what answers when there is no server and there is one right now.
+         */
+        if (parsed.channel === "sync" && parsed.type === "containers") {
+            void this.options.containers?.apply(parsed as unknown as SyncContainers).catch((error: unknown) => {
+                this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
+            });
         }
 
         if (parsed.channel === "system" && parsed.type === "containerChanged" && parsed.containerId) {

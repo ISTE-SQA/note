@@ -10,7 +10,7 @@ import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { url } from "@note/protocol";
-import { Backfill } from "./store/backfill.js";
+import { Backfill, watermarkKey } from "./store/backfill.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
@@ -328,6 +328,54 @@ function openCopy(account: { id: string; email: string }): void {
         // The live half of ADR 0124: a container deleted while this app is running leaves the copy
         // now, rather than at whatever full pass next happens to notice it is gone.
         onContainerGone: (containerId) => forgetContainer(containerId),
+        /*
+         * The container read path (ADR 0137): one frame out per connection, batches in.
+         *
+         * The watermark is the copy's, read from the same key the walk writes — so a machine that
+         * filled its copy over HTTP and then reconnects continues from where that got to, and one
+         * that holds nothing asks for everything and is answered from the ACL-scoped scan.
+         */
+        containers: {
+            since: () => {
+                const written = Number(openedStore.meta(watermarkKey));
+                return Number.isInteger(written) && written > 0 ? written : 0;
+            },
+            apply: async (batch) => {
+                await projection?.apply(batch.rows.filter((row) => !row.deletedAt));
+                for (const row of batch.rows) {
+                    // Truthiness, not `!== null`: a row is in the trash when it says so, and a field
+                    // an older server did not send is not a deletion.
+                    if (row.deletedAt) {
+                        forgetContainer(row.id);
+                    }
+                }
+                for (const id of batch.removed) {
+                    forgetContainer(id);
+                }
+                for (const document of batch.documents) {
+                    gateway?.adopt(document.containerId, document.kind);
+                }
+                /*
+                 * **The watermark last, and only what was actually applied.**
+                 *
+                 * Written per batch rather than at the end, so a connection that drops half way
+                 * through a first copy has still made progress and the next one continues. Written
+                 * after the rows, so a crash in between costs a repeat rather than a gap — every
+                 * operation above is idempotent, and the copy would rather do a batch twice than
+                 * never.
+                 */
+                openedStore.setMeta(watermarkKey, String(batch.watermark));
+                if (batch.complete) {
+                    /*
+                     * Level with the server, so every level this copy holds is known in full — the
+                     * same claim `Backfill.copyEverything` makes and for the same reason (ADR 0135,
+                     * 0136). It is true because the set is closed: the copy holds every container
+                     * this account can read, so it holds every child of every one of them.
+                     */
+                    await projection?.markManyListed(batch.rows.map((row) => row.id));
+                }
+            }
+        },
         // Kept beside the copy rather than in the session file: it describes what is in the
         // store, and it dies with the store's contents (see `LocalStore.clear`).
         registryVersion: {

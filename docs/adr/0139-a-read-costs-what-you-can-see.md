@@ -97,17 +97,17 @@ to 279 ms, which is queueing on a shared box and not a collapse.
 **Your own size was the problem, and it was the quadratic.** For an account of 100,000 containers the
 descent is 356 ms — correct, and paid a hundred times over a hundred pages. A whole copy:
 
-| | 100,000 containers, 100 pages |
-| --- | --- |
-| readable set derived per page | **20.71 s** |
-| derived once per copy | **0.64 s** |
+|                               | 100,000 containers, 100 pages |
+| ----------------------------- | ----------------------------- |
+| readable set derived per page | **20.71 s**                   |
+| derived once per copy         | **0.64 s**                    |
 
 So the set is now derived once per copy and held between its pages, keyed by reader, five-minute
 expiry, capped at a million ids with least-recently-used eviction. A miss costs nothing but the
 descent again, and two servers behind a load balancer each derive it once.
 
 **Holding it still is the stronger guarantee, not the weaker one.** A copy already reads the clock
-before its first page and the reader keeps *that* watermark, so everything happening during the copy
+before its first page and the reader keeps _that_ watermark, so everything happening during the copy
 is the feed's to report. A page that quietly included a container created two pages earlier would be
 delivering a row without advancing anything that would ever mention it again. A page without a cursor
 is the first page of a copy, so a reader that gives up and begins again gets the instance as it is

@@ -12140,6 +12140,47 @@ the end of a long session. The fix is the same one, and ADR 0139 records how.
 
 Green: build, lint, format, server 652, `test:offline` 24 of 24.
 
+## 2026-09-08 — and what if a hundred accounts are large?
+
+The right question to ask of the entry above, which was measured on an instance of 65,376 containers
+whose largest account holds 16,733 — not enough spread to be evidence of anything. So the instance
+was copied into a scratch database and grown to **1,065,376 containers by a hundred synthetic
+accounts of 10,000 each**, then to 1,165,376 with one account of 100,000, and the same real accounts
+were run against both.
+
+**Other people: gone, and it holds.** One container, 1.5 ms at both sizes. 10,088 readable, 26.1 ms
+against 26.4 ms. 15,565 readable, 34.1 ms against 39.9 ms. The recursive CTE this replaced, over the
+same accounts, went 49.3 ms to **239.0 ms** and 64.5 ms to **221.0 ms** — per page.
+
+**Concurrency is not where it breaks either.** Thirty-two distinct large accounts descending at once
+finished in 471 ms of wall clock against 1,632 ms of serial work.
+
+**Your own size was still quadratic, and that is what this session fixed.** The descent for an
+account of 100,000 containers costs 356 ms, and a copy at a thousand rows a page ran it a hundred
+times: **20.71 s of a 100-page copy was re-deciding the same thing**, against 0.64 s once the set is
+derived once and held between pages. Keyed by reader, five-minute expiry, capped at a million ids
+with least-recently-used eviction; a miss costs the descent again and nothing else, which is why two
+servers behind a load balancer need share nothing.
+
+Holding the set still turned out to be the _stronger_ guarantee. A copy already reads the clock
+before its first page and the reader keeps that watermark, so a container created mid-copy is the
+feed's to report — a page that quietly included it would hand over a row that nothing would ever
+mention again. A page with no cursor is the first page of a copy, so a reader that gives up and
+starts over gets the instance as it is now. Both properties are tested, and both tests fail with the
+derivation put back inside the page.
+
+**What is left, and it is now the only shape-level thing.** The set is materialised in the server's
+memory — 100,000 uuids is some eight megabytes — so an account large enough to be uncomfortable
+there needs the next design rather than a bigger cap. The data says what that is: ownership never
+crosses a tree (645 trees on the development instance, not one with two owners), so the owned part of
+a readable set is exactly `root_id = any(<my roots>)` and could be paged by a keyset index scan that
+materialises nothing. Every grant on the instance is mid-tree, though, so the shared part stays a
+descent, and merging two ordered streams under one cursor — plus an index on `(root_id, id)`, which
+after 1.0.0 means a `0001_` migration — is worth doing on evidence rather than pre-emptively.
+`AclService.resolveMany` is still untouched, for the reason given above.
+
+Green: build, lint, format, e2e 149 of 149, server 654, `test:offline` 24 of 24.
+
 ## 2026-09-07 — a create costs no requests at all
 
 The last thing the plan named that had not been done: "delete the page replay in

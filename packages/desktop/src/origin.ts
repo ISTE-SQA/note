@@ -4,7 +4,7 @@ import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
-import { childrenQuerySchema, match } from "@note/protocol";
+import { childrenQuerySchema, match, type RouteName } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
@@ -111,7 +111,7 @@ export interface OriginOptions {
      * as current as the last sweep. It queues and writes on a timer of its own — nothing here waits
      * for the database.
      */
-    projection?: { absorb(contentType: string, body: Buffer, path?: string): void };
+    projection?: { absorb(contentType: string, body: Buffer, path?: string): void; flush(): Promise<void> };
     /**
      * Container reads, answered from rows (ADR 0061). Tried **before** the response cache and
      * falling through to it, so this is strictly more than the copy could answer and never less:
@@ -810,6 +810,25 @@ export class LocalOrigin {
         if (!model || (request.method ?? "GET") !== "GET") {
             return false;
         }
+        /*
+         * **Settled before it is read, or the model answers with yesterday's level.**
+         *
+         * The projection batches on a 750 ms timer, because PGlite is single-connection and a write
+         * per response would put the database on the critical path of every request the shell makes.
+         * That was free while it only fed search — nobody notices an index that is a second behind —
+         * and stopped being free the moment it started answering *reads*.
+         *
+         * What it looked like: a pass finishes, the window reloads, and the sidebar draws the level
+         * as it was before the pass, because the rows for it were still in the queue. Measured in
+         * `e2e-offline` — the listing was answered 320 ms before the drain that would have put the
+         * new container in it — and it is not a test artefact: the walk finishing and the window
+         * asking are always this close together, and the response cache never had the problem
+         * because `store.put` is synchronous.
+         *
+         * Cheap where it does not apply: a flush with nothing queued returns without touching the
+         * database, and this whole path only runs when there is no server to ask instead.
+         */
+        await this.options.projection?.flush();
         // `match` answers with the route's name and not its parameters; every pattern below puts the
         // id in the fourth segment of the path.
         const route = match("GET", url.pathname);
@@ -817,7 +836,7 @@ export class LocalOrigin {
 
         if (route === "container" && id) {
             const container = await model.get(id);
-            return container !== undefined && this.answeredJson(response, container);
+            return container !== undefined && this.answeredJson(response, route, container);
         }
         if (route === "containerChildren" && id) {
             const query = childrenQuerySchema.safeParse(Object.fromEntries(url.searchParams));
@@ -825,31 +844,39 @@ export class LocalOrigin {
                 return false;
             }
             const page = await model.children(id, query.data);
-            return page !== undefined && this.answeredJson(response, page);
+            return page !== undefined && this.answeredJson(response, route, page);
         }
         if (route === "containerBatch") {
             const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
             const items = await model.many(ids);
             // Nothing at all is not an answer — see {@link answerBatched}, which says why at length.
-            return items.length > 0 && this.answeredJson(response, { items });
+            return items.length > 0 && this.answeredJson(response, route, { items });
         }
         if (route === "containerText" && id) {
             const text = await model.text(id);
-            return text !== undefined && this.answeredJson(response, text);
+            return text !== undefined && this.answeredJson(response, route, text);
         }
         if (route === "containerBlobs" && id) {
             const blobs = await model.blobs(id);
-            return blobs !== undefined && this.answeredJson(response, blobs);
+            return blobs !== undefined && this.answeredJson(response, route, blobs);
         }
         if (route === "blobSource" && id) {
             const containerId = await model.sourceOf(id);
-            return containerId !== undefined && this.answeredJson(response, { containerId });
+            return containerId !== undefined && this.answeredJson(response, route, { containerId });
         }
         return false;
     }
 
-    /** Answers, and says so — so a call site can be a single `x !== undefined && this.answered…`. */
-    private answeredJson(response: ServerResponse, body: unknown): true {
+    /**
+     * Answers, and says so — so a call site can be a single `x !== undefined && this.answered…`.
+     *
+     * The log line is not decoration. Every other way of answering with no server writes one, and
+     * without this the only trace of the model in a debug log was the absence of a 503: an
+     * investigation could see which requests failed and not which of the two halves of the copy had
+     * satisfied the rest.
+     */
+    private answeredJson(response: ServerResponse, route: RouteName | undefined, body: unknown): true {
+        this.options.log.debug({ route }, "answered from the model");
         this.answerJson(response, 200, body);
         return true;
     }

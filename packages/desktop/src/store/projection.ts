@@ -344,8 +344,8 @@ export class Projection {
             return;
         }
 
-        try {
-            for (const container of containers) {
+        for (const container of containers) {
+            try {
                 if (container.container) {
                     await this.row(container.container);
                 } else {
@@ -368,8 +368,21 @@ export class Projection {
                         updated_at = excluded.updated_at`,
                     [container.id, container.type, container.title, container.updatedAt]
                 );
+            } catch (error) {
+                /*
+                 * **Per container, and that is the whole point of the try being here.**
+                 *
+                 * It used to wrap the entire drain, so one row the database would not take threw
+                 * away every row after it in the same batch — silently, with a single warning that
+                 * named neither the container nor how many had been lost with it. That is survivable
+                 * for an index and not for a read surface: the rows dropped this way are exactly the
+                 * ones a listing is then quietly missing.
+                 */
+                this.log.warn({ err: error, containerId: container.id }, "could not project a container");
             }
+        }
 
+        try {
             for (const id of levels) {
                 // `insert … on conflict` rather than an update: a level can be listed before anything
                 // has described the parent itself, and the mark has to survive that order.

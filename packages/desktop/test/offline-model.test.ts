@@ -222,6 +222,26 @@ describe("a level copied once", () => {
         expect((await page.json()) as { copyable: boolean }).toMatchObject({ copyable: true });
     });
 
+    it("answers with what has arrived, not with what has been written down", async () => {
+        /*
+         * **No `projection.flush()` anywhere in this test**, and that is the whole assertion.
+         *
+         * The projection batches on a 750 ms timer, because PGlite is single-connection. That was
+         * free while it only fed search and stopped being free when it started answering reads: a
+         * pass finishes, the window reloads, and the sidebar draws the level as it was *before* the
+         * pass, because its rows are still in the queue. Caught in `e2e-offline`, where the listing
+         * was answered 320 ms before the drain that would have put the new container in it — and the
+         * response cache never had the problem, because `store.put` is synchronous.
+         */
+        const warmed = await ask(`/api/containers/${parent}/children?limit=200`);
+        expect(warmed.status).toBe(200);
+        answering = false;
+
+        const page = await ask(`/api/containers/${parent}/children?limit=500`);
+        expect(page.status).toBe(200);
+        expect(((await page.json()) as { items: Container[] }).items).toHaveLength(3);
+    });
+
     it("keeps the platform's own text projection for a container", async () => {
         await ask(`/api/containers/${id(1)}/text`);
         await projection.flush();

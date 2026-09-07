@@ -24,6 +24,10 @@ import { Session } from "../packages/desktop/src/session.js";
 import { ShellSource } from "../packages/desktop/src/shell-source.js";
 import { Backfill } from "../packages/desktop/src/store/backfill.js";
 import { OfflineContainers } from "../packages/desktop/src/store/containers.js";
+import { LocalDatabase } from "../packages/desktop/src/store/database.js";
+import { ContainerModel } from "../packages/desktop/src/store/model.js";
+import { Projection } from "../packages/desktop/src/store/projection.js";
+import { LocalSearch } from "../packages/desktop/src/store/search.js";
 import { PluginAssets } from "../packages/desktop/src/store/plugin-assets.js";
 import { loadKey } from "../packages/desktop/src/store/crypto.js";
 import { Outbox } from "../packages/desktop/src/store/outbox.js";
@@ -510,7 +514,25 @@ export async function startHarness(): Promise<Harness> {
     const store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
     const documents = new LocalDocuments(store, log);
     const outbox = new Outbox(join(dir, "outbox.sqlite"), sealer, log);
-    const containers = new OfflineContainers(store, documents, outbox, log);
+
+    /*
+     * **The local database, which this suite did not have and the app has never been without.**
+     *
+     * `main.ts` builds these four together, inside the block that builds the copy at all, and a
+     * `LocalOrigin` with a store and no database is a wiring the product does not ship. It went
+     * unnoticed while the database only fed offline search — which this suite does not exercise —
+     * and stopped being invisible the moment container reads moved onto rows (ADR 0061): a listing
+     * asked for with a `limit` the copy was not written under is a miss, and the workaround that
+     * used to hide that (stripping `limit` from the cache key) went with the change.
+     *
+     * The lesson is the one this suite exists for. Every conclusion it draws is only about the app
+     * to the extent that it is *built* like the app.
+     */
+    const database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    await database.open();
+    const projection = new Projection(database, store, documents, log);
+    documents.onChanged((containerId) => projection.touched(containerId));
+    const containers = new OfflineContainers(store, documents, outbox, log, projection);
     let token: string | undefined;
     const courier = new Courier({ session, outbox, log, token: () => token, store });
 
@@ -539,6 +561,9 @@ export async function startHarness(): Promise<Harness> {
         store,
         containers,
         gateway,
+        projection,
+        model: new ContainerModel(database),
+        search: new LocalSearch(database),
         // The same wiring as `main.ts`, down to where the answer comes from: which actions may wait is
         // the plugin's own declaration, read out of the registry the copy is holding. Without this the
         // origin has no outbox, `deferIfSend` returns at its first line, and every plugin call in the
@@ -762,6 +787,7 @@ export async function startHarness(): Promise<Harness> {
             courier.stop();
             await local.stop();
             outbox.close();
+            await database.close();
             store.close();
             rmSync(dir, { recursive: true, force: true });
         }

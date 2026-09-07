@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { userSummarySchema } from "./auth.js";
+import { blobSchema } from "./blobs.js";
 import { idSchema } from "./ids.js";
 
 /**
@@ -728,6 +729,120 @@ export const readContainersResponseSchema = z.object({
 });
 
 export type ReadContainersResponse = z.infer<typeof readContainersResponseSchema>;
+
+/*
+ * ---------------------------------------------------------------------------------------------------
+ * The batched reads a copy is made of (ADR 0133).
+ *
+ * The three above exist because a *screen* needs many containers at once. These exist because a
+ * **copy** does, and the arithmetic is the whole argument: the desktop walk asked four requests per
+ * container — a listing, the text projection, the blob listing and a snapshot — so an instance with
+ * 58,595 containers cost roughly 235,000 requests for one pass of "Everything". At the default read
+ * budget that is nine minutes of sustained four-hundred-a-second against an instance somebody else is
+ * trying to use. Batched by a hundred it is a little over two thousand.
+ *
+ * **What this saves is round trips, not database work.** The server does the same per-container work
+ * inside the loop and makes the same per-container permission check; what goes away is the request,
+ * the authentication, the rate-limit token and the round trip around each one — which over a tunnel
+ * or a VPN, which is how a desktop app usually reaches its instance, is nearly all of the elapsed
+ * time. Nothing here is a way to read faster than the ACL allows.
+ *
+ * The same limit and the same rule as the reads above: an id the caller may not read is **absent**
+ * from the answer rather than refused, because the answer must not disclose that an id exists.
+ * ---------------------------------------------------------------------------------------------------
+ */
+
+/** The `?ids=` form the batched reads below share. */
+export const containerIdsQuerySchema = z.object({
+    /** Comma-separated container ids, at most {@link CONTENTS_LIMIT} of them. */
+    ids: z.string().min(1)
+});
+
+/**
+ * The §5 text projection, for many containers at once.
+ *
+ * The one batched read whose per-item cost is not the platform's: a type whose layout the platform
+ * does not own answers this from its plugin's service (ADR 0036), so this is a hundred service calls
+ * in one request rather than a hundred requests each making one. The service calls are still a
+ * hundred — batching the wire does not batch them — but they no longer each carry a round trip from
+ * the machine making the copy.
+ */
+export const readContainerTextsResponseSchema = z.object({
+    items: z.array(containerTextSchema.extend({ id: idSchema }))
+});
+
+export type ReadContainerTextsResponse = z.infer<typeof readContainerTextsResponseSchema>;
+
+/**
+ * Which blobs each of many containers references.
+ *
+ * Almost always the empty list, which is exactly why asking one container at a time was waste: the
+ * walk spent a request per container to be told "none" for all but a few hundred of them.
+ */
+export const readContainerBlobListsResponseSchema = z.object({
+    items: z.array(z.object({ id: idSchema, blobs: z.array(blobSchema) }))
+});
+
+export type ReadContainerBlobListsResponse = z.infer<typeof readContainerBlobListsResponseSchema>;
+
+/**
+ * A page of children for many parents at once.
+ *
+ * `parents` rather than `ids`, because the ids name the containers whose children are wanted rather
+ * than the containers being answered — and the walk's own pages are the shape a sidebar asks with, so
+ * `limit` is here and means per parent.
+ *
+ * Each parent gets its own `nextCursor`, and a parent with more children than fit is **paged
+ * individually** afterwards by the caller. That is deliberate: a shared cursor across parents would
+ * make the answer's size depend on which parents happened to be listed together, which is the
+ * property this route exists to remove.
+ */
+export const childrenBatchQuerySchema = z.object({
+    /** Comma-separated parent ids, at most {@link CONTENTS_LIMIT} of them. */
+    parents: z.string().min(1),
+    limit: z.coerce.number().int().min(1).max(500).default(200)
+});
+
+export const readChildrenBatchResponseSchema = z.object({
+    items: z.array(containerPageSchema.extend({ id: idSchema }))
+});
+
+export type ReadChildrenBatchResponse = z.infer<typeof readChildrenBatchResponseSchema>;
+
+/**
+ * How many bytes of snapshot one batched CRDT read may answer with.
+ *
+ * The one batched read that can be *large*: a snapshot is the bulk of what a copy weighs, and a
+ * hundred of them in one JSON body is how a batch route turns into the enormous response it was
+ * supposed to prevent. So this route answers **as many as fit** and names the rest: most batches are
+ * a hundred empty or tiny documents in a few kilobytes, and a folder full of long documents degrades
+ * smoothly towards one-per-request rather than producing a 200 MB body.
+ *
+ * Eight megabytes because the desktop copy declines to store a response above sixty-four and the
+ * shell holds the whole body in memory while it parses it; a budget well under both leaves the
+ * failure mode as "ask again", which the caller is already written to do.
+ */
+export const CRDT_BATCH_BYTES = 8 * 1024 * 1024;
+
+export const crdtBatchQuerySchema = containerIdsQuerySchema.extend({
+    /** Which document: a type's own content, or the tree layout. Defaults to `content`. */
+    kind: z.enum(["content", "tree"]).default("content")
+});
+
+export const readCrdtBatchResponseSchema = z.object({
+    items: z.array(containerCrdtSchema.extend({ id: idSchema })),
+    /**
+     * The ids this answer stopped short of, in the order they were asked for.
+     *
+     * Empty in the ordinary case. Non-empty means the byte budget was reached, **not** that anything
+     * was refused — ask again with exactly these. A caller that ignores this field copies part of a
+     * workspace and believes it copied all of it, which is the failure this whole area exists to make
+     * impossible to have silently.
+     */
+    remaining: z.array(idSchema)
+});
+
+export type ReadCrdtBatchResponse = z.infer<typeof readCrdtBatchResponseSchema>;
 
 // --- secrets (ADR 0010) ------------------------------------------------------------------------------
 

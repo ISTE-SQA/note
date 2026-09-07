@@ -523,6 +523,171 @@ describe("content written by a service", () => {
         expect(refused.json().items).toEqual([]);
     });
 
+    /*
+     * ---------------------------------------------------------------------------------------------
+     * The batched reads a **copy** is made of (ADR 0133).
+     *
+     * The two above serve a screen; these four serve the desktop walk, which asked four requests per
+     * container and so cost ~235,000 of them for one pass over this instance's 58,595. What is being
+     * checked here is the half a fake server cannot check: that batching did not become a way to read
+     * past the ACL. Each answers exactly what its single-container route would, for exactly the
+     * containers that route would answer for, and is **silent** about the rest.
+     * ---------------------------------------------------------------------------------------------
+     */
+
+    it("reads many text projections at once, and leaves out the ones the caller may not read", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const ids: string[] = [];
+        for (const title of ["Alpha", "Beta"]) {
+            const message = await app.server.inject({
+                method: "POST",
+                url: "/api/containers",
+                headers: auth(token),
+                payload: { type: "acct-message", parentId: accountId, title }
+            });
+            ids.push(message.json().id as string);
+        }
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/texts?ids=${ids.join(",")},${crypto.randomUUID()}`,
+            headers: auth(owner.token)
+        });
+        expect(together.statusCode).toBe(200);
+        const items = together.json().items as { id: string; text: string; source: string; truncated: boolean }[];
+        expect(items.map((item) => item.id).sort()).toEqual([...ids].sort());
+        // The same answer the single route gives, field for field — the walk files these under that
+        // route's URL, so a difference here would be a copy that disagrees with the server.
+        for (const id of ids) {
+            const alone = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${id}/text`,
+                headers: auth(owner.token)
+            });
+            const found = items.find((item) => item.id === id)!;
+            // Field for field against the single route, minus the `id` the batch adds to say which
+            // container each item is: the walk files these under that route's URL, so any difference
+            // would be a copy that quietly disagrees with the server it came from.
+            expect({ text: found.text, source: found.source, truncated: found.truncated }).toEqual(alone.json());
+        }
+
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/texts?ids=${ids.join(",")}`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json().items).toEqual([]);
+    });
+
+    it("reads many blob listings at once, and leaves out the ones the caller may not read", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-message", parentId: accountId, title: "With none" }
+        });
+        const id = message.json().id as string;
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/blobs?ids=${id},${crypto.randomUUID()}`,
+            headers: auth(owner.token)
+        });
+        expect(together.statusCode).toBe(200);
+        // The empty list is the ordinary answer and has to be *present*: "this container references
+        // no blobs" and "we did not ask about this container" are different facts to the walk.
+        expect(together.json().items).toEqual([{ id, blobs: [] }]);
+
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/blobs?ids=${id}`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json().items).toEqual([]);
+    });
+
+    it("lists the children of many parents at once, each with its own cursor", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        for (const title of ["One", "Two", "Three"]) {
+            await app.server.inject({
+                method: "POST",
+                url: "/api/containers",
+                headers: auth(token),
+                payload: { type: "acct-message", parentId: accountId, title }
+            });
+        }
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/children?parents=${accountId}&limit=2`,
+            headers: auth(owner.token)
+        });
+        expect(together.statusCode).toBe(200);
+        const [page] = together.json().items as { id: string; items: unknown[]; nextCursor: string | null }[];
+        expect(page!.id).toBe(accountId);
+        expect(page!.items).toHaveLength(2);
+        // Per parent, which is what lets the caller page the wide ones individually afterwards rather
+        // than the answer's size depending on which parents were asked together.
+        expect(page!.nextCursor).toBeTruthy();
+
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/children?parents=${accountId}`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json().items).toEqual([]);
+    });
+
+    it("reads many snapshots at once, and leaves out the ones the caller may not read", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-message", parentId: accountId, title: "A message" }
+        });
+        const id = message.json().id as string;
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${id}/content`,
+            headers: auth(token),
+            payload: { text: "some words", mode: "replace" }
+        });
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/crdt?ids=${id}&kind=content`,
+            headers: auth(owner.token)
+        });
+        expect(together.statusCode).toBe(200);
+        const body = together.json() as { items: { id: string; snapshot: string }[]; remaining: string[] };
+        expect(body.items).toHaveLength(1);
+        expect(body.items[0]!.id).toBe(id);
+        expect(body.items[0]!.snapshot.length).toBeGreaterThan(0);
+        /*
+         * Empty, and it is not decoration: `remaining` is how a caller learns the byte budget cut the
+         * answer short. One that read it as a refusal — or did not read it at all — would copy part of
+         * a workspace and report that it had copied all of it.
+         */
+        expect(body.remaining).toEqual([]);
+
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/crdt?ids=${id}&kind=content`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json().items).toEqual([]);
+    });
+
     it("tells a stranger nothing about a container's markdown", async () => {
         const { accountId } = await makeAccount();
         const token = await serviceToken();

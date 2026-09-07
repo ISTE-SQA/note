@@ -107,6 +107,80 @@ function fetching<T>(answer: (path: string) => T): { warm: (path: string) => T; 
     return { warm: answer, peek: answer };
 }
 
+/**
+ * The batch routes, answered out of the per-container fixtures — what the real platform does.
+ *
+ * `undefined` for anything that is not one of them, so the caller falls through to the map.
+ */
+/**
+ * The fake instance answering one path — the batch routes composed, everything else looked up.
+ *
+ * Shared by every fetcher in this file so that no test can accidentally exercise a server that has
+ * only half the routes: the pacing tests built their own lookup, and when the walk started asking
+ * batched they quietly walked a one-container instance while still asserting about three.
+ */
+function serve(
+    rows: Map<string, unknown>,
+    path: string,
+    status: (path: string) => number | undefined = () => 200
+): { status: number; body: Buffer } {
+    const batched = composeBatch(path, rows, status);
+    if (batched) {
+        return { status: 200, body: Buffer.from(JSON.stringify(batched)) };
+    }
+    const value = rows.get(path);
+    return value === undefined
+        ? { status: 404, body: Buffer.from("{}") }
+        : { status: 200, body: Buffer.from(typeof value === "string" ? value : JSON.stringify(value)) };
+}
+
+function composeBatch(path: string, rows: Map<string, unknown>, status: (path: string) => number | undefined): unknown {
+    const [pathname, search] = path.split("?");
+    const query = new URLSearchParams(search ?? "");
+    const ids = (query.get("ids") ?? "").split(",").filter(Boolean);
+    /*
+     * An id whose own route would refuse is **left out**, which is what the platform does with a
+     * container the caller may not read — and what lets a test still say "this one is gone" by
+     * refusing its single URL. A batch that ignored the refusal would be a fake more permissive than
+     * the server, which is the one way a harness like this can lie.
+     */
+    const readable = (of: string) => rows.has(of) && (status(of) ?? 200) === 200;
+    const gather = (of: (id: string) => string) =>
+        ids
+            .map((id) => (readable(of(id)) ? { id, ...(rows.get(of(id)) as Record<string, unknown>) } : undefined))
+            .filter((entry) => entry !== undefined);
+    switch (pathname) {
+        case "/api/containers/texts":
+            return { items: gather((id) => `/api/containers/${id}/text`) };
+        case "/api/containers/blobs":
+            return {
+                items: ids
+                    .map((id) =>
+                        readable(`/api/containers/${id}/blobs`)
+                            ? { id, blobs: rows.get(`/api/containers/${id}/blobs`) }
+                            : undefined
+                    )
+                    .filter((entry) => entry !== undefined)
+            };
+        case "/api/containers/crdt":
+            return { items: gather((id) => `/api/containers/${id}/crdt?kind=${query.get("kind")}`), remaining: [] };
+        case "/api/containers/children": {
+            const parents = (query.get("parents") ?? "").split(",").filter(Boolean);
+            const limit = query.get("limit");
+            return {
+                items: parents
+                    .map((id) => {
+                        const of = `/api/containers/${id}/children?limit=${limit}`;
+                        return readable(of) ? { id, ...(rows.get(of) as Record<string, unknown>) } : undefined;
+                    })
+                    .filter((entry) => entry !== undefined)
+            };
+        }
+        default:
+            return undefined;
+    }
+}
+
 function harness(): Harness {
     const asked: string[] = [];
     const kept = new Map<string, { body: Buffer; fetchedAt: number }>();
@@ -145,6 +219,19 @@ function harness(): Harness {
                 const status = overrides.status?.(path);
                 if (status && status !== 200) {
                     return { status, body: Buffer.from("{}") };
+                }
+                /*
+                 * The batched reads (ADR 0133), **composed from the per-container rows above** rather
+                 * than listed as fixtures of their own.
+                 *
+                 * That is the point: the fixture describes an instance, once, and this fake serves it
+                 * in both shapes exactly as the platform does. A second set of fixtures for the batch
+                 * URLs would be a fake that can agree with itself while the two routes disagree — and
+                 * the whole reason to batch is that the batched answer is the same answer.
+                 */
+                const batched = composeBatch(path, rows, (of) => overrides.status?.(of));
+                if (batched) {
+                    return { status: 200, body: Buffer.from(JSON.stringify(batched)) };
                 }
                 if (!rows.has(path)) {
                     return { status: 404, body: Buffer.from("{}") };
@@ -218,12 +305,23 @@ describe("the local copy's walk", () => {
         // The denominator the bar is drawn against: everything the walk knows exists.
         expect(backfill.progress().discovered).toBe(3);
         expect(it_.asked).toContain("/api/containers/roots");
-        expect(it_.asked).toContain("/api/containers/doc/text");
+        /*
+         * **The projection is held under the URL the shell asks with, and was never asked for under
+         * it** (ADR 0133). That pair is the whole of what batching had to preserve: the walk now asks
+         * `/api/containers/texts?ids=…` for a hundred at a time and files each answer where the single
+         * route would have put it, so the copy is indistinguishable from one filled the slow way.
+         */
+        expect(it_.asked.some((path) => path.startsWith("/api/containers/texts?ids="))).toBe(true);
+        expect(it_.asked).not.toContain("/api/containers/doc/text");
+        expect(it_.kept.get("/api/containers/doc/text")?.body.toString()).toContain('"a document"');
         // The rows came out of the listings that named them rather than one request each…
         expect(it_.asked).not.toContain("/api/containers/doc");
         expect(it_.kept.get("/api/containers/doc")?.body.toString()).toContain('"type":"document"');
-        // …and a leaf has no tree document, so nobody asks it for one.
-        expect(it_.asked).not.toContain("/api/containers/doc/crdt?kind=tree");
+        // …and the listings themselves are one request for the whole level.
+        expect(it_.asked.some((path) => path.startsWith("/api/containers/children?"))).toBe(true);
+        expect(it_.kept.get("/api/containers/root/children?limit=200")?.body.toString()).toContain('"id":"doc"');
+        // A leaf has no tree document, so it is not among the ids the snapshot batch asks for.
+        expect(it_.asked.filter((path) => path.includes("kind=tree")).join()).not.toContain("doc");
         // The blob, under the URL the shell itself builds — `containerId` and all, because the store
         // is keyed by path *and* query and any other URL is a row nothing will ever read.
         expect(it_.asked).toContain("/api/blobs/blob-1/content?containerId=file");
@@ -261,7 +359,9 @@ describe("the local copy's walk", () => {
         backfill.start();
         await settle(backfill);
 
-        expect(it_.asked).toContain("/api/containers/doc/crdt?kind=content");
+        expect(
+            it_.asked.some((path) => path.startsWith("/api/containers/crdt?ids=") && path.endsWith("kind=content"))
+        ).toBe(true);
         expect(it_.applied.map((entry) => `${entry.id}:${entry.kind}`)).toContain("doc:content");
         // Two documents applied: `doc`'s content and `root`'s tree. `root`'s content was empty.
         expect(backfill.progress().documents).toBe(2);
@@ -358,7 +458,9 @@ describe("the local copy's walk", () => {
         // The listings, though, are asked for every time — they are how the walk learns what exists,
         // and a held one is yesterday's answer to that question. See `Backfill.listing`.
         expect(it_.asked).toContain("/api/containers/roots");
-        expect(it_.asked).toContain("/api/containers/root/children?limit=200");
+        expect(it_.asked.some((path) => path.startsWith("/api/containers/children?") && path.includes("root"))).toBe(
+            true
+        );
         expect(second.progress().containers).toBe(3);
         expect(asked).toBeGreaterThan(0);
     });
@@ -425,12 +527,55 @@ describe("the local copy's walk", () => {
 
         // The root's listing now fails the way an unreachable server fails, mid-pass.
         it_.freshCopy();
-        const second = it_.make({ rows, status: (path) => (path.endsWith("/children?limit=200") ? 500 : 200) });
+        const second = it_.make({ rows, status: (path) => (path.startsWith("/api/containers/children?") ? 500 : 200) });
         second.start();
         await settle(second);
 
         // Still three: the frontier came out of the copy rather than stopping at the root.
         expect(second.progress().containers).toBe(3);
+    });
+
+    /**
+     * The arithmetic this was all for (ADR 0133).
+     *
+     * A hundred and twenty containers under one root. Per-container the walk cost four requests each
+     * — a listing, a projection, a blob listing and a snapshot — so a real instance of 58,595 of them
+     * was ~235,000 requests for one pass of "Everything", which at the default read budget is nine
+     * minutes of sustained four-hundred-a-second against a server somebody else is using.
+     *
+     * The bound asserted here is deliberately loose, because the claim is not "exactly N" — it is
+     * that the cost stopped being **per container**. Two levels at a hundred to a batch is a handful
+     * of requests either way; four per container would be over four hundred.
+     */
+    it("costs a handful of requests for a level, not four per container", async () => {
+        const it_ = harness();
+        const rows = server();
+        const many = Array.from({ length: 120 }, (_, at) => ({
+            id: `c${at}`,
+            type: "document",
+            title: `Note ${at}`,
+            hasChildren: false
+        }));
+        rows.set("/api/containers/root/children?limit=200", { items: many, nextCursor: null });
+        for (const child of many) {
+            rows.set(`/api/containers/${child.id}/text`, { text: child.title, source: "platform" });
+            rows.set(`/api/containers/${child.id}/blobs`, []);
+            rows.set(`/api/containers/${child.id}/crdt?kind=content`, { snapshot: "", schema: null });
+        }
+        const backfill = it_.make({ rows });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().state).toBe("done");
+        expect(backfill.progress().containers).toBe(121);
+        // Nothing per container: no id appears in a path of its own.
+        expect(it_.asked.filter((path) => /^\/api\/containers\/c\d+\//.test(path))).toEqual([]);
+        // Measured at 17 for these 121 containers; four-per-container would be about 485.
+        expect(it_.asked.length).toBeLessThan(30);
+        // And the copy is still filled per container, which is the half that must not change: the
+        // shell asks for one at a time and has never heard of a batch.
+        expect(it_.kept.get("/api/containers/c119/text")?.body.toString()).toContain("Note 119");
+        expect(it_.kept.has("/api/containers/c119")).toBe(true);
     });
 
     /**
@@ -497,14 +642,7 @@ describe("the local copy's walk", () => {
                     limited = true;
                     return { status: 429, body: Buffer.from(JSON.stringify({ retryAfter: 2 })) };
                 }
-                const rows = server();
-                const value = rows.get(path);
-                return value === undefined
-                    ? { status: 404, body: Buffer.from("{}") }
-                    : {
-                          status: 200,
-                          body: Buffer.from(typeof value === "string" ? value : JSON.stringify(value))
-                      };
+                return serve(server(), path);
             }),
             held: () => undefined,
             keep: () => {},
@@ -535,14 +673,7 @@ describe("the local copy's walk", () => {
         const backfill = new Backfill({
             ...fetching(async (path) => {
                 remaining -= 1;
-                const value = rows.get(path);
-                return {
-                    status: 200,
-                    body: Buffer.from(
-                        value === undefined ? "{}" : typeof value === "string" ? value : JSON.stringify(value)
-                    ),
-                    rate: { limit: 200, remaining, resetSeconds: 45 }
-                };
+                return { ...serve(rows, path), rate: { limit: 200, remaining, resetSeconds: 45 } };
             }),
             held: () => undefined,
             keep: () => {},
@@ -721,7 +852,9 @@ describe("the local copy's clock", () => {
 
         expect(it_.asked).not.toContain("/api/containers/doc/crdt?kind=content");
         // And still asks for the one it does not have, which is what makes a first copy work.
-        expect(it_.asked).toContain("/api/containers/root/crdt?kind=tree");
+        expect(
+            it_.asked.some((path) => path.startsWith("/api/containers/crdt?ids=") && path.endsWith("kind=tree"))
+        ).toBe(true);
     });
 
     /**
@@ -774,8 +907,12 @@ describe("the local copy's clock", () => {
         backfill.start();
         await settle(backfill);
 
-        expect(it_.asked).toContain("/api/containers/root/children?limit=200");
-        expect(it_.asked).toContain("/api/containers/doc/crdt?kind=content");
+        expect(it_.asked.some((path) => path.startsWith("/api/containers/children?") && path.includes("root"))).toBe(
+            true
+        );
+        expect(
+            it_.asked.some((path) => path.startsWith("/api/containers/crdt?ids=") && path.endsWith("kind=content"))
+        ).toBe(true);
         // The container that did not change is not visited at all.
         expect(it_.asked).not.toContain("/api/containers/file/text");
         expect(it_.meta.get(watermarkKey)).toBe("950");
@@ -1016,7 +1153,9 @@ describe("the local copy's clock", () => {
 
         // Down into it, not just the row it was named by — and still no walk of this account's tree.
         expect(it_.kept.has("/api/containers/inside")).toBe(true);
-        expect(it_.asked).toContain("/api/containers/theirs/children?limit=200");
+        expect(it_.asked.some((path) => path.startsWith("/api/containers/children?") && path.includes("theirs"))).toBe(
+            true
+        );
         expect(it_.asked).not.toContain("/api/containers/roots");
         expect(it_.meta.get(sharesKey)).toBe(JSON.stringify(["theirs"]));
     });

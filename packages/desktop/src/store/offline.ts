@@ -155,6 +155,24 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * miss in practice, and the 503 now says which. See ADR 0108 and CLAUDE.md.
      */
     containerChildren: "copy",
+    /*
+     * The batched reads the walk fills the copy *with* (ADR 0133), and `server` is the right answer
+     * for all four.
+     *
+     * They exist so that one pass costs two thousand requests instead of two hundred thousand, and
+     * nothing ever reads them back out: what the walk does with an answer is write its parts under
+     * the **per-container** URLs the shell asks with — `/api/containers/:id/text`, `:id/blobs`,
+     * `:id/children?limit=200` — exactly as `rows()` has always done with the container rows a
+     * listing carried. So the copy holds everything these fetch and holds none of it under these
+     * URLs, which is the same arrangement `containerCrdt` has had since ADR 0041.
+     *
+     * Classifying them `copy` would be the mistake this table was built to catch: a route declared
+     * copyable that nothing writes is an unconditional 503 wearing the words "not copied yet".
+     */
+    containerChildrenBatch: needsServer,
+    containerTexts: needsServer,
+    containerBlobsBatch: needsServer,
+    containerCrdtBatch: needsServer,
     // The body of one container, out of the same place `containerContents` gets a page of them —
     // this peer's `content` document (ADR 0042), which is what the server reads too. Never walked as
     // a URL of its own, so `copy` was a 503 for every reader that is not an editor.

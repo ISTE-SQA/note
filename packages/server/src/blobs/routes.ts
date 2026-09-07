@@ -4,6 +4,9 @@ import {
     blobContentQuerySchema,
     blobSchema,
     blobSourceSchema,
+    containerIdsQuerySchema,
+    readContainerBlobListsResponseSchema,
+    CONTENTS_LIMIT,
     createUploadRequestSchema,
     idSchema,
     updateBlobRequestSchema,
@@ -12,6 +15,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import type { Blob } from "@note/protocol";
 import type { Actor } from "../auth/principal.js";
 
 /**
@@ -202,6 +206,43 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
         },
         async (request) =>
             blobs.setSafety(actorOf(request), request.params.id, request.query.containerId, request.body.safety)
+    );
+
+    /**
+     * Which blobs each of many containers references (ADR 0133).
+     *
+     * Almost always the empty list, which is exactly why one container at a time was waste: the
+     * desktop walk spent a request per container to be told "none" for all but a few hundred of them.
+     * Static path before `:id`, and a container the caller may not read is left out rather than
+     * reported — the rule every batched read follows.
+     */
+    routes.get(
+        "/api/containers/blobs",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["blobs"],
+                querystring: containerIdsQuerySchema,
+                response: { 200: readContainerBlobListsResponseSchema, 400: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const actor = actorOf(request);
+            const ids = [...new Set(request.query.ids.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
+            const items: { id: string; blobs: Blob[] }[] = [];
+            // Sixteen at a time, as the batched container reads do: a hundred listings starting
+            // together would hold the database pool for the length of the read.
+            for (let index = 0; index < ids.length; index += 16) {
+                const found = await Promise.all(
+                    ids.slice(index, index + 16).map(async (id) => {
+                        const blobsOf = await blobs.listForContainer(actor, id).catch(() => undefined);
+                        return blobsOf ? { id, blobs: blobsOf } : undefined;
+                    })
+                );
+                items.push(...found.filter((entry) => entry !== undefined));
+            }
+            return { items };
+        }
     );
 
     routes.get(

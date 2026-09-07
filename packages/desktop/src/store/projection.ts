@@ -1,3 +1,4 @@
+import { blobSchema, containerSchema, containerTextSchema, match, type Container } from "@note/protocol";
 import type { LocalDatabase } from "./database.js";
 import type { LocalStore } from "./store.js";
 import type { LocalDocuments } from "../sync/documents.js";
@@ -35,7 +36,14 @@ import type { Logger } from "../logger.js";
  * offline index and the honest half of ADR 0044 that ADR 0061 does not change.
  */
 
-/** A container as a stored answer describes it. Only the fields a projection has a column for. */
+/**
+ * A container as a stored answer describes it, and **how completely**.
+ *
+ * The first six fields are what any mention of a container carries — a search hit, an embed card, a
+ * plugin's own payload — and they are enough to find it. `container` is the whole DTO, present only
+ * when the answer was one the platform composed as a container: a listing's items, a batch read, a
+ * single `GET`. See `database.ts` on `complete` for why the two may not be merged.
+ */
 interface Harvested {
     id: string;
     parentId: string | null;
@@ -44,6 +52,7 @@ interface Harvested {
     icon: string | null;
     deletedAt: string | null;
     updatedAt: string;
+    container: Container | undefined;
 }
 
 /** How long a burst of responses is allowed to accumulate before it reaches the database. */
@@ -53,6 +62,10 @@ export class Projection {
     private readonly queued = new Map<string, Harvested>();
     /** Containers whose text has changed under us and whose row needs its body read again. */
     private readonly bodies = new Set<string>();
+    /** The platform's §5 text projection, per container, as `/api/containers/:id/text` answered it. */
+    private readonly texts = new Map<string, { text: string; source: string; truncated: boolean }>();
+    /** Which blobs a container references, in the order the listing gave them. */
+    private readonly attachments = new Map<string, { id: string; body: string }[]>();
     private timer: ReturnType<typeof setTimeout> | undefined;
     private flushing: Promise<void> | undefined;
 
@@ -69,7 +82,7 @@ export class Projection {
      * Cheap enough to call on the proxy's path: a JSON parse and a walk, then a map insert. Nothing
      * here touches the database — see {@link flush}.
      */
-    absorb(contentType: string, body: Buffer): void {
+    absorb(contentType: string, body: Buffer, path?: string): void {
         if (!contentType.includes("json")) {
             return;
         }
@@ -79,10 +92,65 @@ export class Projection {
         } catch {
             return;
         }
+        if (path !== undefined) {
+            this.take(path, parsed);
+        }
         for (const container of harvest(parsed)) {
+            // Within one burst as well as across launches: a listing and an embed card in the same
+            // response describe the same container to different depths, and the deeper one wins
+            // however they are ordered. See `database.ts` on `complete`.
+            const existing = this.queued.get(container.id);
+            if (existing?.container && !container.container) {
+                continue;
+            }
             this.queued.set(container.id, container);
         }
         this.later();
+    }
+
+    /**
+     * The two answers that are *about* a container without being one.
+     *
+     * Everything else in this file works by shape — anything with an id, a type and a title is a
+     * container, wherever it was nested — which is what keeps the harvest from being a second copy of
+     * the platform's DTOs. These two cannot be: `{text, source, truncated}` and a bare array of blobs
+     * say nothing about which container they belong to. The **URL** is the only thing that does, so
+     * these two are keyed by route rather than recognised by shape.
+     *
+     * Neither is derivable here. A §5 text projection is composed by the plugin that owns the type,
+     * server-side, under a character budget (ADR 0036) — this machine holds the CRDT the document
+     * kind of it comes from and has no way at all to produce a mail's or a calendar's. And which
+     * blobs a container references is a join nothing local can stand in for.
+     */
+    private take(path: string, parsed: unknown): void {
+        const split = path.indexOf("?");
+        const pathname = split === -1 ? path : path.slice(0, split);
+        // `/api/containers/:id/text` and `/api/containers/:id/blobs`: `match` answers with the
+        // route's name and not its parameters, and both patterns put the id in the fourth segment.
+        const containerId = pathname.split("/")[3];
+        if (containerId === undefined) {
+            return;
+        }
+        const route = match("GET", pathname);
+        if (route === "containerText") {
+            const text = containerTextSchema.safeParse(parsed);
+            if (text.success) {
+                this.texts.set(containerId, text.data);
+            }
+            return;
+        }
+        if (route === "containerBlobs" && Array.isArray(parsed)) {
+            const rows: { id: string; body: string }[] = [];
+            for (const row of parsed) {
+                const blob = blobSchema.safeParse(row);
+                if (blob.success) {
+                    rows.push({ id: blob.data.id, body: JSON.stringify(row) });
+                }
+            }
+            // An empty listing is an answer — most containers reference nothing — and has to replace
+            // whatever was there, or a blob that was detached stays attached in the copy for ever.
+            this.attachments.set(containerId, rows);
+        }
     }
 
     /** The text of a container this peer holds has moved on; its indexed body is now stale. */
@@ -102,7 +170,7 @@ export class Projection {
         for (const path of this.store.paths()) {
             const held = this.store.get(path);
             if (held) {
-                this.absorb(held.contentType, held.body);
+                this.absorb(held.contentType, held.body, path);
             }
         }
         // Every container the sweep found needs its body looked up as well: on a first launch the
@@ -161,7 +229,11 @@ export class Projection {
     async forget(containerId: string): Promise<void> {
         this.queued.delete(containerId);
         this.bodies.delete(containerId);
+        this.texts.delete(containerId);
+        this.attachments.delete(containerId);
         await this.db.write("delete from container where id = $1", [containerId]);
+        await this.db.write("delete from container_text where container_id = $1", [containerId]);
+        await this.db.write("delete from container_blob where container_id = $1", [containerId]);
         await this.db.write("delete from search_document where container_id = $1", [containerId]);
     }
 
@@ -177,32 +249,21 @@ export class Projection {
         this.queued.clear();
         const stale = [...this.bodies];
         this.bodies.clear();
-        if (containers.length === 0 && stale.length === 0) {
+        const texts = [...this.texts];
+        this.texts.clear();
+        const attachments = [...this.attachments];
+        this.attachments.clear();
+        if (containers.length === 0 && stale.length === 0 && texts.length === 0 && attachments.length === 0) {
             return;
         }
 
         try {
             for (const container of containers) {
-                await this.db.write(
-                    `insert into container (id, parent_id, type, title, icon, deleted_at, updated_at)
-                     values ($1, $2, $3, $4, $5, $6, $7)
-                     on conflict (id) do update set
-                        parent_id = excluded.parent_id,
-                        type = excluded.type,
-                        title = excluded.title,
-                        icon = excluded.icon,
-                        deleted_at = excluded.deleted_at,
-                        updated_at = excluded.updated_at`,
-                    [
-                        container.id,
-                        container.parentId,
-                        container.type,
-                        container.title,
-                        container.icon,
-                        container.deletedAt,
-                        container.updatedAt
-                    ]
-                );
+                if (container.container) {
+                    await this.row(container.container);
+                } else {
+                    await this.mention(container);
+                }
                 /**
                  * The searchable row, written **without** touching the body.
                  *
@@ -220,6 +281,32 @@ export class Projection {
                         updated_at = excluded.updated_at`,
                     [container.id, container.type, container.title, container.updatedAt]
                 );
+            }
+
+            for (const [id, projected] of texts) {
+                await this.db.write(
+                    `insert into container_text (container_id, text, source, truncated)
+                     values ($1, $2, $3, $4)
+                     on conflict (container_id) do update set
+                        text = excluded.text, source = excluded.source, truncated = excluded.truncated`,
+                    [id, projected.text, projected.source, projected.truncated]
+                );
+            }
+
+            for (const [id, rows] of attachments) {
+                // Replaced whole rather than merged: the listing *is* the set, and a row left behind
+                // is a card for an attachment somebody removed. Both statements, always, so that an
+                // empty listing clears the container out.
+                await this.db.write("delete from container_blob where container_id = $1", [id]);
+                for (const [position, row] of rows.entries()) {
+                    await this.db.write(
+                        `insert into container_blob (container_id, blob_id, position, body)
+                         values ($1, $2, $3, $4)
+                         on conflict (container_id, blob_id) do update set
+                            position = excluded.position, body = excluded.body`,
+                        [id, row.id, position, row.body]
+                    );
+                }
             }
 
             for (const id of stale) {
@@ -241,6 +328,92 @@ export class Projection {
             // A projection that cannot be written is a search that finds less, not an app that stops.
             this.log.warn({ err: error }, "could not write part of the projection");
         }
+    }
+
+    /**
+     * A container the server described in full, written as one.
+     *
+     * Unconditional: a complete answer is the best thing this table can hold about a row, and a later
+     * one is a later complete answer. `complete` goes true here and nothing sets it back — a row that
+     * has once been described in full is not un-described by being mentioned again.
+     */
+    private async row(container: Container): Promise<void> {
+        await this.db.write(
+            `insert into container (
+                 id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
+                 link_to, has_children, permission, complete, created_at, updated_at, deleted_at
+             )
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, $15, $16)
+             on conflict (id) do update set
+                parent_id = excluded.parent_id,
+                type = excluded.type,
+                plugin_id = excluded.plugin_id,
+                title = excluded.title,
+                icon = excluded.icon,
+                color = excluded.color,
+                owner_id = excluded.owner_id,
+                sort_key = excluded.sort_key,
+                config = excluded.config,
+                link_to = excluded.link_to,
+                has_children = excluded.has_children,
+                permission = excluded.permission,
+                complete = true,
+                created_at = excluded.created_at,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at`,
+            [
+                container.id,
+                container.parentId,
+                container.type,
+                container.pluginId,
+                container.title,
+                container.icon,
+                container.color,
+                container.ownerId,
+                container.sortKey,
+                // Text, and the bytes as they came. See `database.ts` on why this is not `jsonb`.
+                container.config === null ? null : JSON.stringify(container.config),
+                container.linkTo,
+                container.hasChildren,
+                container.permission,
+                container.createdAt,
+                container.updatedAt,
+                container.deletedAt
+            ]
+        );
+    }
+
+    /**
+     * A container something merely *mentioned* — a search hit, an embed card, a plugin's payload.
+     *
+     * `where not container.complete` is the whole of the rule: this may create a row and may correct
+     * one of its own kind, and may not touch a row the server described in full. Without it a search
+     * answer listing three fields would quietly blank the `permission` and `sortKey` of a container
+     * a listing had just delivered properly, and the read path would start serving containers with
+     * invented columns — which is the derived authority `database.ts` forbids.
+     */
+    private async mention(container: Harvested): Promise<void> {
+        await this.db.write(
+            `insert into container (id, parent_id, type, title, icon, deleted_at, updated_at)
+             values ($1, $2, $3, $4, $5, $6, $7)
+             on conflict (id) do update set
+                parent_id = excluded.parent_id,
+                type = excluded.type,
+                title = excluded.title,
+                icon = excluded.icon,
+                deleted_at = excluded.deleted_at,
+                updated_at = excluded.updated_at
+             where not container.complete`,
+            [
+                container.id,
+                container.parentId,
+                container.type,
+                container.title,
+                container.icon,
+                container.deletedAt,
+                container.updatedAt
+            ]
+        );
     }
 
     /** The text this peer holds for a container, or `undefined` when it holds none. */
@@ -265,7 +438,7 @@ export class Projection {
  * a second copy of the platform's DTOs, out of date the first time one changes — anything with an
  * `id`, a `type` and a `title` is taken as a container and everything else is descended into.
  */
-function harvest(value: unknown): Harvested[] {
+export function harvest(value: unknown): Harvested[] {
     if (Array.isArray(value)) {
         return value.flatMap(harvest);
     }
@@ -285,7 +458,8 @@ function harvest(value: unknown): Harvested[] {
             // A container with no timestamp sorts last rather than *now*: an empty query is answered
             // "most recently changed first", and a missing value that read as the present would put
             // whatever the harvest understood least at the top of it.
-            updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date(0).toISOString()
+            updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date(0).toISOString(),
+            container: whole(record)
         });
     }
     for (const nested of Object.values(record)) {
@@ -294,4 +468,25 @@ function harvest(value: unknown): Harvested[] {
         }
     }
     return found;
+}
+
+/**
+ * The DTO, when this object is one — decided by **the platform's own schema** and not by a second
+ * list of field names here.
+ *
+ * That is the point of parsing rather than picking: a column added to a container reaches this table
+ * the day the schema gains it, and a shape that merely resembles a container fails to parse instead
+ * of arriving as one with invented columns. `snapshot.ts` used to keep a second hand-written version
+ * of this and the two had already drifted by four fields.
+ *
+ * Gated on `permission` first because {@link harvest} calls this for every object in every response
+ * it sees, and a `safeParse` per node of a five-hundred-item listing is not free. Nothing but a
+ * container DTO carries a `permission` beside an `id`, and a partial mention never carries one.
+ */
+function whole(record: Record<string, unknown>): Container | undefined {
+    if (typeof record.permission !== "string" || typeof record.sortKey !== "string") {
+        return undefined;
+    }
+    const parsed = containerSchema.safeParse(record);
+    return parsed.success ? parsed.data : undefined;
 }

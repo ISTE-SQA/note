@@ -106,7 +106,7 @@ export interface OriginOptions {
      * as current as the last sweep. It queues and writes on a timer of its own — nothing here waits
      * for the database.
      */
-    projection?: { absorb(contentType: string, body: Buffer): void };
+    projection?: { absorb(contentType: string, body: Buffer, path?: string): void };
     /** Makes, renames, moves and deletes containers with no server (ADR 0046). */
     containers?: OfflineContainers;
     /**
@@ -656,7 +656,7 @@ export class LocalOrigin {
             }
             // And into the projection, from the same bytes rather than by reading the row back: the
             // store seals what it keeps, and this would otherwise unseal every response it just wrote.
-            this.options.projection?.absorb(contentType, body);
+            this.options.projection?.absorb(contentType, body, path);
         }
     }
 
@@ -1332,7 +1332,7 @@ export class LocalOrigin {
             } catch (error) {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
-            this.options.projection?.absorb(contentType, body);
+            this.options.projection?.absorb(contentType, body, path);
         }
         return { status: 200, body, ...(rate && { rate }) };
     }
@@ -1354,7 +1354,7 @@ export class LocalOrigin {
         } catch (error) {
             this.options.log.warn({ err: error, path }, "could not keep a response");
         }
-        this.options.projection?.absorb(contentType, body);
+        this.options.projection?.absorb(contentType, body, path);
     }
 
     /** What the copy holds for a path, so a walk can skip fetching what it already has. */

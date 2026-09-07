@@ -55,8 +55,12 @@ import type { Logger } from "../logger.js";
  * Bumped to 4 by the trigram index (ADR 0067): a checkpoint written by version 3 has no `pg_trgm` in
  * it, so the correction pass would raise rather than answer. A mismatch throws the dump away and
  * rebuilds, which is what this number is for.
+ *
+ * Bumped to 5 when the projection became the **read** surface and not only the searchable one: a
+ * version-4 checkpoint holds seven of a container's columns, which is enough to find a row and not
+ * enough to answer with it.
  */
-const schemaVersion = 4;
+const schemaVersion = 5;
 
 /**
  * The projection.
@@ -75,6 +79,29 @@ const schemaVersion = 4;
  * No foreign key between them. A body can arrive from the CRDT peer for a container no listing has
  * mentioned yet, and a projection that rejected it would be enforcing a rule — which is the one thing
  * this database is not allowed to do.
+ *
+ * ### `complete`, and why a row is not always a container
+ *
+ * `container` holds the whole DTO now, because it answers reads and not only searches. But rows reach
+ * it from two kinds of place. A **listing** carries whole containers, exactly as the server composed
+ * them. A search answer, an embed card and a plugin's own payload carry the same three fields under
+ * the same names — an id, a type and a title — and nothing else, and those are the rows that made
+ * offline search reach further than the pages anybody had opened.
+ *
+ * Both are worth keeping and only one may be answered *with*. `complete` is which: set when every
+ * column came from a container the server described in full, and the condition on every read that
+ * hands a DTO back. A partial row is findable and never served — the alternative is inventing a
+ * `permission` and a `sortKey` for a container this machine has only ever seen mentioned, which is
+ * the derived authority the section above forbids.
+ *
+ * `config` is **text**, not `jsonb`. `jsonb` normalises key order, and a plugin comparing the config
+ * it wrote against the config it reads back is a mirror that never stops writing — which has happened
+ * here once already, against the server's own column. The copy hands back the bytes it was given.
+ *
+ * `container_text` is the server's own text projection (ADR 0036) — `{text, source, truncated}`, per
+ * plugin, with a budget. Nothing on this machine can recompute it, which is why it is stored rather
+ * than derived from the document the peer holds; the two are different answers to different
+ * questions, and `search_document.body` is the third.
  */
 const schema = `
 ${fuzzyExtensionSql};
@@ -83,12 +110,40 @@ create table if not exists container (
     id uuid primary key,
     parent_id uuid,
     type text not null,
+    plugin_id text not null default '',
     title text not null default '',
     icon text,
-    deleted_at timestamptz,
-    updated_at timestamptz not null default '-infinity'
+    color text,
+    owner_id text,
+    sort_key text not null default '',
+    config text,
+    link_to uuid,
+    has_children boolean not null default false,
+    permission text,
+    complete boolean not null default false,
+    created_at timestamptz not null default '-infinity',
+    updated_at timestamptz not null default '-infinity',
+    deleted_at timestamptz
 );
 create index if not exists container_parent_idx on container (parent_id);
+create index if not exists container_link_idx on container (link_to);
+
+create table if not exists container_text (
+    container_id uuid primary key,
+    text text not null default '',
+    source text not null default 'unknown',
+    truncated boolean not null default false
+);
+
+create table if not exists container_blob (
+    container_id uuid not null,
+    blob_id uuid not null,
+    position integer not null,
+    body text not null,
+    primary key (container_id, blob_id)
+);
+create index if not exists container_blob_order_idx on container_blob (container_id, position);
+create index if not exists container_blob_blob_idx on container_blob (blob_id);
 
 create table if not exists search_document (
     container_id uuid primary key,
@@ -249,7 +304,9 @@ export class LocalDatabase {
 
     /** Everything, for a sign-out or a change of account. The checkpoint goes with it. */
     async clear(): Promise<void> {
-        await this.exec("truncate container; truncate search_document;");
+        await this.exec(
+            "truncate container; truncate container_text; truncate container_blob; truncate search_document;"
+        );
         rmSync(this.file, { force: true });
         this.dirty = false;
     }

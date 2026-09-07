@@ -11986,3 +11986,63 @@ the negative control: with the gate turned off the page's scroll stayed at 964 a
 from `scale(0.825)` to `scale(0.217)` on one wheel; with it on, the page moved to 1364 and the
 transform did not change; after a click, the zoom moved and the page did not; and clicking back into
 the prose restored the transform exactly. One e2e test in `e2e/diagrams.spec.ts` asserts that sequence.
+
+## 2026-09-07 — a container read stops being a cache key
+
+The desktop's local copy was a map from request to answer, keyed by `pathname + search` (ADR 0041).
+That is right for blob bytes and wrong for containers, and it had been producing 503s nobody could
+act on: a level of a tree was several keys because `limit` is the caller's preference (the sidebar
+pages by 200, three plugin views by 500), a batch read names its subjects in the query string so no
+walk can ever have fetched the URL a later render asks with, and a listing could only be handed back
+in the pages, order and filter it happened to be fetched in. Four routes were declared copyable and
+were, by construction, a permanent 503 wearing the words "not copied yet".
+
+**Container reads are queries over rows now** (ADR 0135). `store/model.ts` runs the server's own
+query — the same displayed-title CASE reading a link's title through its target, the same
+`ilike … escape`, the same keyset on `(sorted value, id)`, the same `limit + 1` — so a level copied
+once answers any paging, ordering and filtering of itself. The model is tried before the response
+cache and falls through to it, and `store/paths.ts` is the identity function again.
+
+Three refusals are part of the design and each marks a place where answering would assert something
+this machine cannot know: `complete` (a container merely _mentioned_ in a search hit is findable and
+never served, because its permission and its place among its siblings would be invented), `listed` (a
+level walked halfway must not answer as a folder somebody emptied), and an empty batch (which is a
+claim about the instance, not about the network).
+
+**Three things worth carrying around came out of it, none of them visible in a diff.**
+
+_PGlite's default collation is `C` and the platform's is ICU `en_US`._ Ordering a folder by title
+offline put every lower-case title below every upper-case one — `Bread, Cider, apricot`. Of the five
+collations PGlite offers, `unicode` and `und-x-icu` match the platform exactly; `C`,
+`pg_unicode_fast` and, of all things, `en_US` do not. PGlite's `en_US` is not ICU's and behaves like
+`C`, which makes it the one that would have survived a review. It has to be inside the sort
+expression, because the keyset that pages the listing must compare under the same collation the order
+applies or the listing skips and repeats a row at every page edge.
+
+_A projection that answers reads may not run behind._ The 750 ms write batch was free while the table
+only fed search. Measured in `e2e-offline`: a pass finished, the window reloaded, and the listing was
+answered 320 ms before the drain that would have put the new container in it — so the sidebar drew
+the level as it was before the pass. The response cache never had this problem because `store.put` is
+synchronous.
+
+_`e2e-offline/harness.ts` was not building the app._ It had a comment claiming "the same wiring as
+`main.ts`" and no database, projection, model or search — a configuration `main.ts` never produces,
+because those are all built inside the block that builds the copy at all. It went unnoticed while the
+database only fed offline search, which that suite does not exercise. Three test fixtures had the
+same shape of fault: they wrote listings straight into the store, in a shape the platform has never
+sent, with no projection involved.
+
+Also: `drain` wrapped every row in one `try`, so a single container the database would not take
+discarded every container after it in the same batch under one warning naming neither. Per row now.
+
+ADR 0134 was written at the same time and is the reason ADR 0135 is small: the change feed carries
+whole containers with the reader's own permission, resolved from the walk that already decided
+readability, so catch-up applies rows instead of fetching them. It records a measurement that changes
+what comes next — **`since=0` is not a first copy**, because the scan is over the instance clock while
+the filter is per account, so a reader holding nothing pages ~1,250 pages of other people's churn to
+reach its own. A first copy still needs an ACL-scoped sync, and that is the next thing to build.
+
+Gate: build, lint, format, and every unit suite green (server, client 617, plugins 858,
+desktop+protocol 319), plus all 23 `test:offline` specs. The browser e2e suite was **not** run: the
+change is confined to `packages/desktop` and `docs/`, and `test:e2e` attaches to the running dev stack
+and deletes its fixtures.

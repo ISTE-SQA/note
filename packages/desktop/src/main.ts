@@ -10,7 +10,8 @@ import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { url } from "@note/protocol";
-import { Backfill, watermarkKey } from "./store/backfill.js";
+import { Backfill } from "./store/backfill.js";
+import { pushSince, rememberPush } from "./store/watermarks.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
@@ -331,15 +332,13 @@ function openCopy(account: { id: string; email: string }): void {
         /*
          * The container read path (ADR 0137): one frame out per connection, batches in.
          *
-         * The watermark is the copy's, read from the same key the walk writes — so a machine that
-         * filled its copy over HTTP and then reconnects continues from where that got to, and one
-         * that holds nothing asks for everything and is answered from the ACL-scoped scan.
+         * The push resumes from its **own** mark, floored by the walk's — see `store/watermarks.ts`
+         * for why those are two questions rather than one. A machine that filled its copy over HTTP
+         * and then reconnects continues from where that got to; one that holds nothing asks for
+         * everything and is answered from the ACL-scoped scan.
          */
         containers: {
-            since: () => {
-                const written = Number(openedStore.meta(watermarkKey));
-                return Number.isInteger(written) && written > 0 ? written : 0;
-            },
+            since: () => pushSince(openedStore),
             apply: async (batch) => {
                 await projection?.apply(batch.rows.filter((row) => !row.deletedAt));
                 for (const row of batch.rows) {
@@ -356,7 +355,7 @@ function openCopy(account: { id: string; email: string }): void {
                     gateway?.adopt(document.containerId, document.kind);
                 }
                 /*
-                 * **The watermark last, and only what was actually applied.**
+                 * **The push's watermark last, and only what was actually applied.**
                  *
                  * Written per batch rather than at the end, so a connection that drops half way
                  * through a first copy has still made progress and the next one continues. Written
@@ -364,7 +363,7 @@ function openCopy(account: { id: string; email: string }): void {
                  * operation above is idempotent, and the copy would rather do a batch twice than
                  * never.
                  */
-                openedStore.setMeta(watermarkKey, String(batch.watermark));
+                rememberPush(openedStore, batch.watermark);
                 if (batch.complete) {
                     /*
                      * Level with the server, so every level this copy holds is known in full — the

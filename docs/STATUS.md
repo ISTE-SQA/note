@@ -12095,6 +12095,38 @@ What is still to do, in order: the socket push (rows arriving without being aske
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
 
+## 2026-09-07 — the push was writing the walk's watermark
+
+Found by auditing the migration rather than by anything failing, which is the point worth keeping: the
+copy said it was complete and the pass was told there was nothing to do.
+
+`backfill.watermark` means **"every container up to here is here in full"** — its row, its §5 text
+projection, its blob listing, its bytes. The container push (ADR 0137) copies rows and adopts
+documents; it fetches no projection and no blob and was never meant to. It was writing that same line
+after every batch. So a running app pushed the rows for everything that changed, moved the walk's
+watermark to the server's clock, and the walk's next pass asked the feed for changes since _that_ and
+was told there were none. The bodies were never fetched.
+
+The symptom would have been a container whose row is in the copy, whose document arrives over the
+socket, and whose **text projection and pictures are simply absent**: offline search does not find it,
+its attachments do not draw. On a machine whose settings panel says the copy is complete. Nothing
+errors anywhere along that path.
+
+The push keeps `push.watermark` now and reads the walk's only as a **floor**, which keeps the good half
+of sharing — a copy filled over HTTP is not sent all of it again — at the cost of the walk re-fetching
+rows the push already delivered, which is idempotent and bounded. The logic moved out of `main.ts`
+into `store/watermarks.ts` for a reason the four tests make plain: nothing can import `main.ts`, so
+the one piece of arithmetic that decided whether the copy was complete had no test at all.
+
+**Also settled while auditing:** the plugin API's listings deliberately stay a request, and the batch
+routes stay, because both are still what the shell and its copy ask with. What is genuinely still
+open is one measurement — typing latency in another window _during_ a first copy, which is the whole
+claim of the push's 64 KiB ceiling and is the one thing nothing tests.
+
+Green: build, lint, format, server 651, client-side 1786, `test:offline` 23 of 23. One unidentified
+intermittent in the client-side suite: a single test failed in two runs, was never captured by name,
+and has not recurred in eight since. Recorded rather than claimed clean.
+
 ## 2026-09-07 — the socket carries four writes, not every route
 
 `app.inject` is gone. The first version of ADR 0138 carried a method and a path and dispatched them

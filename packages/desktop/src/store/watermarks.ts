@@ -1,0 +1,56 @@
+import { watermarkKey } from "./backfill.js";
+
+/**
+ * Where the copy stands — **two questions, and they are not the same one** (ADR 0137).
+ *
+ * The push and the walk both advance through the same monotonic `rev` clock, and for one release they
+ * shared the same line in `meta` for how far they had got. That looked like a saving and was a hole:
+ *
+ * - `backfill.watermark` means **"every container up to here is here in full"** — its row, its §5
+ *   text projection, its blob listing, its blob bytes. The walk writes it after fetching all of that.
+ * - The push copies **rows**, and adopts documents so the CRDT arrives over the socket. It does not
+ *   fetch a projection or a blob and was never meant to.
+ *
+ * With one line for both, a running app pushed the rows for everything that changed, wrote the walk's
+ * watermark to the server's clock, and the walk's next pass then asked the feed for changes *since
+ * that* — and was told there were none. So the bodies were never fetched: the row was in the copy, the
+ * document arrived over the socket, and the text projection and the pictures simply were not there.
+ * Offline search did not find the container and its attachments did not draw, on a machine whose copy
+ * said it was complete. Nothing failed; the pass was told there was nothing to do.
+ *
+ * So the push keeps its own line, and reads the walk's only as a **floor**: a machine that filled its
+ * copy over HTTP and then connects should not be sent all of it again, which was the good half of
+ * sharing the key. The cost is that the walk re-fetches rows the push already delivered — idempotent,
+ * bounded, and much cheaper than the alternative.
+ */
+
+/** The push's own line. Kept apart from the walk's; see the module comment. */
+export const pushWatermarkKey = "push.watermark";
+
+interface Meta {
+    meta(key: string): string | undefined;
+    setMeta(key: string, value: string): void;
+}
+
+function read(store: Meta, key: string): number {
+    const written = Number(store.meta(key));
+    return Number.isInteger(written) && written > 0 ? written : 0;
+}
+
+/**
+ * Where the push should resume: its own mark, or the walk's when that is further on.
+ *
+ * The higher of the two, because both are claims that everything below them is already here — the
+ * walk's is simply the stronger claim, and a copy filled over HTTP has no reason to be sent again.
+ */
+export function pushSince(store: Meta): number {
+    return Math.max(read(store, pushWatermarkKey), read(store, watermarkKey));
+}
+
+/**
+ * How far the push has applied. **Never the walk's line**, whatever this number is: saying the rows
+ * are here is not saying the bodies are.
+ */
+export function rememberPush(store: Meta, watermark: number): void {
+    store.setMeta(pushWatermarkKey, String(watermark));
+}

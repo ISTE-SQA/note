@@ -73,6 +73,18 @@ The desktop asks on every welcome, including a reconnection — which is exactly
 behind and does not know by how much — and writes the watermark per batch, after the rows, so a
 dropped connection costs a repeat rather than a gap.
 
+**And it writes its own watermark, not the walk's** — corrected the same day, because the first
+version shared the walk's line and that was a hole rather than a saving. `backfill.watermark` means
+"every container up to here is here **in full**": its row, its §5 text projection, its blob listing,
+its bytes. This push copies rows and adopts documents; it fetches no projection and no blob and was
+never meant to. Sharing the line meant a running app pushed the rows, wrote the walk's watermark to
+the server's clock, and the walk's next pass asked the feed what had changed since _that_ and was told
+nothing — so the bodies were never fetched. Offline search did not find those containers and their
+pictures did not draw, on a copy that said it was complete. Nothing failed; the pass was told there
+was nothing to do. The push now keeps `push.watermark` and reads the walk's only as a **floor**, which
+keeps the good half — a copy filled over HTTP is not sent again — at the cost of the walk re-fetching
+rows the push already delivered, which is idempotent and bounded. See `store/watermarks.ts`.
+
 The shell loses `reconcile`, both debouncers and every refetch they scheduled. A rename is a map
 write, a move is a relink by `compareSiblings`, a deletion is `forget`, and all three are synchronous
 — which is what the old code wanted and said so about deletion alone.

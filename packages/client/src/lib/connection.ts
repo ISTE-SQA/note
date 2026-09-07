@@ -6,7 +6,8 @@ import {
     wsCloseCodes,
     type BinaryFrame,
     type ClientMessage,
-    type ServerMessage
+    type ServerMessage,
+    type SocketRequestMethod
 } from "@note/protocol";
 import { ref, type Ref } from "vue";
 import { randomUUID } from "@note/ui/lib/ids";
@@ -79,6 +80,58 @@ const offlineAfterMs = 2_000;
  */
 const openTimeoutMs = 8_000;
 
+/**
+ * How long a write may be unanswered before the promise is broken.
+ *
+ * Longer than any write takes and shorter than a person's patience. It is a backstop rather than the
+ * mechanism: a socket that has gone is noticed by the heartbeat within about six seconds and breaks
+ * every pending call on its way out (see {@link Connection.abandon}). What this catches is the case
+ * that has no event at all — a server that read the frame, decided nothing, and answered nothing.
+ */
+const requestTimeoutMs = 30_000;
+
+/** What a socket write answers with: the route's own status and JSON, and nothing else. */
+export interface SocketAnswer {
+    status: number;
+    body: unknown;
+}
+
+/**
+ * A write that could not be *made* — as distinct from one the server refused.
+ *
+ * The distinction is the whole reason this is its own class: a refusal is an answer and belongs to
+ * the caller, while this means the socket is not a usable transport right now and the caller should
+ * do what it did before there was one. `api` catches exactly this and falls back to `fetch`.
+ */
+export class SocketUnavailable extends Error {
+    /**
+     * Whether the write may safely be made again on another transport.
+     *
+     * **The only field here that matters, and getting it wrong makes containers in pairs.** True
+     * means the frame was never dispatched — the socket was not open, or the server refused it
+     * before running anything. False means it may have been: a socket that died after the frame
+     * left, silence past the timeout, a server that failed part way. In that case the write may
+     * already have committed, and a fallback to `fetch` would be a second create nobody asked for.
+     * So a failure after dispatch is the caller's to see, not the transport's to paper over.
+     */
+    readonly retryable: boolean;
+
+    constructor(reason: string, retryable: boolean) {
+        super(reason);
+        this.name = "SocketUnavailable";
+        this.retryable = retryable;
+    }
+}
+
+/**
+ * Server error codes that are refusals *before* anything is dispatched (`ws/requests.ts`).
+ *
+ * Listed rather than inferred, because the distinction is not visible in the frame and the cost of
+ * assuming wrongly is a duplicated write. Both halves are small and both are commented; a new code
+ * that refuses before dispatch belongs here, and one that does not must stay out.
+ */
+const refusedBeforeDispatch = new Set(["busy", "unauthorized"]);
+
 export class Connection {
     readonly state: Ref<ConnectionState> = ref("idle");
     readonly clientId = randomUUID();
@@ -110,6 +163,19 @@ export class Connection {
     /** Frames queued while the socket is not yet open; flushed after `welcome`. */
     private readonly queue: ClientMessage[] = [];
     private ready = false;
+    /**
+     * Writes waiting for an answer, by the id they were sent with (ADR 0138).
+     *
+     * **Not queued like {@link send}.** A queued frame is one the sender has stopped thinking about;
+     * a write is one somebody is waiting on, and holding it until a socket comes back would leave the
+     * caller unable to tell "sent" from "will be sent one day". So a write is attempted on a socket
+     * that is open now or refused with {@link SocketUnavailable}, and the caller — `api` — falls back
+     * to HTTP, which is where the retrying and the offline queue have always lived.
+     */
+    private readonly pending = new Map<
+        string,
+        { resolve: (answer: SocketAnswer) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+    >();
 
     on(listener: Listener): () => void {
         this.listeners.add(listener);
@@ -193,6 +259,15 @@ export class Connection {
             }
             this.ready = false;
             this.socket = undefined;
+            /*
+             * **Every way a socket ends has to break what it was carrying**, and this is the ordinary
+             * one — a server restarting, a laptop's lid, a proxy timing out. `abandon` covers the
+             * socket that dies without saying so; without this, a graceful close left a write waiting
+             * for its own thirty-second backstop while the shell was already reconnected and healthy.
+             * The test that found it took eight seconds to pass, which is what a missing wake-up
+             * looks like from the outside.
+             */
+            this.breakPending("the socket closed");
             if (this.closedByUs) {
                 this.state.value = "closed";
                 return;
@@ -230,6 +305,72 @@ export class Connection {
         } else {
             this.queue.push(message);
         }
+    }
+
+    /**
+     * A write, over the socket, answered by id (ADR 0138).
+     *
+     * Resolves with whatever the route answered — **a 4xx resolves**, because a refusal is an answer
+     * and the caller has always been the one that reads a status. It rejects only when there was no
+     * answer to be had: no socket, the socket dying underneath it, the caller's own `AbortSignal`, or
+     * silence past {@link requestTimeoutMs}.
+     *
+     * Cancellation is cooperative and the frame says so: a `cancel` asks the server to drop the
+     * answer, and a write that has already committed stays committed. That is weaker than aborting a
+     * `fetch`, and it is the trade this transport makes — the long cancellable calls were reads, and
+     * reads are not on this channel.
+     */
+    request(
+        method: SocketRequestMethod,
+        path: string,
+        body?: unknown,
+        signal?: AbortSignal
+    ): Promise<SocketAnswer> {
+        if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) {
+            return Promise.reject(new SocketUnavailable("the socket is not open", true));
+        }
+        if (signal?.aborted) {
+            return Promise.reject(new DOMException("Aborted", "AbortError"));
+        }
+
+        const id = randomUUID();
+        return new Promise<SocketAnswer>((resolve, reject) => {
+            const settle = (finish: () => void) => {
+                const entry = this.pending.get(id);
+                if (entry) {
+                    clearTimeout(entry.timer);
+                    this.pending.delete(id);
+                }
+                signal?.removeEventListener("abort", onAbort);
+                finish();
+            };
+            const onAbort = () => {
+                // The frame first, then the promise: the server drops an answer whose caller has
+                // gone, and telling it after resolving would be telling it about a call it had
+                // already been let off.
+                this.sendNow({ channel: "system", type: "cancel", id });
+                settle(() => reject(new DOMException("Aborted", "AbortError")));
+            };
+            const timer = setTimeout(() => {
+                this.sendNow({ channel: "system", type: "cancel", id });
+                settle(() => reject(new SocketUnavailable("the server did not answer", false)));
+            }, requestTimeoutMs);
+
+            this.pending.set(id, {
+                resolve: (answer) => settle(() => resolve(answer)),
+                reject: (error) => settle(() => reject(error)),
+                timer
+            });
+            signal?.addEventListener("abort", onAbort, { once: true });
+            this.sendNow({
+                channel: "system",
+                type: "request",
+                id,
+                method,
+                path,
+                ...(body !== undefined && { body })
+            });
+        });
     }
 
     /**
@@ -297,7 +438,24 @@ export class Connection {
                         }
                     });
                     break;
+                case "response": {
+                    const waiting = this.pending.get(message.replyTo);
+                    waiting?.resolve({ status: message.status, body: message.body });
+                    break;
+                }
                 case "error":
+                    /*
+                     * A `replyTo` makes this somebody's answer rather than the connection's news.
+                     * It is the transport failing, not the route refusing — a route's refusal comes
+                     * back as a `response` with its own status — so the promise breaks rather than
+                     * resolving, and `api` falls back to HTTP.
+                     */
+                    if (message.replyTo && this.pending.has(message.replyTo)) {
+                        this.pending
+                            .get(message.replyTo)
+                            ?.reject(new SocketUnavailable(message.message, refusedBeforeDispatch.has(message.code)));
+                        break;
+                    }
                     logger.warn("server error frame", message.code, message.message);
                     break;
                 default:
@@ -353,7 +511,22 @@ export class Connection {
      * afterwards, out of tidiness rather than hope; the reference is cleared first so that whenever it
      * does fire, the handler recognises a socket that is no longer this object's and leaves it alone.
      */
+    /**
+     * Breaks every write still waiting on a socket that has gone.
+     *
+     * Silence is the worst answer available here: the caller is holding a promise for something a
+     * person did, and a socket that is being replaced will never answer the frames the old one
+     * carried. Breaking them lets `api` do the same thing it does for any unreachable transport.
+     */
+    private breakPending(reason: string): void {
+        for (const entry of [...this.pending.values()]) {
+            entry.reject(new SocketUnavailable(reason, false));
+        }
+        this.pending.clear();
+    }
+
     private abandon(): void {
+        this.breakPending("the socket was dropped");
         const dead = this.socket;
         clearTimeout(this.connectTimer);
         this.connectTimer = undefined;

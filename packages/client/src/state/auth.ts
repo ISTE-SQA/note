@@ -1,6 +1,7 @@
 import { ApiClient, ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import type { AuthResult, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
+import { runningInDesktop } from "@/lib/window-controls";
+import type { AuthResult, SocketRequestMethod, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
 import { computed, readonly, ref, shallowRef } from "vue";
 
 /**
@@ -15,6 +16,29 @@ const status = ref<AuthStatus>("unknown");
 const user = shallowRef<User | undefined>(undefined);
 
 export const api = new ApiClient({
+    /*
+     * Writes over the socket, in a browser (ADR 0138).
+     *
+     * **Not in the desktop app**, and the reason is not caution. There, a window's `/api` request
+     * already ends at this machine's `LocalOrigin` — which is what applies a write to the copy and
+     * queues it in the outbox when there is no server (ADR 0043, 0046). Routing the same write over
+     * a socket that ends in the same process, to be handed back to that origin, is a longer path to
+     * the same place, and one that would have to grow its own copy of the offline write path to get
+     * there. The origin *is* the desktop's local write transport; the socket is for the case where a
+     * write really does cross a network.
+     *
+     * Imported lazily so `lib/connection` is not pulled into the export view or any test that only
+     * wants an API client, and so this module does not close an import cycle with it.
+     */
+    socket: (method, path, body, signal) => {
+        if (runningInDesktop()) {
+            // Falls through to `fetch`, which in that app is this machine's own origin.
+            return Promise.reject(new Error("the desktop writes through its local origin"));
+        }
+        return import("@/lib/connection").then(({ connection }) =>
+            connection.request(method as SocketRequestMethod, path, body, signal)
+        );
+    },
     onSessionLost() {
         // Something invalidated the session out from under us (revoked device, expired refresh
         // family). Drop straight to anonymous; the router sends the user to the login view.

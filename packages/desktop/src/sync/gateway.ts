@@ -329,6 +329,38 @@ export class SyncGateway {
             return;
         }
 
+        /*
+         * **A write does not go over this socket, and saying so is the whole of the handling.**
+         *
+         * The shell only sends these in a browser (ADR 0138), because in this app a window's `/api`
+         * request already ends at this machine's `LocalOrigin` — which applies the write to the copy
+         * and queues it in the outbox when there is no server (ADR 0043, 0046). Carrying the same
+         * write over a socket that ends in this very process, to hand it back to that origin, is a
+         * longer path to the same place and one that would need its own copy of the offline write
+         * path to get there.
+         *
+         * So it is refused rather than forwarded, and refused **to the window that asked**. That is
+         * the part worth having: everything this method does not recognise is forwarded upstream and
+         * comes back through `toWindows`, which is a broadcast — so a forwarded write would have its
+         * answer delivered to every open window, resolving whichever promise happened to hold the
+         * same id in each of them. A shell that starts sending these one day gets a plain refusal it
+         * can fall back from, rather than an answer to somebody else's call.
+         */
+        if (message.channel === "system" && (message.type === "request" || message.type === "cancel")) {
+            if (message.type === "request") {
+                window.socket.send(
+                    JSON.stringify({
+                        channel: "system",
+                        type: "error",
+                        code: "unsupported",
+                        message: "This app writes through its own origin",
+                        replyTo: message.id
+                    })
+                );
+            }
+            return;
+        }
+
         if (message.channel === "sync" && message.type === "subscribe") {
             const { containerId, kind } = message;
             window.subscriptions.add(docKey(containerId, kind));
@@ -604,6 +636,19 @@ export class SyncGateway {
             void this.options.containers?.apply(parsed as unknown as SyncContainers).catch((error: unknown) => {
                 this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
             });
+        }
+
+        /*
+         * Nothing here asks the server for anything by id, so an answer addressed to one cannot be
+         * meant for any window — and `toWindows` below would hand it to all of them. Dropped rather
+         * than relayed, for the same reason the refusal above exists.
+         */
+        if (parsed.channel === "system" && parsed.type === "response") {
+            this.options.log.warn(
+                { replyTo: (parsed as { replyTo?: string }).replyTo },
+                "an addressed answer arrived that nothing had asked for"
+            );
+            return;
         }
 
         if (parsed.channel === "system" && parsed.type === "containerChanged" && parsed.containerId) {

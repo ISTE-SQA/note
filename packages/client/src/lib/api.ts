@@ -68,7 +68,7 @@ import type {
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
 } from "@note/protocol";
-import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, url } from "@note/protocol";
+import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, socketRequestMethods, url } from "@note/protocol";
 import { ref, type Ref } from "vue";
 
 /**
@@ -167,7 +167,27 @@ export interface ApiClientOptions {
     baseUrl?: string;
     /** Called whenever the session ends involuntarily, so the shell can fall back to the login view. */
     onSessionLost?: () => void;
+    /**
+     * The socket, when writes may go over it (ADR 0138).
+     *
+     * Handed in rather than imported: `lib/connection` reaches for `api` to get a token, and a client
+     * that imported it back would close a cycle for the sake of one call. Absent means every request
+     * goes over `fetch`, which is what the export view, the tests and the desktop all do.
+     *
+     * Resolves with the route's own status and JSON — **a refusal resolves**; it rejects only when
+     * there was no answer to be had, and its `retryable` says whether the write may safely be made
+     * again on `fetch`.
+     */
+    socket?: (
+        method: string,
+        path: string,
+        body: unknown,
+        signal: AbortSignal | undefined
+    ) => Promise<{ status: number; body: unknown }>;
 }
+
+/** The verbs that may go over the socket. Mirrors the protocol's `socketRequestMethods`. */
+const writeMethods = new Set<string>(socketRequestMethods);
 
 interface RequestOptions {
     method?: string;
@@ -1027,6 +1047,11 @@ export class ApiClient {
     // --- internals ---------------------------------------------------------------------------------
 
     private async send(path: string, options: RequestOptions): Promise<Response> {
+        const overSocket = await this.trySocket(path, options);
+        if (overSocket) {
+            return overSocket;
+        }
+
         const headers: Record<string, string> = {};
         if (options.body !== undefined) {
             headers["content-type"] = "application/json";
@@ -1049,6 +1074,66 @@ export class ApiClient {
             throw new ApiRequestError("network", "Cannot reach the server", 0, {
                 cause: error instanceof Error ? error.message : String(error)
             });
+        }
+    }
+
+    /**
+     * The write, over the socket, as a `Response` (ADR 0138).
+     *
+     * **A `Response` and not a new return type**, because everything {@link request} does afterwards
+     * — refreshing on a 401 and trying again, `204`, mapping a body to `ApiRequestError` — is about a
+     * status and a body and has nothing to do with how they arrived. Building one here means the
+     * socket becomes a transport rather than a second code path, and the day it is switched off
+     * nothing above this line changes.
+     *
+     * Returns `undefined` when the socket is not a usable transport for this call, and the caller
+     * falls through to `fetch`.
+     */
+    private async trySocket(path: string, options: RequestOptions): Promise<Response | undefined> {
+        const socket = this.options.socket;
+        const method = options.method ?? "GET";
+        if (!socket || !writeMethods.has(method)) {
+            return undefined;
+        }
+        /*
+         * Three exclusions, each for its own reason:
+         *
+         * - `skipAuth` is the refresh and the logout: a socket write replays this client's bearer
+         *   token, which is exactly the thing those two calls are about not having.
+         * - `keepalive` is the layout flush during unload. Its whole point is outliving the page, and
+         *   a socket does not.
+         * - `/api/auth/` the protocol refuses anyway; sending a doomed frame to find that out would
+         *   cost a round trip and an error frame.
+         */
+        if (options.skipAuth || options.keepalive || path.startsWith("/api/auth/")) {
+            return undefined;
+        }
+
+        try {
+            const answer = await socket(method, path, options.body, options.signal);
+            return new Response(
+                answer.status === 204 || answer.body === undefined ? null : JSON.stringify(answer.body),
+                {
+                    status: answer.status,
+                    headers: answer.body === undefined ? {} : { "content-type": "application/json" }
+                }
+            );
+        } catch (error) {
+            // An abort is the caller's own doing and means the call is over, not that the transport
+            // failed — retrying it on `fetch` would restart the very thing that was cancelled.
+            if (error instanceof Error && error.name === "AbortError") {
+                throw error;
+            }
+            if (error instanceof Error && "retryable" in error && error.retryable === false) {
+                /*
+                 * **The frame was dispatched and its fate is unknown.** Falling back here is how one
+                 * create becomes two: the server may well have made the row and lost the answer. So
+                 * the caller is told, in the same words `fetch` uses when it cannot reach anything,
+                 * and a person retries deliberately or does not.
+                 */
+                throw new ApiRequestError("network", "Cannot reach the server", 0, { cause: error.message });
+            }
+            return undefined;
         }
     }
 

@@ -6,6 +6,7 @@ import { verifyAccessToken } from "../auth/tokens.js";
 import type { AgentHub } from "./agent.js";
 import type { SyncHub } from "./sync.js";
 import type { ContainerPush } from "./containers.js";
+import { SocketRequests } from "./requests.js";
 
 /**
  * The single multiplexed socket (D16). One authenticated connection carries `system`, `sync`,
@@ -133,6 +134,16 @@ export async function registerWebSocketGateway(
         let connection: Connection | undefined;
         let service: ServiceConnection | undefined;
         let alive = true;
+        /**
+         * The access token this socket authenticated with, kept because writes replay it (ADR 0138).
+         *
+         * The principal alone is not enough: `inject` runs the real `authenticate` hook, which wants
+         * a bearer token, and handing it a token is what keeps a socket write subject to the same
+         * expiry check as the HTTP call it stands for. Replaced by `reauth`, so a refreshed window
+         * refreshes what its writes are made with.
+         */
+        let credential: string | undefined;
+        let requests: SocketRequests | undefined;
 
         /**
          * The sync channel, **in the order the client sent it**.
@@ -296,6 +307,7 @@ export async function registerWebSocketGateway(
                     }
 
                     clearTimeout(handshakeTimer);
+                    credential = message.accessToken;
                     connection = {
                         socket,
                         clientId: message.clientId,
@@ -308,6 +320,7 @@ export async function registerWebSocketGateway(
                         close: (code, reason) => socket.close(code, reason)
                     };
                     registry.add(connection);
+                    requests = new SocketRequests(app, connection, () => credential, request.ip, log);
                     log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
                     connection.send({
                         channel: "system",
@@ -370,10 +383,24 @@ export async function registerWebSocketGateway(
                                 sync.detach(owner);
                             }
                             owner.principal = refreshed;
+                            credential = message.accessToken;
                         });
                         return;
                     case "ping":
                         connection.send({ channel: "system", type: "pong" });
+                        return;
+                    case "request":
+                        /*
+                         * **Outside the ordered chain**, for the same reason the agent channel is:
+                         * one write must not hold the heartbeat, a subscribe, or the next write
+                         * behind it. Two writes from one client race here exactly as two `fetch`
+                         * calls race — the caller awaits its promise, and that has always been what
+                         * orders one write after another.
+                         */
+                        void requests?.run(message);
+                        return;
+                    case "cancel":
+                        requests?.cancel(message.id);
                         return;
                     case "subscribe":
                         inOrder(() => sync.subscribe(owner, message));
@@ -420,6 +447,7 @@ export async function registerWebSocketGateway(
             clearTimeout(handshakeTimer);
             clearInterval(heartbeat);
             if (connection) {
+                requests?.forget();
                 sync.detach(connection);
                 registry.remove(connection);
                 agent.detach();

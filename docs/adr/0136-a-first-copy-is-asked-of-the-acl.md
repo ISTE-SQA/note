@@ -68,10 +68,37 @@ that crosses `jit_above_cost` and loses — thirty-five functions compiled to sa
 The query now runs under `SET LOCAL jit = off`, which keeps the decision inside the one query that was
 measured rather than making somebody's `jit_above_cost` an application concern.
 
-Together: a first copy of 10,002 containers over the socket went from **5.2 s to 1.3 s**, and the
-copy is no longer what the clock is waiting for. A `container.root_id` column was considered for this
-and is not needed — it would only have removed the recursion for the owned-tree half, at the price of
-a schema migration and a denormalised column that has to survive every move.
+Together: a first copy of 10,002 containers over the socket went from **5.2 s to 1.3 s**.
+
+### What is left is the shape, and it is not the recursion
+
+Both of those are constant factors on a cost that is **linear in the readable set times the whole
+instance**. Each page recomputes the readable set from nothing, and the plan for that recursion
+merge-joins by sequentially scanning and _externally sorting the entire `container` table_ once per
+level of depth — `Seq Scan on container child (actual rows=65341)`, `Sort Method: external sort
+Disk: 2944kB`, `loops=4`. So a page costs Θ(N log N + R) and a copy costs `R/B` of them:
+
+**Θ((R / B) · (N log N + R))**, for R readable, N in the instance, B per page.
+
+Measured, that is a large N term and a weak R one: 82 ms per page at R=5,276, 90 ms at R=10,068,
+96 ms at R=15,565, on the same 64,100-row instance. The consequence worth stating plainly is that
+**doubling the instance doubles every account's first copy**, including for an account that can read
+none of the new containers.
+
+`container.root_id` was recorded as the fix for this and is not it — and, contrary to an earlier note
+here, it needs no migration: the column already exists, is `not null`, is fully populated and is
+indexed. Rewriting the predicate around it returns the identical set (10,068 either way) and is
+1.6× faster for one account and no faster at all for another, because the cost is not the recursion
+so much as doing it `R/B` times.
+
+The fix is the one [ADR 0133](0133-a-copy-is-read-in-batches.md) already named and deferred: compute
+the readable set **once per copy** and stream it, rather than once per page. That is
+Θ(N log N + R) for the whole copy instead of Θ((R/B) · N log N) — eleven scans becoming one at this
+size, a hundred becoming one at ten times it. 0133 said it was "the better answer if the batch sizes
+here ever stop being enough"; this is the measurement that says when.
+
+The steady state is already right: every pass after the first reads the change feed, which uses
+`container_rev_idx` and cost **0.289 ms** for a page — **Θ(Δ)**, independent of both N and R.
 
 ## Consequences
 

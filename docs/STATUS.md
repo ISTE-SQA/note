@@ -12171,10 +12171,19 @@ measured.
 
 A first copy of 10,002 containers went from **5.2 s to 1.3 s**.
 
-**`container.root_id` is not needed**, and that is the useful outcome of measuring rather than
-building: it would remove the recursion only for the owned-tree half — a grant deeper in somebody
-else's tree still needs the descent — in exchange for a schema migration and a denormalised column
-that must survive every move. Two constants and a `SET LOCAL` beat it by 4x with neither.
+**`container.root_id` is not the fix** — though the reason given here first was wrong twice over, and
+the correction is in ADR 0136. It needs **no migration**: the column already exists, is `not null`,
+fully populated and indexed. And rewriting the readable predicate around it returns the identical set
+(10,068 either way) while being 1.6× faster for one account and _no_ faster for another.
+
+What the measurement actually says is that both of these are constant factors on a cost of
+**Θ((R / B) · (N log N + R))** — each page recomputes the readable set from nothing, and that
+recursion merge-joins by sequentially scanning and externally sorting the whole `container` table once
+per level of depth. So doubling the instance doubles every account's first copy, even for an account
+that can read none of the new rows. The fix is the one ADR 0133 named and deferred: compute the
+readable set once per copy and stream it, which is Θ(N log N + R) for the whole copy instead of
+Θ((R/B) · N log N). The steady state is already Θ(Δ) — the feed uses `container_rev_idx` and a page
+costs 0.289 ms.
 
 **The first copy being done twice on a launch is measured and left alone.** With `copyBatch` at 1,000
 the overlap is about ten requests, once per account per machine, and removing it would mean

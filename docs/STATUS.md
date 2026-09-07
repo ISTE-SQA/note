@@ -12095,6 +12095,57 @@ What is still to do, in order: the socket push (rows arriving without being aske
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
 
+## 2026-09-07 — the measurement the plan asked for, and what it found
+
+The plan's own verification list had one item nobody had done: typing latency in another window
+_during_ a first copy, "which is the whole claim of the prioritised send queue, and nothing else tests
+it". Doing it said the backpressure shipped in ADR 0137 did nothing at all.
+
+A five-megabyte copy to a client on a **100 KB/s link** took 51 seconds. Across the whole of it
+`bufferedAmount` read **0** and the push waited **0** times, while a `ping` on the same socket took
+**35.4 seconds** to come back against 5 ms on an idle one. Another socket was unaffected throughout,
+so it was this socket's backlog and nothing else.
+
+`bufferedAmount` counts what the _server process_ has queued, and it had queued nothing: the kernel's
+send buffer accepted every write. Megabytes sit there, beneath anything the library exposes, and Node
+only starts buffering — and the number only starts meaning something — once the kernel pushes back. On
+a fast link the copy is database-bound and never fills anything, which is exactly why the ceiling
+looked fine for a week.
+
+The bound is now an acknowledgement: a WebSocket **ping after each frame**, and the pong is proof the
+peer has read everything before it. The protocol's own ping rather than a frame of ours, so there is
+nothing to negotiate and no older client that can fail to answer.
+
+|                                           | worst live-frame delay | copy   |
+| ----------------------------------------- | ---------------------- | ------ |
+| 64 KiB `bufferedAmount` ceiling, 100 KB/s | 35.4 s                 | 51.7 s |
+| ping/pong, same link                      | 2.2 s                  | 54.6 s |
+| ping/pong, loopback                       | 1.4 ms                 | 4.6 s  |
+
+### And the first copy is four times faster
+
+Measured before building anything, which is what settled the last follow-up. The recursive ACL scan is
+**fixed cost per page, not per row** — 245 ms for 500 rows, 226 ms for 2,000, 287 ms for 5,000 — so
+asking for 500 paid it twenty-one times where ten would do. Both callers now ask the route's cap of
+1,000. And **147 ms of that 245 was the JIT**: `jit = off` makes the same page 88 ms, because a
+recursive CTE over a large table estimates expensive and does comparatively little, which is the shape
+that crosses `jit_above_cost` and loses. `SET LOCAL`, so the decision stays in the query that was
+measured.
+
+A first copy of 10,002 containers went from **5.2 s to 1.3 s**.
+
+**`container.root_id` is not needed**, and that is the useful outcome of measuring rather than
+building: it would remove the recursion only for the owned-tree half — a grant deeper in somebody
+else's tree still needs the descent — in exchange for a schema migration and a denormalised column
+that must survive every move. Two constants and a `SET LOCAL` beat it by 4x with neither.
+
+**The first copy being done twice on a launch is measured and left alone.** With `copyBatch` at 1,000
+the overlap is about ten requests, once per account per machine, and removing it would mean
+re-coupling the walk to the push's completeness one commit after separating their watermarks for
+correctness.
+
+Green: build, lint, format, server 652, client-side 1786, `test:offline` 23 of 23, browser e2e 149.
+
 ## 2026-09-07 — the push was writing the walk's watermark
 
 Found by auditing the migration rather than by anything failing, which is the point worth keeping: the

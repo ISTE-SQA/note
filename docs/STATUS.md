@@ -12094,3 +12094,48 @@ made twice in one day.
 What is still to do, in order: the socket push (rows arriving without being asked for), the shell
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
+
+## 2026-09-07 — containers are pushed, and two offline specs are red
+
+`containersSince` out, `containers` batches back (ADR 0137). The shell's three reactions to
+`containerChanged` are gone with both debouncers: 25 renames used to be 25 requests in every open
+window, then one after a debounce, and are now none. Verified in a browser against the running
+instance — a rename, a creation and a deletion made entirely server-side each reached the sidebar with
+**zero** requests from the shell.
+
+Two things came out of building it that are worth carrying:
+
+- **Backpressure did not exist anywhere.** `grep bufferedAmount packages/` returned nothing. The push
+  stops above 64 KiB, and that number is a latency budget rather than a memory limit: what is in the
+  buffer is what a keystroke has to get behind. It is deliberately not a two-lane queue — live frames
+  are sent synchronously by their own paths, so a ceiling achieves by arithmetic what a scheduler
+  would.
+- **`ChangeFeed.now()` was 190,000 revisions behind.** It took the lowest of three sides, conflating
+  "unsettled" with "maximum": `crdt_update` peaked at 454,892 while `container` was at 645,726 simply
+  because nobody had edited a document in a while. Harmless while the only consumer polled a feed and
+  re-read a range it already had; not harmless once the server pushes, because a reconnecting client
+  was sent its whole workspace again. A fully settled side constrains nothing now.
+
+### Open: two `e2e-offline` specs are failing, and the cause is not found
+
+`renames one with no server, and the tree shows the new name after a reload` and `takes it off the
+server too, once there is one again`. 21 of 23 pass. What is known:
+
+- **They are ours.** The full suite is green at `559e6c83` (before this session's desktop work) against
+  the same stack, and red from `d3fe4b1d` onwards — so it comes from the model/first-copy change, not
+  from the socket work. At `d3fe4b1d` a _different_ set of three failed, which says timing rather than
+  logic.
+- **The visible symptom is plugin assets 503ing offline** — the shell dynamically imports a dozen
+  plugin bundles _after_ the harness has gone offline, and the copy does not hold them. Nothing in
+  this suite calls `PluginAssets.run()` before those specs; they have always depended on the proxy
+  having stored the bundles during the online phase.
+- **One real contributing bug was found and fixed** (`b7aace7c`): `answerFromModel` awaited a
+  projection flush before matching the route, so every offline GET — plugin code, blob bytes, avatars
+  — waited on a single-connection database. It is not sufficient on its own.
+- The next thing to check is whether the harness gaining PGlite (`927d02f6`) shifted the timing enough
+  that the plugin imports straddle `goOffline`, and whether `Projection.absorb` — which now runs
+  `containerSchema.safeParse` over every object of every stored JSON response — is heavy enough on the
+  proxy's response path to matter.
+
+Everything else is green: build, lint, format, and every unit suite (server 965, client+ui 797,
+plugins 858, desktop+protocol). The browser e2e suite was not run.

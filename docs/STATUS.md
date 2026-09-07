@@ -12095,6 +12095,49 @@ What is still to do, in order: the socket push (rows arriving without being aske
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
 
+## 2026-09-07 — a write is a frame, and the offline suite stopped racing
+
+Stage 5, and the end of the plan the last four entries have been working through. `request`/`cancel`
+out, `response` back, correlated by an id the client owns — and `serverErrorSchema.replyTo`, written
+for this two milestones ago and never sent by anything, finally has a sender (ADR 0138).
+
+Verified in a browser against the running instance: creating a container from the tree's context menu
+and then renaming it made **zero** HTTP writes from the page, and both are on the server.
+
+Three things from building it are worth carrying:
+
+- **The server dispatches through `app.inject`.** A socket write goes through the same hooks, the
+  same validation, the same rate limiter and the same ACL as the identical HTTP call, because it _is_
+  the identical HTTP call with the network taken out. The alternative — a table mapping frame types
+  to service methods — is a second copy of the routing layer, one merge away from disagreeing with
+  the first about who may do what. It also meant threading `request.ip` through: the limiter keys on
+  address plus token hash and `inject` reports loopback for everything, so without it one account
+  quietly gets two write budgets. Not observable over loopback, which is why it is a comment and not
+  an assertion.
+- **A dispatched write is never retried on another transport.** The server may have made the row and
+  lost the answer, so falling back to `fetch` is how one create becomes two. `retryable` is true only
+  for a socket that was not open and for refusals that happen before anything runs. The test asserts
+  `fetch` was never called rather than looking at the error, and it fails with the guard removed.
+- **Writing that test found a real gap.** Only the socket that dies _without saying so_ broke its
+  pending writes; a graceful close — a server restarting, a lid closing — left one waiting on its own
+  thirty-second backstop while the shell was already reconnected. The test took 8273 ms to pass. It
+  now takes 1 ms, and a slow green test is the shape that bug always has.
+
+**The desktop deliberately keeps writing through its own origin**, and not out of caution: a window's
+`/api` request already ends at that machine's `LocalOrigin`, which applies the write to the copy and
+queues it in the outbox when there is no server. Carrying it over a socket that ends in the same
+process, to hand it back to that origin, is a longer route to the same place. The gateway refuses such
+a frame to the window that sent it and drops an unasked-for `response` — worth having on its own,
+because everything it does not recognise is forwarded and returned through `toWindows`, which is a
+broadcast.
+
+ADR 0133's "alternatives considered" argued against pushing over the socket eight hours before it was
+done. It now carries an addendum saying which two of its premises changed, rather than being quietly
+reversed.
+
+Green: build, lint, format, server 650, client-side 1779, `test:offline` 23 of 23 twice. The browser
+e2e suite was not run.
+
 ## 2026-09-07 — containers are pushed, and two offline specs are red
 
 `containersSince` out, `containers` batches back (ADR 0137). The shell's three reactions to

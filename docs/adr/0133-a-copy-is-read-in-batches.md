@@ -2,6 +2,8 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-07
+- **Overtaken by:** [ADR 0137](0137-containers-are-pushed.md) and
+  [ADR 0138](0138-a-write-is-a-frame.md) (2026-09-07) — see the addendum below
 
 ## Context
 
@@ -111,6 +113,27 @@ case specifically, there is **one ordered stream**, and in the desktop app it is
 gateway in the main process (ADR 0042) and carries every document's CRDT deltas. Putting a bulk
 transfer of the whole workspace in front of those would make typing stutter for the length of the
 copy — the walk's HTTP requests are on other connections and cost the live socket nothing today.
+
+### Addendum, the same day
+
+The first alternative was taken after all, and it is worth recording _why the answer changed within
+hours_ rather than quietly reversing it. Two of its premises did.
+
+- "The message union has no request/response correlation at all, so a read path on it means inventing
+  correlation ids, cancellation, backpressure and status codes." True, and the cost was mispriced
+  because it was being charged to reads. Reads are not on the socket even now: they are answered from
+  the client's own store (ADR 0135), so the push carries **rows nobody asked for** and needs no
+  correlation of any kind. Correlation was built later, for writes (ADR 0138), where a write is small
+  and the id has an obvious owner.
+- "There is one ordered stream, and putting a bulk transfer in front of the CRDT deltas would make
+  typing stutter." The real objection, and it was answered with a number rather than an argument:
+  the push stops above 64 KiB of `bufferedAmount` (ADR 0137), which is a latency budget rather than a
+  memory limit — what is in the buffer is what a keystroke has to get behind. `grep bufferedAmount
+packages/` returned nothing at all when this ADR was written, which is the honest reason the risk
+  looked unbounded.
+
+The batch routes this ADR added are not wasted: they remain what a plugin view asks when it needs the
+same four things for a page of hits, and they are what a copy filled over HTTP still uses.
 
 **Stream the whole walk as NDJSON from one route.** Genuinely attractive: one request, resumable by
 cursor, the server pushing progressively with backpressure from TCP and no big body buffered anywhere.

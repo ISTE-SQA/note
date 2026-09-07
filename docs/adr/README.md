@@ -177,3 +177,4 @@ Nothing outstanding.
 | [0136](0136-a-first-copy-is-asked-of-the-acl.md)                           | A first copy is asked of the ACL, not of the clock                                        | accepted   |
 | [0137](0137-containers-are-pushed.md)                                      | Containers are pushed, not asked for                                                      | accepted   |
 | [0138](0138-a-write-is-a-frame.md)                                         | A write is a frame                                                                        | accepted   |
+| [0139](0139-a-read-costs-what-you-can-see.md)                              | A read costs what you can see                                                             | accepted   |

@@ -12095,6 +12095,51 @@ What is still to do, in order: the socket push (rows arriving without being aske
 reading from its own in-memory store, and writes over the socket. `container.root_id` is the cheap
 win inside the first-copy query when it matters.
 
+## 2026-09-08 — a copy costs what you can read
+
+Asked for reads to be priced by what a person can see, starting from where permission is granted, and
+for the platform to behave that way generally. The first copy now does; the principle is ADR 0139.
+
+**The rule was right and the plan was not.** A recursive CTE's cardinality is guessed at ten times its
+seed, so for an account owning ten thousand containers the recursive term was estimated at 712,789
+rows against 2,677 actual — and against an estimate like that a merge join over a full scan really is
+cheaper than index lookups. Postgres sequentially scanned and externally sorted all 65,341 rows once
+per level of depth, and again for every page.
+
+It is a cliff rather than a slope, which is what made it invisible: the identical query costs **1.3 ms**
+for an account with one container and **92 ms** for one with ten thousand, and the 92 ms is mostly
+other people's data. So a big account's copy was priced by how much everybody else had. No cost knob
+reaches it — `random_page_cost` at 4.0, 1.1 and 0.5 all keep the plan, and disabling the join types
+fixes the recursion while poisoning the outer query (92 ms → 1,112 ms).
+
+The descent is a loop now: the seeds, then one query per level over the frontier, so the planner costs
+each level on what it actually is.
+
+| frontier | per level | plan       |
+| -------- | --------- | ---------- |
+| 1        | 0.073 ms  | index      |
+| 10       | 0.100 ms  | index      |
+| 100      | 1.163 ms  | index      |
+| 500      | 6.292 ms  | sequential |
+
+A small account touches only its own rows. A large one tips a level onto a scan because it is about to
+read much of the table anyway — and its _own_ size is what decides, which is the whole difference.
+10,068 containers: **1.0 s**, from 5.2 s.
+
+**Two traps.** The seeds nest — own a folder and also own the document inside it, which is every folder
+anyone has made — so a descent still needs a dedupe even though containment is a tree; without it every
+page held its rows twice and paging a set of 27 by two returned 2, caught on the first test run. And a
+container in the trash is still a parent, so the frontier descends through soft-deleted rows while the
+answer leaves them out.
+
+**Where this still applies:** `AclService.resolveMany`, which resolves a reader's permission for a page
+of containers and runs on every page of every copy, has the same shape — `Seq Scan on container parent
+(actual rows=65,376)` inside its recursive chain, 13.3 ms for a thousand origins. Not changed: that
+walk decides what somebody may read rather than how fast, and it deserves its own start rather than
+the end of a long session. The fix is the same one, and ADR 0139 records how.
+
+Green: build, lint, format, server 652, `test:offline` 24 of 24.
+
 ## 2026-09-07 — a create costs no requests at all
 
 The last thing the plan named that had not been done: "delete the page replay in

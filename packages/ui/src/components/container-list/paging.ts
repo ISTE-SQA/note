@@ -14,6 +14,18 @@ export interface PagedChildren {
      * `id` stays the link's own, so opening a row opens the row that was clicked.
      */
     items: ComputedRef<Container[]>;
+    /**
+     * Applies rows the server pushed, and returns the ones this listing could not place (ADR 0137).
+     *
+     * A row already on screen is corrected in place; one that is deleted, removed, or no longer
+     * `belongs` leaves. A row that is new to the level is **returned rather than inserted**, because
+     * where it belongs in a paged, sorted, possibly filtered listing is a question only the server's
+     * own listing can answer. The caller reloads if it cares.
+     */
+    absorb: (
+        batch: { rows: readonly Container[]; removed: readonly string[] },
+        belongs: (row: Container) => boolean
+    ) => Container[];
     status: Ref<"loading" | "ready" | "failed">;
     /** The search box's text. Writing it reloads the level from the server, debounced. */
     query: Ref<string>;
@@ -267,8 +279,67 @@ export function usePagedChildren(
 
     void load(1);
 
+    /**
+     * Applies rows that arrived on their own, and says what it could not place (ADR 0137).
+     *
+     * A listing used to be kept current by re-fetching it whenever the server said something in it
+     * had changed — the whole page in hand thrown away to learn one new title. The server sends the
+     * row now, so a row this listing is already showing is corrected in place, and one that has been
+     * deleted, removed, or moved out from under this level simply leaves.
+     *
+     * What it will **not** do is decide where a row it has never seen belongs. This listing is paged,
+     * ordered by whatever was chosen and possibly narrowed by a query; a new container's position in
+     * that is a question only the server's own listing can answer, and guessing it puts rows in the
+     * wrong place or shows them past the end of a page nobody has fetched. Those are returned instead,
+     * and the caller decides — which in practice means a debounced {@link reload}.
+     *
+     * `belongs` is how a generic listing asks a question about a specific level: the composable is
+     * given its page fetcher rather than a parent id, so it has no opinion of its own about what is
+     * in it.
+     */
+    function absorb(
+        batch: { rows: readonly Container[]; removed: readonly string[] },
+        belongs: (row: Container) => boolean
+    ): Container[] {
+        const held = new Map(rows.value.map((row) => [row.id, row]));
+        const unplaceable: Container[] = [];
+        let touched = false;
+
+        for (const row of batch.rows) {
+            // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
+            // server did not send is not a deletion.
+            const gone = Boolean(row.deletedAt) || !belongs(row);
+            if (held.has(row.id)) {
+                if (gone) {
+                    held.delete(row.id);
+                } else {
+                    held.set(row.id, row);
+                }
+                touched = true;
+            } else if (!gone) {
+                unplaceable.push(row);
+            }
+        }
+        for (const id of batch.removed) {
+            if (held.delete(id)) {
+                touched = true;
+            }
+        }
+        if (touched) {
+            // Order is left exactly as it was. A rename can change where a row belongs in a
+            // title-ordered listing, and moving it here would reorder one row against a page the
+            // server sorted — the next reload is what settles that, as it always was.
+            rows.value = rows.value.flatMap((row) => {
+                const kept = held.get(row.id);
+                return kept ? [kept] : [];
+            });
+        }
+        return unplaceable;
+    }
+
     return {
         items,
+        absorb,
         status,
         query,
         sort,

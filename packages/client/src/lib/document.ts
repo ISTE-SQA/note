@@ -359,6 +359,12 @@ export class DocumentStore {
         if (message.channel !== "sync" && message.channel !== "presence") {
             return;
         }
+        // Not every frame on these two channels is about one document: `containers` carries a batch
+        // of rows and belongs to `state/containers.ts` (ADR 0137). This used to read `containerId`
+        // off whatever arrived, which was sound only for as long as the union had nothing else in it.
+        if (!("containerId" in message)) {
+            return;
+        }
         const entry = this.entries.get(message.containerId);
         if (!entry) {
             return;

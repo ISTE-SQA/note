@@ -4,7 +4,7 @@ import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
-import type { Container, ContainerChanged, LabelColor } from "@note/protocol";
+import type { Container, LabelColor, SyncContainers } from "@note/protocol";
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
 
@@ -718,124 +718,116 @@ export async function restore(id: string): Promise<void> {
 // --- reconciliation ---------------------------------------------------------------------------------
 
 /**
- * Ids to re-read and levels to re-list, collected from the frames that arrived in the same moment.
+ * A batch of containers, pushed (ADR 0137).
  *
- * A change frame is one container, and the shell used to answer each one on its own the instant it
- * landed: a `GET` for the container, or a whole listing of its level. That is right for a rename
- * somebody made while you watched, and wrong for every way changes actually arrive — a mirror pass
- * finishing, a bulk move, a workflow writing its results. Measured: **25 renames became 25 requests
- * in every open window**, and 25 creations into one folder became 25 listings *of the same folder*,
- * each one throwing away the answer the last had just fetched.
+ * **This replaced `reconcile`, and with it the fifty-millisecond debouncer and every refetch it
+ * scheduled.** What used to arrive was a `containerChanged` nudge — an id and a word for what kind of
+ * change it was — so the only thing a client could do with one was ask the server what had actually
+ * happened. Three places in this shell did exactly that, each with a debouncer of its own, because a
+ * burst of nudges would otherwise be a burst of requests, and the burst is how changes actually
+ * arrive: a mirror pass finishing, a bulk move, a workflow writing its results. Measured at the time:
+ * **25 renames became 25 requests in every open window**, and 25 creations into one folder became 25
+ * listings *of the same folder*, each one throwing away the answer the last had just fetched.
  *
- * So the frames of one burst are collected and answered together. The ids become one batch call
- * (ADR 0059), and a level is listed once however many of its children changed.
+ * The row arrives now, so there is nothing to ask and nothing to coalesce — twenty-five renames are
+ * twenty-five rows in however many frames the server chose, and the work is a map write each. A
+ * rename is `cache`, a move is a relink, a deletion is `forget`, and all three are synchronous, which
+ * is what the old code wanted anyway and said so: "a row must leave the sidebar the moment it is
+ * deleted rather than fifty milliseconds later". It is now true of the other two as well.
+ *
+ * **What is dropped, and why that is not a gap.** The server sends a row to everyone who may read it,
+ * which includes containers this window has never heard of and does not want in memory. The rule is
+ * the one the nudge path already used: keep a row this window knows, or one whose level is open;
+ * ignore the rest. A level that is opened later is listed, and the listing carries it.
  */
-const pendingRefresh = new Set<string>();
-const pendingListings = new Set<string>();
-let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+function applyPushed(batch: SyncContainers): void {
+    for (const row of batch.rows) {
+        // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
+        // server did not send is not a deletion.
+        if (row.deletedAt) {
+            if (containersById.has(row.id)) {
+                forget(row.id);
+            }
+            continue;
+        }
+        const known = containersById.get(row.id);
+        const parentIsOpen = row.parentId !== null && loadedChildren.has(row.parentId);
+        if (!known && !parentIsOpen) {
+            // Not ours to hold yet. A parent that is merely *known* still learns it has something in
+            // it, so a collapsed row grows a chevron — the case that made this matter is a document's
+            // sections (ADR 0011), created by the server as you type into a row nobody has expanded.
+            if (row.parentId !== null && containersById.has(row.parentId)) {
+                markHasChildren(row.parentId);
+            }
+            continue;
+        }
+        const previousParentId = known?.parentId ?? null;
+        cache(row);
+        // `cache` refuses nothing here — the row is live — so it is in the map, and the only thing
+        // left is where it sits.
+        if (containersById.has(row.id)) {
+            relink(row, previousParentId, known !== undefined);
+        }
+    }
+    for (const id of batch.removed) {
+        // Not permission-filtered by the server, because there is no row left to check one against
+        // (ADR 0125). A window acts on the ids it holds and ignores the rest.
+        if (containersById.has(id)) {
+            forget(id);
+        }
+    }
+}
 
 /**
- * How long the frames of one burst are collected before they are answered.
+ * Puts a pushed row in the right place among its siblings, and takes it out of where it was.
  *
- * Short enough to be invisible — well under the threshold where a change appearing in the sidebar
- * reads as delayed — and it is never the local user's own edit that waits: a rename, a move and a
- * delete all write the cache themselves and never learn about it from the socket. Long enough that
- * everything arriving in the same moment is one request, which is the shape a burst has.
+ * The ordering is `compareSiblings`, the same comparison a listing is sorted by, so a container
+ * created elsewhere lands where the next listing would have put it rather than at the end.
  */
-const coalesceMs = 50;
-
-function scheduleReconcile(): void {
-    if (reconcileTimer !== undefined) {
+function relink(row: Container, previousParentId: string | null, wasKnown: boolean): void {
+    if (previousParentId !== null && previousParentId !== row.parentId) {
+        const siblings = childIds.get(previousParentId);
+        if (siblings) {
+            childIds.set(
+                previousParentId,
+                siblings.filter((siblingId) => siblingId !== row.id)
+            );
+        }
+    }
+    if (row.parentId === null) {
+        /*
+         * A root, and deliberately not added here.
+         *
+         * `rootIds` is not "every container with no parent" — it is what `GET /api/containers/roots`
+         * answers, which is this account's own root first and then the roots other people have
+         * shared, in an order this window cannot reconstruct. A root that is *already* known has just
+         * had its row updated by `cache` above, which is all a rename needs; a genuinely new one is
+         * rare and arrives with the `loadRoots` on the next reconnect.
+         */
         return;
     }
-    reconcileTimer = setTimeout(() => {
-        reconcileTimer = undefined;
-        void flushReconcile();
-    }, coalesceMs);
-}
-
-async function flushReconcile(): Promise<void> {
-    const listings = new Set(pendingListings);
-    pendingListings.clear();
-    // A container whose level is about to be listed is answered by that listing, so asking about it
-    // as well is the same row fetched twice.
-    const ids = [...pendingRefresh].filter((id) => {
-        const parentId = containersById.get(id)?.parentId;
-        return parentId === null || parentId === undefined || !listings.has(parentId);
-    });
-    pendingRefresh.clear();
-
-    await Promise.all([refreshAll(ids), ...[...listings].map((parentId) => loadChildren(parentId, true))]);
-}
-
-/**
- * `containerChanged` is broadcast to every connected client — the server cannot cheaply know who can
- * see what — so anything about a container we have not loaded is simply dropped here.
- *
- * What is *not* dropped is answered on a short delay rather than at once — see {@link pendingRefresh}.
- * Everything that changes the cache without asking the server stays synchronous, because a row must
- * leave the sidebar the moment it is deleted rather than fifty milliseconds later.
- */
-function reconcile(event: ContainerChanged): void {
-    switch (event.change) {
-        case "created":
-        case "restored":
-            if (event.parentId && loadedChildren.has(event.parentId)) {
-                pendingListings.add(event.parentId);
-                scheduleReconcile();
-            } else if (event.parentId) {
-                // The level is not open, so there is nothing to refetch — but the parent has just
-                // gained its first child and must start drawing a chevron. Only a row that *has*
-                // something in it draws one (§6.2), and `hasChildren` is otherwise answered by a
-                // listing this row has never asked for.
-                //
-                // The case that made this visible is a document's sections (ADR 0011): they are
-                // created by the server as you type, into a row nobody has expanded, so without this
-                // a document grew an outline that could not be reached from the tree at all.
-                markHasChildren(event.parentId);
-            }
-            break;
-        case "moved": {
-            const known = containersById.get(event.containerId);
-            const previousParentId = known?.parentId ?? null;
-            if (known && known.parentId !== event.parentId) {
-                // Re-parent the cached copy before refetching, so that refreshing the old parent
-                // recognises this as a departure rather than a disappearance.
-                containersById.set(event.containerId, { ...known, parentId: event.parentId });
-            }
-            if (previousParentId && previousParentId !== event.parentId && loadedChildren.has(previousParentId)) {
-                pendingListings.add(previousParentId);
-            }
-            if (event.parentId && loadedChildren.has(event.parentId)) {
-                pendingListings.add(event.parentId);
-            }
-            scheduleReconcile();
-            break;
-        }
-        case "updated":
-        case "aclChanged":
-            if (containersById.has(event.containerId)) {
-                pendingRefresh.add(event.containerId);
-                scheduleReconcile();
-            } else if (event.parentId && loadedChildren.has(event.parentId)) {
-                // We have the level open but not this container — either a creation whose listing is
-                // still in flight, or something that just became visible to us. Refetch the level
-                // rather than drop the change, or the row keeps whatever title it was created with.
-                pendingListings.add(event.parentId);
-                scheduleReconcile();
-            }
-            break;
-        case "deleted":
-            if (containersById.has(event.containerId)) {
-                // Synchronously, and dropped from whatever the pending flush was going to ask about
-                // it: a deleted row must leave the sidebar now, and a `GET` for it afterwards would
-                // be *answered* — the platform keeps a soft-deleted row readable on purpose — leaving
-                // `cache` to refuse what this had just gone and asked for.
-                pendingRefresh.delete(event.containerId);
-                forget(event.containerId);
-            }
-            break;
+    if (!loadedChildren.has(row.parentId)) {
+        markHasChildren(row.parentId);
+        return;
     }
+    const siblings = childIds.get(row.parentId) ?? [];
+    if (wasKnown && siblings.includes(row.id)) {
+        // Already in the level. Re-sorted anyway: a rename moves a row in a title-ordered listing.
+        childIds.set(
+            row.parentId,
+            resolve(siblings)
+                .sort(compareSiblings)
+                .map((item) => item.id)
+        );
+        return;
+    }
+    childIds.set(
+        row.parentId,
+        resolve([...siblings, row.id])
+            .sort(compareSiblings)
+            .map((item) => item.id)
+    );
+    markHasChildren(row.parentId);
 }
 
 /**
@@ -883,8 +875,8 @@ async function refreshAll(ids: readonly string[]): Promise<void> {
 }
 
 connection.on((message) => {
-    if (message.channel === "system" && message.type === "containerChanged") {
-        reconcile(message);
+    if (message.channel === "sync" && message.type === "containers") {
+        applyPushed(message);
     }
 });
 

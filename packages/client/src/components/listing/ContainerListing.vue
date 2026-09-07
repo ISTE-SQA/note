@@ -35,7 +35,7 @@ const props = defineProps<{ containerId: string }>();
 const container = computed(() => containersById.get(props.containerId));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
 
-const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
+const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
         api
             .listChildren(props.containerId, {
@@ -53,24 +53,31 @@ const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, 
 );
 
 /**
- * Kept live from the socket the same way the tree is, and coalesced for the same reason: one drag is
- * several frames, and a mirror filling a folder is hundreds.
+ * Kept live from the socket, from the rows themselves (ADR 0137).
  *
  * This listens directly rather than reading the tree store, because the store holds what the
  * *sidebar* has expanded. A pane showing a level nobody has opened in the tree — which is the normal
  * case for a container reached from a search hit — has no entry there to watch.
+ *
+ * **A row already on screen is corrected in place**, which is most of what arrives: a rename in
+ * another tab, a mirror rewriting a title, a colour change. That used to be a debounced reload of
+ * the whole level — the page in hand thrown away and re-fetched to learn one new title — and now it
+ * is an assignment.
+ *
+ * A row that is **new** to this level still reloads, and that is not laziness. This listing is paged
+ * and ordered by whatever the person chose, possibly filtered by a query typed into it; where a new
+ * container belongs in that is a question only the server's own listing can answer, and guessing it
+ * would put rows in the wrong place or show them past the end of a page that has not been fetched.
+ * Debounced for the reason it always was: a mirror filling a folder is hundreds of frames.
  */
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
 const unsubscribe = connection.on((message) => {
-    if (message.channel !== "system" || message.type !== "containerChanged") {
+    if (message.channel !== "sync" || message.type !== "containers") {
         return;
     }
-    const affectsThisLevel =
-        message.parentId === props.containerId ||
-        message.containerId === props.containerId ||
-        items.value.some((child) => child.id === message.containerId);
-    if (!affectsThisLevel) {
+    const unplaced = absorb(message, (row) => row.parentId === props.containerId);
+    if (unplaced.length === 0) {
         return;
     }
     clearTimeout(reloadTimer);

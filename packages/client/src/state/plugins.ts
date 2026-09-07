@@ -550,6 +550,19 @@ const containerApi: ContainerApi = {
         const answer = await api.mirrorUpstream(containerId, { locator, ...(upstreamId && { upstreamId }) });
         return answer.containerId;
     },
+    /**
+     * **Still the nudge, on purpose** (ADR 0137).
+     *
+     * The shell itself stopped listening for `containerChanged` when the server started pushing rows:
+     * a nudge says only that *something* changed, so the only thing to do with one is ask what, and
+     * the row makes that unnecessary. This one stays because it is a **published contract**. Its
+     * shape — an id, a parent and a word for the kind of change — is what plugins are written
+     * against, and the word is the part the push does not carry: a row says what a container is now,
+     * not whether it was created, moved or restored to get there.
+     *
+     * The server sends both, so nothing here is stale. When a plugin API version comes along that can
+     * carry the row, this is where it changes.
+     */
     onChanged(listener) {
         return connection.on((message) => {
             if (message.channel === "system" && message.type === "containerChanged") {

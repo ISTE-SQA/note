@@ -127,10 +127,11 @@ hours_ rather than quietly reversing it. Two of its premises did.
   and the id has an obvious owner.
 - "There is one ordered stream, and putting a bulk transfer in front of the CRDT deltas would make
   typing stutter." The real objection, and it was answered with a number rather than an argument:
-  the push stops above 64 KiB of `bufferedAmount` (ADR 0137), which is a latency budget rather than a
-  memory limit — what is in the buffer is what a keystroke has to get behind. `grep bufferedAmount
-packages/` returned nothing at all when this ADR was written, which is the honest reason the risk
-  looked unbounded.
+  the push waits for the peer to acknowledge each frame (ADR 0137), so what can sit in front of a
+  keystroke is one batch. `grep bufferedAmount packages/` returned nothing at all when this ADR was
+  written, which is the honest reason the risk looked unbounded — and the first answer to it, a
+  `bufferedAmount` ceiling, turned out on measurement to bound nothing at all, so this objection
+  deserved rather more credit than the first rebuttal gave it.
 
 The batch routes this ADR added are not wasted: they remain what a plugin view asks when it needs the
 same four things for a page of hits, and they are what a copy filled over HTTP still uses.

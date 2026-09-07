@@ -12289,10 +12289,10 @@ instance — a rename, a creation and a deletion made entirely server-side each 
 Two things came out of building it that are worth carrying:
 
 - **Backpressure did not exist anywhere.** `grep bufferedAmount packages/` returned nothing. The push
-  stops above 64 KiB, and that number is a latency budget rather than a memory limit: what is in the
-  buffer is what a keystroke has to get behind. It is deliberately not a two-lane queue — live frames
-  are sent synchronously by their own paths, so a ceiling achieves by arithmetic what a scheduler
-  would.
+  stops above 64 KiB. _(Corrected later the same day: measured, that ceiling bounded nothing —
+  `bufferedAmount` cannot see the kernel's send buffer. The push now waits for the peer to acknowledge
+  each frame. See the entry above.)_ It is deliberately not a two-lane queue — live frames are sent
+  synchronously by their own paths, so the bound achieves by arithmetic what a scheduler would.
 - **`ChangeFeed.now()` was 190,000 revisions behind.** It took the lowest of three sides, conflating
   "unsettled" with "maximum": `crdt_update` peaked at 454,892 while `container` was at 645,726 simply
   because nobody had edited a document in a while. Harmless while the only consumer polled a feed and

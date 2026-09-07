@@ -43,10 +43,11 @@ was safe because the one high-rate producer was a human typing. A server fanning
 over the same socket ends that: with no bound, the entire copy goes into the send buffer as fast as
 the loop can run, and every CRDT delta queued behind it waits for the buffer to drain.
 
-The push stops while `bufferedAmount` is above **64 KiB**. That number is a _latency budget_, not a
-memory limit: whatever is in the buffer is what a keystroke has to get behind, so 64 KiB is about
-50 ms on a 10 Mbit link where a megabyte would be 800 ms — the difference between an app that feels
-normal while it is copying and one that does not.
+**The push waits for the peer to acknowledge each frame**, using the WebSocket protocol's own ping —
+the pong is returned only once the peer has read everything sent before it, so what can sit in front
+of a live frame is one batch rather than a workspace. This first shipped as a 64 KiB `bufferedAmount`
+ceiling, which measured afterwards turned out to do nothing at all; see _The bound is an
+acknowledgement_ below for the numbers and why.
 
 It is deliberately **not** a two-lane send queue, which is what this was first sketched as. Live
 frames are sent synchronously by their own paths, so the only thing that can delay one is bytes

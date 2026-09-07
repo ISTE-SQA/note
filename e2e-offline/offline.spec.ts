@@ -1227,3 +1227,87 @@ test("opens a document it has never opened, with no server, and the words are th
         await removeFixture(fixture.id, fixture.token);
     }
 });
+
+/**
+ * **A level, paged and sorted offline in shapes nothing ever fetched** (ADR 0135).
+ *
+ * The verification the plan named for the cursor work, and the one assertion that cannot pass against
+ * a copy of remembered answers. The old store was keyed by path *and query*: the walk stored
+ * `?limit=200` and the shell asked with `?limit=200`, so those two agreed and everything else was a
+ * miss — a level asked for two at a time, or asked for backwards, was a `503` under a folder the
+ * person was looking straight at. It could not be fixed by rewriting keys either, which is what the
+ * `limit` carve-out in the old `store/paths.ts` was and why it only ever covered `limit`.
+ *
+ * Answered from rows, paging and ordering are `where` clauses over a level this machine holds, so the
+ * shapes below are not special: they are simply questions, and the copy can answer questions.
+ *
+ * The URLs are built the way `api.listChildren` builds them for those options, because what is being
+ * tested is the door the product uses — `LocalOrigin`, over the app's own origin — rather than the
+ * model underneath it, which the unit suite drives directly.
+ */
+test("pages and reorders a level with no server, in shapes nothing ever asked for", async ({ page }) => {
+    const fixture = await makeFixtureRoot();
+    const titles = ["Delta", "Alpha", "Echo", "Bravo", "Charlie"];
+    try {
+        for (const title of titles) {
+            const made = await fetch(`${serverUrl}/api/containers`, {
+                method: "POST",
+                headers: { "content-type": "application/json", authorization: `Bearer ${fixture.token}` },
+                body: JSON.stringify({ type: "document", parentId: fixture.id, title })
+            });
+            expect(made.status).toBe(201);
+        }
+
+        await signIn(page);
+        // Opened while there is still a server, which is the only thing that puts the level here —
+        // and it puts it here as one page of two hundred, which is the shape being departed from.
+        await expandOnline(page, fixture);
+        await expect(row(page, "Charlie")).toBeVisible({ timeout: 15_000 });
+        await harness.goOffline();
+
+        const level = await page.evaluate(async (id) => {
+            const read = async (search: string) => {
+                const response = await fetch(`/api/containers/${id}/children?${search}`);
+                return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+            };
+
+            // Two at a time, following the cursor — every URL after the first is one no walk has ever
+            // stored, because a cursor is a value the copy would have had to answer to know.
+            const pages: { status: number; titles: string[]; cursor: string | null }[] = [];
+            let after: string | undefined;
+            for (let guard = 0; guard < 10; guard += 1) {
+                const answer = await read(`limit=2${after ? `&after=${after}` : ""}`);
+                const items = (answer.body.items ?? []) as { title: string }[];
+                const cursor = (answer.body.nextCursor ?? null) as string | null;
+                pages.push({ status: answer.status, titles: items.map((item) => item.title), cursor });
+                if (!cursor) break;
+                after = cursor;
+            }
+
+            // And backwards by title, which is neither the order nor the limit anything fetched.
+            const reversed = await read("limit=500&sort=title&dir=desc");
+            return {
+                pages,
+                reversed: {
+                    status: reversed.status,
+                    titles: ((reversed.body.items ?? []) as { title: string }[]).map((item) => item.title)
+                }
+            };
+        }, fixture.id);
+
+        // Every page answered, and the pages concatenate to the level exactly once and in order.
+        expect(level.pages.every((one) => one.status === 200)).toBe(true);
+        expect(level.pages.length).toBeGreaterThan(1);
+        const walked = level.pages.flatMap((one) => one.titles);
+        expect(new Set(walked).size).toBe(walked.length);
+        expect([...walked].sort()).toEqual([...titles, fixture.child].sort());
+        expect(level.pages.at(-1)!.cursor).toBeNull();
+
+        // And the other order, which no stored URL could have carried.
+        expect(level.reversed.status).toBe(200);
+        expect(level.reversed.titles).toEqual([...titles, fixture.child].sort().reverse());
+    } finally {
+        await harness.goOnline();
+        await removeFixture(fixture.id, fixture.token);
+    }
+});

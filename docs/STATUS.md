@@ -77,12 +77,19 @@ which was right, and counted nowhere, which was not. The newest `containersSince
 was waiting; fetch frames queue eight deep and the rest are answered `blobMissing` so the asker's own
 queue keeps moving.
 
-**Left open, and it is the live one: M1.** The first copy's readable set is cached for five minutes,
-and a row the ACL no longer returns is sent anyway with `permission` defaulted to `"view"`
-(`changes.ts`). The review first called that latent for want of a sharing UI and was wrong — the
-dialog shipped on 4 September and has a Remove button — so today somebody revokes a share, is told it
-is gone, and a copy in flight goes on answering with rows for the rest of it. `filter` rather than
-`?? "view"`, and drop the user's copy set on `aclChanged`.
+**And the live one, M1: a copy answers with the grants that hold now.** The first copy's readable set
+is held for five minutes, and a row the ACL no longer returned was sent anyway with `permission`
+defaulted to `"view"` — so somebody revoked a share, was told it was done, and that person's copy went
+on being handed rows. It filters on the resolved levels instead: a level map that does not name a row
+is the permission check saying no, which is how `since()` had always read it. Pages can now come back
+short or empty, which both readers already tolerate because the cursor is a position and not a count,
+and one of the two tests is there for that half specifically. Held sets are also dropped on an
+`aclChanged`, so the rows stop being read at all.
+
+The review had called that one latent for want of a sharing UI, which was a note from 2 September
+carried across without being checked against the product: `ShareDialog.vue` shipped on the 4th with a
+Remove button on it. The same correction applies to the finding beneath it, which is still open — a
+desktop that held a shared folder keeps it, and now its files, after the share ends.
 
 **2026-09-08, a security review of the socket protocol, and one hole it opened.**
 

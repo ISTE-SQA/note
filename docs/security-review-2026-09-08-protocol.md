@@ -29,17 +29,20 @@ blob reachability rule, the bus, and the settle guard are sound.
 
 ## What was fixed, the same day
 
-H1, M2 and M3 were taken and are marked below where they appear; each has a regression test, and the
-reasoning lives beside the code rather than here. **M1 is open**, and the correction under it matters
-more than the finding did: this review first called it latent for want of a sharing UI, and there has
-been one since 4 September — a dialog with a Remove button on it. It is live, and it is the next
-thing to do.
+All four were taken, and are marked below where they appear; each has a regression test, and the
+reasoning lives beside the code rather than here.
 
-| Fixed                                               | Left open                                                   |
-| --------------------------------------------------- | ----------------------------------------------------------- |
-| H1, the scope guard on the three frames             | M1, the revoked grant a copy in flight keeps answering      |
-| M2, the policy a copied file is replayed with       | L1, L3, L4 — recorded against the settle commit and sharing |
-| M3, one catch-up and one file stream per connection | L2 went with H1                                             |
+The correction under M1 matters more than the finding did. This review first called it latent for
+want of a sharing UI, and there has been one since 4 September — a dialog with a Remove button on
+it — so it was the live one all along, and what was out of date was the note it was carried across
+from rather than the product.
+
+| Fixed                                                 | Left open, and why                                             |
+| ----------------------------------------------------- | -------------------------------------------------------------- |
+| H1, the scope guard on the three frames               | M3's per-user socket cap                                       |
+| M1, the revoked grant a copy in flight kept answering | L1, with whatever revisits the settle guard                    |
+| M2, the policy a copied file is replayed with         | L2, small, and beside the H1 guard when somebody is next there |
+| M3, one catch-up and one file stream per connection   | L3 and L4, which are the sharing milestone's                   |
 
 ## High
 
@@ -99,6 +102,11 @@ on a scope change; it does not stop a `catchUp` that is already streaming).
 
 ### M1. The first copy's cached readable set outlives a revoked grant, and defaults the row's permission to `view`
 
+**Fixed 2026-09-08.** `firstCopy` filters on the resolved levels rather than defaulting, and
+`ContainerPush.announce` drops every held copy set on an `aclChanged`. Two tests in
+`changes.integration.test.ts` — the revoked subtree is not sent, and the copy still pages past the
+hole that leaves — plus the wiring in `container-push.test.ts`.
+
 `0be26dd5` derives the readable set once per copy and caches it per user for five minutes
 (`packages/server/src/containers/changes.ts:110`, `readableSet` at `:465`). Every later page reads
 its ids from that cache (`:473`), selects the rows by id, and resolves the reader's level per page
@@ -129,11 +137,18 @@ gone, and a copy already in flight keeps sending that person rows for the rest o
 minutes. The lesson for the next review is the ordinary one — a claim about what the product does not
 have yet is a claim to check against the product, not against a note about it.
 
-**Fix.** Filter, do not default: `page.filter((row) => levels.has(row.id))`. That alone closes the
-disclosure, at the cost of a page that can be shorter than `limit` — which the cursor already
-tolerates. Optionally drop the user's copy set on `aclChanged` (the announce path already knows the
-user ids affected via `subjectsWithAccess`), so a revoke mid-copy also stops the _rows_ of the
-revoked subtree being read at all.
+**Fixed by filtering rather than defaulting**, which is what closes the disclosure: a level map that
+does not name a row is the permission check saying no, and `since()` had always read it that way. A
+page can then come back shorter than `limit`, or empty, which costs nothing — the cursor is a
+position in an id-ordered set rather than a count, `ContainerPush.pushEverything` already answers an
+empty page with an empty frame, and the desktop walk ends only on a `null`. The second test is there
+for exactly that: a reader that stopped at the gap would lose everything after a revoked share.
+
+Held copy sets are additionally dropped on an `aclChanged`, so the rows stop being read at all rather
+than read and discarded. All of them rather than the reader's, because after a revoke the person who
+lost the grant is no longer named by anything — that is what was revoked — and being broad costs one
+re-derivation of a set that is only held while a copy is actually running. A `moved` deliberately
+does not drop them: the filter covers it, and moving rows is something people do all day.
 
 ### M2. The desktop replays a copied file with none of the headers the HTTP route sets, and the file push now copies every file
 
@@ -273,9 +288,10 @@ per-user socket cap in `ConnectionRegistry.add` closes the fan-out.
 ## Suggested order of work
 
 1. ~~H1 — the scope check in the gateway.~~ Done.
-2. **M1 — `filter` instead of `?? "view"` in `firstCopy`, and a copy-set drop on `aclChanged`.** The
-   one still open, and live rather than latent: it is what a person revoking a share gets today.
+2. ~~M1 — `filter` instead of `?? "view"` in `firstCopy`, and a copy-set drop on `aclChanged`.~~ Done.
 3. ~~M2 — the policy on a copied file.~~ Done, and it needs a desktop release to reach anybody: the
    main process is the half no shell rebuild delivers (`CLAUDE.md`, releasing the desktop app).
 4. ~~M3 — one push of each kind per connection.~~ Done, apart from a socket cap per user.
-5. L2 beside the H1 guard; L1 with the settle guard commit; L3 and L4 against the sharing milestone.
+5. What is left is the lows: L2 beside the H1 guard, L1 with the settle guard, L3 and L4 against the
+   sharing milestone — of which **L3 is the one that matters**, because it is M1's shape seen from the
+   offline copy: a desktop that held a shared folder keeps it, and its files, after the share ends.

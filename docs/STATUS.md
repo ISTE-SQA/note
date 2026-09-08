@@ -31,6 +31,29 @@ is in the page that just arrived, so the next read starts before the current pag
 page ahead, not two — two would hold a scan's worth of rows for a client that may have stopped
 acknowledging.
 
+**The pane's listing went the same way, and it was missed on the first pass.** Driving the real shell
+with Playwright after the sidebar was migrated showed one container request left besides
+`/containers/shares`: `ContainerListing` — the view for anything structural whose plugin has no view,
+which is every directory — was still fetching a level per open, and `plugins.ts` handed every plugin
+the same route for `children` and `many`. `listChildrenPage` now answers both from the copy with the
+server's own rules. Its one inexactness is the title collation, Postgres's on one side and the
+browser's on the other; they agree on ASCII, nothing pages across the two any more, and the default
+order is collation `C` and therefore exact.
+
+**Verified in a browser, not only in tests.** Fresh login and a reload with a tab open: sidebar drawn,
+tab restored, the directory listing showing five rows against five live children in the database, no
+console errors, and one container request over the whole session — `/api/containers/shares`, which the
+ADR says stays. The only HTTP container read left in the shell is `ensureContainer`'s, reached when
+`welcome` carries a scope.
+
+**Two bugs got through on the way, both from moving quickly over this store.** Reads concluded "no such
+container" from a map that fills asynchronously, so a tab restored at startup reported a live container
+as gone — and `openContainer` dropped it from the shortlist for it, which is the fault this session
+started from, arriving from the other direction. The waiters written to fix that then used
+`watch(..., { immediate: true })`, which runs its callback _during_ the `watch` call, before the handle
+it closes over to stop itself exists. The second was found only because a test was written for the case
+that looked boring.
+
 **Not done, and named in the ADR:** a container's _body_ is still fetched per view. Opening a document
 that embeds four others is still four subscriptions issued after the first render discovers what it
 points at. `container_reference` already records what embeds what and a subscribe frame names the

@@ -45,9 +45,17 @@ test would have caught it:
   re-derives and re-indexes that container. The browser's peer has had `beyond()` for this since it
   was written; the desktop's now does too.
 
-Desktop is 335 tests over 23 files; build, lint, format and every unit suite outside the server are
-green. `test:offline`, `test:e2e` and the server integration suites were not run — nothing here
-touches the server, the shell or the read path.
+Desktop is 325 tests over 24 files; build, lint, format and **every** unit suite are green — desktop,
+server (1,553), and the 925 across client, ui, plugins, protocol and container-model.
+
+**`test:offline` is 15 of 24 on this machine, and none of it is this change.** Every failure is
+`expandOnline` timing out on a fixture root that never appears in the tree, and it was bisected
+rather than assumed: `git checkout HEAD~1 -- packages/desktop/src`, one spec, identical failure. Part
+of it is the virtual list — Home on the dev instance carries thirty leftover `probe` roots from
+earlier sessions, the sidebar mounts about twenty-eight, and a fixture created last sorts last — so
+`e2e/fixtures.ts`'s `revealRow` is wired in here now and took it from twelve failures to nine. The
+remaining nine are not that: a spec that fails in a full run fails alone under `-g` as well, so it is
+not accumulation within a run either. Suspect the shell drawing the sidebar from pushed rows (ADR 0141) rather than anything in the copy. `test:e2e` was not run.
 
 **2026-09-08, the copy measured at the scale it was designed for, and two costs it found.**
 

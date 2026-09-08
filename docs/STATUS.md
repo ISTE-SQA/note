@@ -12140,6 +12140,41 @@ the end of a long session. The fix is the same one, and ADR 0139 records how.
 
 Green: build, lint, format, server 652, `test:offline` 24 of 24.
 
+## 2026-09-08 — the gate stopped failing at random
+
+`npm run check` is this repo's only quality bar, and it was failing about one test per run, in a
+different file each time — `trash`, then `search` + `sharing`. That is the most expensive kind of red
+there is: every one has to be investigated before it can be dismissed, and a gate people learn to
+ignore is not a gate.
+
+**Two causes, and only one of them was parallelism.**
+
+`vitest.config.ts` set `fileParallelism: true` on the argument that a per-suite
+`const prefix = \`<suite>-${Date.now()}\``makes sharing one Postgres safe. The prefixes do work; the
+argument is wrong, because **not everything a suite touches is under its prefix**.`containerTypes.ready()`is the instance's plugin registry — one list — so`sharing`asserting which
+types carry credentials reads a value another file may change mid-assertion, and`instance_settings`is a single row for the same reason. Neither belongs to a suite. Now`false`, which plain `npm test`and`npm run check` inherit: **2855 passed in 4.5 minutes**, and every red it produces is a real one.
+
+`search.integration.test.ts` was a **genuine bug wearing a flake's clothes**. Its nonce was
+`String(Date.now())` mapped through a ten-letter alphabet — unique, and not _distinct_: two runs
+differ in one or two characters, and this suite has its own spelling correction, so a query reaches
+the previous run's word. That needs the previous run to have left rows, which an interrupted run
+always does — `afterAll` never happens. Five orphaned `search-…` owners were in the development
+database, one holding `Folder bhihjjhefiehdquokka`, `Fox` and `Silver`, which is exactly what the
+`type=document` assertion received instead of its own fixtures. The file already said precisely this
+about `spellNonce` and never applied it to earlier runs of itself. Both nonces are random over
+disjoint thirteen-letter alphabets now, so two runs cannot resemble each other by construction rather
+than by nobody having been interrupted lately. The orphans were deleted.
+
+**The browser suite keeps its eight workers, and the measurement is why.** `e2e/fixtures.ts` picks the
+account by **worker index** — `e2e-w<n>@note.local` — so `--workers=1` is not a slower equivalent run,
+it funnels all 149 tests through `e2e-w0`, which holds 15,983 live containers. The sidebar is a
+virtual list, so the expected row is never in the DOM: **20.3 minutes, 112 passed, 27 failed**, every
+sampled failure `treeitem … element(s) not found`. At eight workers it is 2.3 minutes and 149 passed.
+Its files already run one at a time per worker, and the two browser reds seen this session were a
+five-hour-old dev stack — gone on a fresh one, twice.
+
+Green after a full reboot of the box: build, lint, format, unit 2855, e2e 149.
+
 ## 2026-09-08 — the row push was single-instance
 
 Found by answering a question rather than by a test: does an open desktop app track other devices

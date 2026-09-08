@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, the copy measured at the scale it was designed for, and two costs it found.**
+
+Run on the instance with the data — 63,294 live containers, 10,073 readable by admin, the one ADR
+0139 measured the scan on — because ADR 0141's cost section had been an estimate, and a question about
+lazily-loaded rocketchat rooms made the point that a mirrored message is a container and therefore in
+the copy.
+
+**The numbers are in the ADR now, replacing the estimate.** 10,107 rows in 51 frames, 5 MB on the
+wire, level 1.5 s after `welcome`; heap 21.5 → 52.4 MB after GC, so **31 MB for the copy** — five
+times the guess, about 3 KB a row once the reactive proxy and index entries are counted. A 143-message
+room draws its first message about a second after navigation, copy included.
+
+**Two things it found in my own code, both fixed.** `rebuild` walked every container held to find one
+parent's children, once per parent a frame touched: 679 ms of main-thread stalls applying the copy,
+in pieces up to 153 ms, while the sidebar was drawing rows as they landed. Indexed from the level's
+own list it is 257 ms in three pieces, and a CPU profile of what remains is flat. And
+`listChildrenPage` resolved, filtered and re-sorted the whole level on every call while
+`Conversation.readMessages` calls it up to twelve times to read a room once; the index is already in
+tree keyset order, so the default path is a slice of ids.
+
+**The answer to the rocketchat question, for the record:** messages are _children_, ordered by
+`sortKey` and keyset-paged, and that works exactly as before over the copy. Embeds are a different
+relation whose `placement` is null throughout, which is the only place "first N" has no meaning.
+
+**Measurement traps, saved to memory:** `performance.memory` is quantised and read 48 MB on both sides
+of a 31 MB change — use CDP `Runtime.getHeapUsage` after `HeapProfiler.collectGarbage`; and
+`document.querySelector` in `page.evaluate` cannot see a plugin's shadow root, so a wait on it times
+out while a locator finds forty rows.
+
 **2026-09-08, the embed prefetch: the second wave is gone.**
 
 ADR 0142, and the design is yours: the client decides, the server states a fact.

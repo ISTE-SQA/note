@@ -163,24 +163,40 @@ readable containers paid ten scans **plus** ten rounds of frames and acknowledge
 two rather than their sum. One page ahead and no further: two would be a second scan's worth of rows
 held for a client that may be about to stop acknowledging, which is the case the pacing exists for.
 
-## What it costs
+## What it costs, measured
 
-**Memory, proportional to the account rather than to the window.** Measured on the development
-instance in ADR 0136: 64,100 containers, about 9,700 readable by the account asked about. Held as
-DTOs in a `Map` that is roughly 6 MB — the same order as one photograph, and two orders below what the
-plugin bundles already cost the tab. The scan's own cap is 1,000,000 ids, which is the number at which
-this decision would need revisiting; nothing in the product is near it.
+Written first as an estimate and then run against the development instance that has the data —
+63,294 live containers, 10,073 readable by the account asked about, which is the instance ADR 0139
+measured the scan on. A reload of the shell, socket frames timed from the browser:
 
-**A first copy before the tree is whole.** Ten pages of 1,000 at ~245 ms of server time each for that
-account, streamed with the push's acknowledgement pacing, against one 500-row listing for the top
-level today. So the sidebar's first paint is not slower — roots arrive in the first batch — but "this
-folder is empty" is a claim the shell now waits for `complete` to make. That is the honest version of
-a claim it was previously making from a single page and getting wrong for any level with more than
-five hundred children in it.
+|                                   |                                            |
+| --------------------------------- | ------------------------------------------ |
+| rows in the copy                  | 10,107, in 51 frames                       |
+| on the wire                       | 5.0 MB                                     |
+| copy level after                  | 1.5 s from `welcome`                       |
+| JS heap, after GC, before / after | 21.5 MB / 52.4 MB — **31 MB for the copy** |
+| main-thread stalls applying it    | 257 ms, in three pieces, worst 148 ms      |
+| a 143-message room, first message | ~1.0 s after navigation, copy included     |
 
-**And every window pays it, where the desktop paid it once per machine.** Two tabs on the same account
-are two copies. That is the price of the browser having no place to put one, and it is bounded by the
-same number as above.
+**The heap is five times the estimate this section first carried** — about 3 KB a row rather than
+600 bytes, because a row in a reactive `Map` is the DTO, its proxy, and the index entries around it,
+not the JSON. It is a third of a browser tab's baseline here and well under what the plugin bundles
+already cost, and it is still the number to watch: it is proportional to the account and to nothing
+the person is looking at.
+
+**And "proportional to the account" includes every mirrored message.** A `rocketchat-message` is a
+container, a child of its room, and the mirror's manifest says a room may be pulled _in full_ from
+its context menu, deliberately. 1,185 of them are in this copy; a company RocketChat pulled in full
+is the case that stresses this design and the one it has not been run against. The desktop already
+downloads exactly this set, so the shape is not new — the browser having no disk to put it on is.
+
+**The stalls were 679 ms before the level index stopped scanning the whole map** to find one parent's
+children (`rebuild`, O(n) per touched parent per frame). A CPU profile of what remains is flat — no
+single function above 0.6% of samples — so the rest is the ordinary cost of ten thousand reactive
+writes and the sidebar redrawing as rows land, in pieces the push's own frame size decides.
+
+**Every window pays it, where the desktop paid it once per machine.** Two tabs on the same account
+are two copies. That is the price of the browser having no place to put one.
 
 ## What this does not do yet
 

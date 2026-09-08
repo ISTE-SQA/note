@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
+import { signRenderToken } from "../src/auth/tokens.js";
 import { loadConfig, type Config } from "../src/config.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -100,6 +101,12 @@ interface Client {
     /** Blob listings the server sent unasked, and the refusals it sent when asked (ADR 0140). */
     listings: SyncBlobs["items"];
     refused: { channel: string; type: string; blobId: string; containerId: string }[];
+    /** `system` errors — how a frame this session may not send is answered (ADR 0006). */
+    errors: { code: string; message: string; replyTo?: string }[];
+    /** Answers to a socket write (ADR 0138), so a refusal can be told from a write that ran. */
+    answers: { replyTo: string; status: number }[];
+    /** Containers this socket was told it is subscribed to. */
+    subscribed: string[];
     /** Binary `blob` frames, decoded, in the order they arrived. */
     pieces: { header: { blobId: string; containerId: string; contentType: string; last: boolean }; bytes: Buffer }[];
     rows: () => Container[];
@@ -116,6 +123,9 @@ async function connect(token: string): Promise<Client> {
     const batches: SyncContainers[] = [];
     const listings: SyncBlobs["items"] = [];
     const refused: Client["refused"] = [];
+    const errors: Client["errors"] = [];
+    const answers: Client["answers"] = [];
+    const subscribed: string[] = [];
     const pieces: Client["pieces"] = [];
 
     await new Promise<void>((resolve, reject) => {
@@ -152,6 +162,15 @@ async function connect(token: string): Promise<Client> {
             if (frame.type === "blobMissing") {
                 refused.push(frame as unknown as Client["refused"][number]);
             }
+            if (frame.type === "error") {
+                errors.push(frame as unknown as Client["errors"][number]);
+            }
+            if (frame.type === "response") {
+                answers.push(frame as unknown as Client["answers"][number]);
+            }
+            if (frame.type === "subscribed") {
+                subscribed.push((frame as unknown as { containerId: string }).containerId);
+            }
         });
         setTimeout(() => reject(new Error("handshake timed out")), 5000);
     });
@@ -170,6 +189,9 @@ async function connect(token: string): Promise<Client> {
         batches,
         listings,
         refused,
+        errors,
+        answers,
+        subscribed,
         pieces,
         rows: () => batches.flatMap((batch) => batch.rows),
         send: (frame) => socket.send(JSON.stringify(frame)),
@@ -582,5 +604,91 @@ describe("the files those containers hold", () => {
             "the listing of a container that gained a file"
         );
         client.close();
+    });
+});
+
+/**
+ * **A render token may photograph one container, and may not use the socket to read the account.**
+ *
+ * ADR 0006's credential is an ordinary access token with one container in it, handed to a page that
+ * then mounts that container's plugin — so it sits, by design, where code the platform did not write
+ * can read it. `enforceScope` narrows it on HTTP and `SyncHub` narrows it on `subscribe` and refuses
+ * it every `update`, both with the reason written next to them.
+ *
+ * The three frames added after those guards asked only which account the connection belonged to, and
+ * between them they are the whole of it: `containersSince` is the readable set by construction,
+ * `blobFetch` reads any file that set can reach, and `request` writes. This is the regression test
+ * for all three, and for the export still working — the point is a door closed, not a page broken.
+ */
+describe("a render token on the socket (ADR 0006)", () => {
+    async function render(containerId: string): Promise<string> {
+        return signRenderToken(config, {
+            userId: owner.id,
+            role: "member",
+            containerId,
+            familyId: `render:${containerId}`
+        });
+    }
+
+    it("is refused the three frames that name no container, and keeps the one that does", async () => {
+        const photographed = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "the one being exported",
+            icon: null,
+            config: null
+        });
+        const elsewhere = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "not part of the export",
+            icon: null,
+            config: null
+        });
+
+        const client = await connect(await render(photographed.id));
+        try {
+            // 1. The whole account, asked for as a copy.
+            client.send({ channel: "sync", type: "containersSince", since: 0, blobs: true });
+            await client.until(() => client.errors.length >= 1, "the copy to be refused");
+            expect(client.errors[0]!.code).toBe("forbidden");
+            expect(client.rows()).toEqual([]);
+            expect(client.listings).toEqual([]);
+
+            // 2. Somebody's file, asked for by naming a pair.
+            client.send({
+                channel: "sync",
+                type: "blobFetch",
+                items: [{ blobId: elsewhere.id, containerId: elsewhere.id }]
+            });
+            await client.until(() => client.errors.length >= 2, "the fetch to be refused");
+            expect(client.errors[1]!.code).toBe("forbidden");
+            expect(client.pieces).toEqual([]);
+
+            // 3. A write, which HTTP refuses this credential outright.
+            client.send({
+                channel: "system",
+                type: "request",
+                id: "render-write-01",
+                op: "containerUpdate",
+                containerId: elsewhere.id,
+                body: { title: "renamed by a render token" }
+            });
+            await client.until(
+                () => client.errors.some((error) => error.replyTo === "render-write-01"),
+                "the write to be refused"
+            );
+            // An `error`, never a `response`: the rule the client depends on is that an error means
+            // nothing happened (ADR 0138), and here nothing did.
+            expect(client.answers).toEqual([]);
+            expect((await containers.get(owner.id, elsewhere.id)).title).toBe("not part of the export");
+
+            // And the frame an export actually sends still works, or this has broken the feature it
+            // was protecting rather than the hole in it.
+            client.send({ channel: "sync", type: "subscribe", containerId: photographed.id, kind: "content" });
+            await client.until(() => client.subscribed.includes(photographed.id), "the export's subscribe");
+        } finally {
+            client.close();
+        }
     });
 });

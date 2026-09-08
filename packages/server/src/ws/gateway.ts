@@ -123,6 +123,43 @@ export class ConnectionRegistry {
     }
 }
 
+/**
+ * The render token's narrowing, for the three frames that name no container (ADR 0006).
+ *
+ * A render token is an ordinary access token with one container in it, minted so a headless browser
+ * can photograph that container — and handed to a page which then mounts that container's plugin, so
+ * it lives by design where untrusted code can read it. Everything written before these frames
+ * narrows it: `enforceScope` allows only GETs naming its container, {@link SyncHub.subscribe} allows
+ * only that container's documents, {@link SyncHub.update} allows no write at all, and the agent and
+ * notify channels refuse it outright.
+ *
+ * `containersSince`, `blobFetch` and `request` were added afterwards and asked only *who* the
+ * connection belongs to. Between them that is the whole account — the first is the readable set by
+ * construction, the second reads any file that set can reach, and the third creates, renames, moves
+ * and trashes — through the one credential in the system that is handed to code the platform did not
+ * write. It was reachable without opening anything: the export page's own shell holds this socket.
+ *
+ * **Refused, not narrowed**, and for all three. A narrower rule exists for `blobFetch` (the pairs
+ * naming the scoped container) and for neither of the others, and an export has never sent any of
+ * them — a render loads a page, and the page reads one container. This is a door with nothing behind
+ * it, which is the kind to close rather than to fit with a smaller lock.
+ */
+function refuseIfScoped(connection: Connection, replyTo?: string): boolean {
+    if (!connection.principal.scope) {
+        return false;
+    }
+    connection.send({
+        channel: "system",
+        type: "error",
+        code: "forbidden",
+        message: "This session is scoped to a single container",
+        // Echoed when the frame had a correlation id, so a caller waiting on `request` is refused
+        // rather than left holding a promise nothing will ever settle.
+        ...(replyTo !== undefined && { replyTo })
+    });
+    return true;
+}
+
 export async function registerWebSocketGateway(
     app: FastifyInstance,
     registry: ConnectionRegistry,
@@ -381,6 +418,9 @@ export async function registerWebSocketGateway(
                         connection.send({ channel: "system", type: "pong" });
                         return;
                     case "request":
+                        if (refuseIfScoped(owner, message.id)) {
+                            return;
+                        }
                         /*
                          * **Outside the ordered chain**, for the same reason the agent channel is:
                          * one write must not hold the heartbeat, a subscribe, or the next write
@@ -400,6 +440,9 @@ export async function registerWebSocketGateway(
                         inOrder(() => sync.unsubscribe(owner, message));
                         return;
                     case "containersSince":
+                        if (refuseIfScoped(owner)) {
+                            return;
+                        }
                         /*
                          * **Outside the ordered chain, on purpose.**
                          *
@@ -413,6 +456,9 @@ export async function registerWebSocketGateway(
                         void containers.catchUp(owner, message.since, message.blobs === true);
                         return;
                     case "blobFetch":
+                        if (refuseIfScoped(owner)) {
+                            return;
+                        }
                         /*
                          * Outside the ordered chain, for the same reason the catch-up is: a file is
                          * megabytes and a socket carries a person's typing. Nothing it does depends

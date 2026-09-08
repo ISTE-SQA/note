@@ -57,6 +57,20 @@ per level, candidates that converge on a shared folder read it once, and an orig
 `admin` stops. `filterReadable` is the same walk with fewer answers kept rather than a second copy
 of the query.
 
+**2026-09-08, a security review of the socket protocol, and one hole it opened.**
+
+`docs/security-review-2026-09-08-protocol.md` reviews everything that moved onto the socket since the
+7 September audit — pushed containers (ADR 0137), writes (ADR 0138), the ACL-scoped first copy
+(ADR 0136, 0139), the cross-instance row push, and files (ADR 0140) — plus the tree-settle guard that
+is still uncommitted. **One high, confirmed by a test that was run and then deleted:** a render token
+is narrowed to one container on HTTP and on `subscribe`, and not on `containersSince`, `blobFetch` or
+`request`, so the credential the export renderer carries into a page running plugin code can pull the
+whole account, every file in it, and rename, move or trash anything. Three mediums: the cached
+readable set behind the first copy outlives a revoked grant by up to five minutes and defaults the
+row's permission to `view`; the desktop replays a copied file without the `sandbox` policy the HTTP
+route sets, which the file push now makes true of every SVG on the instance; and the two read frames
+have no in-flight bound at all. Nothing in the tree was changed by the review.
+
 **2026-09-08, the offline panel says when the copy starts and when it has finished.**
 
 Two states drew no sentence at all: a pass in the seconds before its first answer (`running`, every

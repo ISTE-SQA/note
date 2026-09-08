@@ -66,6 +66,17 @@ const copyComplete = ref(false);
 /** Whether this window has asked for a copy, so a reconnect knows to ask again. */
 let copyWanted = false;
 
+/**
+ * Whether a `containersSince` is outstanding — asked for and not yet answered `complete`.
+ *
+ * **Two callers legitimately want a copy at the same moment** and neither knows about the other: the
+ * sidebar mounting, and a read for a tab being restored before it does. Without this they sent a
+ * frame each, and a server that had done nothing wrong answered both — two ACL scans, two full row
+ * sets, one after the other, because a catch-up runs one at a time per connection. On this account
+ * that was 165 rows twice; on a large one it is the whole copy twice, on the path of first paint.
+ */
+let copyInFlight = false;
+
 const selectedId = ref<string | undefined>(undefined);
 const rootsLoading = ref(false);
 const rootsLoaded = ref(false);
@@ -193,12 +204,42 @@ export function isExpandable(container: Container): boolean {
  * (ADR 0006) and `containersSince` is refused for it outright rather than narrowed, so the export
  * shell reads its one container over HTTP — see {@link ensureContainer}.
  */
+/**
+ * Containers a read is waiting on, named to the server so they arrive first (ADR 0141).
+ *
+ * Bounded by the protocol's own cap, and it is not a queue: what does not fit is not lost, only
+ * unhurried — it arrives with the rest of the copy like everything else.
+ */
+const wantCap = 64;
+const wanted = new Set<string>();
+
 function requestCopy(): void {
     if (connection.scope.value !== undefined) {
         return;
     }
     copyWanted = true;
-    connection.send({ channel: "sync", type: "containersSince", since: watermark.value });
+    if (copyInFlight) {
+        return;
+    }
+    copyInFlight = true;
+    /*
+     * **Sent at the end of the tick, not now.**
+     *
+     * The reads that need a container first — a tab being restored, the route the shell booted on —
+     * all start within the same tick as each other and before the sidebar mounts. Waiting for the
+     * microtask queue to drain costs nothing on the wire and is what lets one frame carry all of
+     * them, instead of the first read naming itself and the rest waiting for the scan.
+     */
+    void Promise.resolve().then(() => {
+        const want = [...wanted].slice(0, wantCap);
+        wanted.clear();
+        connection.send({
+            channel: "sync",
+            type: "containersSince",
+            since: watermark.value,
+            ...(want.length > 0 && { want })
+        });
+    });
 }
 
 /** Rows for ids, for callers outside this module that hold a set of them — a listing's link targets. */
@@ -335,6 +376,42 @@ export async function listChildrenPage(
  * Settles rather than succeeds. A socket that has closed is not going to level the copy, and a caller
  * left waiting on one would hang instead of being told the truth about what this window holds.
  */
+/**
+ * A container, once it arrives — or nothing, once the copy says it never will.
+ *
+ * **This is the difference between waiting for a row and waiting for a workspace.** Absence is still
+ * only an answer at `complete`, which is what the earlier version of this got right; what it got
+ * wrong was making the *present* case wait for that too. A tab restoring at startup asked for one
+ * container and then sat through the entire copy, when the row it wanted was very often in the first
+ * frame — and is now in the first frame by construction, because {@link requestCopy} says so.
+ */
+function awaitContainer(id: string): Promise<Container | undefined> {
+    const known = containersById.get(id);
+    if (known) {
+        return Promise.resolve(known);
+    }
+    if (copyComplete.value || connection.state.value === "closed") {
+        return Promise.resolve(undefined);
+    }
+    wanted.add(id);
+    if (!copyWanted) {
+        requestCopy();
+    }
+    return new Promise<Container | undefined>((resolve) => {
+        // Checked above rather than by `immediate`, which runs its callback during the `watch` call —
+        // before the handle it wants to close over has been assigned.
+        const stop = watch([() => containersById.get(id), copyComplete, connection.state], ([row, complete, state]) => {
+            if (row) {
+                stop();
+                resolve(row as Container);
+            } else if (complete || state === "closed") {
+                stop();
+                resolve(undefined);
+            }
+        });
+    });
+}
+
 function copySettled(): Promise<void> {
     if (copyComplete.value) {
         return Promise.resolve();
@@ -457,11 +534,14 @@ function applyPushed(batch: SyncContainers): void {
     for (const parentId of touched) {
         rebuild(parentId);
     }
-    watermark.value = batch.watermark;
+    // Never backwards. A frame answering `want` carries the watermark this window already had
+    // (ADR 0141), and a batch that arrives out of order must not undo progress either.
+    watermark.value = Math.max(watermark.value, batch.watermark);
     if (rootIds.value.length > 0) {
         rootsLoaded.value = true;
     }
     if (batch.complete) {
+        copyInFlight = false;
         copyComplete.value = true;
         // And now every level is knowable, including the ones that turned out to hold nothing.
         rootsLoaded.value = true;
@@ -523,6 +603,8 @@ export function resetCopy(): void {
     copyComplete.value = false;
     rootsLoaded.value = false;
     copyWanted = false;
+    copyInFlight = false;
+    connectedOnce = false;
 }
 
 watch(currentUser, (now, before) => {
@@ -652,8 +734,7 @@ export async function ensureContainer(id: string): Promise<Container> {
         return known;
     }
     if (connection.scope.value === undefined) {
-        await copySettled();
-        const arrived = containersById.get(id);
+        const arrived = await awaitContainer(id);
         if (arrived) {
             return arrived;
         }
@@ -687,8 +768,7 @@ export async function findContainer(id: string): Promise<Container | undefined> 
         return known;
     }
     if (connection.scope.value === undefined) {
-        await copySettled();
-        return containersById.get(id);
+        return await awaitContainer(id);
     }
     try {
         return await ensureContainer(id);
@@ -989,10 +1069,25 @@ connection.on((message) => {
  * `copyWanted` rather than `rootsLoaded`: a window that asked and had not finished when the socket
  * dropped still has to ask again, and it is the asking that says so.
  */
+let connectedOnce = false;
+
 watch(connection.state, (state, previous) => {
-    if (state !== "open" || previous === "open" || !copyWanted) {
+    if (state !== "open" || previous === "open") {
         return;
     }
+    /*
+     * **The first `open` is not a reconnect**, and treating it as one was a second full copy on every
+     * page load. A read that starts before the socket is up queues its frame and sets `copyWanted`,
+     * and this watcher then fired on the very transition that frame was waiting for — so the guard
+     * below has to be "have we been open before", not "has anybody asked".
+     */
+    const reconnected = connectedOnce;
+    connectedOnce = true;
+    if (!reconnected || !copyWanted) {
+        return;
+    }
+    // Whatever was outstanding died with the socket, so this is a fresh ask rather than a duplicate.
+    copyInFlight = false;
     requestCopy();
 });
 

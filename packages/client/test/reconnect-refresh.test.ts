@@ -1,4 +1,4 @@
-import { containersById, loadRoots, resetCopy } from "@/state/containers";
+import { containersById, findContainer, loadRoots, resetCopy } from "@/state/containers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientMessage, Container } from "@note/protocol";
 
@@ -68,18 +68,29 @@ function push(rows: Container[], watermark: number, complete = true): void {
     }
 }
 
-/** A reconnect is the transition into `open`, and only from something that was not open. */
-async function reconnect(): Promise<void> {
+/**
+ * The first time this window sees a socket come up. Not a reconnect, and the distinction matters: a
+ * read that starts before the socket is open queues its frame and marks the copy wanted, and treating
+ * the transition it was waiting for as a reconnect asked for a second full copy on every page load.
+ */
+async function connect(): Promise<void> {
     socketState.value = "closed";
     await Promise.resolve();
     socketState.value = "open";
     await Promise.resolve();
 }
 
-beforeEach(() => {
+/** A reconnect is the same transition, after one that already happened. */
+async function reconnect(): Promise<void> {
+    await connect();
+}
+
+beforeEach(async () => {
     resetCopy();
-    sent.length = 0;
     socketState.value = "open";
+    // The transition every real session makes on its way up, which `resetCopy` has just forgotten.
+    await connect();
+    sent.length = 0;
 });
 
 afterEach(() => {
@@ -89,19 +100,35 @@ afterEach(() => {
 describe("a reconnect", () => {
     it("asks for the copy once, from nothing, when the tree is first drawn", async () => {
         const roots = loadRoots();
+        await Promise.resolve();
         push([container("root", null)], 7);
         await roots;
 
         expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 0 }]);
     });
 
+    it("asks once when two callers want a copy at the same moment", async () => {
+        // The sidebar mounting and a tab being restored, neither knowing about the other. Two frames
+        // meant two ACL scans and two full row sets, one after the other, on the path of first paint.
+        const roots = loadRoots();
+        const alsoWaiting = findContainer("something");
+        await Promise.resolve();
+        push([container("root", null)], 7);
+        await roots;
+        await alsoWaiting;
+
+        expect(sent.filter((frame) => frame.type === "containersSince")).toHaveLength(1);
+    });
+
     it("asks again from the watermark it last applied, rather than for everything", async () => {
         const roots = loadRoots();
+        await Promise.resolve();
         push([container("root", null)], 7);
         await roots;
         sent.length = 0;
 
         await reconnect();
+        await Promise.resolve();
 
         // The window holds everything up to 7, so that is the question. Asking `0` again would be a
         // second first copy for a gap that may be one row wide.
@@ -110,14 +137,29 @@ describe("a reconnect", () => {
 
     it("asks nothing of a socket the tree was never drawn on", async () => {
         await reconnect();
+        await Promise.resolve();
 
         // Nothing has asked for a tree — an export shell, a tab that has not got past the login
         // screen — so a reconnect has nothing to bring up to date.
         expect(sent).toEqual([]);
     });
 
+    it("does not treat the first connection as a reconnect", async () => {
+        resetCopy();
+        // A read that starts before the socket is up queues its frame and marks the copy wanted; the
+        // transition it is waiting for must not then be read as "we dropped, ask again".
+        const waiting = findContainer("something");
+        await connect();
+        await Promise.resolve();
+        push([container("root", null)], 7);
+        await waiting;
+
+        expect(sent.filter((frame) => frame.type === "containersSince")).toHaveLength(1);
+    });
+
     it("keeps what it holds across the gap, so the tree does not blink", async () => {
         const roots = loadRoots();
+        await Promise.resolve();
         push([container("root", null), container("child", "root")], 7);
         await roots;
 

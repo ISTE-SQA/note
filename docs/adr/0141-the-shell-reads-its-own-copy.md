@@ -73,17 +73,34 @@ of them.
 from it, because that is what makes the map a model rather than a cache — and with the whole readable
 set in hand:
 
-| was                                                 | becomes                                             |
-| --------------------------------------------------- | --------------------------------------------------- |
-| `loadRoots` → `GET /api/containers/roots`           | the held rows with no parent                        |
-| `loadChildren` → `GET /api/containers/:id/children` | the held rows whose `parentId` is that id           |
-| `ensureContainer` → `GET /api/containers/:id`       | `containersById.get(id)`                            |
-| `findContainer` → `GET /api/containers/batch`       | `containersById.get(id)`                            |
-| `refreshAll` on reconnect                           | the catch-up, which is the same question asked once |
+| was                                                           | becomes                                             |
+| ------------------------------------------------------------- | --------------------------------------------------- |
+| `loadRoots` → `GET /api/containers/roots`                     | the held rows with no parent                        |
+| `loadChildren` → `GET /api/containers/:id/children`           | the held rows whose `parentId` is that id           |
+| `ensureContainer` → `GET /api/containers/:id`                 | `containersById.get(id)`                            |
+| `findContainer` → `GET /api/containers/batch`                 | `containersById.get(id)`                            |
+| `refreshAll` on reconnect                                     | the catch-up, which is the same question asked once |
+| `ContainerListing` → `GET /api/containers/:id/children`       | the same filter, order and keyset, over the map     |
+| `ctx.containers.children` and `.many`, handed to every plugin | the same, in the route's own shape                  |
 
-The ordering is `compareSiblings` from `@note/container-model`, which is what the server sorts by and
-what `relink` already places pushed rows with — so a level computed here lands in the order a listing
-would have returned it, because it is the same comparison.
+The tree's ordering is `compareSiblings` from `@note/container-model`, which is what the server sorts
+by and what the push already places rows with. A **listing** is the harder half, because it is ordered
+by whatever the reader chose and may be filtered by what they typed: `listChildrenPage` applies the
+rules `ContainerService.children` applies in SQL — the fractional index by default, a title read
+through a link so that a category of links is not ordered by the empty string each of them stores, a
+filter whose `%` is a character somebody typed rather than a wildcard, and a keyset whose tie-break is
+the id in whichever direction the order runs.
+
+Its one inexactness is worth stating rather than discovering. Postgres orders text under the
+database's collation; this orders it under the browser's. They agree on ASCII and can differ on
+accents and case. That is acceptable **because nothing pages across the two any more** — the copy is
+the only source, so an order need only be stable and sensible, not identical to a server's — and it
+does not apply to the default, whose column is collation `C` and therefore byte-for-byte reproducible.
+
+The ACL step has no counterpart on this side and needs none: the copy is what this account may read,
+so a child the server would have filtered out is a child that never arrived. `matchedWithinReach`,
+which drops a link from a search when its target is out of reach, falls out for the same reason — such
+a link has no displayed title here, and an empty title matches no query anybody typed.
 
 **A container that is not in the map does not exist for this reader**, and that is now a statement the
 client can make rather than a guess. It is the same statement the server would have made, arrived at
@@ -109,7 +126,8 @@ rather than narrowing it: the frame is the readable set by construction, so ther
 version of it to hand to code that holds a credential on purpose. That is right and it stays.
 
 So `ExportView` keeps an HTTP read for its one container, and it is now the **only** place in the
-shell where reading a container is a request. It is worth being plain about the shape that leaves
+shell where reading a container is a request — one call site, `ensureContainer`, reached only when
+`welcome` carried a scope. It is worth being plain about the shape that leaves
 behind: the store has two modes, and which one applies is decided by the principal, not by a
 preference. A scoped connection never asks for a copy and never receives one; it holds the single row
 it fetched.

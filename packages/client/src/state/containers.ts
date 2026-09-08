@@ -33,6 +33,22 @@ const childIds = reactive(new Map<string, string[]>());
 /** Containers with no parent: this account's own root, and the roots other people have shared. */
 const rootIds = ref<string[]>([]);
 
+/**
+ * What each container embeds, as the copy reported it (ADR 0142).
+ *
+ * **A hint about what is coming, not a fact anything renders from.** Embeds are still discovered by
+ * rendering the document that holds them, exactly as before; this only lets the shell start the
+ * embedded plugin's bundle and its document one wave earlier, before the first paint rather than
+ * after it. So a stale edge costs a wasted head start and a missing one costs nothing at all — which
+ * is what makes it safe for the server to reconcile these *after* a document is written.
+ */
+const embeds = reactive(new Map<string, string[]>());
+
+/** What this container embeds, best-effort and possibly empty. See {@link embeds}. */
+export function embedsOf(id: string): Container[] {
+    return resolve(embeds.get(id) ?? []);
+}
+
 /** Ids the user has opened in the sidebar. */
 export const expanded = reactive(new Set<string>());
 
@@ -524,6 +540,16 @@ function applyPushed(batch: SyncContainers): void {
             touched.add(row.parentId);
         }
     }
+    // `?? []` for the same reason `deletedAt` is read for truthiness: a field an older server did not
+    // send is not a statement, and this one is a hint rather than something to fail over.
+    for (const edge of batch.references ?? []) {
+        const held = embeds.get(edge.sourceContainerId);
+        if (!held) {
+            embeds.set(edge.sourceContainerId, [edge.targetContainerId]);
+        } else if (!held.includes(edge.targetContainerId)) {
+            held.push(edge.targetContainerId);
+        }
+    }
     for (const id of batch.removed) {
         // Not permission-filtered by the server, because there is no row left to check one against
         // (ADR 0125). A window acts on the ids it holds and ignores the rest.
@@ -599,6 +625,7 @@ export function resetCopy(): void {
     rootIds.value = [];
     expanded.clear();
     outOfReach.clear();
+    embeds.clear();
     watermark.value = 0;
     copyComplete.value = false;
     rootsLoaded.value = false;

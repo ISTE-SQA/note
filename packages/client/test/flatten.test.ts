@@ -56,7 +56,16 @@ function container(id: string, parentId: string | null, extra: Partial<Container
 /** Pushes rows at the store, and says whether that is all of them. */
 function push(rows: Container[], complete = true): void {
     for (const listener of socket.listeners) {
-        listener({ channel: "sync", type: "containers", rows, removed: [], documents: [], watermark: 1, complete });
+        listener({
+            channel: "sync",
+            type: "containers",
+            rows,
+            removed: [],
+            documents: [],
+            references: [],
+            watermark: 1,
+            complete
+        });
     }
 }
 

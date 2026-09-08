@@ -1,4 +1,4 @@
-import type { Container, FirstCopy, SyncContainers } from "@note/protocol";
+import type { Container, ContainerReference, FirstCopy, SyncContainers } from "@note/protocol";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 import type { ChangeFeed } from "../containers/changes.js";
 import type { ContainerService, ContainerChangeEvent } from "../containers/service.js";
@@ -258,7 +258,17 @@ export class ContainerPush {
 
             for (const [index, batch] of chunk(page.rows, rowsPerFrame).entries()) {
                 const lastOfPage = index === Math.ceil(page.rows.length / rowsPerFrame) - 1;
-                connection.sendRaw(this.frame({ rows: batch, watermark, complete: last && lastOfPage }));
+                connection.sendRaw(
+                    this.frame({
+                        rows: batch,
+                        // On the first frame of the page rather than spread across its frames: the
+                        // edges are a hint (ADR 0142) and a receiver keyed by source id does not care
+                        // which frame carried them, so splitting them would be work for nothing.
+                        ...(index === 0 && { references: page.references }),
+                        watermark,
+                        complete: last && lastOfPage
+                    })
+                );
                 sent += batch.length;
                 // After the frame, not before it: what is being bounded is what is in flight.
                 if (!(await acknowledged(connection, quiet, this.log, "containers"))) {
@@ -268,7 +278,7 @@ export class ContainerPush {
             // A page with nothing in it still has to be answered, or a reader with nothing readable
             // waits for a `complete` that never comes.
             if (page.rows.length === 0) {
-                connection.sendRaw(this.frame({ rows: [], watermark, complete: last }));
+                connection.sendRaw(this.frame({ rows: [], references: page.references, watermark, complete: last }));
             }
             /*
              * And what those containers hold (ADR 0140) — a page at a time, behind the rows.
@@ -402,6 +412,7 @@ export class ContainerPush {
         rows: Container[];
         removed?: string[];
         documents?: { containerId: string; kind: "content" | "tree" }[];
+        references?: ContainerReference[];
         watermark: number;
         complete: boolean;
     }): SyncContainers {
@@ -411,6 +422,7 @@ export class ContainerPush {
             rows: parts.rows,
             removed: parts.removed ?? [],
             documents: parts.documents ?? [],
+            references: parts.references ?? [],
             watermark: parts.watermark,
             complete: parts.complete
         };

@@ -64,7 +64,16 @@ function container(id: string, parentId: string | null): Container {
 
 function push(rows: Container[], watermark: number, complete = true): void {
     for (const listener of listeners) {
-        listener({ channel: "sync", type: "containers", rows, removed: [], documents: [], watermark, complete });
+        listener({
+            channel: "sync",
+            type: "containers",
+            rows,
+            removed: [],
+            documents: [],
+            references: [],
+            watermark,
+            complete
+        });
     }
 }
 

@@ -8,7 +8,7 @@ import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
-import { containersById, findContainer } from "@/state/containers";
+import { containersById, embedsOf, findContainer } from "@/state/containers";
 import { registerContainerInstance } from "@/state/container-instances";
 import {
     containerTypeFor,
@@ -162,7 +162,24 @@ const registration = computed(() => (coreView.value ? undefined : containerTypeF
  */
 watch(
     () => (coreView.value ? undefined : container.value?.type),
-    (type) => prioritisePluginFor(type),
+    (type) => {
+        prioritisePluginFor(type);
+        /*
+         * **And the plugins this page's embeds will need** (ADR 0142).
+         *
+         * The bundle an embed needs is usually the long pole, not its content: a document embedding a
+         * drawing waits for the excalidraw bundle, and nothing used to start fetching it until the
+         * document had been parsed and the embed discovered. The copy already carries both halves of
+         * the answer — which containers this one embeds, and what type each of them is — so the wait
+         * can begin at the same moment as the document's own.
+         *
+         * Costs nothing when it is wrong: a stale edge starts a bundle that is either already loaded
+         * or would have been loaded a moment later anyway.
+         */
+        for (const embedded of embedsOf(props.containerId)) {
+            prioritisePluginFor(embedded.type);
+        }
+    },
     { immediate: true }
 );
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));

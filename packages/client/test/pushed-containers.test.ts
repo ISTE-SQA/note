@@ -71,7 +71,16 @@ function container(id: string, parentId: string | null): Container {
 /** One pushed batch, exactly as the gateway relays it. */
 function push(rows: Container[], removed: string[] = []): void {
     for (const listener of listeners) {
-        listener({ channel: "sync", type: "containers", rows, removed, documents: [], watermark: 1, complete: true });
+        listener({
+            channel: "sync",
+            type: "containers",
+            rows,
+            removed,
+            documents: [],
+            references: [],
+            watermark: 1,
+            complete: true
+        });
     }
 }
 

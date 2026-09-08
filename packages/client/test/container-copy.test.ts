@@ -2,6 +2,7 @@ import {
     childrenOf,
     ensureContainer,
     findContainer,
+    embedsOf,
     listChildrenPage,
     loadRoots,
     resetCopy,
@@ -69,9 +70,18 @@ function container(id: string, parentId: string | null, extra: Partial<Container
     } as Container;
 }
 
-function push(rows: Container[], complete = true): void {
+function push(rows: Container[], complete = true, references: unknown[] = []): void {
     for (const listener of listeners) {
-        listener({ channel: "sync", type: "containers", rows, removed: [], documents: [], watermark: 1, complete });
+        listener({
+            channel: "sync",
+            type: "containers",
+            rows,
+            removed: [],
+            documents: [],
+            references,
+            watermark: 1,
+            complete
+        });
     }
 }
 
@@ -264,6 +274,45 @@ describe("a tree read out of the copy", () => {
             const page = await listChildrenPage("root", { limit: 2, after: "not-here-any-more" });
             expect(page.items).toEqual([]);
             expect(page.nextCursor).toBeNull();
+        });
+    });
+
+    /**
+     * The embed graph (ADR 0142). It is a hint: what it buys is a head start, and what it must never
+     * do is become the thing a page renders from.
+     */
+    describe("the embed graph", () => {
+        it("says what a container embeds, from the edges the copy carried", async () => {
+            const waiting = loadRoots();
+            push([container("root", null), container("page", "root"), container("drawing", "root")], true, [
+                { sourceContainerId: "page", targetContainerId: "drawing", mode: "embed", placement: null }
+            ]);
+            await waiting;
+
+            expect(embedsOf("page").map((row) => row.id)).toEqual(["drawing"]);
+        });
+
+        it("says nothing about a container nothing reported edges for", async () => {
+            const waiting = loadRoots();
+            push([container("root", null), container("plain", "root")]);
+            await waiting;
+
+            // Not "it embeds nothing" — "nobody said". A caller uses this to start work early and
+            // discovers the truth by rendering, so an empty answer costs a head start and no more.
+            expect(embedsOf("plain")).toEqual([]);
+        });
+
+        it("keeps an edge whose target has not arrived yet, and resolves it when it does", async () => {
+            const waiting = loadRoots();
+            push([container("root", null), container("page", "root")], false, [
+                { sourceContainerId: "page", targetContainerId: "late", mode: "embed", placement: null }
+            ]);
+            await waiting;
+            // Rows arrive in id order across pages, so an edge can name a container two pages away.
+            expect(embedsOf("page")).toEqual([]);
+
+            push([container("late", "root")]);
+            expect(embedsOf("page").map((row) => row.id)).toEqual(["late"]);
         });
     });
 });

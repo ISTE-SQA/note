@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { containerReferenceSchema } from "./containers.js";
 import { idSchema } from "./ids.js";
 import { blobSchema } from "./blobs.js";
 import { containerSchema, permissionLevels } from "./containers.js";
@@ -185,6 +186,17 @@ export const syncContainersSchema = z.object({
     removed: z.array(idSchema),
     /** Documents whose content moved, so a peer knows which snapshots to ask for (ADR 0124). */
     documents: z.array(z.object({ containerId: idSchema, kind: z.enum(["content", "tree"]) })),
+    /**
+     * Which of these containers embed which others (ADR 0142).
+     *
+     * Carried so that a client knows a page's embeds before it has rendered the page — and therefore
+     * which plugin bundles to start and which documents to subscribe to, one wave earlier. It is a
+     * hint and nothing depends on it: embeds are still discovered by rendering, and a stale edge
+     * costs a wasted subscribe where a missing one costs nothing.
+     *
+     * Empty rather than absent when there is nothing to say, so a receiver has one shape to read.
+     */
+    references: z.array(containerReferenceSchema),
     /**
      * Where the reader stands once this batch is applied. Kept, and sent back as `since` on the next
      * connection.

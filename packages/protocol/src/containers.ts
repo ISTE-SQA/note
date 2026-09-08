@@ -1066,6 +1066,20 @@ export const firstCopyQuerySchema = z.object({
 
 export const firstCopySchema = z.object({
     rows: z.array(containerSchema),
+    /**
+     * Which of these containers embed which others (ADR 0142), for the rows on this page.
+     *
+     * **A hint, never the authority.** A client still learns what a document embeds by rendering it;
+     * this only lets it start sooner — fetching the embedded plugin's bundle and subscribing to its
+     * document before the first paint rather than after it. The projection reconciles these edges
+     * *after* a document is written, so a just-added embed may not be here yet, and a design that
+     * treated the absence as meaningful would draw a page missing whatever the pass had not caught.
+     *
+     * Filtered on the **target** as well as the source: an edge naming a container this reader may
+     * not read is not sent, because saying it exists is the distinction `AclService.require` refuses
+     * to make. Links are absent — a link is already on the row it belongs to, as `linkTo`.
+     */
+    references: z.array(containerReferenceSchema),
     /** Present when more remain; pass it back as `after`. */
     nextCursor: idSchema.nullable(),
     /**

@@ -43,9 +43,6 @@ export const sharedWithMe: ComputedRef<Container[]> = computed(() =>
     sharedIds.value.map((id) => containersById.get(id)).filter((container) => container !== undefined)
 );
 
-/** Whether anything at all is shared with this account. The section draws itself around this. */
-export const hasShares: ComputedRef<boolean> = computed(() => sharedWithMe.value.length > 0);
-
 /**
  * The Shared section's rows, grouped by the person who shared them.
  *

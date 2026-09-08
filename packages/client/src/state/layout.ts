@@ -138,14 +138,14 @@ export const activeContainerId: ComputedRef<string | undefined> = computed(() =>
 export const layoutReady = ref(false);
 
 /**
- * The tab currently being dragged, and the flavour it rides in. Both are ephemeral shell state
- * rather than part of the document, and both are shared between the tab strip that started the drag
- * and the pane body that may end it, exactly as `components/sidebar/state.ts` does for rows.
+ * The tab currently being dragged. Ephemeral shell state rather than part of the document, shared
+ * between the tab strip that started the drag and the pane body that may end it, exactly as
+ * `components/sidebar/state.ts` does for rows.
  *
- * The ref exists *as well as* the MIME type because `dataTransfer.getData` returns nothing during
- * `dragover` — the flavour is all a drop target can see there, and the payload has to come from here.
+ * The ref exists *as well as* the drag's flavour because `dataTransfer.getData` returns nothing
+ * during `dragover` — the flavour is all a drop target can see there, and the payload has to come
+ * from here.
  */
-export const layoutTabDragType = "application/x-note-layout-tab";
 export const draggingTabId = ref<string | undefined>(undefined);
 
 // --- loading ----------------------------------------------------------------------------------------
@@ -491,30 +491,6 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
     } catch (error) {
         report("Could not save that workspace", error);
     }
-}
-
-/**
- * Un-saving a layout: it stays on the server as an ordinary open group rather than being deleted.
- *
- * Nothing in the rail reaches this by dragging any more — a tile dropped in the other half of the rail
- * used to be unpinned by the crossing, which turned "take this out of its folder" into "throw away the
- * layout the account is holding". Saving and un-saving are deliberate (ADR 0019). Pinning goes the
- * other way through {@link saveViewGroupAsPinned}, which has to *create* the row for a local group.
- */
-export async function setViewGroupPinned(id: string, pinned: boolean): Promise<void> {
-    if (pinned) {
-        await saveViewGroupAsPinned(id);
-        return;
-    }
-    await patchGroup(id, { pinned: false }, (group) => ({ ...group, pinned: false }), "Could not unpin that workspace");
-}
-
-export async function renameViewGroup(id: string, name: string): Promise<void> {
-    await patchGroup(id, { name }, (group) => ({ ...group, name }), "Could not rename that workspace");
-}
-
-export async function setViewGroupIcon(id: string, icon: string | null): Promise<void> {
-    await patchGroup(id, { icon }, (group) => ({ ...group, icon }), "Could not change that icon");
 }
 
 /**

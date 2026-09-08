@@ -65,6 +65,3 @@ export class IdempotencyStore {
         return typeof value === "string" && value.length >= 8 && value.length <= 200 ? value : undefined;
     }
 }
-
-/** How long an answer is kept, for the test that ages one out. */
-export const idempotencyRetentionMs = keepMs;

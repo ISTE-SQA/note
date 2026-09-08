@@ -1,5 +1,5 @@
 import type { ViewGroup } from "@note/protocol";
-import { computed, reactive, ref, type ComputedRef } from "vue";
+import { reactive, ref } from "vue";
 
 /**
  * The rail's own state: what is being dragged along it, and which folders are open (Note.md §6.1).
@@ -128,8 +128,6 @@ export const draggingGroupId = ref<string | undefined>(undefined);
 
 /** Which half of the rail the workspace in the air came from. See {@link railAccepts}. */
 const draggingSaved = ref<boolean | undefined>(undefined);
-
-export const railDragging: ComputedRef<boolean> = computed(() => draggingGroupId.value !== undefined);
 
 export function beginGroupDrag(event: DragEvent, group: ViewGroup): void {
     draggingGroupId.value = group.id;

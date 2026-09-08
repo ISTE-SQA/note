@@ -44,8 +44,3 @@ export function coreViewFor(type: string | undefined, mode: RenderMode): Compone
     }
     return view;
 }
-
-/** Whether the platform renders this type itself. Read by the host before it looks for a plugin. */
-export function isCoreType(type: string | undefined): boolean {
-    return type !== undefined && type in views;
-}

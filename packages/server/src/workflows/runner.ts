@@ -10,7 +10,6 @@ import {
     type PlannedNode
 } from "@note/container-model";
 import {
-    emptyGraph,
     labelColors,
     workflowGraphSchema,
     type LabelColor,
@@ -1164,9 +1163,6 @@ export class WorkflowRunner {
         return stale.length;
     }
 }
-
-/** The graph a *fresh* workflow container starts with. Exported so the create path and tests agree. */
-export const startingGraph = (): WorkflowGraph => emptyGraph();
 
 export { workflowSchemaName };
 

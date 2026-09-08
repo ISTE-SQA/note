@@ -40,7 +40,6 @@ const rootsLoading = ref(false);
 const rootsLoaded = ref(false);
 
 export const selectedContainerId = computed(() => selectedId.value);
-export const selectedContainer = computed(() => (selectedId.value ? containersById.get(selectedId.value) : undefined));
 export const rootsPending = computed(() => rootsLoading.value && !rootsLoaded.value);
 
 export const roots: ComputedRef<Container[]> = computed(() => resolve(rootIds.value));

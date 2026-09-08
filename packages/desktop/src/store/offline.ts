@@ -1,4 +1,4 @@
-import { routes, type RouteName } from "@note/protocol";
+import type { RouteName } from "@note/protocol";
 
 /**
  * What this app does with each of the platform's routes when there is no server (ADR 0108).
@@ -407,15 +407,3 @@ export function whyUnavailable(name: RouteName | undefined): string {
 export function servedFromCopy(name: RouteName | undefined): boolean {
     return name !== undefined && (offline[name] === "copy" || offline[name] === "model");
 }
-
-/**
- * The routes the copy is meant to hold, which is what a walk exists to fill.
- *
- * `model` is in it: a row reaches the database by a response being harvested on its way into the
- * cache (`projection.ts`), so a route the walk stopped fetching is a table that stops being filled.
- * Where the answer *comes from* on the way out and what has to be fetched to put it there are two
- * different questions, and this is the second one.
- */
-export const copiedRoutes: RouteName[] = (Object.keys(offline) as RouteName[])
-    .filter((name) => servedFromCopy(name) && routes[name].method === "GET")
-    .sort();

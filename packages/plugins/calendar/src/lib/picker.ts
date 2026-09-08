@@ -11,19 +11,6 @@
  * Tailwind emits them in, not the order they are written.
  */
 
-/**
- * A card over the form, in **viewport** coordinates.
- *
- * `fixed` is load-bearing: everything wearing this places itself with `left`/`top` from a
- * `getBoundingClientRect`, and before it said so the picker laid itself out *inside* the row it
- * belongs to — the month grid shoved the Ends field down the page and squeezed the time box to
- * nothing. Width and padding are the caller's, because a month grid and a list of times are not the
- * same size.
- */
-export const POPOVER_CARD =
-    "fixed z-50 rounded-[var(--radius)] border border-border bg-popover text-popover-foreground " +
-    "shadow-[0_8px_24px_rgb(0_0_0/12%)]";
-
 /** Shared by every button in a picker: no chrome of its own, and figures of equal width. */
 const CELL = "cursor-pointer border border-transparent bg-transparent font-[inherit] tabular-nums";
 

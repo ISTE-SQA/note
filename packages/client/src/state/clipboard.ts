@@ -56,10 +56,6 @@ export function copy(containerId: string): void {
     held.value = { containerId, mode: "copy" };
 }
 
-export function clearClipboard(): void {
-    held.value = undefined;
-}
-
 /** What is held, resolved through a link: pasting a link to a chat pastes the chat. */
 function subjectId(): string | undefined {
     const id = held.value?.containerId;

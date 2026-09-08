@@ -253,10 +253,6 @@ export async function allTriggers(plugins: PluginRegistry): Promise<TriggerDefin
     return [...platformTriggers, ...fromPlugins];
 }
 
-export async function findTrigger(plugins: PluginRegistry, id: string): Promise<TriggerDefinition | undefined> {
-    return (await allTriggers(plugins)).find((trigger) => trigger.id === id);
-}
-
 /**
  * Whether a subscription configured with `config` wants an occurrence carrying `payload`.
  *

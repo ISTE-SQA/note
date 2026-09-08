@@ -53,18 +53,6 @@ export interface JobPayloads {
 
 export type JobName = keyof JobPayloads;
 
-export const jobNames = [
-    "index",
-    "extract",
-    "gc",
-    "export",
-    "workflow",
-    "workflow.tick",
-    "agent.turn",
-    "agent.tick",
-    "trash"
-] as const satisfies readonly JobName[];
-
 /**
  * Prefix for every queue in Redis, so one Redis really can host a dev and a test instance side by
  * side.

@@ -71,10 +71,6 @@ export function pluginViewAcceptsEmbeds(kind: string): boolean {
     return views.get(kind)?.acceptsEmbeds === true;
 }
 
-export function isPluginViewKind(kind: string): boolean {
-    return kind !== "start";
-}
-
 function tabKind(pluginId: string, viewId: string): string {
     return `${pluginId}:${viewId}`;
 }

@@ -22,8 +22,6 @@ import { ref, watch, type Ref } from "vue";
  * empty" as "something is coming, I cannot see what yet" rather than as "nothing".
  */
 
-export const containerDragType = CONTAINER_DRAG_TYPE;
-
 /** What is being dragged right now, if the drag started in this window. */
 export const activeDrag = ref<ContainerDrag | undefined>(undefined);
 

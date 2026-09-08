@@ -191,10 +191,6 @@ export function ensureContainerTypesLoaded(): Promise<void> {
     }));
 }
 
-export function refreshContainerTypes(): Promise<void> {
-    return load();
-}
-
 /**
  * The wait before trying again, doubling to a minute. There is no cap on the *number* of attempts
  * because there is no sensible number: the registry is what the sidebar's rules are made of, and a

@@ -149,12 +149,6 @@ export function isEmpty(doc: LoroDoc): boolean {
     return columnList(doc).length === 0 && rowList(doc).length === 0;
 }
 
-/** Reads a cell's blocks without going through the whole document. */
-export function readCell(doc: LoroDoc, rowId: string, columnId: string): CellBlock[] {
-    const list = cellMap(doc).get(cellKey(rowId, columnId));
-    return list instanceof LoroMovableList ? (list.toJSON() as CellBlock[]) : [];
-}
-
 // --- structure ---------------------------------------------------------------------------------
 
 function insertColumn(doc: LoroDoc, index: number): string {

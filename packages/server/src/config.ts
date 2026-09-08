@@ -394,5 +394,3 @@ export function config(): Config {
     cached ??= loadConfig();
     return cached;
 }
-
-export const isProduction = (c: Config): boolean => c.NODE_ENV === "production";

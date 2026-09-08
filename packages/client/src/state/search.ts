@@ -20,11 +20,6 @@ export const paletteOpen: Ref<boolean> = ref(false);
 /** What the palette starts with — set when something opens it with a term already in hand. */
 export const paletteSeed: Ref<string> = ref("");
 
-export function openPalette(seed = ""): void {
-    paletteSeed.value = seed;
-    paletteOpen.value = true;
-}
-
 /**
  * The container types the instance knows about, cached for the lifetime of the tab. Search results
  * name a type and nothing else, so this is what turns `"document"` into a label and a lucide icon —

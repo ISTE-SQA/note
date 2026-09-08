@@ -1,5 +1,5 @@
 import type { WorkflowGraph, WorkflowNode } from "@note/protocol";
-import { defaultLabel, templateKeyOf, type NodeContext } from "./workflow-nodes.js";
+import { defaultLabel, type NodeContext } from "./workflow-nodes.js";
 
 /**
  * A workflow as prose (Note.md §5, ADR 0036).
@@ -78,9 +78,4 @@ export function graphToText(graph: WorkflowGraph, ctx: NodeContext): string {
     }
 
     return lines.join("\n");
-}
-
-/** The picker keys a graph uses, for a caller that wants to know what a workflow depends on. */
-export function templatesUsed(graph: WorkflowGraph): string[] {
-    return [...new Set(graph.nodes.map((node) => templateKeyOf(node)))].sort();
 }

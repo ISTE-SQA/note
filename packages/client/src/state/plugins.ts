@@ -142,7 +142,6 @@ const epochs = shallowReactive(new Map<string, number>());
 const failures = shallowRef<PluginFailure[]>([]);
 const status = ref<PluginRegistryStatus>("idle");
 
-export const pluginFailures: ComputedRef<PluginFailure[]> = computed(() => failures.value);
 export const pluginRegistryStatus: ComputedRef<PluginRegistryStatus> = computed(() => status.value);
 export const loadedPlugins: ComputedRef<PluginRuntime[]> = computed(() =>
     [...loaded.values()].map((entry) => entry.runtime)
@@ -150,21 +149,6 @@ export const loadedPlugins: ComputedRef<PluginRuntime[]> = computed(() =>
 
 export function containerTypeFor(type: string | undefined): RegisteredContainerType | undefined {
     return type === undefined ? undefined : byContainerType.get(type);
-}
-
-/**
- * Whether the plugin that owns this type draws it at all.
- *
- * A property check, never a call: `render` is plugin code and this is asked while deciding what a
- * click means. It answers the one question the shell cannot settle from the manifest — a `structural`
- * type is a place in the tree, and *some* places (a directory) have a listing worth opening while
- * others (a calendar's month, a wiki's file drawer) have nothing but their children.
- *
- * `false` until the plugin's bundle is loaded, which is the safe way round: opening falls back to
- * revealing the container in the tree, which is where it was before any of this.
- */
-export function hasView(type: string | undefined): boolean {
-    return containerTypeFor(type)?.impl.render !== undefined;
 }
 
 /**

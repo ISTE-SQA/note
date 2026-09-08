@@ -360,3 +360,155 @@ export function formatBytes(bytes: number): string {
     }
     return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
+
+/**
+ * Where a pass stands, as one word.
+ *
+ * `BackfillProgress.state` is nearly this and not quite, and the gap is what somebody watching the
+ * panel actually complained about. Two of its five values cover more than one situation:
+ *
+ * - **`running` covers a pass that has not begun.** `Backfill.start` reports `running` with every
+ *   counter at zero and no `phase` — nothing has been asked of the server yet — and every line the
+ *   panel drew was written for a pass that is already moving. So the moment after somebody chooses
+ *   "Everything" they see a heading, "0 copied", no bar, and no sentence, which is indistinguishable
+ *   from a setting that did nothing at all.
+ * - **`idle` covers a machine that has never copied and one that stopped half way.** The first has
+ *   nothing to say and the second has a reason, and telling them apart is `finishedAt`.
+ */
+export type CopyStage = "never" | "starting" | "copying" | "waiting" | "done" | "stopped" | "failed";
+
+/** What the panel draws for one pass: a word, a sentence, and whether there is a bar to draw at all. */
+export interface CopyStatus {
+    stage: CopyStage;
+    /**
+     * Whether anything is moving. The bar is drawn only when it is — a bar at 100% is a picture of a
+     * copy that is *still going* and has nearly finished, which is exactly the wrong thing to leave on
+     * screen for one that has finished. The finished state is a sentence.
+     */
+    moving: boolean;
+    /** For the corner of the header, where the counts go while there are counts. */
+    label: string;
+    /** The sentence, always present, whatever the stage. */
+    headline: string;
+    /** What it is doing at this moment, or what it did — when there is anything to add. */
+    detail?: string;
+}
+
+const phaseWords: Record<NonNullable<BackfillProgress["phase"]>, string> = {
+    registry: "Copying the plugin registry.",
+    changes: "Reading what has changed since the last pass.",
+    walking: "Walking the tree — this is the first pass on this machine, and it copies everything.",
+    shares: "Copying a folder somebody has just shared."
+};
+
+function stageOf(progress: BackfillProgress): CopyStage {
+    switch (progress.state) {
+        case "failed":
+            return "failed";
+        case "waiting":
+            return "waiting";
+        case "done":
+            return "done";
+        case "idle":
+            // A pass that ended without finishing left a `finishedAt` and usually a reason; one that
+            // has never run left neither.
+            return progress.finishedAt ? "stopped" : "never";
+        case "running":
+            // Nothing discovered and nothing copied is a pass in the seconds before its first answer
+            // comes back. It is a real state, it lasts as long as a round trip to the server, and it
+            // is the one somebody is looking at when they have just switched this on.
+            return progress.discovered === 0 && progress.containers === 0 ? "starting" : "copying";
+    }
+}
+
+/**
+ * The panel's whole account of one pass (ADR 0041), in words rather than in a bar.
+ *
+ * Here rather than in the component because these are the sentences, and the sentences are the
+ * feature: "a full progress bar" was the entire report a finished copy gave, which says *nearly done*
+ * to anybody who has not been told to read it as *done*. A function can be tested against a state; a
+ * template cannot.
+ *
+ * `now` is passed in so the countdown a waiting pass shows is a subtraction rather than a clock read
+ * — the same reason `desktop/survival` takes one.
+ */
+export function describeCopy(progress: BackfillProgress | undefined, now: number = Date.now()): CopyStatus | undefined {
+    if (!progress) {
+        return undefined;
+    }
+    const stage = stageOf(progress);
+    const copied = `${progress.containers} ${progress.containers === 1 ? "container" : "containers"}`;
+    const size = progress.bytes > 0 ? `, ${formatBytes(progress.bytes)}` : "";
+
+    switch (stage) {
+        case "never":
+            return {
+                stage,
+                moving: false,
+                label: "not started",
+                headline: "Nothing has been copied yet.",
+                detail: "A pass starts when the app has a signed-in window, and then every few hours."
+            };
+        case "starting":
+            return {
+                stage,
+                moving: true,
+                label: "starting…",
+                // Said out loud, because the first thing a pass does is ask a question and wait for
+                // the answer, and a panel that says nothing during it reads as a panel that is broken.
+                headline: "Starting — asking the server what this account can read.",
+                ...(progress.phase && { detail: phaseWords[progress.phase] })
+            };
+        case "copying": {
+            const at = progress.current?.title ? ` Now at “${progress.current.title}”.` : "";
+            return {
+                stage,
+                moving: true,
+                label: "copying",
+                headline: "Copying from the server.",
+                ...(progress.phase && { detail: `${phaseWords[progress.phase]}${at}` })
+            };
+        }
+        case "waiting": {
+            const seconds = progress.resumesAt
+                ? Math.max(0, Math.round((Date.parse(progress.resumesAt) - now) / 1000))
+                : undefined;
+            return {
+                stage,
+                moving: true,
+                label: "waiting",
+                headline: progress.message ?? "Waiting for the server's rate limit.",
+                ...(seconds !== undefined && { detail: `Resuming in ${seconds}s.` })
+            };
+        }
+        case "done": {
+            // What the pass did, not what the machine holds — the usage line above already says that,
+            // and after an incremental pass the two are wildly different numbers.
+            const did = progress.containers === 0 ? "Nothing had changed." : `${copied}${size} arrived.`;
+            const at = progress.finishedAt ? ` at ${new Date(progress.finishedAt).toLocaleTimeString()}` : "";
+            return {
+                stage,
+                moving: false,
+                label: "up to date",
+                headline: "Finished — everything this account can read is on this machine.",
+                detail: `${did} Last checked${at}; it checks again when the app starts, and every few hours.`
+            };
+        }
+        case "stopped":
+            return {
+                stage,
+                moving: false,
+                label: "stopped",
+                headline: progress.message ?? "Stopped part way. It carries on from here next time.",
+                ...(progress.containers > 0 && { detail: `${copied}${size} arrived before it stopped.` })
+            };
+        case "failed":
+            return {
+                stage,
+                moving: false,
+                label: "failed",
+                headline: progress.message ?? "The last pass could not finish.",
+                detail: "It is tried again when the app starts, and every few hours."
+            };
+    }
+}

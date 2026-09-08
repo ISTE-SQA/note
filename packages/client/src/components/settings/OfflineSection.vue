@@ -4,6 +4,7 @@ import { Progress } from "@note/ui/progress";
 import { Label } from "@note/ui/label";
 import { NumberInput } from "@note/ui/number-input";
 import {
+    describeCopy,
     formatBytes,
     loadOfflineState,
     loadOutbox,
@@ -159,36 +160,18 @@ const receivingCount = computed(() => {
 });
 
 /**
- * The state under the receiving bar, in the words of whatever it is actually doing.
+ * Where the copy stands, in words — the half of this panel that was missing.
  *
- * `waiting` is the one worth spelling out: the walk spends the server's rate-limit budget and then
- * has to sit out the rest of the minute, which looks exactly like a stall unless it says so.
+ * Two states had nothing to say and both of them matter. A pass that has just been **started**
+ * reports `running` with every counter at zero, so the panel drew a heading, "0 copied" and an empty
+ * space for as long as the first request took; and a pass that has **finished** drew a bar at 100%,
+ * which is a picture of a copy that is nearly done rather than one that is. See `describeCopy`, which
+ * owns the sentences and is tested against each state.
+ *
+ * `now` is a dependency on purpose: the waiting countdown ticks off the same second timer the restore
+ * progress uses, so the number moves rather than sitting where the last poll left it.
  */
-const receivingNote = computed(() => {
-    const progress = backfill.value;
-    if (mode.value !== "all" || !progress) {
-        return undefined;
-    }
-    if (progress.state === "waiting" && progress.resumesAt) {
-        return `${progress.message ?? "Waiting."} Resuming in ${countdown.value}s.`;
-    }
-    if (progress.state === "done") {
-        return "Everything this account can read is on this machine. It checks again when the app starts, and every few hours.";
-    }
-    if (progress.state === "running") {
-        const phase = {
-            registry: "Copying the plugin registry.",
-            changes: "Reading what has changed since the last pass.",
-            walking: "Walking the tree — this is the first pass on this machine, and it copies everything.",
-            shares: "Copying a folder somebody has just shared."
-        }[progress.phase ?? "changes"];
-        // The container, when the app is new enough to name one. A title moving is what says a walk
-        // over tens of thousands of rows is progressing rather than stuck on one of them.
-        const at = progress.current?.title ? ` Now at “${progress.current.title}”.` : "";
-        return progress.phase ? `${phase}${at}` : undefined;
-    }
-    return progress.message;
-});
+const copyStatus = computed(() => (mode.value === "all" ? describeCopy(backfill.value, now.value) : undefined));
 
 /**
  * How fast it is going, from the poll rather than from a field.
@@ -407,12 +390,14 @@ const pluginCopyNote = computed(() => {
     return "Fetching the parts of each plugin that are loaded on demand, before they are needed.";
 });
 
-/** Seconds until a waiting pass resumes, ticked so the number moves rather than sitting there. */
+/**
+ * The second hand this panel reads its own clock from.
+ *
+ * Three things count against it: a waiting pass counting down to its resume, a restore counting down
+ * to the same thing, and the minute a finished send is announced for. `describeCopy` takes it as an
+ * argument rather than reading `Date.now()` itself, which is what makes those sentences testable.
+ */
 const now = ref(Date.now());
-const countdown = computed(() => {
-    const at = backfill.value?.resumesAt;
-    return at ? Math.max(0, Math.round((Date.parse(at) - now.value) / 1000)) : 0;
-});
 
 /**
  * The other direction (ADR 0043): what this machine still owes the server.
@@ -423,9 +408,24 @@ const countdown = computed(() => {
  */
 const sendHighWater = ref(0);
 const sendRemaining = computed(() => outboxCount.value.waiting + outboxCount.value.failed);
+/**
+ * What the batch that has just finished was, and when — so the send can say it is done.
+ *
+ * The receiving side had this problem and had it worse; this side had it invisibly. `sendHighWater`
+ * resets the moment the queue empties, which takes the whole block off the screen, so the last thing
+ * anybody saw of a send was a bar part way along and then nothing. Held for a minute rather than for
+ * ever, because "your changes went" is news and the standing fact is the empty queue.
+ */
+const sentAt = ref<{ count: number; at: number } | undefined>(undefined);
+const justSent = computed(() =>
+    sentAt.value && now.value - sentAt.value.at < 60_000 ? { count: sentAt.value.count } : undefined
+);
 watch(
     sendRemaining,
-    (remaining) => {
+    (remaining, before) => {
+        if (remaining === 0 && (before ?? 0) > 0 && outboxCount.value.failed === 0) {
+            sentAt.value = { count: sendHighWater.value, at: Date.now() };
+        }
         sendHighWater.value = remaining === 0 ? 0 : Math.max(sendHighWater.value, remaining);
     },
     { immediate: true }
@@ -688,19 +688,45 @@ const options = [
             setting like that with no measure under it is indistinguishable from one that does
             nothing, which is exactly how the missing walk went unnoticed for as long as it did.
         -->
-        <div v-if="receiving || sending" class="flex flex-col gap-4" data-testid="offline-transfer">
+        <div v-if="receiving || sending || justSent" class="flex flex-col gap-4" data-testid="offline-transfer">
             <div v-if="receiving" class="flex flex-col gap-1.5" data-testid="offline-receiving">
                 <div class="flex items-baseline justify-between gap-3 text-sm">
                     <span class="font-medium">Copying from the server</span>
-                    <!-- One string rather than three adjacent templates: Vue collapses the
+                    <!-- The counts while there is something to count, and the stage's own word when
+                         there is not: a corner reading "0 copied" is what a pass in its first second
+                         and a pass that has just finished both used to show.
+                         One string rather than three adjacent templates: Vue collapses the
                          whitespace between them, so the separators came out as "9677· 48 MB". -->
-                    <span class="text-xs text-muted-foreground tabular-nums">{{ receivingCount }}</span>
+                    <span class="text-xs text-muted-foreground tabular-nums" data-testid="offline-receiving-count">{{
+                        copyStatus?.moving && receiving.total ? receivingCount : copyStatus?.label
+                    }}</span>
                 </div>
-                <!-- No bar without a denominator: nothing has been discovered yet, and a bar drawn
-                     against nothing is worse than no bar at all. -->
-                <Progress v-if="receiving.percent !== undefined" :model-value="receiving.percent" />
-                <p v-if="receivingNote" class="text-xs text-muted-foreground">
-                    {{ receivingNote }}
+                <!--
+                    The sentence, always. It is the thing that was missing: a stage with no numbers
+                    drew nothing at all, so switching the setting on and waiting for the first answer
+                    looked exactly like a setting that did nothing.
+                -->
+                <p
+                    v-if="copyStatus"
+                    class="text-sm"
+                    :class="copyStatus.stage === 'failed' ? 'text-destructive' : 'text-foreground'"
+                    :data-stage="copyStatus.stage"
+                    data-testid="offline-receiving-status"
+                >
+                    {{ copyStatus.headline }}
+                </p>
+                <!-- Only while something is moving, and only with a denominator. A bar at 100% is a
+                     picture of a copy that is nearly done; a copy that *is* done says so above. -->
+                <Progress
+                    v-if="copyStatus?.moving && receiving.percent !== undefined"
+                    :model-value="receiving.percent"
+                />
+                <p
+                    v-if="copyStatus?.detail"
+                    class="text-xs text-muted-foreground"
+                    data-testid="offline-receiving-detail"
+                >
+                    {{ copyStatus.detail }}
                 </p>
             </div>
 
@@ -719,6 +745,16 @@ const options = [
                     {{ sending.failed }} could not be sent. They are listed below.
                 </p>
             </div>
+
+            <!--
+                And the other direction saying it is finished, which it never did: the block simply
+                vanished when the queue emptied, so the last thing anybody saw of a send was a bar
+                part way along. Kept for a minute, because it is news rather than a standing fact.
+            -->
+            <p v-if="!sending && justSent" class="text-sm" data-testid="offline-sending-done">
+                Everything this machine had queued has been sent — {{ justSent.count }}
+                {{ justSent.count === 1 ? "change" : "changes" }}.
+            </p>
         </div>
 
         <!--

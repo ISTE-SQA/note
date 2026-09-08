@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import type { ChangeFeed } from "../src/containers/changes.js";
+import type { Logger } from "../src/logger.js";
+import { ContainerPush } from "../src/ws/containers.js";
+import type { Connection } from "../src/ws/gateway.js";
+
+/**
+ * The push's own bound (M3, the 2026-09-08 protocol review), without a socket.
+ *
+ * A catch-up is dispatched outside the socket's ordered chain, which is what stops a first copy
+ * holding somebody's keystroke behind it — and also meant nothing counted them. One connection
+ * sending `containersSince` in a loop bought a full readable-set descent and a page of permission
+ * resolution per copy, all at once, on the one read path that leaves the HTTP rate limiter behind on
+ * purpose.
+ *
+ * The feed is faked because what is being tested is *how many of it run*, not what it answers.
+ */
+const log = { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as unknown as Logger;
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function connection(): Connection {
+    return {
+        principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
+        socket: { readyState: 1, OPEN: 1 },
+        sendRaw: () => {}
+    } as unknown as Connection;
+}
+
+/** A feed whose first copy can be held open, so a second frame arrives while the first is running. */
+function feed(asked: string[], held: Promise<void>): ChangeFeed {
+    return {
+        firstCopy: async () => {
+            asked.push("everything");
+            await held;
+            return { rows: [], nextCursor: null, now: 1 };
+        },
+        since: async (_userId: string, watermark: number) => {
+            asked.push(`since:${watermark}`);
+            return { rows: [], removed: [], documents: [], watermark, now: 1, complete: true };
+        }
+    } as unknown as ChangeFeed;
+}
+
+describe("a peer that asks to be caught up more than once", () => {
+    it("runs one at a time, and answers the newest rather than every one it overtook", async () => {
+        const asked: string[] = [];
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const push = new ContainerPush({} as never, feed(asked, held), {} as never, {} as never, log);
+        const peer = connection();
+
+        const first = push.catchUp(peer, 0);
+        await tick();
+        expect(asked).toEqual(["everything"]);
+
+        // Two more while the first is still going.
+        const second = push.catchUp(peer, 5);
+        const third = push.catchUp(peer, 7);
+        await tick();
+        expect(asked).toEqual(["everything"]);
+
+        release();
+        await Promise.all([first, second, third]);
+
+        /*
+         * **Superseded, not queued.** A catch-up is a question about where the reader stands *now*,
+         * so the newest frame is the only one worth answering and the one it overtook is answered by
+         * it — a watermark of 5 is contained in the answer to 7. Queueing them would have made a
+         * client's own loop the thing that decides how much work this process does.
+         */
+        expect(asked).toEqual(["everything", "since:7"]);
+    });
+
+    it("takes the next one normally once the last has finished", async () => {
+        // The bound must not be a latch: a copy that ends leaves the connection able to ask again,
+        // which is what a desktop does when its offline setting changes mid-connection (ADR 0140).
+        const asked: string[] = [];
+        const push = new ContainerPush({} as never, feed(asked, Promise.resolve()), {} as never, {} as never, log);
+        const peer = connection();
+
+        await push.catchUp(peer, 0);
+        await push.catchUp(peer, 3);
+
+        expect(asked).toEqual(["everything", "since:3"]);
+    });
+});

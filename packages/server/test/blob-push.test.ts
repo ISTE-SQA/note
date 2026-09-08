@@ -252,3 +252,63 @@ describe("sending the bytes a copy asked for", () => {
         expect(decodeBinaryFrame(binary[0]!)!.header).toMatchObject({ blobId: second, last: true });
     });
 });
+
+/**
+ * **One frame's files at a time, per connection** (M3, the 2026-09-08 protocol review).
+ *
+ * A copy asks for eight files and asks again as each arrives, so a fetch landing while another is
+ * streaming is the ordinary case rather than abuse — they queue. What nothing counted before was how
+ * many could run *beside* each other: a client sending fetch frames in a loop had that many reads of
+ * the object store open at once, all writing 256 KiB pieces into one send buffer, on the read path
+ * that has left the HTTP rate limiter behind on purpose.
+ */
+describe("what bounds a peer that keeps asking", () => {
+    const pairs = Array.from({ length: 9 }, (_, index) => ({
+        blobId: `019f0000-0000-7000-8000-00000000010${index}`,
+        containerId: container
+    }));
+
+    it("runs one fetch frame at a time and answers the rest past the bound", async () => {
+        const { connection, json } = peer();
+        let opened = 0;
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+
+        const push = new BlobPush(
+            service({
+                openContent: async () => {
+                    opened += 1;
+                    await held;
+                    return {
+                        body: Readable.from([Buffer.from("x")]),
+                        contentType: "image/png",
+                        disposition: "inline",
+                        status: 200 as const,
+                        contentLength: 1
+                    };
+                }
+            }),
+            log
+        );
+
+        const frames = pairs.map((pair) =>
+            push.serve(connection, { channel: "sync", type: "blobFetch", items: [pair] })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        // One read of the store, however many frames arrived.
+        expect(opened).toBe(1);
+        // And the ninth, which is past what may wait, was *told* rather than dropped: the asker holds
+        // a slot of its own queue per pair and frees it on an answer, so silence would be a stall.
+        expect(json.filter((frame) => frame.type === "blobMissing")).toEqual([
+            { channel: "sync", type: "blobMissing", blobId: pairs[8]!.blobId, containerId: container }
+        ]);
+
+        release();
+        await Promise.all(frames);
+        // The eight that were let in all ran, in their turn.
+        expect(opened).toBe(8);
+    });
+});

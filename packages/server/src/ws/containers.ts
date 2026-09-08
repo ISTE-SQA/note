@@ -66,6 +66,25 @@ export class ContainerPush {
      */
     private readonly wantsBlobs = new WeakSet<Connection>();
 
+    /**
+     * Connections with a catch-up running, and the one frame allowed to wait behind it (M3, the
+     * 2026-09-08 protocol review).
+     *
+     * A catch-up is dispatched outside the socket's ordered chain, which is what keeps a first copy
+     * from holding a keystroke behind it — and also meant nothing counted them. One connection
+     * sending the frame in a loop bought a full `readableIds` descent, a page of `resolveMany` and a
+     * listing query per page, per copy, all at once, on the one read path that has left the HTTP rate
+     * limiter behind on purpose.
+     *
+     * So: one running, and at most one waiting. **Superseded rather than queued** — a copy is a
+     * question about where the reader stands *now*, so the newest frame is the only one worth
+     * answering and the ones it overtook are answered by it. That keeps the legitimate re-ask
+     * working (turning "Everything" on mid-connection asks again, ADR 0140) without letting a client
+     * stack copies up.
+     */
+    private readonly running = new WeakSet<Connection>();
+    private readonly waiting = new WeakMap<Connection, { since: number; blobs: boolean }>();
+
     constructor(
         private readonly registry: ConnectionRegistry,
         private readonly feed: ChangeFeed,
@@ -82,8 +101,34 @@ export class ContainerPush {
      * Runs outside the socket's ordered chain (see `gateway.ts`): it is minutes of work for a first
      * copy, and a heartbeat, a subscribe or an edit must not queue behind it. Nothing it does depends
      * on the order of other frames — every batch is an upsert keyed by id.
+     *
+     * One at a time per connection, with the newest frame superseding whatever was waiting — see
+     * {@link running}. Outside the chain is not outside a bound.
      */
     async catchUp(connection: Connection, since: number, blobs = false): Promise<void> {
+        if (this.running.has(connection)) {
+            this.waiting.set(connection, { since, blobs });
+            return;
+        }
+        this.running.add(connection);
+        try {
+            await this.run(connection, since, blobs);
+            for (;;) {
+                const next = this.waiting.get(connection);
+                if (!next) {
+                    return;
+                }
+                this.waiting.delete(connection);
+                await this.run(connection, next.since, next.blobs);
+            }
+        } finally {
+            this.running.delete(connection);
+            this.waiting.delete(connection);
+        }
+    }
+
+    /** One catch-up, from the frame that asked for it. Bounded by {@link catchUp}, never called raw. */
+    private async run(connection: Connection, since: number, blobs: boolean): Promise<void> {
         const userId = connection.principal.userId;
         const started = Date.now();
         let sent: number;

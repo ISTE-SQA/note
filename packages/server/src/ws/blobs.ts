@@ -71,7 +71,27 @@ const bytesPerFrame = 256 * 1024;
  */
 const largestPushedBytes = 64 * 1024 * 1024;
 
+/**
+ * Fetch frames allowed to wait behind the one being served, per connection (M3, the 2026-09-08
+ * protocol review).
+ *
+ * A copy asks for eight files and asks again as each arrives, so a second frame landing while the
+ * first is still streaming is the ordinary case rather than abuse — which is why these queue instead
+ * of being refused. What they must not do is run *beside* each other: nothing counted them before,
+ * so a client that sent fetch frames in a loop had that many object-store reads open at once, each
+ * writing 256 KiB pieces into the same send buffer.
+ *
+ * Eight is well above what the shipped copy can have outstanding (it asks in batches of eight and
+ * holds at most eight files) and far below anything that costs this process memory, since a waiting
+ * frame is a list of ids.
+ */
+const queuedFramesPerConnection = 8;
+
 export class BlobPush {
+    /** The fetch frame being served on each connection, and what is queued behind it. */
+    private readonly serving = new WeakMap<Connection, Promise<void>>();
+    private readonly queued = new WeakMap<Connection, number>();
+
     constructor(
         private readonly blobs: BlobService,
         private readonly log: Logger
@@ -128,11 +148,47 @@ export class BlobPush {
      * the other side, to save nothing at all. What bounds the wait for everything else on this socket
      * is the chunk, not the file.
      *
-     * Nothing is queued here. A peer that has asked for eight files and is sent eight files asks for
-     * eight more; a peer that disconnects half way through one asks for it again on the next
-     * connection, because it never wrote a partial file down.
+     * A peer that has asked for eight files and is sent eight files asks for eight more; a peer that
+     * disconnects half way through one asks for it again on the next connection, because it never
+     * wrote a partial file down.
+     *
+     * **The frames themselves are serialised**, and only the frames: a fetch arriving while one is
+     * streaming waits for it rather than opening a second read of the store beside it, and past
+     * {@link queuedFramesPerConnection} waiting frames the rest are answered `blobMissing` so the
+     * asker's own queue keeps moving.
      */
     async serve(connection: Connection, request: SyncBlobFetch): Promise<void> {
+        const waiting = this.queued.get(connection) ?? 0;
+        if (waiting >= queuedFramesPerConnection) {
+            // Told, not dropped. The asker holds a slot of its own queue per pair it has asked for
+            // and frees it on an answer; silence here would be that slot held until the connection
+            // ends, which is the shape of stall ADR 0140 exists to avoid.
+            for (const item of request.items) {
+                connection.sendRaw({
+                    channel: "sync",
+                    type: "blobMissing",
+                    blobId: item.blobId,
+                    containerId: item.containerId
+                });
+            }
+            return;
+        }
+
+        this.queued.set(connection, waiting + 1);
+        const mine = (this.serving.get(connection) ?? Promise.resolve())
+            .then(() => this.stream(connection, request))
+            .catch((error: unknown) => {
+                this.log.warn({ err: error }, "a file push did not finish");
+            })
+            .finally(() => {
+                this.queued.set(connection, (this.queued.get(connection) ?? 1) - 1);
+            });
+        this.serving.set(connection, mine);
+        return mine;
+    }
+
+    /** One fetch frame's files, in order. Serialised per connection by {@link serve}. */
+    private async stream(connection: Connection, request: SyncBlobFetch): Promise<void> {
         const quiet: Quiet = { since: 0 };
         for (const item of request.items) {
             if (connection.socket.readyState !== connection.socket.OPEN) {

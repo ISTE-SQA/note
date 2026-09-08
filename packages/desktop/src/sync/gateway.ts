@@ -7,7 +7,9 @@ import {
     encodeBinaryFrame,
     encodeVersion,
     decodeVersion,
+    containerSchema,
     type ClientMessage,
+    type Container,
     type DocKind,
     type SyncBlobs,
     type SyncContainers,
@@ -86,6 +88,10 @@ const openTimeoutMs = 10_000;
 const nudgeFloorMs = 2_000;
 /** How many frames written with no server are kept for it. See {@link SyncGateway.holdForServer}. */
 const heldLimit = 50;
+/** The protocol's own cap on the `want` hint, repeated here because this merges several windows'. */
+const wantCap = 64;
+/** Rows per frame when this machine answers a copy itself. The server's own batch size (ADR 0137). */
+const localBatch = 200;
 
 export interface GatewayOptions {
     session: Session;
@@ -124,6 +130,20 @@ export interface GatewayOptions {
         /** Where the copy stands. `0` means it holds nothing and wants everything. */
         since(): number;
         apply(batch: SyncContainers): Promise<void>;
+        /**
+         * Every container this machine holds, for answering a window when there is no server.
+         *
+         * **The half ADR 0141 needs and did not have.** The shell reads containers out of a store of
+         * its own now, and the only thing that fills that store is the push — which comes from the
+         * server. In a browser that is the whole truth; here it is exactly wrong, because this
+         * process is holding the copy the window is meant to be reading. Without this a desktop
+         * window reloaded with no server waits for a frame that cannot come and draws an empty tree,
+         * on a machine with the whole workspace on its disk.
+         *
+         * So the same answer ADR 0042 gives a subscribe: the frames the server would have sent, sent
+         * from here, with nothing in the window able to tell the difference.
+         */
+        held?(): Promise<Container[]>;
     };
     /**
      * The copy's end of the file push (ADR 0140).
@@ -165,6 +185,30 @@ interface Downstream {
     clientId: string | undefined;
     /** `containerId|kind` for everything this window is watching. */
     subscriptions: Set<string>;
+    /**
+     * The copy this window has asked for and not yet been sent (ADR 0137, 0141), if any.
+     *
+     * A window asks **once per connection** and then waits, which means the one frame carrying that
+     * question is the only one there will ever be. It used to be forwarded like anything else — and
+     * dropped like anything else when there was no server to forward it to, which is the state this
+     * process is in for the first second of every launch: the window is welcomed *locally* and at
+     * once, on purpose (see `fromWindowJson`), while the socket to the server is still being dialled.
+     *
+     * So the shell asked, nothing carried it, and nothing ever asked again. The sidebar drew the
+     * handful of rows the request's `want` hint had pulled ahead and stopped, for the life of that
+     * window, with no error anywhere.
+     */
+    wants: { since: number; want: string[] } | undefined;
+    /**
+     * Whether {@link wants} has already been answered out of this machine's own copy.
+     *
+     * **The local answer is provisional and the request stays open.** A copy is what this machine
+     * holds, which is not what the account can read: a container made on the server a moment ago is
+     * in neither. So the window is given the copy so that it can draw something, and the question
+     * stays on the list for the server — which is what makes the difference arrive when there is one
+     * again. This flag is only so the copy is not sent again on every rung of the retry ladder.
+     */
+    answeredLocally: boolean;
 }
 
 const docKey = (containerId: string, kind: DocKind): string => `${containerId}|${kind}`;
@@ -280,7 +324,14 @@ export class SyncGateway {
     // --- the window side --------------------------------------------------------------------------
 
     private accept(socket: WebSocket): void {
-        const window: Downstream = { socket, token: undefined, clientId: undefined, subscriptions: new Set() };
+        const window: Downstream = {
+            socket,
+            token: undefined,
+            clientId: undefined,
+            subscriptions: new Set(),
+            wants: undefined,
+            answeredLocally: false
+        };
         this.windows.add(window);
         socket.binaryType = "nodebuffer";
 
@@ -457,6 +508,25 @@ export class SyncGateway {
          * The window's `Connection` queues frames until its socket is welcomed. This is the same peer
          * doing the same thing for the same reason.
          */
+        /*
+         * **A window's request for the copy is kept until there is somewhere to send it.**
+         *
+         * The shell asks once per connection and then waits for frames, so this is not a feed and
+         * dropping it is not a dropped frame — it is the window's whole read path, gone silently. And
+         * it is dropped by default at the one moment it is most likely to be sent: this process
+         * welcomes a window *itself*, immediately, so that the socket is useful with no server (see
+         * the welcome above), while its own socket to the server is still being dialled. The shell
+         * asks in that gap on every cold start.
+         *
+         * Kept per window rather than in a queue, because a second request from the same window
+         * supersedes the first, and because {@link askForContainers} has to see them all at once.
+         */
+        if (message.channel === "sync" && message.type === "containersSince") {
+            window.wants = { since: message.since, want: [...(message.want ?? [])] };
+            this.askForContainers();
+            return;
+        }
+
         if (message.channel === "agent" && !this.upstreamReady) {
             this.holdForServer(JSON.stringify(message));
             return;
@@ -635,27 +705,17 @@ export class SyncGateway {
             /*
              * **Ask once, and then stop asking** (ADR 0137).
              *
-             * One frame per connection is the whole of the container read path now: this process
-             * says where its copy stands and the server pushes until it is level, then keeps pushing
-             * as things change. `since: 0` — a machine holding nothing — is answered from the
+             * One frame per connection is the whole of the container read path now: this machine
+             * says where it stands and the server pushes until it is level, then keeps pushing as
+             * things change. `since: 0` — a machine holding nothing — is answered from the
              * ACL-scoped scan rather than the feed, and which of the two it is is the server's
              * decision, not this one's.
              *
              * Sent on every welcome, including a reconnection, because a reconnection is exactly when
-             * a copy has fallen behind and does not know by how much.
+             * a copy has fallen behind and does not know by how much — and it carries whatever the
+             * windows asked for while there was nobody to ask.
              */
-            if (this.options.containers) {
-                this.toUpstream(
-                    JSON.stringify({
-                        channel: "sync",
-                        type: "containersSince",
-                        since: this.options.containers.since(),
-                        // And what those containers hold (ADR 0140). Only this peer asks: a browser
-                        // tab has a server and fetches a file when it draws one.
-                        ...(this.options.blobs && { blobs: true })
-                    })
-                );
-            }
+            this.askForContainers();
             // And what an earlier connection never finished fetching (ADR 0140). After the frame
             // above rather than instead of it: this connection's own listings are the fresher answer
             // and go on the front of the queue, and this fills in behind them.
@@ -794,17 +854,146 @@ export class SyncGateway {
      * that makes a reconnection safe.
      */
     askAgain(): void {
-        if (!this.upstreamReady || !this.options.containers) {
+        this.askForContainers();
+    }
+
+    /**
+     * Asks the server for the copy, **once, from the lowest point anything here is waiting at**.
+     *
+     * There are two kinds of asker on this one socket and they are at different places: this process,
+     * whose watermark says how much of the copy is on disk, and each window, whose store is in memory
+     * and starts empty. They cannot both send a frame, because the answers come back on the shared
+     * socket with nothing to say which question they answer — and every one of them is relayed to
+     * every window. A window at `since: 0` that is handed the *app's* feed answer reads its
+     * `complete: true` as "you now hold everything this account can read", with a dozen rows in hand.
+     *
+     * One frame from the lowest `since` avoids that by construction: a lower watermark is answered
+     * with a superset of a higher one, so a single answer is a true answer to every question asked,
+     * and `complete` means what it says for all of them.
+     */
+    private askForContainers(): void {
+        const waiting = [...this.windows].filter((window) => window.wants !== undefined);
+        if (!this.upstreamReady) {
+            /*
+             * **Not yet, if a dial is in flight.** A window asks in the first milliseconds of a
+             * launch — this process welcomes it locally and at once — and at that moment the socket
+             * to the server is usually a second away. Answering out of the copy there would hand the
+             * shell a `complete` that is true of this machine and not of the account, and on a first
+             * launch that is `complete` with nothing in it.
+             *
+             * So the request waits for the handshake to resolve either way. A server that is not
+             * there refuses the connection in a millisecond and this runs again from `scheduleRetry`;
+             * one that is there answers it properly.
+             */
+            const unanswered = waiting.filter((window) => !window.answeredLocally);
+            if (unanswered.length > 0 && !this.upstream) {
+                void this.answerFromCopy(unanswered);
+            }
             return;
         }
+        const sinces = [
+            ...(this.options.containers ? [this.options.containers.since()] : []),
+            ...waiting.map((window) => window.wants!.since)
+        ];
+        if (sinces.length === 0) {
+            return;
+        }
+        // The ids a window says it needs to draw first (ADR 0141). A hint about order, so more of
+        // them than the protocol's cap is not an error, it is a longer wait for the ones dropped.
+        const want = [...new Set(waiting.flatMap((window) => window.wants!.want))].slice(0, wantCap);
         this.toUpstream(
             JSON.stringify({
                 channel: "sync",
                 type: "containersSince",
-                since: this.options.containers.since(),
+                since: Math.min(...sinces),
+                ...(want.length > 0 && { want }),
+                // And what those containers hold (ADR 0140). Only this peer asks for the bytes: a
+                // browser tab has a server and fetches a file when it draws one.
                 ...(this.options.blobs && { blobs: true })
             })
         );
+        for (const window of waiting) {
+            window.wants = undefined;
+            window.answeredLocally = false;
+        }
+    }
+
+    /**
+     * Answers a window's request for the copy out of what this machine holds (ADR 0041, 0135, 0141).
+     *
+     * **Offline is not a mode, and this is the container half of saying so.** A subscribe with no
+     * server is answered from the document this process holds; a read with no server is answered
+     * from its rows. Until this, the third one — *the whole set*, which is what the shell now draws
+     * every level from — had no local answer at all, so a window reloaded on a train waited for a
+     * push with nobody to send it and drew nothing.
+     *
+     * The same frames, in the same batches, carrying the copy's own watermark — so when the server
+     * does come back, the welcome's `containersSince` continues from exactly where this left off and
+     * the window is sent the difference, not the workspace.
+     */
+    private async answerFromCopy(waiting: readonly Downstream[]): Promise<void> {
+        const held = this.options.containers?.held;
+        if (!held) {
+            // No copy on this installation (a box with no keyring). The window is on its own, which
+            // is what it already is there.
+            return;
+        }
+        // **`wants` is deliberately left set.** See `Downstream.answeredLocally`: this is what the
+        // machine can say, and the question is still one only the server can answer properly.
+        for (const window of waiting) {
+            window.answeredLocally = true;
+        }
+        let rows: Container[];
+        try {
+            rows = await held.call(this.options.containers);
+        } catch (error) {
+            this.options.log.warn({ err: error }, "could not read the copy to answer a window");
+            return;
+        }
+        /*
+         * **Every row checked against the wire's own schema, one at a time.**
+         *
+         * These rows come off this machine's disk, and some of them were built here rather than sent
+         * by the platform — a container made with no server (ADR 0046) is assembled from whatever the
+         * copy could say about its parent. A field the schema refuses makes the *frame* invalid, and
+         * a window drops a frame whole: two hundred rows lost because one of them had an `ownerId` of
+         * `""`. Checked here, the same fault costs the row it is about and says so.
+         */
+        const refused: string[] = [];
+        const valid = rows.filter((row) => {
+            if (containerSchema.safeParse(row).success) {
+                return true;
+            }
+            refused.push(row.id);
+            return false;
+        });
+        if (refused.length > 0) {
+            this.options.log.warn(
+                { rows: refused.length, first: refused.slice(0, 5) },
+                "the copy holds rows the protocol would not carry; they are left out of this answer"
+            );
+        }
+        const watermark = this.options.containers?.since() ?? 0;
+        const batches = Math.max(1, Math.ceil(valid.length / localBatch));
+        this.options.log.info({ rows: valid.length, watermark }, "answered a window's copy from this machine");
+        for (let index = 0; index < batches; index += 1) {
+            const batch = valid.slice(index * localBatch, (index + 1) * localBatch);
+            const frame = JSON.stringify({
+                channel: "sync",
+                type: "containers",
+                rows: batch,
+                removed: [],
+                documents: [],
+                references: [],
+                watermark,
+                complete: index === batches - 1
+            });
+            for (const window of waiting) {
+                if (window.socket.readyState === WebSocket.OPEN) {
+                    window.socket.send(frame);
+                }
+            }
+        }
     }
 
     /**
@@ -986,6 +1175,9 @@ export class SyncGateway {
     }
 
     private scheduleRetry(): void {
+        // The dial has resolved, and it resolved into nothing. Whatever was waiting on a copy is now
+        // waiting on a server that is not there, and this machine can answer it. See `askForContainers`.
+        this.askForContainers();
         if (this.windows.size === 0 && this.upstreamSubscriptions.size === 0) {
             return;
         }

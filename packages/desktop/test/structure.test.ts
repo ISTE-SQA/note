@@ -123,14 +123,17 @@ beforeEach(async () => {
     projection = new Projection(database, store, documents, log);
 
     const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
+    const model = new ContainerModel(database);
     origin = new LocalOrigin({
         session,
         shell,
         log,
         store,
         projection,
-        model: new ContainerModel(database),
-        containers: new OfflineContainers(store, documents, outbox, log, projection)
+        model,
+        // The rows as well as the cache: since ADR 0141 the shell no longer fetches a container, so
+        // for anything this machine did not itself make, the cache holds nothing to read a parent from.
+        containers: new OfflineContainers(store, documents, outbox, log, projection, model)
     });
     running = await origin.start();
 });

@@ -131,3 +131,46 @@ in `test/convergence-random.test.ts` are what found two of them, and each fix wa
 the bug back and watching the walk go red. The walk's invariant is the one this ADR is about: a token
 is _accepted_ once this process's document holds it, and no accepted token may be missing from any
 peer at the end, however the run chose to interrupt things in between.
+
+## Amended, 2026-09-08 — the container read path, offline
+
+Running `test:offline` after all this found the same shape of fault one layer up, and this ADR is the
+right place for it because it is the same sentence: **offline is not a mode, and a window must not be
+able to tell.** ADR 0141 moved the shell's container reads onto a store of its own, filled by the
+push — which comes from the server. In a browser that is the whole truth. In this app it was exactly
+wrong, and in three ways:
+
+- **A window asks once per connection, and the frame was dropped.** This process welcomes a window
+  _itself_, immediately, so that its socket is useful with no server — and at that moment the socket
+  to the server is still being dialled. `containersSince` went to `toUpstream`, which drops what it
+  cannot send, and the shell waits for frames rather than asking twice. Every cold start was a race,
+  and losing it meant a sidebar of four rows for the life of that window. It is now held per window
+  and sent at the next welcome.
+- **Two askers on one socket, at different watermarks.** This process asks from where its copy
+  stands; a window's store is in memory and starts at nothing. The answers come back on the shared
+  socket with nothing to say which question they answer, and each is relayed to every window — so a
+  window at `since: 0` handed the app's feed answer reads its `complete: true` as "you hold
+  everything this account can read", with a dozen rows in hand. One frame is sent now, from the
+  **lowest** `since` anything here is waiting at: a lower watermark is answered with a superset, so
+  one answer is a true answer to every question asked.
+- **With no server there was no answer at all.** The rows are on this machine's disk — it is what
+  `LocalOrigin` has answered container reads from since ADR 0135 — and nothing handed them to the
+  window. A window reloaded on a train drew an empty tree beside a complete copy. The gateway now
+  answers `containersSince` from the copy, in the same frames, carrying the copy's own watermark.
+
+That answer is **provisional and does not close the question**: what this machine holds is not what
+the account can read, so the request stays on the list for the server and is asked again at the next
+welcome. Skipping that is a specific bug rather than an inefficiency — a container created on the
+server while this app was between sockets is in neither the copy nor the delta the app would have
+asked for, and the window would never have seen it.
+
+Two smaller things fell out, both of them about a locally-built row not being a wire row:
+
+- **`OfflineContainers` read its parent out of the response cache**, which is where `GET
+/api/containers/:id` used to land. The shell does not fetch that any more, so for any container
+  this machine did not itself create the cache is empty — and a container made offline took `""` for
+  its `ownerId`. It reads the rows as well now.
+- **One bad row cost two hundred.** A frame is validated whole, so a single row the protocol's schema
+  refuses takes its whole batch down silently in the window. The rows this machine sends are checked
+  one at a time against `containerSchema`, so such a fault costs the row it is about and says so in
+  the log.

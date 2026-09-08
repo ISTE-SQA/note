@@ -34,6 +34,7 @@ import { PluginAssets } from "../packages/desktop/src/store/plugin-assets.js";
 import { loadKey } from "../packages/desktop/src/store/crypto.js";
 import { Outbox } from "../packages/desktop/src/store/outbox.js";
 import { LocalStore } from "../packages/desktop/src/store/store.js";
+import { pushSince, rememberPush } from "../packages/desktop/src/store/watermarks.js";
 import { Courier } from "../packages/desktop/src/sync/courier.js";
 import { LocalDocuments } from "../packages/desktop/src/sync/documents.js";
 import { SyncGateway } from "../packages/desktop/src/sync/gateway.js";
@@ -380,8 +381,25 @@ async function startProxy(port: number): Promise<Server> {
                 (Array.isArray(value) ? value : [value]).map((one) => `${name}: ${String(one)}`)
             );
             socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join("\r\n")}\r\n\r\n`);
+            /*
+             * **Written on to the client, not pushed back into what the client is sending.**
+             *
+             * `upstreamHead` is whatever the *server* sent in the same TCP segment as its `101` — its
+             * first WebSocket frames, and they belong downstream, in front of everything the pipe
+             * below will carry. This was `socket.unshift(upstreamHead)`, which puts them on the
+             * **client's** read buffer instead — which that same pipe sends *to the server*. So the
+             * server was handed its own frames back, unmasked; RFC 6455 says a server receiving an
+             * unmasked frame must close the connection, and it did: `1006`, with nothing in any log
+             * anywhere to say why.
+             *
+             * Invisible almost always, because the `101` and the first frame usually arrive in
+             * separate segments and the head is empty. It stops being empty exactly when the server
+             * has something ready to send the instant it upgrades — which is what happens when a
+             * client asks for a ten-thousand-row copy — so the harness broke the connection at the
+             * one moment this suite most needed it, and did it in nine of twenty-four specs.
+             */
             if (upstreamHead?.length) {
-                socket.unshift(upstreamHead);
+                socket.write(upstreamHead);
             }
             paused.add(upstreamSocket);
             upstreamSocket.on("close", () => paused.delete(upstreamSocket));
@@ -550,7 +568,6 @@ export async function startHarness(): Promise<Harness> {
     await database.open();
     const projection = new Projection(database, store, documents, log);
     documents.onChanged((containerId) => projection.touched(containerId));
-    const containers = new OfflineContainers(store, documents, outbox, log, projection);
     let token: string | undefined;
     const courier = new Courier({ session, outbox, log, token: () => token, store });
 
@@ -587,6 +604,8 @@ export async function startHarness(): Promise<Harness> {
     const scopedModel = Object.create(realModel) as ContainerModel;
     scopedModel.roots = async (ownerId) => (copiedRoots as Container[] | undefined) ?? realModel.roots(ownerId);
 
+    const containers = new OfflineContainers(store, documents, outbox, log, projection, realModel);
+
     const gateway = new SyncGateway({
         session,
         documents,
@@ -605,7 +624,36 @@ export async function startHarness(): Promise<Harness> {
          * looking for. It surfaced now because reads stopped going to the server — a listing used to
          * be answered by the instance, which of course knew the earlier fixtures were gone.
          */
-        onContainerGone: (containerId) => forgetContainer(containerId, store, projection)
+        onContainerGone: (containerId) => forgetContainer(containerId, store, projection),
+        /*
+         * **The container read path, wired the way `main.ts` wires it** (ADR 0137, 0141).
+         *
+         * Left out, and it made this suite a different product twice over. The push is what fills
+         * the copy with rows now — the shell no longer fetches a level, so nothing else does — so
+         * without `apply` the copy held only what a walk had gone and got, and a fixture expanded
+         * while online was in no offline listing at all. And without `held` a window that reloads
+         * with no server has nowhere to read from: it asks for the copy, this process has it on
+         * disk, and nothing answers.
+         */
+        containers: {
+            since: () => pushSince(store),
+            apply: async (batch) => {
+                await projection.apply(batch.rows.filter((row) => !row.deletedAt));
+                for (const row of batch.rows) {
+                    if (row.deletedAt) {
+                        forgetContainer(row.id, store, projection);
+                    }
+                }
+                for (const id of batch.removed) {
+                    forgetContainer(id, store, projection);
+                }
+                rememberPush(store, batch.watermark);
+                if (batch.complete) {
+                    await projection.markManyListed(batch.rows.map((row) => row.id));
+                }
+            },
+            held: async () => realModel.all()
+        }
     });
 
     const local = new LocalOrigin({

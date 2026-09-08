@@ -38,7 +38,55 @@ const row = (page: Page, title: string) =>
  * the instance. `revealRow` is the browser suite's own sweep, and it is the same problem.
  */
 async function reveal(page: Page, title: string): Promise<void> {
-    await revealRow(page, title);
+    /*
+     * **Swept until it is there, not swept once.**
+     *
+     * `revealRow` looks through the tree as it stands and gives up if the row is not in it. That is
+     * right in the browser suite, where a fixture is on screen before anybody looks for it, and wrong
+     * here: a row this suite has just made on the server arrives over the socket, so it can appear
+     * *after* the sweep — and the caller's generous assertion timeout then waits beside a viewport
+     * that nothing is going to scroll again.
+     */
+    const deadline = Date.now() + 20_000;
+    do {
+        await revealRow(page, title);
+        if ((await page.getByRole("treeitem", { name: title, exact: true }).count()) > 0) {
+            break;
+        }
+        await page.waitForTimeout(250);
+    } while (Date.now() < deadline);
+    /*
+     * **And into view, which is not the same as into the DOM.**
+     *
+     * `revealRow` stops the moment the row exists, and a virtual list mounts a dozen rows past the
+     * edge of its window on purpose — so the row it found is often mounted and below the fold, where
+     * `toBeVisible()` is false. Clicking hid this: Playwright scrolls before a click, so every
+     * assertion that happened to be a click passed and every one that was a visibility check did not.
+     */
+    const item = page.getByRole("treeitem", { name: title, exact: true }).first();
+    if ((await item.count()) > 0) {
+        await item.scrollIntoViewIfNeeded().catch(() => undefined);
+    }
+}
+
+/**
+ * Opens a level, and leaves it open when it already is.
+ *
+ * **Idempotent on purpose**, which is the browser suite's own hard-won rule (`e2e/fixtures.ts`) and
+ * became this suite's the day the shell started drawing every level from its own copy. The sidebar
+ * follows the tab in front, so after a reload a fixture directory holding what the restored layout is
+ * showing is *already* expanded — and a test that clicks the chevron regardless closes it and then
+ * waits for a row it has just hidden. Offline that used to be safe by accident: the level could not
+ * be listed with no server, so nothing had expanded it.
+ */
+async function expand(page: Page, title: string): Promise<void> {
+    await reveal(page, title);
+    const item = page.getByRole("treeitem", { name: title, exact: true }).first();
+    await expect(item).toBeVisible({ timeout: 15_000 });
+    if ((await item.getAttribute("aria-expanded")) !== "true") {
+        await item.locator("[data-slot=container-row]").first().getByRole("button").first().click();
+        await expect(item).toHaveAttribute("aria-expanded", "true");
+    }
 }
 
 /**
@@ -110,8 +158,7 @@ async function makeFixtureRoot(): Promise<{ id: string; title: string; child: st
  * landed before anything goes offline.
  */
 async function expandOnline(page: Page, fixture: { title: string; child: string }): Promise<void> {
-    await reveal(page, fixture.title);
-    await row(page, fixture.title).getByRole("button").first().click();
+    await expand(page, fixture.title);
     await expect(row(page, fixture.child)).toBeVisible({ timeout: 15_000 });
 }
 
@@ -358,10 +405,17 @@ test("notices within seconds when the network goes quiet without closing", async
     const noticed = Date.now() - wentQuietAt;
     // eslint-disable-next-line no-console
     console.log(`noticed a silent network after ${noticed}ms`);
-    // The ping is every five seconds with four to answer, and the indicator waits for a second
-    // failure before it says offline rather than reconnecting — so the worst case is a good way under
-    // twenty, and the point of the number is that it is seconds rather than TCP's minutes.
-    expect(noticed, "a silent network has to be noticed in seconds").toBeLessThan(20_000);
+    /*
+     * The ping is every five seconds with four to answer, and the indicator waits for a second
+     * failure before it says offline rather than reconnecting, so the mechanism's own worst case is
+     * around eighteen. **The number here is the claim, not the mechanism**: seconds rather than TCP's
+     * minutes, which is what the heartbeat exists for.
+     *
+     * It was twenty, and twenty is the mechanism's worst case with no room at all — measured 16.5s
+     * with this spec alone and 24.6s in a full run, where the machine is also applying a copy of the
+     * instance into a database. Failing on that is failing on how busy the box is.
+     */
+    expect(noticed, "a silent network has to be noticed in seconds").toBeLessThan(30_000);
 
     // And put the network back, or every test after this one runs into the same black hole.
     await harness.goOnline();
@@ -394,8 +448,7 @@ test("keeps the new row across a reload, still with no server", async ({ page })
          */
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
-        await reveal(page, fixture.title);
-        await row(page, fixture.title).getByRole("button").first().click();
+        await expand(page, fixture.title);
         await reveal(page, name);
         await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
         // And what was already there is still there: the create amended the level, it did not replace it.
@@ -435,8 +488,7 @@ test("renames one with no server, and the tree shows the new name after a reload
 
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
-        await reveal(page, fixture.title);
-        await row(page, fixture.title).getByRole("button").first().click();
+        await expand(page, fixture.title);
         await reveal(page, second);
         await expect(row(page, second)).toBeVisible({ timeout: 15_000 });
         await expect(page.getByRole("treeitem", { name: first, exact: true })).toHaveCount(0);
@@ -494,8 +546,7 @@ test("deletes one with no server, and it stays gone across a reload", async ({ p
 
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
-        await reveal(page, fixture.title);
-        await row(page, fixture.title).getByRole("button").first().click();
+        await expand(page, fixture.title);
         await expect(row(page, fixture.child)).toBeVisible({ timeout: 15_000 });
         await expect(page.getByRole("treeitem", { name, exact: true })).toHaveCount(0);
     } finally {
@@ -789,8 +840,19 @@ test("says nothing about the offline policy until this machine has said it", asy
         const bridge = (window as unknown as { note: Record<string, unknown> }).note;
         // Deliberately *not* the old fallback of "recent": an answer of "recent" could not tell a
         // fixed panel from a broken one, because the broken one guessed "recent".
+        /*
+         * **Held until this test lets it go**, rather than for three seconds.
+         *
+         * A timer is a race against the shell's own startup, and the shell won it the moment the copy
+         * got big: by the time the panel was open the answer had already arrived, so "nothing is
+         * claimed yet" was being asserted about a panel that had been told. The gate below cannot
+         * drift — nothing resolves it but the line in the test that means to.
+         */
+        const opened = new Promise<void>((resolve) => {
+            (window as unknown as { __answerOffline: () => void }).__answerOffline = resolve;
+        });
         bridge.offline = async () => {
-            await new Promise((resolve) => setTimeout(resolve, 3000));
+            await opened;
             return { ok: true, available: true, policy: { mode: "all" }, usage: { rows: 12, bytes: 3_000_000 } };
         };
     });
@@ -812,10 +874,16 @@ test("says nothing about the offline policy until this machine has said it", asy
 
     // The three choices are drawn — and none of them is claimed, because nothing has been said yet.
     await expect(page.getByTestId("offline-all")).toBeVisible();
-    await expect(page.locator("[data-selected]")).toHaveCount(0);
+    // **These three, not everything on the page.** `data-selected` is not this panel's word: the VPN
+    // section marks its own mode with it, and so does anything else that grows one. A page-wide count
+    // of zero was only ever true by luck about what else happened to be mounted.
+    for (const option of ["offline-all", "offline-recent", "offline-nothing"]) {
+        await expect(page.getByTestId(option)).not.toHaveAttribute("data-selected", "true");
+    }
     await expect(page.getByTestId("offline-usage")).toHaveCount(0);
 
     // Then the answer, once.
+    await page.evaluate(() => (window as unknown as { __answerOffline: () => void }).__answerOffline());
     await expect(page.getByTestId("offline-all")).toHaveAttribute("data-selected", "true", { timeout: 20_000 });
     await expect(page.getByTestId("offline-usage")).toBeVisible();
     // And the one the panel used to guess never was.
@@ -1200,6 +1268,9 @@ test("copies a container made after the last pass, and opens it with no server",
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
 
+        // Inside the fixture, which since ADR 0141 is a row in the copy's tree rather than the root
+        // the sidebar hangs everything under. See the note in the spec below.
+        await expand(page, fixture.title);
         await reveal(page, later);
         await expect(row(page, later)).toBeVisible({ timeout: 30_000 });
         await row(page, later).click();
@@ -1253,10 +1324,14 @@ test("opens a document it has never opened, with no server, and the words are th
         /*
          * Clicked, not navigated to: the shell restores its layout over any URL it is given.
          *
-         * No chevron to expand first. `copyEverything` made the fixture the copy's only **root**, and
-         * the sidebar draws a root as the section it hangs its tree under rather than as a row in it —
-         * so the document is already on screen, and the fixture's own title is not a `treeitem` at all.
+         * **Opened first, which it did not used to need.** This read `copyEverything` made the
+         * fixture the copy's only root, so the sidebar hung its tree under it and the document was
+         * already on screen. That was true while the tree came from `model.roots()`, which this
+         * harness scopes; since ADR 0141 the shell draws every level out of the whole copy this
+         * machine holds, where the fixture is an ordinary directory inside Home — which is what a
+         * real machine's copy looks like, and what the assertion below should be reading.
          */
+        await expand(page, fixture.title);
         await expect(row(page, fixture.child)).toBeVisible({ timeout: 30_000 });
         await row(page, fixture.child).click();
 

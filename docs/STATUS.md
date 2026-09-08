@@ -48,14 +48,37 @@ test would have caught it:
 Desktop is 325 tests over 24 files; build, lint, format and **every** unit suite are green — desktop,
 server (1,553), and the 925 across client, ui, plugins, protocol and container-model.
 
-**`test:offline` is 15 of 24 on this machine, and none of it is this change.** Every failure is
-`expandOnline` timing out on a fixture root that never appears in the tree, and it was bisected
-rather than assumed: `git checkout HEAD~1 -- packages/desktop/src`, one spec, identical failure. Part
-of it is the virtual list — Home on the dev instance carries thirty leftover `probe` roots from
-earlier sessions, the sidebar mounts about twenty-eight, and a fixture created last sorts last — so
-`e2e/fixtures.ts`'s `revealRow` is wired in here now and took it from twelve failures to nine. The
-remaining nine are not that: a spec that fails in a full run fails alone under `-g` as well, so it is
-not accumulation within a run either. Suspect the shell drawing the sidebar from pushed rows (ADR 0141) rather than anything in the copy. `test:e2e` was not run.
+**`test:offline` is 24 of 24, twice, in five minutes — and getting there was the second half of this
+session.** It was twelve of twenty-four when this began, and none of that was the durability work
+above: bisected, not assumed (`git checkout HEAD~1 -- packages/desktop/src`, one spec, identical
+failure). **It was ADR 0141, which landed the same day and whose own instruction is to run this suite
+after anything that changes how the shell asks for data.** The shell moved its container reads onto a
+store the push fills, and in this app three things about that were wrong; they are written up as an
+amendment to ADR 0143 and are summarised here because they are the offline read path:
+
+- **A window asks for the copy once per connection, and the frame was dropped.** The main process
+  welcomes a window itself, at once, while its own socket to the server is still being dialled — so
+  the request went to `toUpstream`, which drops what it cannot send, and the shell waits for frames
+  rather than asking again. Every cold start was a race; losing it meant a four-row sidebar for the
+  life of that window. Held per window and sent at the next welcome now.
+- **The app and the window are two askers on one socket at different watermarks**, and every answer is
+  relayed to every window. A window at `since: 0` handed the app's feed answer read its
+  `complete: true` as "you hold everything this account can read". One frame goes out now, from the
+  lowest `since` anything on the machine is waiting at.
+- **With no server there was no answer at all.** The rows are on this machine's disk; nothing handed
+  them to the window, so a reload on a train drew an empty tree beside a complete copy. The gateway
+  answers from the copy now — provisionally: the request stays open for the server, because what this
+  machine holds is not what the account can read.
+
+Two smaller ones fell out of the same place: `OfflineContainers` read a parent out of the response
+cache the shell no longer fills, so a container made offline took `""` for its `ownerId`; and a frame
+is validated whole, so one row the schema refuses cost the two hundred it travelled with.
+
+The suite itself had four faults of its own, each of which had been hiding behind those: its proxy
+pushed the **server's** first bytes into the client→server direction (the server answered `1006`,
+correctly, and nothing anywhere said why); its expands were unconditional, so an auto-expanded level
+was closed by the test that wanted it open; `revealRow` was not used at all, and then not waited on;
+and a page-wide `[data-selected]` count was only ever zero by luck. `test:e2e` was not run.
 
 **2026-09-08, the copy measured at the scale it was designed for, and two costs it found.**
 

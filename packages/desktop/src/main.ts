@@ -391,7 +391,16 @@ function openCopy(account: { id: string; email: string }): void {
                      */
                     await projection?.markManyListed(batch.rows.map((row) => row.id));
                 }
-            }
+            },
+            /*
+             * And the same rows back out, for a window that asks when there is no server (ADR 0141).
+             *
+             * The shell draws every level from a store the push fills, so with no push there is
+             * nothing to draw — which is the one situation this whole application exists for. The
+             * rows are right here; `model.all()` is what the origin already answers container reads
+             * from, and this hands the same set to the window in the frames it is waiting for.
+             */
+            held: async () => (model ? model.all() : [])
         },
         // What those containers hold, over the same socket (ADR 0140). Its presence is what asks
         // for the files at all — an installation with no copy passes nothing here and is sent
@@ -415,7 +424,7 @@ function openCopy(account: { id: string; email: string }): void {
         }
     });
     outbox = new Outbox(join(dir, "outbox.sqlite"), key, log);
-    offlineContainers = new OfflineContainers(store, documents, outbox, log, projection);
+    offlineContainers = new OfflineContainers(store, documents, outbox, log, projection, model);
     courier = new Courier({
         session: held,
         outbox,

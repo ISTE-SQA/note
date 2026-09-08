@@ -70,8 +70,37 @@ export class OfflineContainers {
         private readonly documents: LocalDocuments,
         private readonly outbox: Outbox,
         private readonly log: Logger,
-        private readonly projection?: Projection
+        private readonly projection?: Projection,
+        /**
+         * The rows, for the questions the response cache can no longer answer (ADR 0135, 0141).
+         *
+         * Everything here used to find a container by reading `GET /api/containers/:id` back out of
+         * the cache, because that is how it got there: the shell fetched it. The shell does not fetch
+         * it any more — it reads its own copy, filled by the push — so for any container this machine
+         * did not itself create, that cache is **empty**.
+         *
+         * The consequence was quiet and bad. A container created offline takes its `ownerId` from its
+         * parent, and with no parent to read it took `""` — which is not an id, so the row the
+         * platform's own schema describes is one this row is not. The window then dropped the whole
+         * frame carrying it, and a directory made on a train was simply absent after a reload.
+         */
+        private readonly model?: { get(containerId: string): Promise<Container | undefined> }
     ) {}
+
+    /**
+     * A container this machine holds, wherever it holds it: the cache first, then the rows.
+     *
+     * The cache answers for anything created or amended here, which is written under the URL the
+     * server's answer would have had. The model answers for everything else, which since ADR 0141 is
+     * most of it.
+     */
+    private async look(containerId: string): Promise<OfflineContainer | undefined> {
+        const cached = this.read(containerId);
+        if (cached) {
+            return cached;
+        }
+        return (await this.model?.get(containerId)) as OfflineContainer | undefined;
+    }
 
     /**
      * Makes one, in the tree document and in the copy, and queues the call that will make the row.
@@ -90,7 +119,7 @@ export class OfflineContainers {
     }): Promise<OfflineContainer> {
         const id = randomUUID();
         const now = new Date().toISOString();
-        const parent = this.read(request.parentId);
+        const parent = await this.look(request.parentId);
 
         const container: OfflineContainer = {
             id,
@@ -141,7 +170,7 @@ export class OfflineContainers {
         containerId: string,
         patch: { title?: string; icon?: string | null }
     ): Promise<OfflineContainer | undefined> {
-        const existing = this.read(containerId);
+        const existing = await this.look(containerId);
         if (!existing) {
             return undefined;
         }
@@ -174,7 +203,7 @@ export class OfflineContainers {
         parentId: string,
         index: number | undefined
     ): Promise<OfflineContainer | undefined> {
-        const existing = this.read(containerId);
+        const existing = await this.look(containerId);
         const docId = this.documentOf(parentId);
         if (!existing || !docId) {
             return undefined;
@@ -235,7 +264,7 @@ export class OfflineContainers {
      * like it failed.
      */
     async remove(containerId: string): Promise<boolean> {
-        const existing = this.read(containerId);
+        const existing = await this.look(containerId);
         const docId = this.documentOf(containerId);
         if (docId) {
             const deletedAt = new Date().toISOString();
@@ -484,7 +513,7 @@ export class OfflineContainers {
 
     /** Keeps the parent's own DTO honest about whether it has anything in it — the chevron reads it. */
     private async markHasChildren(parentId: string, hasChildren: boolean): Promise<void> {
-        const parent = this.read(parentId);
+        const parent = await this.look(parentId);
         if (parent && parent.hasChildren !== hasChildren) {
             await this.remember({ ...parent, hasChildren });
         }

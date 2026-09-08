@@ -2,6 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, three fixes after the copy landed: a reload went from about 3s to about 0.9s.**
+
+Found by driving the real shell with Playwright and reading the socket frames, after the copy work
+was already committed and reported as done.
+
+**The copy was requested twice on every page load.** `copySettled` guarded on "has anybody asked";
+`loadRoots` did not guard at all. Two `containersSince{0}` per load meant two ACL scans and two full
+row sets, one after the other, because a catch-up runs one at a time per connection. The reconnect
+watcher had the same fault from the other end: a read that starts before the socket is up queues its
+frame and marks the copy wanted, so the watcher fired on the very transition that frame was waiting
+for and called it a reconnect. The guard is now "have we been open before".
+
+**Every first read waited for the whole copy.** A read resolves the moment its row arrives now;
+absence is still only concluded at `complete`, which was the part that was right. And
+`containersSince` carries `want` — a client names the handful it needs to draw and the server sends
+those rows in a frame ahead of the scan. Same ACL as every other row, never `complete`, and it
+carries the client's own watermark back so the shortcut is not mistaken for progress. Measured, the
+document's `subscribe` now follows the copy by 16ms where it used to follow it by 180ms and the copy
+itself was on the critical path.
+
+**Plugin loading was changed and the change does not measurably help here — deliberately kept.** The
+registry imported sixteen plugins in a `for` loop with an `await` in it. It is a pool of four now,
+with `ContainerHost` naming the type it is about to draw so that plugin jumps the queue. An A/B on the
+same stack — old strategy rebuilt and re-measured — put both within noise (95 assets in about 800ms
+either way), and the editor was marginally _earlier_ under the old one. It is kept because localhost
+cannot show what it is for: 95 sequential requests are 95 round trips, ~1ms each here and seconds on a
+real link.
+
+**The measurement lesson, because it produced a wrong claim first.** The 2.8s of plugin loading that
+prompted all of this was a loaded machine and cold caches, not the loop — the early runs made 229
+asset requests where later ones made 95. Numbers compared across runs on this box are dominated by
+machine state; an A/B has to rebuild and re-measure on the same stack, in the same minute.
+
 **2026-09-08, the shell reads its own copy: container reads are no longer requests.**
 
 ADR 0141. The browser was the client ADR 0135/0137 never finished: the desktop main process grew a

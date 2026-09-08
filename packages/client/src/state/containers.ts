@@ -699,6 +699,35 @@ export async function findContainer(id: string): Promise<Container | undefined> 
 }
 
 /**
+ * The same question about many containers, answered the way {@link findContainer} answers one.
+ *
+ * Ids the copy does not carry are left out rather than looked up: with the whole readable set in
+ * hand, "missing" already means "not this reader's". The batch route this replaced existed precisely
+ * to turn that into an absence rather than a 404, which is a problem the copy does not have.
+ */
+export async function findContainers(ids: readonly string[]): Promise<Map<string, Container>> {
+    const answer = resolveContainers(ids);
+    if (answer.size === ids.length) {
+        return answer;
+    }
+    if (connection.scope.value !== undefined) {
+        // The export shell, which holds one container and no copy. One at a time is fine: there is
+        // only ever one it may have.
+        for (const id of ids) {
+            if (!answer.has(id)) {
+                const found = await findContainer(id);
+                if (found) {
+                    answer.set(id, found);
+                }
+            }
+        }
+        return answer;
+    }
+    await copySettled();
+    return resolveContainers(ids);
+}
+
+/**
  * Where a container sits, from the root down to its parent — the answer to "where is this thing?"
  * for something the user is looking at somewhere other than where it lives.
  *

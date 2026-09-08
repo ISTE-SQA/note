@@ -33,7 +33,7 @@ import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
-import { containersById, ensureContainer, findContainer, listChildrenPage } from "@/state/containers";
+import { containersById, ensureContainer, findContainer, findContainers, listChildrenPage } from "@/state/containers";
 import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
 import { reachability } from "@/state/reachability";
@@ -519,28 +519,9 @@ const containerApi: ContainerApi = {
      * 0059). A set is also allowed to come back short: the batch route answers with what the caller
      * may read, so "not yours" is an id missing from the map rather than an error.
      */
-    many: async (ids) => {
-        const answer = new Map<string, Container>();
-        const missing: string[] = [];
-        for (const id of ids) {
-            const known = containersById.get(id);
-            if (known) {
-                answer.set(id, known);
-            } else {
-                missing.push(id);
-            }
-        }
-        if (missing.length > 0) {
-            for (const [id, container] of await api.getContainers(missing)) {
-                // Soft-deleted rows are readable and are not containers anybody may be handed — the
-                // same rule `ensureContainer` and `cache` keep, applied to the set.
-                if (!container.deletedAt) {
-                    answer.set(id, container);
-                }
-            }
-        }
-        return answer;
-    },
+    // Soft-deleted rows never reach here: `cache` refuses to store one, so the copy holds only
+    // containers somebody may be handed — the same rule `ensureContainer` keeps, applied to the set.
+    many: (ids) => findContainers(ids),
     create: (request) => api.createContainer(request),
     update: (id, patch) => api.updateContainer(id, patch),
     move: (id, request) => api.moveContainer(id, request),

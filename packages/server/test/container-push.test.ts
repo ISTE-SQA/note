@@ -124,3 +124,41 @@ describe("a grant that changed somewhere on the instance", () => {
         expect(drops.count).toBe(0);
     });
 });
+
+/**
+ * The copy's two halves overlap (ADR 0141).
+ *
+ * A page is a recursive ACL scan — about 245 ms of server time for a thousand rows on the development
+ * instance (ADR 0139) — and sending one is a socket waiting for the peer to acknowledge each frame.
+ * Neither needs the other, because the cursor for the next page is in the page that just arrived. Run
+ * one after the other they added up; this is what stops them.
+ */
+describe("a first copy", () => {
+    it("reads the next page while the current one is being sent", async () => {
+        // One ordered log, because what is being tested is the interleaving: a sequential copy would
+        // record exactly the same events in a different order, and a per-list assertion cannot tell
+        // the two apart.
+        const events: string[] = [];
+
+        const paging = {
+            firstCopy: async (_userId: string, after: string | undefined) => {
+                events.push(`read:${after ?? "first"}`);
+                return { rows: [], nextCursor: after === undefined ? "cursor-1" : null, now: 1 };
+            },
+            since: async () => ({ rows: [], removed: [], documents: [], watermark: 0, now: 1, complete: true })
+        } as unknown as ChangeFeed;
+
+        const peer = {
+            principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
+            socket: { readyState: 1, OPEN: 1 },
+            sendRaw: () => events.push("send")
+        } as unknown as Connection;
+
+        await new ContainerPush({} as never, paging, {} as never, {} as never, log).catchUp(peer, 0);
+
+        // The second read is started before the first page's frame goes out. Sequentially it would
+        // land after it, which is the ordering this replaced: every page waited for the socket, and
+        // every send waited for the database.
+        expect(events).toEqual(["read:first", "read:cursor-1", "send", "send"]);
+    });
+});

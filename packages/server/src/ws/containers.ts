@@ -1,4 +1,4 @@
-import type { Container, SyncContainers } from "@note/protocol";
+import type { Container, FirstCopy, SyncContainers } from "@note/protocol";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 import type { ChangeFeed } from "../containers/changes.js";
 import type { ContainerService, ContainerChangeEvent } from "../containers/service.js";
@@ -219,17 +219,39 @@ export class ContainerPush {
 
     /** Everything this reader can read, from the ACL-scoped scan (ADR 0136). */
     private async pushEverything(connection: Connection, userId: string): Promise<number> {
-        let after: string | undefined;
         let watermark: number | undefined;
         const quiet = { since: 0 };
         let sent = 0;
 
-        for (let round = 0; round < maxRounds; round += 1) {
-            const page = await this.feed.firstCopy(userId, after, rowsPerRead);
+        /*
+         * **The next page is read while this one is being sent.**
+         *
+         * The two halves of a copy are a database doing a recursive ACL scan and a socket waiting for
+         * a peer to acknowledge each frame, and neither needs the other: a page is decided by a
+         * keyset cursor this side already holds. Awaited one after the other they added up — measured
+         * on the development instance in ADR 0139, a page of 1,000 is about 245 ms of server time,
+         * and an account with ten thousand readable containers is ten of those *plus* ten rounds of
+         * frames and acknowledgements. Overlapped, the copy costs the larger of the two rather than
+         * their sum.
+         *
+         * One page ahead and no more. Two would be a second scan's worth of rows held in memory for
+         * a client that may be about to stop acknowledging, which is the case the pacing exists for.
+         */
+        let pending: Promise<FirstCopy> | undefined = this.feed.firstCopy(userId, undefined, rowsPerRead);
+
+        for (let round = 0; round < maxRounds && pending; round += 1) {
+            const page: FirstCopy = await pending;
             // Read once, from the first page, and repeated on every frame: anything that changes
             // during the copy is then delivered again by the feed rather than falling in the gap.
             watermark ??= page.now;
             const last = page.nextCursor === null;
+            /*
+             * Started before a single frame goes out, and settled either way before this returns:
+             * an early return below leaves a promise nobody awaits, and an unhandled rejection from
+             * one takes the process down rather than the copy.
+             */
+            pending = last ? undefined : this.feed.firstCopy(userId, page.nextCursor ?? undefined, rowsPerRead);
+            pending?.catch(() => undefined);
 
             for (const [index, batch] of chunk(page.rows, rowsPerFrame).entries()) {
                 const lastOfPage = index === Math.ceil(page.rows.length / rowsPerFrame) - 1;
@@ -256,7 +278,6 @@ export class ContainerPush {
             if (last) {
                 return sent;
             }
-            after = page.nextCursor ?? undefined;
         }
         return sent;
     }

@@ -2,6 +2,51 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, the pre-release sweep: what was left, and the two things that are still a decision.**
+
+A whole-repo audit for legacy code, deprecated paths and migration residue ahead of the first
+release. ADR 0130 took the big four on 2026-09-06; this is what it did not reach.
+
+**The migrations are right and nothing needs folding.** `drizzle-kit generate` against the current
+schema says "No schema changes, nothing to migrate", so `0000_init.sql` and `src/db/schema.ts` agree
+and the baseline is the one a 1.0.0 instance starts from. The rule in CLAUDE.md now applies with no
+exception left in front of it: `0001_*.sql` from here, never a fold.
+
+**Twenty-five exports that nothing has ever referenced are gone**, found by counting each exported
+name's occurrences across the whole tree and keeping the ones that occur exactly once. The
+interesting three were `renameViewGroup`, `setViewGroupIcon` and `setViewGroupPinned`, superseded by
+`updateViewGroupAppearance` and left behind; four of the twenty-five carried a doc comment naming
+the caller that was supposed to read them. The `protocol` type aliases and the `db/schema.ts` row
+types were left alone on purpose — 76 of those are unreferenced too, and they are a declared surface
+kept as a set rather than orphaned logic.
+
+Also fixed: `packages/plugins/disposable` was missing from the image's workspace manifest list and
+built only because vite and the `@note/*` symlinks are hoisted from the plugins that are listed;
+seventeen ADR cross-links named a file nobody ever wrote (right number, a slug paraphrasing the
+argument rather than the filename); ADR 0007 was not in the index; six devDependencies nothing
+imports; and the login route wrote the TOTP-required wire shape a second time instead of using
+`totpRequiredSchema`.
+
+**What is clean, so nobody audits it again:** no TODO/FIXME/HACK anywhere in the tree, no `.only` and
+no unconditional test skips, every one of the 28 package manifests and 15 plugin manifests at 1.0.0,
+no orphan variable in `.env.example`, no key in the server config schema that nothing reads, and no
+insecure default reachable from a production path.
+
+**Two things are still a decision, and both are the user's.**
+
+_The fixtures ship in the production plugin-origin image._ `infra/docker/Dockerfile`'s origin loop
+copies every `packages/plugins/*/dist`, so `probe` and `disposable` are served by a 1.0.0 instance.
+Neither is **installed** — `sync-plugins.ts` gates on `NODE_ENV` and the tofu README says so — but
+`probe` exists to be hostile, and "not installed" is a second line rather than the first. Skipping
+fixtures in that loop is a three-line change if the answer is that they should not be there at all.
+
+_`Note.md` and `PLAN.md` do not exist._ Not in the repo, not at `../`. CLAUDE.md §0 tells a session
+to read `Note.md` §1 before deciding anything and to tick off `PLAN.md` when it finishes; README.md
+links both; roughly fifty ADRs open with "Specification: ../Note.md". Every one of those links is
+dead, and the specification the whole ADR corpus argues against is not in the checkout. Nothing in
+the code depends on it and the release is not blocked by it — but a first release whose README points
+at a missing spec is worth deciding about deliberately rather than discovering.
+
 **2026-09-08, trashing a folder could put its contents back at the top level.**
 
 Found by `trash.integration`'s "does not treat collateral as a region of its own", which failed

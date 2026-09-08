@@ -21,6 +21,7 @@ import {
     totpConfirmRequestSchema,
     totpDisableRequestSchema,
     totpEnrolmentSchema,
+    totpRequiredSchema,
     userDirectoryQuerySchema,
     userDirectorySchema,
     userSchema,
@@ -89,7 +90,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                 body: loginRequestSchema,
                 response: {
                     200: authResultSchema,
-                    401: z.union([apiErrorSchema, z.object({ totpRequired: z.literal(true) })])
+                    401: z.union([apiErrorSchema, totpRequiredSchema])
                 }
             }
         },

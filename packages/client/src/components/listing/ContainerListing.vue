@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { ContainerList, usePagedChildren } from "@note/ui/container-list";
-import { api } from "@/state/auth";
 import { logger } from "@/lib/logger";
 import { connection } from "@/lib/connection";
 import { containerIcon } from "@/components/sidebar/icons";
 import { openContainer } from "@/components/search/navigate";
-import { containersById } from "@/state/containers";
+import { containersById, listChildrenPage, resolveContainers } from "@/state/containers";
 import { describeType } from "@/state/container-types";
 import type { Container } from "@note/protocol";
 import { computed, onBeforeUnmount } from "vue";
@@ -35,20 +34,25 @@ const props = defineProps<{ containerId: string }>();
 const container = computed(() => containersById.get(props.containerId));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
 
+/*
+ * **Read out of the copy, not fetched** (ADR 0141).
+ *
+ * The paging state machine above it is unchanged and still earns its place: a search is still a
+ * reload rather than a filter over what happens to be on screen, and a generation still guards
+ * against a slow answer for "bar" landing on top of the rows for "barn". What changed is only where
+ * a page comes from — `listChildrenPage` applies the same filter, order and keyset the server's own
+ * listing does, over the rows this window holds.
+ */
 const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
-        api
-            .listChildren(props.containerId, {
-                limit: 500,
-                ...(options.after ? { after: options.after } : {}),
-                ...(options.query ? { query: options.query } : {}),
-                ...(options.sort ? { sort: options.sort } : {}),
-                ...(options.dir ? { dir: options.dir } : {})
-            })
-            .then((page) => ({ items: page.items, next: page.nextCursor ?? undefined })),
+        listChildrenPage(props.containerId, { limit: 500, ...options }).then((page) => ({
+            items: page.items,
+            next: page.nextCursor ?? undefined
+        })),
     {
         onError: (error) => logger.warn("could not list a container's children", props.containerId, error),
-        resolveLinks: (ids) => api.getContainers([...ids])
+        // A link's target is a row like any other, so this is a map lookup rather than a batch read.
+        resolveLinks: (ids) => Promise.resolve(resolveContainers(ids))
     }
 );
 

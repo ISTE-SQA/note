@@ -4,7 +4,7 @@ import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
-import type { Container, LabelColor, SyncContainers } from "@note/protocol";
+import type { ChildrenSort, Container, ContainerPage, LabelColor, SortDirection, SyncContainers } from "@note/protocol";
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
 
@@ -201,6 +201,128 @@ function requestCopy(): void {
     connection.send({ channel: "sync", type: "containersSince", since: watermark.value });
 }
 
+/** Rows for ids, for callers outside this module that hold a set of them — a listing's link targets. */
+export function resolveContainers(ids: readonly string[]): Map<string, Container> {
+    const found = new Map<string, Container>();
+    for (const id of ids) {
+        const container = containersById.get(id);
+        if (container) {
+            found.set(id, container);
+        }
+    }
+    return found;
+}
+
+/**
+ * A container's title as a listing shows it: a link's is its target's (§2.3).
+ *
+ * The server computes this in SQL and orders and filters by it, because a wiki category is nothing
+ * but links and ordering four hundred of them by the empty string they each store is not an ordering.
+ * A link whose target this reader cannot see has no title here, exactly as the server's `coalesce`
+ * gives it none — and in the copy "cannot see" and "not present" are the same thing.
+ */
+function displayedTitle(container: Container): string {
+    if (container.linkTo === null) {
+        return container.title;
+    }
+    return containersById.get(container.linkTo)?.title ?? "";
+}
+
+/**
+ * The comparison a listing is ordered by, matching `ContainerService.children`'s `ORDER BY`.
+ *
+ * `tree` — the default, and the only one that is a decision somebody made rather than a fact about
+ * the row — is the fractional index. Its column is collation `C`, so a plain string comparison here
+ * is byte-for-byte what Postgres does.
+ *
+ * `title` is the one that cannot be exactly reproduced: Postgres orders text under the database's
+ * collation and this orders it under the browser's. They agree on ASCII and can differ on accents and
+ * case in a locale-dependent way. That is acceptable because nothing pages across the two any more —
+ * the copy is the only source, so an order need only be stable and sensible, not identical to a
+ * server's — and it is worth knowing rather than discovering.
+ */
+const collator = new Intl.Collator(undefined, { sensitivity: "variant" });
+
+function compareBy(sort: ChildrenSort, left: Container, right: Container): number {
+    switch (sort) {
+        case "title":
+            return collator.compare(displayedTitle(left), displayedTitle(right));
+        case "updated":
+            return left.updatedAt < right.updatedAt ? -1 : left.updatedAt > right.updatedAt ? 1 : 0;
+        case "created":
+            return left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : 0;
+        case "tree":
+            return left.sortKey < right.sortKey ? -1 : left.sortKey > right.sortKey ? 1 : 0;
+    }
+}
+
+/** The server's `ilike '%…%'`, with the wildcards a search box's text is not allowed to mean. */
+function titleMatches(container: Container, query: string): boolean {
+    return displayedTitle(container).toLocaleLowerCase().includes(query.toLocaleLowerCase());
+}
+
+/**
+ * One page of a level, answered from the copy in the shape `GET /api/containers/:id/children` answers.
+ *
+ * **The same filter, order and keyset the server applies** (`ContainerService.children`), over the
+ * rows this window holds rather than over the table — which is the whole of ADR 0141 applied to the
+ * one listing the sidebar is not: the directory view in the pane, and the `children` call every
+ * plugin is handed.
+ *
+ * The ACL step has no counterpart here and needs none: the copy is what this account may read, so a
+ * child that would have been filtered out is a child that never arrived. The server's
+ * `matchedWithinReach` — which drops a link from a *search* when its target is out of reach — falls
+ * out for the same reason: such a link's displayed title is empty here, and an empty title matches no
+ * query anybody typed.
+ */
+export async function listChildrenPage(
+    parentId: string,
+    options: {
+        after?: string | undefined;
+        limit?: number | undefined;
+        query?: string | undefined;
+        sort?: ChildrenSort | undefined;
+        dir?: SortDirection | undefined;
+    } = {}
+): Promise<ContainerPage> {
+    // A level is only knowably empty once the copy is level; before that this would answer "nothing
+    // in here" for a folder whose rows are still arriving.
+    await copySettled();
+
+    const sort = options.sort ?? "tree";
+    const ascending = (options.dir ?? "asc") === "asc";
+    const limit = options.limit ?? 500;
+
+    const all = resolve(childIds.get(parentId) ?? []).filter(
+        (child) => !options.query || titleMatches(child, options.query)
+    );
+    all.sort((left, right) => {
+        const by = compareBy(sort, left, right);
+        // The tie-break is the id in the same direction, because that is the second half of the
+        // server's keyset comparison: two rows called the same thing must page in the order the
+        // cursor assumes they are in.
+        const decided = by !== 0 ? by : left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+        return ascending ? decided : -decided;
+    });
+
+    let start = 0;
+    if (options.after !== undefined) {
+        const at = all.findIndex((child) => child.id === options.after);
+        if (at === -1) {
+            // The row the caller paged from is not in this level any more — moved, or deleted while
+            // the walk was running. Ending the walk is the honest answer; starting it again from the
+            // top would hand the caller the first page a second time and look like progress.
+            return { items: [], nextCursor: null };
+        }
+        start = at + 1;
+    }
+
+    const page = all.slice(start, start + limit);
+    return { items: page, nextCursor: all.length > start + limit ? (page[page.length - 1]?.id ?? null) : null };
+}
+
+/**
+ * Resolves once the copy has said everything it is going to say.
 /**
  * Resolves once the copy has said everything it is going to say.
  *

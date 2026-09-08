@@ -1,4 +1,12 @@
-import { childrenOf, ensureContainer, findContainer, loadRoots, resetCopy, roots } from "@/state/containers";
+import {
+    childrenOf,
+    ensureContainer,
+    findContainer,
+    listChildrenPage,
+    loadRoots,
+    resetCopy,
+    roots
+} from "@/state/containers";
 import type { ClientMessage, Container } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -152,5 +160,95 @@ describe("a tree read out of the copy", () => {
 
         await expect(ensureContainer("the-one")).resolves.toMatchObject({ id: "the-one" });
         expect(getContainer).toHaveBeenCalledWith("the-one");
+    });
+
+    /**
+     * The listing in the pane, and the `children` call every plugin is handed, read from the copy
+     * too — so these pin the rules `ContainerService.children` applies in SQL: the order, the
+     * tie-break, the title filter that reads through a link, and the keyset.
+     */
+    describe("a level, paged out of the copy", () => {
+        async function level(): Promise<void> {
+            const waiting = loadRoots();
+            push([
+                container("root", null),
+                container("beta", "root", { sortKey: "b", title: "Beta", createdAt: "2026-01-02T00:00:00.000Z" }),
+                container("alpha", "root", { sortKey: "c", title: "alpha", createdAt: "2026-01-03T00:00:00.000Z" }),
+                container("gamma", "root", { sortKey: "a", title: "Gamma", createdAt: "2026-01-01T00:00:00.000Z" })
+            ]);
+            await waiting;
+        }
+
+        it("orders by the fractional index by default, as every listing did before there was a choice", async () => {
+            await level();
+            const page = await listChildrenPage("root");
+            expect(page.items.map((row) => row.id)).toEqual(["gamma", "beta", "alpha"]);
+            expect(page.nextCursor).toBeNull();
+        });
+
+        it("orders by title through a link, because a category of links has no titles of its own", async () => {
+            const waiting = loadRoots();
+            push([
+                container("root", null),
+                container("target", null, { title: "Aardvark" }),
+                container("pointer", "root", { title: "", linkTo: "target", sortKey: "z" }),
+                container("plain", "root", { title: "Zebra", sortKey: "a" })
+            ]);
+            await waiting;
+
+            // By sort key the link is last; by title it is first, because the title it is ordered by
+            // is the one a reader sees — its target's.
+            const page = await listChildrenPage("root", { sort: "title" });
+            expect(page.items.map((row) => row.id)).toEqual(["pointer", "plain"]);
+        });
+
+        it("filters on the displayed title, and does not treat a typed % as a wildcard", async () => {
+            const waiting = loadRoots();
+            push([
+                container("root", null),
+                container("percent", "root", { title: "100% cotton" }),
+                container("other", "root", { title: "100 things" })
+            ]);
+            await waiting;
+
+            const hits = await listChildrenPage("root", { query: "100%" });
+            expect(hits.items.map((row) => row.id)).toEqual(["percent"]);
+        });
+
+        it("reverses the id tie-break with the direction, so a cursor means the same thing both ways", async () => {
+            const waiting = loadRoots();
+            push([
+                container("root", null),
+                container("aaa", "root", { sortKey: "same" }),
+                container("bbb", "root", { sortKey: "same" })
+            ]);
+            await waiting;
+
+            expect((await listChildrenPage("root")).items.map((row) => row.id)).toEqual(["aaa", "bbb"]);
+            expect((await listChildrenPage("root", { dir: "desc" })).items.map((row) => row.id)).toEqual([
+                "bbb",
+                "aaa"
+            ]);
+        });
+
+        it("pages on the keyset, and says where the next page starts", async () => {
+            await level();
+            const first = await listChildrenPage("root", { limit: 2 });
+            expect(first.items.map((row) => row.id)).toEqual(["gamma", "beta"]);
+            expect(first.nextCursor).toBe("beta");
+
+            const second = await listChildrenPage("root", { limit: 2, after: "beta" });
+            expect(second.items.map((row) => row.id)).toEqual(["alpha"]);
+            expect(second.nextCursor).toBeNull();
+        });
+
+        it("ends the walk when the row it was paging from has left the level", async () => {
+            await level();
+            // Moved or deleted while the walk was running. Starting again from the top would hand the
+            // caller the first page a second time and look like progress.
+            const page = await listChildrenPage("root", { limit: 2, after: "not-here-any-more" });
+            expect(page.items).toEqual([]);
+            expect(page.nextCursor).toBeNull();
+        });
     });
 });

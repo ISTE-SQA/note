@@ -33,7 +33,7 @@ import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
-import { containersById, ensureContainer, findContainer } from "@/state/containers";
+import { containersById, ensureContainer, findContainer, listChildrenPage } from "@/state/containers";
 import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
 import { reachability } from "@/state/reachability";
@@ -505,7 +505,9 @@ const containerApi: ContainerApi = {
      * and another in a plugin's panel would be worse than the request it saved. The shell's tree
      * already serves repeat reads of a level from memory; what is left here is the first one.
      */
-    children: (id, options) => api.listChildren(id, options ?? {}),
+    // Out of the copy, like every other container read in the shell (ADR 0141). The shape is the
+    // route's, cursor and all, because a plugin walking a large level is written against it.
+    children: (id, options) => listChildrenPage(id, options ?? {}),
     content: (id) => api.getContent(id),
     contents: (ids) => api.getContents(ids),
     /**

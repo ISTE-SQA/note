@@ -143,6 +143,39 @@ const storableBytes = 64 * 1024 * 1024;
 export const offlineHeader = "x-note-offline";
 
 /**
+ * The policy a file's bytes carry, whoever is answering for them (M2, the 2026-09-08 protocol
+ * review).
+ *
+ * `GET /api/blobs/:id/content` sends `content-security-policy: sandbox; default-src 'none'` and
+ * `x-content-type-options: nosniff` on every response, and `blobs/service.ts` says out loud what
+ * they are holding up: the inline allowlist keeps `image/svg+xml` on it, because an SVG is how
+ * avatars and diagrams are drawn and an `<img>` never executes one — while a *navigation* to the
+ * same bytes does, and `sandbox` is the only thing standing between that and script running on the
+ * origin.
+ *
+ * The copy kept the status, the content type and the bytes, and replayed exactly those. On this
+ * origin that is worse than on the server's: the loopback origin is the one with the preload's
+ * bridge on it, and the launch secret is a `SameSite=Strict` cookie by the time any page can
+ * navigate anywhere, so it rides along. It went unnoticed while the copy was filled by a
+ * rate-limited HTTP walk into a bounded store; ADR 0140 made it every file the account can read,
+ * every attachment the mail mirror has ever fetched from a stranger included.
+ *
+ * So the policy is reattached here rather than stored: it is a fact about what these bytes *are*,
+ * not about what some server said, and the copy holds no headers to have kept it in. Scoped to the
+ * blob routes because it is a refusal to run anything — a plugin's asset is a module that must.
+ *
+ * `content-disposition` is deliberately not invented. The server derives its filename from the
+ * container the bytes were asked through, which is not knowledge this side has, and the type is
+ * already doing the security half: `openContent` answers `application/octet-stream` for everything
+ * outside the allowlist, and with `nosniff` that is a file to save rather than a page to render.
+ */
+function blobPolicy(path: string): Record<string, string> {
+    return path.split("?", 1)[0]!.startsWith("/api/blobs/")
+        ? { "content-security-policy": "sandbox; default-src 'none'", "x-content-type-options": "nosniff" }
+        : {};
+}
+
+/**
  * How long the server has to begin answering before it is treated as not there.
  *
  * Time to first byte, and generous **while there is any reason to think the server is well**: a cold
@@ -527,7 +560,7 @@ export class LocalOrigin {
         if (store && immutableAsset(url)) {
             const held = store.get(path);
             if (held) {
-                this.answerFromStore(response, held);
+                this.answerFromStore(path, response, held);
                 return;
             }
         }
@@ -772,7 +805,7 @@ export class LocalOrigin {
         }
         if (held) {
             this.options.log.debug({ path }, "answered from the local copy");
-            this.answerFromStore(response, held);
+            this.answerFromStore(path, response, held);
             return;
         }
 
@@ -1258,6 +1291,7 @@ export class LocalOrigin {
     }
 
     private answerFromStore(
+        path: string,
         response: ServerResponse,
         held: { status: number; contentType: string; body: Buffer; fetchedAt: number }
     ): void {
@@ -1266,7 +1300,8 @@ export class LocalOrigin {
             // Said out loud, so the shell can tell the difference between "the server says this" and
             // "this is what this machine remembers", and show it.
             [offlineHeader]: "1",
-            "x-note-fetched-at": new Date(held.fetchedAt).toISOString()
+            "x-note-fetched-at": new Date(held.fetchedAt).toISOString(),
+            ...blobPolicy(path)
         });
         response.end(held.body);
     }

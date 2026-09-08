@@ -82,6 +82,18 @@ async function startUpstream(): Promise<void> {
             response.end("export const version = 1;");
             return;
         }
+        if (request.url?.startsWith("/api/blobs/drawing/content")) {
+            // A file the platform serves inline *and* that can carry code, which is the pair the
+            // policy below exists for: an SVG is how avatars and diagrams are drawn, an `<img>` never
+            // executes one, and a navigation to the same bytes does.
+            response.writeHead(200, {
+                "content-type": "image/svg+xml",
+                "content-security-policy": "sandbox; default-src 'none'",
+                "x-content-type-options": "nosniff"
+            });
+            response.end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+            return;
+        }
         // Something far too large for the copy to hold, declared and never sent: what is being
         // checked is that nothing downloads it, so sending 64 MB in a test would be the bug.
         if (request.url === "/api/blobs/huge/content") {
@@ -405,5 +417,52 @@ describe("the session with no server", () => {
         } finally {
             clock.mockRestore();
         }
+    });
+});
+
+/**
+ * **A file's bytes carry the same refusal whoever is answering for them** (M2, the 2026-09-08
+ * protocol review).
+ *
+ * `GET /api/blobs/:id/content` sends `content-security-policy: sandbox; default-src 'none'` and
+ * `x-content-type-options: nosniff` on every response, and `blobs/service.ts` says what they hold
+ * up: the inline allowlist keeps `image/svg+xml` on it because an SVG is how avatars and diagrams
+ * are drawn, and `sandbox` is the whole of what stands between a *navigation* to one and script
+ * running on the origin.
+ *
+ * The copy kept a status, a content type and bytes, and replayed exactly those — on the origin that
+ * has the preload's bridge on it, carrying a `SameSite=Strict` launch cookie. It went unnoticed
+ * while a rate-limited HTTP walk filled a bounded store; ADR 0140 made it every file the account can
+ * read, every attachment the mail mirror ever fetched from a stranger included.
+ */
+describe("the policy on a file this machine kept", () => {
+    const drawing = "/api/blobs/drawing/content?containerId=c1";
+
+    it("is put back on the way out, because there were no headers to keep", async () => {
+        const online = await ask(drawing);
+        expect(online.status).toBe(200);
+        expect(online.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+
+        disconnect();
+        const offline = await ask(drawing);
+        expect(offline.status).toBe(200);
+        expect(offline.headers.get(offlineHeader)).toBe("1");
+        // The type is the server's own answer, kept: `openContent` decides what a browser may be
+        // trusted to render, and this side must not widen it.
+        expect(offline.headers.get("content-type")).toBe("image/svg+xml");
+        expect(offline.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+        expect(offline.headers.get("x-content-type-options")).toBe("nosniff");
+    });
+
+    it("is not put on a plugin's module, which is there to run", async () => {
+        // The scope of the rule, and the reason it is a rule about the blob routes rather than about
+        // everything the copy answers: a plugin bundle under `sandbox` is a shell that cannot start.
+        const asset = "/api/plugins/note.document/assets/index-abc123def.js";
+        await ask(asset);
+
+        disconnect();
+        const offline = await ask(asset);
+        expect(offline.status).toBe(200);
+        expect(offline.headers.get("content-security-policy")).toBeNull();
     });
 });

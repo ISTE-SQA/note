@@ -10,12 +10,10 @@ import type {
     Chat,
     ChatSummary,
     ChatTranscript,
-    ChildrenSort,
     Container,
     ContainerAction,
     ContainerMirrorRequest,
     ContainerMirrorResponse,
-    ContainerPage,
     ContainerSearchQuery,
     ContainerSearchResponse,
     ContainerSharing,
@@ -47,7 +45,6 @@ import type {
     Plugin,
     PluginRuntime,
     ReadContentResponse,
-    ReadContainersResponse,
     ReadContentsResponse,
     SearchQuery,
     SearchResponse,
@@ -55,7 +52,6 @@ import type {
     SessionSummary,
     SetActiveNodeRequest,
     SocketWriteOp,
-    SortDirection,
     TotpEnrolment,
     UpdateChatRequest,
     UpdateContainerRequest,
@@ -535,39 +531,8 @@ export class ApiClient {
 
     // --- container endpoints ----------------------------------------------------------------------
 
-    /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
-    async listRoots(): Promise<Container[]> {
-        return this.request<Container[]>(url("containerRoots"));
-    }
-
     async getContainer(id: string): Promise<Container> {
         return this.request<Container>(url("container", { id }));
-    }
-
-    /**
-     * One level of children, keyset-paged. `after` is the id of the last item of the previous page.
-     * The sidebar shows the live tree, so `includeDeleted` is simply left off; the trash view in a
-     * later milestone is what will set it.
-     */
-    async listChildren(
-        id: string,
-        options: { after?: string; limit?: number; query?: string; sort?: ChildrenSort; dir?: SortDirection } = {}
-    ): Promise<ContainerPage> {
-        return this.request<ContainerPage>(
-            url("containerChildren", { id }, {
-                after: options.after,
-                limit: options.limit,
-                query: options.query,
-                // Left off entirely for the default order rather than sent as `tree`/`asc`. The
-                // primary reason is gone — the desktop answers listings from rows now (ADR 0135), so
-                // the URL no longer decides what it can serve — but its **fallback** for a level the
-                // model has not seen to its end is still the response cache, keyed by the URL the
-                // walk stored it under. Sending two extra parameters on the ordinary listing would
-                // miss every one of those.
-                sort: options.sort === "tree" ? undefined : options.sort,
-                dir: options.dir === "asc" ? undefined : options.dir
-            })
-        );
     }
 
     /**
@@ -589,25 +554,6 @@ export class ApiClient {
      * forty round trips to put one screen up. Asked in chunks of {@link CONTENTS_LIMIT}, and an id the
      * server left out — one this user may not read — is simply missing from the map.
      */
-    /**
-     * A page of containers by id, for a caller holding a list of them (ADR 0059).
-     *
-     * The counterpart of {@link getContents}: a search panel drawing twenty plugin rows needs twenty
-     * containers, and one request each is twenty round trips to put one list up. An id the server left
-     * out — one this user may not read — is simply missing from the map.
-     */
-    async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
-        const found = new Map<string, Container>();
-        for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
-            const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask));
-            for (const item of answer.items) {
-                found.set(item.id, item);
-            }
-        }
-        return found;
-    }
-
     async getContents(ids: readonly string[]): Promise<Map<string, string>> {
         const texts = new Map<string, string>();
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {

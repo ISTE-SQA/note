@@ -338,6 +338,36 @@ export class ContainerModel {
     }
 
     /**
+     * Every blob this machine has been *told about*, so the file push can work out what it still
+     * lacks (ADR 0140).
+     *
+     * The queue of wanted files lives in memory and dies with the process, and the server only
+     * re-announces the listings of containers that have **changed** — so after a launch, or after a
+     * copy that was interrupted, nothing would ever mention the file that never arrived. This is what
+     * re-derives it: the listings are already on disk, the store knows what it holds, and the
+     * difference is the work left.
+     *
+     * Paged rather than read whole. A large account is tens of thousands of these, the caller only
+     * has room for a few thousand at a time, and `(container_id, blob_id)` is the primary key so the
+     * keyset is one the index already orders by.
+     */
+    async listedBlobs(
+        after: { containerId: string; blobId: string } | undefined,
+        limit: number
+    ): Promise<{ containerId: string; blobId: string }[]> {
+        const rows = await this.db.query<{ container_id: string; blob_id: string }>(
+            after
+                ? `select container_id, blob_id from container_blob
+                   where (container_id, blob_id) > ($1, $2)
+                   order by container_id, blob_id limit $3`
+                : `select container_id, blob_id from container_blob
+                   order by container_id, blob_id limit $1`,
+            after ? [after.containerId, after.blobId, limit] : [limit]
+        );
+        return rows.map((row) => ({ containerId: row.container_id, blobId: row.blob_id }));
+    }
+
+    /**
      * Which container a blob was exported from — what draws an attachment as the thing it is rather
      * than as a filename (§7.7).
      *

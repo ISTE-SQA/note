@@ -1,0 +1,254 @@
+import { Readable } from "node:stream";
+import { decodeBinaryFrame, type Blob } from "@note/protocol";
+import { describe, expect, it } from "vitest";
+import type { BlobService } from "../src/blobs/service.js";
+import type { Logger } from "../src/logger.js";
+import { BlobPush } from "../src/ws/blobs.js";
+import type { Connection } from "../src/ws/gateway.js";
+
+/**
+ * Files on the socket (ADR 0140), without a socket.
+ *
+ * The peer is faked because what is being tested is the *shape of the conversation*: which frames go
+ * out, in what order, and what happens to a file that cannot be read. A real socket would add a
+ * second thing that could be wrong to every assertion.
+ */
+const log = { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} } as unknown as Logger;
+
+const container = "019f0000-0000-7000-8000-0000000000aa";
+const blobId = "019f0000-0000-7000-8000-000000000001";
+
+function blob(id: string, size = 5): Blob {
+    return {
+        id,
+        sha256: "a".repeat(64),
+        size,
+        contentType: "image/png",
+        status: "ready",
+        safety: "safe",
+        extractionStatus: "ready",
+        createdAt: "2026-09-08T10:00:00.000Z"
+    };
+}
+
+/** A peer that answers every ping at once, which is what "keeping up" looks like from here. */
+function peer() {
+    const json: Record<string, unknown>[] = [];
+    const binary: Uint8Array[] = [];
+    const pongs = new Set<() => void>();
+    const socket = {
+        readyState: 1,
+        OPEN: 1,
+        ping: () => queueMicrotask(() => [...pongs].forEach((listener) => listener())),
+        on: (event: string, listener: () => void) => {
+            if (event === "pong") {
+                pongs.add(listener);
+            }
+        },
+        off: (_event: string, listener: () => void) => pongs.delete(listener)
+    };
+    const connection = {
+        socket,
+        principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
+        sendRaw: (message: unknown) => json.push(message as Record<string, unknown>),
+        sendBinary: (frame: Uint8Array) => binary.push(frame)
+    } as unknown as Connection;
+    return { connection, json, binary };
+}
+
+function service(overrides: Partial<BlobService>): BlobService {
+    return overrides as unknown as BlobService;
+}
+
+/** What `openContent` answers with, in the shape the HTTP route already reads. */
+function opened(bytes: Buffer, contentType = "image/png") {
+    return {
+        body: Readable.from([bytes]),
+        contentType,
+        disposition: "inline",
+        status: 200 as const,
+        contentLength: bytes.length
+    };
+}
+
+describe("telling a copy what its containers hold", () => {
+    it("sends a listing per container, and nothing at all for containers with no files", async () => {
+        const { connection, json } = peer();
+        const push = new BlobPush(
+            service({
+                listForContainers: async (_userId, ids) =>
+                    new Map(ids.includes(container) ? [[container, [blob(blobId)]]] : [])
+            }),
+            log
+        );
+
+        await push.announce(connection, [container, "019f0000-0000-7000-8000-0000000000bb"], { since: 0 });
+
+        expect(json).toHaveLength(1);
+        expect(json[0]).toEqual({
+            channel: "sync",
+            type: "blobs",
+            items: [{ containerId: container, blobs: [blob(blobId)] }]
+        });
+    });
+
+    it("says nothing when a whole page references nothing, rather than sending an empty frame", async () => {
+        // The ordinary case, and the receiver has nothing to wait for: it learns what a container
+        // holds from a listing or not at all.
+        const { connection, json } = peer();
+        const push = new BlobPush(service({ listForContainers: async () => new Map() }), log);
+        await push.announce(connection, [container], { since: 0 });
+        expect(json).toEqual([]);
+    });
+
+    it("leaves out a container the reader may not see, rather than reporting it", async () => {
+        // The ACL filter is inside `listForContainers`, which answers with what survived it — so a
+        // container the reader cannot see is one this never hears about, and a listing frame is not a
+        // way to learn which ids exist.
+        const { connection, json } = peer();
+        const push = new BlobPush(
+            service({
+                listForContainers: async (_userId, ids) =>
+                    new Map(ids.includes(container) ? [[container, [blob(blobId)]]] : [])
+            }),
+            log
+        );
+
+        await push.announce(connection, ["019f0000-0000-7000-8000-0000000000cc", container], { since: 0 });
+        expect((json[0] as { items: { containerId: string }[] }).items.map((item) => item.containerId)).toEqual([
+            container
+        ]);
+    });
+});
+
+describe("sending the bytes a copy asked for", () => {
+    it("sends the file as binary frames and marks the last one", async () => {
+        const { connection, json, binary } = peer();
+        const push = new BlobPush(service({ openContent: async () => opened(Buffer.from("hello")) }), log);
+
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+
+        expect(json).toEqual([]);
+        expect(binary).toHaveLength(1);
+        const frame = decodeBinaryFrame(binary[0]!)!;
+        expect(frame.header).toEqual({
+            channel: "sync",
+            type: "blob",
+            blobId,
+            containerId: container,
+            contentType: "image/png",
+            last: true
+        });
+        expect(Buffer.from(frame.payload).toString()).toBe("hello");
+    });
+
+    it("sends an empty final frame for an empty file", async () => {
+        // A receiver writes nothing until `last` arrives, so a file of nothing with no final frame is
+        // one the copy asks for on every connection, for ever.
+        const { connection, binary } = peer();
+        const push = new BlobPush(service({ openContent: async () => opened(Buffer.alloc(0)) }), log);
+
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+
+        const frame = decodeBinaryFrame(binary[0]!)!;
+        expect(frame.header).toMatchObject({ last: true });
+        expect(frame.payload).toHaveLength(0);
+    });
+
+    it("splits a large file into frames, one of which is final", async () => {
+        /*
+         * The chunk is not about the socket's 8 MiB ceiling. A frame sits in the send buffer ahead of
+         * everything queued behind it, including the CRDT delta of whatever somebody is typing while
+         * their machine copies, so what is bounded here is how long a keystroke waits.
+         */
+        const { connection, binary } = peer();
+        const bytes = Buffer.alloc(600 * 1024, 7);
+        const push = new BlobPush(service({ openContent: async () => opened(bytes) }), log);
+
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+
+        const frames = binary.map((raw) => decodeBinaryFrame(raw)!);
+        expect(frames.length).toBeGreaterThan(1);
+        expect(frames.filter((frame) => frame.header.type === "blob" && frame.header.last)).toHaveLength(1);
+        expect(frames.at(-1)!.header).toMatchObject({ last: true });
+        expect(Buffer.concat(frames.map((frame) => Buffer.from(frame.payload)))).toEqual(bytes);
+    });
+
+    it("says the bytes are not coming when the guard refuses them", async () => {
+        // Silence would be one slot of the asker's queue held for ever, and a copy that stops making
+        // progress with nothing anywhere saying why.
+        const { connection, json, binary } = peer();
+        const push = new BlobPush(
+            service({
+                openContent: async () => {
+                    throw new Error("No such blob");
+                }
+            }),
+            log
+        );
+
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+
+        expect(binary).toEqual([]);
+        expect(json).toEqual([{ channel: "sync", type: "blobMissing", blobId, containerId: container }]);
+    });
+
+    it("refuses a file too big to push, and says so rather than sending part of it", async () => {
+        const { connection, json, binary } = peer();
+        const huge = { ...opened(Buffer.alloc(1)), contentLength: 200 * 1024 * 1024 };
+        const push = new BlobPush(service({ openContent: async () => huge }), log);
+
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [{ blobId, containerId: container }]
+        });
+
+        expect(binary).toEqual([]);
+        expect(json).toEqual([{ channel: "sync", type: "blobMissing", blobId, containerId: container }]);
+    });
+
+    it("carries on to the next file after one it could not read", async () => {
+        const second = "019f0000-0000-7000-8000-000000000002";
+        const { connection, json, binary } = peer();
+        const push = new BlobPush(
+            service({
+                openContent: async (_actor, id) => {
+                    if (id === blobId) {
+                        throw new Error("gone");
+                    }
+                    return opened(Buffer.from("ok"));
+                }
+            }),
+            log
+        );
+
+        await push.serve(connection, {
+            channel: "sync",
+            type: "blobFetch",
+            items: [
+                { blobId, containerId: container },
+                { blobId: second, containerId: container }
+            ]
+        });
+
+        expect(json).toHaveLength(1);
+        expect(decodeBinaryFrame(binary[0]!)!.header).toMatchObject({ blobId: second, last: true });
+    });
+});

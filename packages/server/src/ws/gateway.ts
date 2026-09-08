@@ -5,6 +5,7 @@ import type { AuthPrincipal, ServicePrincipal } from "../auth/principal.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import type { AgentHub } from "./agent.js";
 import type { SyncHub } from "./sync.js";
+import type { BlobPush } from "./blobs.js";
 import type { ContainerPush } from "./containers.js";
 import { SocketRequests } from "./requests.js";
 
@@ -127,7 +128,8 @@ export async function registerWebSocketGateway(
     registry: ConnectionRegistry,
     sync: SyncHub,
     agent: AgentHub,
-    containers: ContainerPush
+    containers: ContainerPush,
+    blobs: BlobPush
 ): Promise<void> {
     app.get("/api/ws", { websocket: true }, (socket, request) => {
         const log = request.log.child({ scope: "ws" });
@@ -408,7 +410,16 @@ export async function registerWebSocketGateway(
                          * up. Nothing it does depends on frame order: every batch is an upsert
                          * keyed by id.
                          */
-                        void containers.catchUp(owner, message.since);
+                        void containers.catchUp(owner, message.since, message.blobs === true);
+                        return;
+                    case "blobFetch":
+                        /*
+                         * Outside the ordered chain, for the same reason the catch-up is: a file is
+                         * megabytes and a socket carries a person's typing. Nothing it does depends
+                         * on the order of other frames — a blob is written down by whoever asked for
+                         * it, once its last piece arrives.
+                         */
+                        void blobs.serve(owner, message);
                         return;
                     case "awareness":
                         inOrder(() => sync.presence(owner, message));

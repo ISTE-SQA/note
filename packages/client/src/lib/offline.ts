@@ -145,6 +145,16 @@ export interface OfflineState {
      */
     restore: RestoreProgress | null;
     /**
+     * The files this connection has brought down, or absent in an app older than the field (ADR 0140).
+     *
+     * A separate number from `backfill`'s on purpose. That one counts containers; this counts the
+     * bytes inside them, which arrive on the socket, from a different queue, and finish later. A copy
+     * whose rows are all here and whose images are not is exactly the state that used to be
+     * indistinguishable from a finished one — every container opening, every picture a 503.
+     */
+    files?: { copied: number; bytes: number; waiting: number };
+
+    /**
      * What this launch did about the shell's own code, or absent in an app older than the field.
      *
      * Not `null` for "nothing to report": there is always something to report about where the window

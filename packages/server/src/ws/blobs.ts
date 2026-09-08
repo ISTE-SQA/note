@@ -1,0 +1,236 @@
+import { encodeBinaryFrame, type Blob, type SyncBlobFetch, type SyncBlobs } from "@note/protocol";
+import type { BlobService } from "../blobs/service.js";
+import type { Logger } from "../logger.js";
+import type { Connection } from "./gateway.js";
+import { acknowledged, type Quiet } from "./pacing.js";
+
+/**
+ * Files, pushed (ADR 0140).
+ *
+ * ### The hole this fills
+ *
+ * ADR 0137 moved containers onto the socket and left their **contents** on HTTP, where the desktop
+ * walk had always fetched them. That was invisible for as long as both halves ran: a machine set to
+ * "Everything" got its rows from the push and its files from the walk, and ended up with both.
+ *
+ * It stopped being invisible the moment the push was fast. A copy that fills in a minute over the
+ * socket and then waits hours for a rate-limited HTTP walk to fetch its images is, for those hours, a
+ * copy that **looks complete and is not** — every container present, every picture in every one of
+ * them a 503. That was the report: "all containers were downloaded correctly, but not the blob
+ * storage files needed for them to work".
+ *
+ * So the files come the same way the rows do, off the same connection, paced by the same
+ * acknowledgement, and a copy is finished when the socket says it is.
+ *
+ * ### Listings are pushed; bytes are asked for
+ *
+ * Two frames rather than one, and the asymmetry is the design.
+ *
+ * A **listing** is small, and the server knows which containers it has just sent — so it sends what
+ * each of them references without being asked. **Bytes** are neither. A blob is content-addressed and
+ * shared: the same object is listed under every container that references it, a mail thread's
+ * signature image is one object listed forty times, and the receiver is usually holding most of what
+ * it is being told about. Only the receiver knows which. Pushing every byte of a listing would send a
+ * workspace's worth of files to a machine that wanted a dozen of them.
+ *
+ * So the copy asks, a few at a time, and asks again as they arrive — which also makes the queue
+ * *its* problem rather than this process's, and makes an interrupted copy resume by simply asking
+ * again for what it still has not got.
+ *
+ * ### Everything goes through the guard
+ *
+ * `listForContainer` and `openContent` are the same two methods `GET /api/containers/:id/blobs` and
+ * `GET /api/blobs/:id/content` call, with the same actor. Nothing here reimplements a permission
+ * check, and nothing here can serve bytes the HTTP route would refuse — including the rule that makes
+ * a blob reachable only *through* a container that references it, which is what stops a fetch frame
+ * being a way to read somebody else's file by naming its id.
+ */
+
+/** How many listings ride in one frame. A listing is a handful of small objects; this is JSON. */
+const listingsPerFrame = 100;
+
+/**
+ * Bytes per binary frame.
+ *
+ * Far below the socket's 8 MiB `maxPayload`, and the ceiling is not the reason. A frame sits in the
+ * send buffer ahead of everything queued behind it, and one of those things is the CRDT delta of
+ * whatever somebody is typing while their machine copies — so the question is not "what fits" but
+ * "how long may a keystroke wait". A quarter of a megabyte is about two seconds on a slow link and
+ * imperceptible on a fast one, and a peer is asked to acknowledge between every one.
+ */
+const bytesPerFrame = 256 * 1024;
+
+/**
+ * The largest file that will be pushed down the socket at all.
+ *
+ * Above it the bytes stay on HTTP, where a range request can resume and a browser can stream. The
+ * number is `storableBytes` from the desktop's own proxy, and deliberately the same one: that is the
+ * size above which the local store declines to keep a response at all, so pushing more would be an
+ * hour of this loop's time spent on bytes the other end is going to throw away. What you cannot read
+ * offline is a video you have watched once.
+ */
+const largestPushedBytes = 64 * 1024 * 1024;
+
+export class BlobPush {
+    constructor(
+        private readonly blobs: BlobService,
+        private readonly log: Logger
+    ) {}
+
+    /**
+     * Tells one connection what a page of containers holds.
+     *
+     * One walk and one query for the whole page — see `BlobService.listForContainers`. The
+     * per-container form would be a permission walk each, which for a page of a thousand is a
+     * thousand walks to answer a question the copy asked once.
+     *
+     * A container the reader cannot see, or one that has gone since its row was sent, simply produces
+     * no entry: absence is how every other read in the platform answers that, and a listing frame is
+     * not the place to start saying which ids exist.
+     */
+    async announce(connection: Connection, containerIds: readonly string[], quiet: Quiet): Promise<void> {
+        const listings = await this.blobs.listForContainers(connection.principal.userId, containerIds);
+        const items: { containerId: string; blobs: Blob[] }[] = [...listings].map(([containerId, blobs]) => ({
+            containerId,
+            blobs
+        }));
+        if (items.length === 0) {
+            // Nothing on this page references a file, which is the ordinary case. Not even an empty
+            // frame: the receiver learns what a container holds from a listing or not at all, and it
+            // has nothing to wait for.
+            return;
+        }
+
+        for (let index = 0; index < items.length; index += listingsPerFrame) {
+            const frame: SyncBlobs = {
+                channel: "sync",
+                type: "blobs",
+                items: items.slice(index, index + listingsPerFrame)
+            };
+            connection.sendRaw(frame);
+            // Between frames, not after the last one. What an acknowledgement buys is the right to
+            // send the *next* thing; waiting for one with nothing left to send is a round trip of
+            // latency added to a single-container announce, which is the common case by far.
+            if (
+                index + listingsPerFrame < items.length &&
+                !(await acknowledged(connection, quiet, this.log, "blobs"))
+            ) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Sends the bytes a copy asked for, one file at a time.
+     *
+     * **One at a time, and in order**, because the receiver reassembles a file from consecutive
+     * frames: interleaving two would need a sequence number on every chunk and a reassembly table on
+     * the other side, to save nothing at all. What bounds the wait for everything else on this socket
+     * is the chunk, not the file.
+     *
+     * Nothing is queued here. A peer that has asked for eight files and is sent eight files asks for
+     * eight more; a peer that disconnects half way through one asks for it again on the next
+     * connection, because it never wrote a partial file down.
+     */
+    async serve(connection: Connection, request: SyncBlobFetch): Promise<void> {
+        const quiet: Quiet = { since: 0 };
+        for (const item of request.items) {
+            if (connection.socket.readyState !== connection.socket.OPEN) {
+                return;
+            }
+            if (!(await this.serveOne(connection, item.blobId, item.containerId, quiet))) {
+                return;
+            }
+        }
+    }
+
+    /** Returns false when the socket has gone and there is no point continuing with the rest. */
+    private async serveOne(
+        connection: Connection,
+        blobId: string,
+        containerId: string,
+        quiet: Quiet
+    ): Promise<boolean> {
+        const actor = connection.principal.userId;
+        let opened: Awaited<ReturnType<BlobService["openContent"]>> | undefined;
+        try {
+            /*
+             * Exactly the request the HTTP walk made — no range, no `download` — because the receiver
+             * stores what comes back under the URL that walk fetched it from, and a copy is keyed by
+             * the address a client would ask at.
+             *
+             * The `contentType` is therefore the one the platform *would have served* rather than the
+             * one that was uploaded: `openContent` answers `application/octet-stream` for anything a
+             * browser cannot be trusted to render, and a copy that answered `text/html` for a file the
+             * server refuses to answer `text/html` for would be that hole reopened on this side of the
+             * network.
+             */
+            opened = await this.blobs.openContent(actor, blobId, containerId, { download: false });
+        } catch {
+            // Not readable through that container, or gone. The asker is told so it can stop waiting.
+            connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
+            return true;
+        }
+
+        if (opened.contentLength !== undefined && opened.contentLength > largestPushedBytes) {
+            opened.body.destroy();
+            this.log.info({ blobId, bytes: opened.contentLength }, "too big to push; left on HTTP");
+            connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
+            return true;
+        }
+
+        /*
+         * Read into frame-sized pieces rather than forwarded chunk for chunk. What the store hands
+         * back is sized by however the object arrived — often 64 KiB, sometimes one buffer for the
+         * whole file — and neither of those is the size that decides how long a keystroke waits.
+         */
+        let held: Buffer[] = [];
+        let heldBytes = 0;
+        let total = 0;
+
+        /** One frame, and then the peer's leave to send another. False means it has stopped reading. */
+        const send = async (payload: Buffer, last: boolean): Promise<boolean> => {
+            connection.sendBinary(
+                encodeBinaryFrame(
+                    { channel: "sync", type: "blob", blobId, containerId, contentType: opened.contentType, last },
+                    payload
+                )
+            );
+            return acknowledged(connection, quiet, this.log, "blobs");
+        };
+
+        try {
+            for await (const chunk of opened.body) {
+                const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+                total += piece.length;
+                if (total > largestPushedBytes) {
+                    // A store that did not declare a length. The ceiling still applies, and nothing
+                    // partial is ever written down because `last` has not been sent.
+                    connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
+                    return true;
+                }
+                held.push(piece);
+                heldBytes += piece.length;
+                while (heldBytes >= bytesPerFrame) {
+                    const one = Buffer.concat(held, heldBytes);
+                    held = [one.subarray(bytesPerFrame)];
+                    heldBytes = held[0]!.length;
+                    if (!(await send(one.subarray(0, bytesPerFrame), false))) {
+                        return false;
+                    }
+                }
+            }
+        } catch (error) {
+            this.log.warn({ err: error, blobId }, "could not read a blob for the socket");
+            // No `last` has been sent, so the receiver has nothing to write down and will ask again.
+            connection.sendRaw({ channel: "sync", type: "blobMissing", blobId, containerId });
+            return true;
+        } finally {
+            opened.body.destroy();
+        }
+
+        // The tail, always — including for an empty file, whose one frame is empty and final. A file
+        // of nothing is still a file, and a receiver that never got a `last` would ask for it for ever.
+        return send(held.length === 1 ? held[0]! : Buffer.concat(held, heldBytes), true);
+    }
+}

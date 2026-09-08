@@ -174,6 +174,33 @@ const receivingCount = computed(() => {
 const copyStatus = computed(() => (mode.value === "all" ? describeCopy(backfill.value, now.value) : undefined));
 
 /**
+ * The files, which are the other half of the copy and finish later (ADR 0140).
+ *
+ * Its own line rather than a number folded into the one above, because they are two queues: the rows
+ * come from the container push and the bytes from the file push. A copy whose containers are all here
+ * and whose images are not is precisely the state that was reported as "all containers were
+ * downloaded correctly, but not the blob storage files needed for them to work" — and nothing on this
+ * panel could have told you.
+ *
+ * **Absent means the app cannot say**, which is not the same as none: an installed main process older
+ * than this field sends nothing, and the rule (CLAUDE.md, "Releasing") is that the shell renders that
+ * as silence rather than as a zero it made up.
+ */
+const files = computed(() => {
+    const progress = offlineState.value?.files;
+    if (!progress || mode.value === "nothing") {
+        return undefined;
+    }
+    const size = progress.bytes > 0 ? ` · ${formatBytes(progress.bytes)}` : "";
+    if (progress.waiting > 0) {
+        return `Files: ${progress.waiting} still to come, ${progress.copied} on this machine${size}.`;
+    }
+    return progress.copied === 0
+        ? undefined
+        : `Files: all ${progress.copied} this connection asked for are here${size}.`;
+});
+
+/**
  * How fast it is going, from the poll rather than from a field.
  *
  * Bytes are cumulative and the panel already samples them every two seconds, so a rate costs one
@@ -727,6 +754,11 @@ const options = [
                     data-testid="offline-receiving-detail"
                 >
                     {{ copyStatus.detail }}
+                </p>
+                <!-- The files, which are a second queue and finish later. Nothing at all in an app
+                     older than the field: it cannot say, which is not the same as none. -->
+                <p v-if="files" class="text-xs text-muted-foreground" data-testid="offline-receiving-files">
+                    {{ files }}
                 </p>
             </div>
 

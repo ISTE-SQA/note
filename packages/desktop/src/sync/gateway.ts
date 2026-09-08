@@ -9,12 +9,16 @@ import {
     decodeVersion,
     type ClientMessage,
     type DocKind,
+    type SyncBlobs,
     type SyncContainers,
     wsCloseCodes
 } from "@note/protocol";
 import type { LocalDocuments } from "./documents.js";
 import type { Logger } from "../logger.js";
 import { isOfflineToken, type Session } from "../session.js";
+
+/** The header of one piece of a file, as `frames.ts` describes it. */
+type BlobPiece = { blobId: string; containerId: string; contentType: string; last: boolean };
 
 /**
  * The socket, with this process in the middle (ADR 0042).
@@ -120,6 +124,29 @@ export interface GatewayOptions {
         /** Where the copy stands. `0` means it holds nothing and wants everything. */
         since(): number;
         apply(batch: SyncContainers): Promise<void>;
+    };
+    /**
+     * The copy's end of the file push (ADR 0140).
+     *
+     * Present exactly when {@link GatewayOptions.containers} is, and for the same reason: it is the
+     * offline copy's half of the read path, and an installation with no copy has nothing to fill.
+     * Its presence is also what asks for the files at all — a browser tab's socket says nothing about
+     * blobs and is sent nothing about them.
+     */
+    blobs?: {
+        listings(items: SyncBlobs["items"]): void;
+        piece(header: BlobPiece, payload: Uint8Array): void;
+        missing(blobId: string, containerId: string): void;
+        /** Told when this peer loses the server, so nothing half-arrived is left looking outstanding. */
+        reset(): void;
+        /**
+         * Told when it has one, so it can work out what a previous connection never finished.
+         *
+         * The read path is asked for once per connection and answers with what has *changed*, so the
+         * listings of a container that was already copied are not sent again — and a file that never
+         * arrived would go unmentioned for ever. This is what re-derives that from what is on disk.
+         */
+        sweep(): Promise<void>;
     };
     /**
      * Where the plugin registry's version is kept between launches. See {@link SyncGateway.registryVersion}.
@@ -501,6 +528,9 @@ export class SyncGateway {
             this.upstreamReady = false;
             if (wasReady) {
                 this.options.onChange?.(false);
+                // Nothing half-arrived survives a connection (ADR 0140): a file is written whole or
+                // not at all, and what was outstanding is asked for again on the next one.
+                this.options.blobs?.reset();
             }
             this.stopHeartbeat();
             clearTimeout(this.openTimer);
@@ -579,10 +609,19 @@ export class SyncGateway {
                     JSON.stringify({
                         channel: "sync",
                         type: "containersSince",
-                        since: this.options.containers.since()
+                        since: this.options.containers.since(),
+                        // And what those containers hold (ADR 0140). Only this peer asks: a browser
+                        // tab has a server and fetches a file when it draws one.
+                        ...(this.options.blobs && { blobs: true })
                     })
                 );
             }
+            // And what an earlier connection never finished fetching (ADR 0140). After the frame
+            // above rather than instead of it: this connection's own listings are the fresher answer
+            // and go on the front of the queue, and this fills in behind them.
+            void this.options.blobs?.sweep().catch((error: unknown) => {
+                this.options.log.warn({ err: error }, "could not work out which files are still missing");
+            });
             // And whatever somebody asked for while there was nobody to ask. After the subscriptions,
             // so that an agent turn opens against a document this peer is already watching.
             const held = this.held.splice(0);
@@ -639,6 +678,23 @@ export class SyncGateway {
         }
 
         /*
+         * The files those containers hold (ADR 0140). Taken here and **not** forwarded: a listing is
+         * for the copy, and a window that wanted one would ask the proxy, which answers it out of what
+         * this just wrote down.
+         */
+        if (parsed.channel === "sync" && parsed.type === "blobs") {
+            this.options.blobs?.listings((parsed as unknown as SyncBlobs).items);
+            return;
+        }
+        if (parsed.channel === "sync" && parsed.type === "blobMissing" && parsed.containerId) {
+            const blobId = (parsed as { blobId?: string }).blobId;
+            if (blobId) {
+                this.options.blobs?.missing(blobId, parsed.containerId);
+            }
+            return;
+        }
+
+        /*
          * Nothing here asks the server for anything by id, so an answer addressed to one cannot be
          * meant for any window — and `toWindows` below would hand it to all of them. Dropped rather
          * than relayed, for the same reason the refusal above exists.
@@ -666,6 +722,15 @@ export class SyncGateway {
         if (!frame) {
             return;
         }
+        /*
+         * A file, not a document (ADR 0140). It goes to the copy and no further: the windows read
+         * bytes through the proxy, from the store this is filling, and a megabyte relayed to four
+         * windows that did not ask for it is four megabytes of nothing.
+         */
+        if (frame.header.type === "blob") {
+            this.options.blobs?.piece(frame.header, frame.payload);
+            return;
+        }
         const { containerId, kind } = frame.header;
         const changed = this.options.documents.apply(containerId, kind, frame.payload);
         if (!changed) {
@@ -675,6 +740,47 @@ export class SyncGateway {
         // Re-framed as an update: to a window, a change arriving after it subscribed is an update,
         // whether the server called it that or sent a snapshot.
         this.toWindows(encodeBinaryFrame({ channel: "sync", type: "update", containerId, kind }, frame.payload), true);
+    }
+
+    /**
+     * Asks the server for everything again, from where the copy stands.
+     *
+     * One frame, and the server decides what it means: a watermark is answered from the feed and
+     * `0` from the ACL-scoped scan. It exists for the moment somebody turns "Everything" on while the
+     * app is already connected — the read path is asked for **once per connection** (ADR 0137), so
+     * without this the files would arrive whenever the socket next happened to be rebuilt.
+     *
+     * Harmless to call at any time: every batch is an upsert keyed by id, which is the same property
+     * that makes a reconnection safe.
+     */
+    askAgain(): void {
+        if (!this.upstreamReady || !this.options.containers) {
+            return;
+        }
+        this.toUpstream(
+            JSON.stringify({
+                channel: "sync",
+                type: "containersSince",
+                since: this.options.containers.since(),
+                ...(this.options.blobs && { blobs: true })
+            })
+        );
+    }
+
+    /**
+     * Asks the server for the bytes of some files (ADR 0140).
+     *
+     * Answers false when there is no server, which is the whole of the error handling this needs: the
+     * copy puts what it asked for back on its queue and the next welcome sends the listings again.
+     * Deliberately **not** held for a server the way an edit is — a held write is somebody's work and
+     * a held fetch is a request that will be reissued from a fresher listing anyway.
+     */
+    askForBlobs(items: readonly { blobId: string; containerId: string }[]): boolean {
+        if (!this.upstreamReady || items.length === 0) {
+            return false;
+        }
+        this.toUpstream(JSON.stringify({ channel: "sync", type: "blobFetch", items }));
+        return true;
     }
 
     /**
@@ -761,6 +867,7 @@ export class SyncGateway {
         this.upstreamReady = false;
         if (wasReady) {
             this.options.onChange?.(false);
+            this.options.blobs?.reset();
         }
         this.stopHeartbeat();
         clearTimeout(this.openTimer);

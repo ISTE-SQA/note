@@ -2,6 +2,49 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, the copy's files arrive with its containers.**
+
+A copy could hold every container on the instance and none of their pictures, and nothing said so.
+The rows moved onto the socket with ADR 0137 and their contents stayed on the desktop's
+rate-limited HTTP walk, so a workspace filled in a minute and then spent hours fetching images —
+and in between the app was confidently wrong: every folder opening, every image a 503.
+
+**Files now ride the same socket, in the same catch-up** (ADR 0140). A peer that keeps a copy adds
+`blobs: true` to the one frame it already sends; the server pushes each page's listings behind the
+rows it just sent, the copy asks for the bytes it has not got, eight at a time, and they come back
+as binary frames. Nothing is written until the last piece arrives, so a dropped connection leaves
+no half file and the next one asks again. Files over 64 MiB stay on HTTP, which is the size above
+which the local store already declines to keep a response.
+
+Two things underneath it were wrong and are fixed. **Attaching a file is now a change to the
+container** — `blob_reference` has no revision and the row was never written, so a file appearing
+was invisible to every feed and every other client — and **listing a page's blobs is one permission
+walk** instead of one per container, which is what the batched HTTP route still pays.
+
+**2026-09-08, `resolveMany` climbs instead of recursing.**
+
+The last place ADR 0139's argument had not been applied. A recursive CTE's cardinality is guessed at
+ten times its seed, and the seed was a whole page — measured at 15.1 ms per page against 65,000
+containers and 5.8 ms against 1,170,000, which is a cliff in the middle rather than a slope, and a
+cost set by how much everybody else has. It ascends a level at a time now: an array of primary keys
+per level, candidates that converge on a shared folder read it once, and an origin that reaches
+`admin` stops. `filterReadable` is the same walk with fewer answers kept rather than a second copy
+of the query.
+
+**2026-09-08, the offline panel says when the copy starts and when it has finished.**
+
+Two states drew no sentence at all: a pass in the seconds before its first answer (`running`, every
+counter zero) and a pass that had finished (a bar at 100%, which is a picture of _nearly_ done).
+`describeCopy` in `lib/offline.ts` owns the wording for all seven states and is tested against each;
+the bar is drawn only while something is moving. The outbox says it is finished too.
+
+**2026-09-08, the dev database on this box was rebuilt.** It had been left at a pre-1.0.0 schema —
+no `rev`, no `deleted_by`, no `container_removal`, and an `inherit_acl` column removed long ago — so
+every integration test failed at its first query. Dropped, migrated from `0000_init.sql`, and
+`npm run plugins:sync` run against a plugin origin. One test had been reading the development
+instance's accumulated history as a fixture (`since(owner, 0, 500)` expecting a page to fall short)
+and now makes its own churn.
+
 **2026-09-07, nine of the audit's findings are closed.**
 
 `docs/security-audit-2026-09-07.md` is the whole review and now carries what was taken and what was

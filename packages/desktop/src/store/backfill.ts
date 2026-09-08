@@ -1016,6 +1016,12 @@ export class Backfill {
     /**
      * The blobs a chunk of containers reference, and then their bytes.
      *
+     * **The fallback rather than the path, since ADR 0140.** Files ride the socket now, pushed with
+     * the rows they belong to and fetched a few at a time; this is what fills a copy against a server
+     * too old to push them, and against a machine that has not had a socket up long enough. It costs
+     * nothing when the socket did the work — {@link fetch} skips what the copy already holds and is
+     * still fresh — so the two do not race, they cover for each other.
+     *
      * The **listing** batches and the bytes cannot: a blob body is the thing itself, asked for by the
      * same URL the shell builds (`lib/blobs.ts`), `containerId` and all — the store is keyed by path
      * *and* query, so a copy fetched under any other URL is a row nothing will read. Almost every

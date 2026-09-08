@@ -1,4 +1,6 @@
-import type { Container, SyncContainers } from "@note/protocol";
+import { decodeBinaryFrame, type Container, type SyncBlobs, type UploadTicket } from "@note/protocol";
+import type { SyncContainers } from "@note/protocol";
+import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -42,7 +44,10 @@ beforeAll(async () => {
         // The push reads the same clock the feed does, and these create a row and read it back in the
         // same tick; the settle window is for transactions that straddle each other.
         CHANGE_SETTLE_SECONDS: "0",
-        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
+        // The file push needs somewhere to read bytes from, and the run does not load `.env`.
+        S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "noteaccess",
+        S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "notesecret"
     } as NodeJS.ProcessEnv);
 
     const owned = createDatabase(config);
@@ -92,16 +97,26 @@ afterAll(async () => {
 
 interface Client {
     batches: SyncContainers[];
+    /** Blob listings the server sent unasked, and the refusals it sent when asked (ADR 0140). */
+    listings: SyncBlobs["items"];
+    refused: { channel: string; type: string; blobId: string; containerId: string }[];
+    /** Binary `blob` frames, decoded, in the order they arrived. */
+    pieces: { header: { blobId: string; containerId: string; contentType: string; last: boolean }; bytes: Buffer }[];
     rows: () => Container[];
     send: (frame: unknown) => void;
     waitFor: (predicate: (batches: SyncContainers[]) => boolean, label: string) => Promise<void>;
+    until: (predicate: () => boolean, label: string) => Promise<void>;
     close: () => void;
 }
 
 /** Opens a socket, completes the handshake, and collects every `containers` frame it is sent. */
 async function connect(token: string): Promise<Client> {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);
+    socket.binaryType = "arraybuffer";
     const batches: SyncContainers[] = [];
+    const listings: SyncBlobs["items"] = [];
+    const refused: Client["refused"] = [];
+    const pieces: Client["pieces"] = [];
 
     await new Promise<void>((resolve, reject) => {
         socket.addEventListener("error", () => reject(new Error("socket error")));
@@ -117,6 +132,11 @@ async function connect(token: string): Promise<Client> {
         });
         socket.addEventListener("message", (event: MessageEvent) => {
             if (typeof event.data !== "string") {
+                // The bytes of a file (ADR 0140), in the same binary framing a CRDT update uses.
+                const decoded = decodeBinaryFrame(new Uint8Array(event.data as ArrayBuffer));
+                if (decoded?.header.type === "blob") {
+                    pieces.push({ header: decoded.header, bytes: Buffer.from(decoded.payload) });
+                }
                 return;
             }
             const frame = JSON.parse(event.data) as { type?: string };
@@ -126,23 +146,35 @@ async function connect(token: string): Promise<Client> {
             if (frame.type === "containers") {
                 batches.push(frame as SyncContainers);
             }
+            if (frame.type === "blobs") {
+                listings.push(...(frame as SyncBlobs).items);
+            }
+            if (frame.type === "blobMissing") {
+                refused.push(frame as unknown as Client["refused"][number]);
+            }
         });
         setTimeout(() => reject(new Error("handshake timed out")), 5000);
     });
 
+    const until = async (predicate: () => boolean, label: string) => {
+        const deadline = Date.now() + 10_000;
+        while (!predicate()) {
+            if (Date.now() > deadline) {
+                throw new Error(`timed out waiting for ${label}`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+    };
+
     return {
         batches,
+        listings,
+        refused,
+        pieces,
         rows: () => batches.flatMap((batch) => batch.rows),
         send: (frame) => socket.send(JSON.stringify(frame)),
-        waitFor: async (predicate, label) => {
-            const deadline = Date.now() + 10_000;
-            while (!predicate(batches)) {
-                if (Date.now() > deadline) {
-                    throw new Error(`timed out waiting for ${label}`);
-                }
-                await new Promise((resolve) => setTimeout(resolve, 20));
-            }
-        },
+        waitFor: async (predicate, label) => until(() => predicate(batches), label),
+        until,
         close: () => socket.close()
     };
 }
@@ -409,5 +441,146 @@ describe("containers pushed over the socket", () => {
         } finally {
             second.close();
         }
+    });
+});
+
+/**
+ * Files, pushed down the same socket (ADR 0140).
+ *
+ * The gap this closes was invisible for as long as both halves were slow. Rows moved onto the socket
+ * with ADR 0137 and their **contents** stayed on the desktop's rate-limited HTTP walk, so a copy
+ * filled in a minute and then spent hours fetching images — and for those hours it was a copy that
+ * looked complete and could not draw a thing. Reported as "all containers were downloaded correctly,
+ * but not the blob storage files needed for them to work".
+ */
+describe("the files those containers hold", () => {
+    /** An upload, exactly as a browser makes one: ask for a ticket, then PUT the bytes. */
+    async function upload(containerId: string, token: string, bytes: Buffer, contentType = "image/png") {
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        const asked = await app.server.inject({
+            method: "POST",
+            url: "/api/blobs",
+            headers: { authorization: `Bearer ${token}` },
+            payload: { containerId, sha256, size: bytes.byteLength, contentType, role: "content" }
+        });
+        expect(asked.statusCode).toBe(201);
+        const ticket = asked.json() as UploadTicket;
+        const stored = await app.server.inject({
+            method: "PUT",
+            url: `${ticket.upload.url}?containerId=${containerId}`,
+            headers: { authorization: `Bearer ${token}`, ...ticket.upload.headers },
+            payload: bytes
+        });
+        expect(stored.statusCode).toBe(200);
+        return ticket.blob.id;
+    }
+
+    it("tells a copy what a container holds, and sends the bytes when asked", async () => {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "with a picture",
+            icon: null,
+            config: null
+        });
+        const bytes = Buffer.from(`the bytes of ${prefix}`);
+        const blobId = await upload(folder.id, owner.token, bytes);
+
+        const client = await connect(owner.token);
+        // The one frame that asks for everything — and, this time, for the files as well.
+        client.send({ channel: "sync", type: "containersSince", since: 0, blobs: true });
+        await client.until(
+            () => client.listings.some((item) => item.containerId === folder.id),
+            "the blob listing to arrive unasked"
+        );
+
+        const listed = client.listings.find((item) => item.containerId === folder.id)!;
+        expect(listed.blobs.map((blob) => blob.id)).toEqual([blobId]);
+
+        // The bytes are asked for rather than pushed, because what a copy already holds is a fact
+        // only the copy has: the same object is listed under every container that references it.
+        client.send({ channel: "sync", type: "blobFetch", items: [{ blobId, containerId: folder.id }] });
+        await client.until(
+            () => client.pieces.some((piece) => piece.header.blobId === blobId && piece.header.last),
+            "the file to arrive"
+        );
+
+        const mine = client.pieces.filter((piece) => piece.header.blobId === blobId);
+        expect(Buffer.concat(mine.map((piece) => piece.bytes))).toEqual(bytes);
+        expect(mine.at(-1)!.header.containerId).toBe(folder.id);
+        expect(mine.at(-1)!.header.contentType).toBe("image/png");
+        client.close();
+    });
+
+    it("says nothing about files to a client that did not ask for them", async () => {
+        // A browser tab has a server and fetches a file when it draws one. Sending it a workspace's
+        // worth of listings would be traffic nobody asked for on the socket a person is typing over.
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "quiet",
+            icon: null,
+            config: null
+        });
+        await upload(folder.id, owner.token, Buffer.from("quiet bytes"));
+
+        const client = await connect(owner.token);
+        await copied(client);
+        expect(client.listings).toEqual([]);
+        client.close();
+    });
+
+    it("refuses bytes reached through a container the reader cannot see", async () => {
+        /*
+         * The rule the HTTP route already enforces: a blob is reached **through** a container, and
+         * knowing its id is not permission to read it. A fetch frame must not be a second door.
+         */
+        const mine = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "private",
+            icon: null,
+            config: null
+        });
+        const blobId = await upload(mine.id, owner.token, Buffer.from("not yours"));
+
+        const stranger = await connect(other.token);
+        stranger.send({ channel: "sync", type: "containersSince", since: 0, blobs: true });
+        stranger.send({ channel: "sync", type: "blobFetch", items: [{ blobId, containerId: mine.id }] });
+        await stranger.until(() => stranger.refused.length > 0, "the refusal");
+
+        expect(stranger.refused).toEqual([{ channel: "sync", type: "blobMissing", blobId, containerId: mine.id }]);
+        expect(stranger.pieces).toEqual([]);
+        stranger.close();
+    });
+
+    it("pushes the row again when a file is attached, which is what carries the new listing", async () => {
+        /*
+         * **Nothing said a container's files had changed.** `blob_reference` has no revision and the
+         * container row was not written when one was added, so attaching a file was a change no feed
+         * reported — invisible while a listing was fetched on demand, and fatal once it is pushed,
+         * because a push only ever fires for a row that moved. `BlobService.touch` is the fix and
+         * this is what says it works.
+         */
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "gains a file",
+            icon: null,
+            config: null
+        });
+
+        const client = await connect(owner.token);
+        client.send({ channel: "sync", type: "containersSince", since: 0, blobs: true });
+        await client.waitFor((batches) => batches.some((batch) => batch.complete), "the copy to complete");
+        expect(client.listings.some((item) => item.containerId === folder.id)).toBe(false);
+
+        await upload(folder.id, owner.token, Buffer.from("attached later"));
+
+        await client.until(
+            () => client.listings.some((item) => item.containerId === folder.id),
+            "the listing of a container that gained a file"
+        );
+        client.close();
     });
 });

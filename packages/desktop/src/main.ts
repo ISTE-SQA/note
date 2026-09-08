@@ -16,6 +16,7 @@ import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { ContainerModel } from "./store/model.js";
+import { BlobCopy } from "./store/blob-copy.js";
 import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
 import { Snapshots, UnreadableSnapshot } from "./store/snapshot.js";
@@ -83,6 +84,7 @@ let search: LocalSearch | undefined;
 let database: LocalDatabase | undefined;
 let projection: Projection | undefined;
 let model: ContainerModel | undefined;
+let blobCopy: BlobCopy | undefined;
 
 /** {@link forgetOne}, against this process's copy. See `store/forget.ts` for what it drops and why. */
 function forgetContainer(containerId: string): void {
@@ -317,6 +319,22 @@ function openCopy(account: { id: string; email: string }): void {
         });
     snapshots = new Snapshots(store, documents, held, log, model);
     const openedStore = store;
+    /*
+     * The files half of the read path (ADR 0140). It writes through the proxy's own `keep`, which is
+     * what puts a listing in front of the projection and a body under the URL the shell asks at —
+     * `origin` is attached below and exists by the time anything arrives, because nothing arrives
+     * before a socket is welcomed.
+     */
+    blobCopy = new BlobCopy({
+        wanted: () => held.policy().mode === "all",
+        has: (path) => origin?.holds(path) ?? false,
+        keep: (path, contentType, body) => origin?.keep(path, contentType, body),
+        ask: (items) => gateway?.askForBlobs(items) ?? false,
+        // From the listings already on disk, which is what lets a connection pick up a copy an
+        // earlier one did not finish. `model` reads the projection's own table.
+        listed: (after, limit) => model!.listedBlobs(after, limit),
+        log
+    });
     gateway = new SyncGateway({
         session: held,
         documents,
@@ -375,6 +393,10 @@ function openCopy(account: { id: string; email: string }): void {
                 }
             }
         },
+        // What those containers hold, over the same socket (ADR 0140). Its presence is what asks
+        // for the files at all — an installation with no copy passes nothing here and is sent
+        // nothing, which is what a browser tab already is.
+        blobs: blobCopy,
         // Kept beside the copy rather than in the session file: it describes what is in the
         // store, and it dies with the store's contents (see `LocalStore.clear`).
         registryVersion: {
@@ -946,6 +968,11 @@ function registerHandlers(): void {
             // asked for everything is watching the settings line to see it start.
             if (policy.mode === "all") {
                 backfill?.start();
+                // And the files, which are the socket's half of the same immediacy (ADR 0140). The
+                // listings arrive with the rows, and the rows are asked for once per connection — so
+                // a copy switched on mid-connection has to ask again or wait for a reconnection that
+                // may be days away.
+                gateway?.askAgain();
             } else {
                 backfill?.stop("The setting changed, so it stopped where it was.");
             }
@@ -975,6 +1002,10 @@ function registerHandlers(): void {
             // optional for ever — an older shell simply does not draw it (CLAUDE.md, "Releasing") —
             // and the fields here are 1.0.0's own, which every shell that can load at all expects.
             restore: restoring ? { ...restoring } : null,
+            // The files, which are a different question from the rows (ADR 0140): a copy holding
+            // every container and none of their images is one that looks finished and cannot draw a
+            // thing. Absent in an app older than the field, and the panel says so rather than zero.
+            files: blobCopy?.progress(),
             // And the *other* code check: the shell's own. It is reported here rather than through
             // `note:info`, which is asked once, because this is the answer a panel polls — and where
             // the shell comes from is a thing that moves during a launch, not a fact about it.

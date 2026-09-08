@@ -178,3 +178,4 @@ Nothing outstanding.
 | [0137](0137-containers-are-pushed.md)                                      | Containers are pushed, not asked for                                                      | accepted   |
 | [0138](0138-a-write-is-a-frame.md)                                         | A write is a frame                                                                        | accepted   |
 | [0139](0139-a-read-costs-what-you-can-see.md)                              | A read costs what you can see                                                             | accepted   |
+| [0140](0140-files-ride-the-same-socket.md)                                 | Files ride the same socket as the rows                                                    | accepted   |

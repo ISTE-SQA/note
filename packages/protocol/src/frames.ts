@@ -3,7 +3,8 @@ import { idSchema } from "./ids.js";
 import { docKindSchema } from "./sync.js";
 
 /**
- * Binary framing for CRDT payloads.
+ * Binary framing for the two things on this wire that are bytes rather than JSON: CRDT payloads, and
+ * the contents of a file.
  *
  * A WebSocket message is either a JSON string (the control plane) or a binary frame in this format:
  *
@@ -36,6 +37,34 @@ export const binaryHeaderSchema = z.discriminatedUnion("type", [
         kind: docKindSchema,
         /** Base64 version vector the snapshot represents. */
         version: z.string()
+    }),
+    /**
+     * A piece of a file's bytes (ADR 0140), on its way to a machine that keeps an offline copy.
+     *
+     * Here for the same reason a CRDT update is: these are bytes, and base64 inside JSON would add a
+     * third to the size of every image on the instance. The alternative was to leave them on HTTP,
+     * which is what the walk did — and a copy whose containers arrived over the socket while their
+     * files came down a separate ladder is a copy that is complete only if both ladders finished.
+     *
+     * **Chunked, because a file is not bounded by a frame.** The socket's `maxPayload` is 8 MiB and a
+     * video is not; more to the point a frame sits in the send buffer ahead of everything behind it,
+     * including the keystroke somebody is waiting on. So the bytes arrive in pieces, in order, and
+     * `last` is what says the file is whole — a length would be a second thing to get wrong, and a
+     * receiver that trusted one would write a truncated file the moment a connection dropped.
+     *
+     * `containerId` travels with it because a blob has no meaning without one: it is reached *through*
+     * a container, the ACL is checked against that container, and the copy stores the bytes under the
+     * URL that names both.
+     */
+    z.object({
+        channel: z.literal("sync"),
+        type: z.literal("blob"),
+        blobId: idSchema,
+        containerId: idSchema,
+        /** What the platform would have served these bytes as, which is not always what was uploaded. */
+        contentType: z.string(),
+        /** True on the final piece, and only there. Nothing is written until it arrives. */
+        last: z.boolean()
     })
 ]);
 

@@ -49,15 +49,25 @@ it, every page held its rows twice and paging a set of 27 by two returned 2.
 **A container in the trash is still a parent.** The frontier must descend through soft-deleted rows
 while the answer leaves them out, or deleting a folder silently drops its subtree from every copy.
 
-## Where this still applies
+## Where this still applied — since taken
 
 `AclService.resolveMany` — which resolves a reader's permission for a page of containers, and runs on
-every page of every copy — has the same shape and has not been changed: `Seq Scan on container parent
-(actual rows=65,376)` inside its recursive chain, 13.3 ms for a thousand origins. The same fix works
-and is a little more delicate, because that walk decides what somebody may read rather than how fast
-they read it: the levels are a `max` over each chain, so a loop can accumulate them in any order, and
-the grants for one user are few enough to fetch once and match in memory rather than left-joining per
-chain row.
+every page of every copy — had the same shape: `Seq Scan on container parent (actual rows=65,376)`
+inside its recursive chain, 13.3 ms for a thousand origins. **Changed on 2026-09-08**, in the other
+direction: an ascent, a level at a time, over an array of primary keys.
+
+It was more delicate than the descent, because that walk decides what somebody may read rather than
+how fast they read it, and the delicacy landed in two places. Candidates converge — a page of a
+thousand ids in one folder is one key from its first step upwards — so the loop carries _who is riding
+on_ each ancestor rather than climbing each chain separately. And an origin that reaches `admin` stops,
+because nothing above can beat the top of the ladder; for an account paging containers it owns, that is
+the whole walk done at the first level. `filterReadable` became the same walk with fewer answers kept,
+rather than a second copy of the query with fewer aggregates.
+
+The measurement that decided it is the one that reads oddly: **15.1 ms per page at 65,000 containers
+and 5.8 ms at 1,170,000**. A cliff in the middle rather than a slope — at the smaller size a sequential
+scan looks cheap enough for the planner to choose and is not, and by a million it looks expensive again
+so the index comes back. Nothing about the reader's own page changed between those two numbers.
 
 ## Consequences
 

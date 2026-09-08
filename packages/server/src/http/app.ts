@@ -63,6 +63,7 @@ import { ViewGroupService } from "../shell/view-groups.js";
 import { AgentHub } from "../ws/agent.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
+import { BlobPush } from "../ws/blobs.js";
 import { ContainerPush } from "../ws/containers.js";
 import { NotifyHub } from "../ws/notify.js";
 import { SyncHub } from "../ws/sync.js";
@@ -353,6 +354,13 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // without this a purge would leave every attachment's count where it was and its bytes billed
     // forever with nothing left in the database that names their keys.
     containerService.attachBlobDereference((tx, ids) => blobService.dereferenceContainers(tx, ids));
+    /*
+     * And the other direction: a file attached to or removed from a container is a change to that
+     * container (ADR 0140), announced through the same fan-out a rename uses. Nothing said it before —
+     * `blob_reference` carries no revision and the container row was not written — so every other
+     * client kept the listing it had until something unrelated happened to that container.
+     */
+    blobService.attachChanged((event) => containerService.announce(event));
     // The trash and the end of it. Built here because it needs the container service to be complete —
     // the purge writes the tree document and dereferences blobs, and neither exists until now.
     const trash = new TrashService({
@@ -373,7 +381,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
      * being requested. It needs the connection registry and the container service, both of which
      * exist by here.
      */
-    const containerPush = new ContainerPush(connections, changes, containerService, acl, server.log);
+    // Files ride the same socket as the rows (ADR 0140), for the peers that asked for them.
+    const blobPush = new BlobPush(blobService, server.log);
+    const containerPush = new ContainerPush(connections, changes, containerService, acl, server.log, blobPush);
     server.decorate("containerPush", containerPush);
     // The fan-out, for the one route that writes a document the platform does not own: a plugin
     // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
@@ -670,7 +680,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerPluginRoutes(server);
     await registerAgentRoutes(server);
     await registerWorkflowRoutes(server);
-    await registerWebSocketGateway(server, connections, sync, agent, containerPush);
+    await registerWebSocketGateway(server, connections, sync, agent, containerPush, blobPush);
 
     // Awaited so a development or e2e instance has its plugins before the first request arrives.
     // Every failure inside is logged and swallowed, and every fetch has a deadline, so the worst case

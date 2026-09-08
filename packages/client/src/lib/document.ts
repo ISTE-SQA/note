@@ -424,6 +424,11 @@ export class DocumentStore {
     }
 
     private receiveBinary(frame: BinaryFrame): void {
+        if (frame.header.type === "blob") {
+            // A file, on its way to a desktop app's offline copy (ADR 0140). A browser tab never asks
+            // for one and is never sent one; if it arrives anyway there is nothing here that wants it.
+            return;
+        }
         if (frame.header.kind !== "content") {
             // The containment tree's document rides the same socket (ADR 0040) and is not this
             // store's business: the desktop app's local peer is what subscribes to it, and in the

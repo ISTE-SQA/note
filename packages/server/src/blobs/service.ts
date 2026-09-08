@@ -6,6 +6,7 @@ import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { Config } from "../config.js";
 import type { AclService } from "../containers/acl.js";
+import type { ContainerChangeEvent } from "../containers/service.js";
 import type { Database, Queryable } from "../db/index.js";
 import { blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
@@ -173,8 +174,10 @@ export class BlobService {
             const verified = await this.db.transaction(async (tx) => {
                 await this.addReference(tx, row.id, containerId, claim.role, true);
                 await this.settleRefcount(tx, row.id);
+                await this.touch(tx, containerId);
                 return (await tx.select().from(blobs).where(eq(blobs.id, row.id)).limit(1))[0]!;
             });
+            this.settle();
             // The container has new indexable text, and on this path that is the only signal there
             // will be: extraction ran for somebody else's container long ago, and its "reindex
             // everyone referencing this blob" pass is over.
@@ -229,6 +232,7 @@ export class BlobService {
 
         const verified = await this.db.transaction(async (tx) => {
             await this.addReference(tx, blobId, containerId, claim.role, true);
+            await this.touch(tx, containerId);
             const [updated] = await tx
                 .update(blobs)
                 .set({
@@ -244,6 +248,7 @@ export class BlobService {
                 .returning();
             return updated!;
         });
+        this.settle();
 
         await this.jobs.enqueue("extract", { blobId }, { key: blobId });
         this.log.info({ blobId, size: received, containerId }, "stored and verified an upload");
@@ -315,6 +320,59 @@ export class BlobService {
             )
             .orderBy(desc(blobs.createdAt));
         return rows.map((row) => toDto(row.blob));
+    }
+
+    /**
+     * The same listing as {@link listForContainer}, for a whole page of containers at once (ADR 0140).
+     *
+     * The socket push needs it because the per-container form is the wrong shape at that scale, and
+     * not for the reason a batched HTTP route exists. `listForContainer` calls `requireActor`, so a
+     * page of a thousand containers is **a thousand permission walks and a thousand queries** — for a
+     * question that is one walk and one query. The route next door batches the *wire* and pays the
+     * per-item cost anyway, which is right for a caller making requests over a network and wrong for
+     * one already inside this process.
+     *
+     * `filterReadable` is that one walk and is the same rule `requireActor(actor, id, "view")`
+     * applies: a container the reader cannot see produces no entry, which is how absence works
+     * everywhere else here. Users only — a service principal's reach is by container **type** (D9)
+     * and has nothing to do with an ACL, and nothing pushes files to a service.
+     *
+     * A container with no files is absent rather than present and empty: the caller sends what it is
+     * given, and an empty listing is a frame nobody needs.
+     */
+    async listForContainers(userId: string, containerIds: readonly string[]): Promise<Map<string, Blob[]>> {
+        const listings = new Map<string, Blob[]>();
+        if (containerIds.length === 0) {
+            return listings;
+        }
+        const readable = await this.acl.filterReadable(userId, containerIds);
+        if (readable.size === 0) {
+            return listings;
+        }
+        const rows = await this.db
+            .select({ containerId: blobReferences.containerId, blob: blobs })
+            .from(blobReferences)
+            .innerJoin(blobs, eq(blobs.id, blobReferences.blobId))
+            .where(
+                and(
+                    inArray(blobReferences.containerId, [...readable]),
+                    eq(blobReferences.verified, true),
+                    eq(blobs.status, "ready")
+                )
+            )
+            // Newest first, as `listForContainer` orders it: the two answer the same question and a
+            // copy keyed by URL would otherwise hold a differently ordered version of the same list.
+            .orderBy(desc(blobs.createdAt));
+
+        for (const row of rows) {
+            const held = listings.get(row.containerId);
+            if (held) {
+                held.push(toDto(row.blob));
+            } else {
+                listings.set(row.containerId, [toDto(row.blob)]);
+            }
+        }
+        return listings;
     }
 
     /**
@@ -471,7 +529,9 @@ export class BlobService {
             // Recomputed rather than decremented: an unverified claim is not counted in the first
             // place, so subtracting one for it would take the count below what the table says.
             await this.settleRefcount(tx, blobId);
+            await this.touch(tx, containerId);
         });
+        this.settle();
     }
 
     /**
@@ -716,6 +776,61 @@ export class BlobService {
                 target: [blobReferences.blobId, blobReferences.containerId, blobReferences.role],
                 set: { verified: sql`${blobReferences.verified} or ${verified}` }
             });
+    }
+
+    /**
+     * Says on the clock that this container changed, because its files did (ADR 0140).
+     *
+     * **Nothing else said it.** `blob_reference` has no revision and the container row is not written
+     * when one is added or removed, so attaching a file to a container was a change no feed reported
+     * and no reader could learn about: every other client went on showing the listing it had until
+     * something unrelated happened to that container. Invisible while a listing was fetched on demand
+     * and fatal once it is pushed, because a push only ever fires for a row that moved.
+     *
+     * A bare `update`. The `container_rev` trigger sets both `rev` and `updated_at` — see the
+     * migration on why those are one statement — so this is the whole of it, and it goes in the
+     * caller's transaction so that "the file is attached" and "the container changed" are one fact.
+     *
+     * The container's modification time therefore moves when somebody attaches a file to it, which is
+     * the honest answer: a mail with an attachment added is a mail that is not what it was.
+     */
+    private async touch(tx: Queryable, containerId: string): Promise<void> {
+        const [row] = await tx
+            .update(containers)
+            .set({ updatedAt: new Date() })
+            .where(eq(containers.id, containerId))
+            .returning({ parentId: containers.parentId });
+        if (row) {
+            this.changed.push({ containerId, parentId: row.parentId, change: "updated" });
+        }
+    }
+
+    /**
+     * Changes made inside a transaction that has not committed yet.
+     *
+     * Announced **after** it does, by {@link settle}, and not before: a listener that asked the server
+     * for the container it had just been told about would be answered from outside the transaction,
+     * and would read the row as it was. It is the same reason nothing else in this codebase announces
+     * from inside a `db.transaction`.
+     */
+    private readonly changed: ContainerChangeEvent[] = [];
+
+    /**
+     * Where the announcements go. The app points it at `ContainerService.announce`, so a file being
+     * attached reaches the sidebar, the search index and the container push through exactly the same
+     * fan-out a rename does — rather than through a second one that would have to be kept in step.
+     */
+    attachChanged(announce: (event: ContainerChangeEvent) => void): void {
+        this.announceChange = announce;
+    }
+
+    private announceChange: ((event: ContainerChangeEvent) => void) | undefined;
+
+    /** Drains what a committed transaction queued. Safe to call when nothing did. */
+    private settle(): void {
+        for (const event of this.changed.splice(0)) {
+            this.announceChange?.(event);
+        }
     }
 
     /** Makes `refcount` say what the reference table says. Counts verified references and no others. */

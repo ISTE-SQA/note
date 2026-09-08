@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import { blobSchema } from "./blobs.js";
 import { containerSchema, permissionLevels } from "./containers.js";
 
 /**
@@ -62,7 +63,20 @@ export const syncUnsubscribeSchema = z.object({
 export const syncContainersSinceSchema = z.object({
     channel: z.literal("sync"),
     type: z.literal("containersSince"),
-    since: z.number().int().min(0)
+    since: z.number().int().min(0),
+    /**
+     * **And the files, please** (ADR 0140).
+     *
+     * Asked for by the peer that keeps an offline copy and by nothing else. A browser tab wants a
+     * container's bytes when it draws one and not a moment before — it has a server, and an `<img>`
+     * pointed at `/api/blobs/:id/content` is already the right way to get them. A machine that has to
+     * work with no server at all needs them **before** anybody looks, because the moment somebody
+     * looks is the moment there is nothing to ask.
+     *
+     * Optional, and absent means no: a client that has never heard of this asks for what it always
+     * asked for, and the server sends what it always sent.
+     */
+    blobs: z.boolean().optional()
 });
 
 export const presenceUpdateSchema = z.object({
@@ -172,6 +186,68 @@ export const syncContainersSchema = z.object({
 });
 
 /**
+ * **Which files these containers hold** (ADR 0140).
+ *
+ * Sent only to a peer that asked for them in {@link syncContainersSinceSchema}, and sent as the rows
+ * go out — the same batches, one frame behind — so a copy learns what a container references at the
+ * moment it learns the container exists.
+ *
+ * It is a *listing*, not the bytes. The receiver already holds most of what it will be told about,
+ * and the server has no way of knowing which: a blob is content-addressed and shared between
+ * containers, so the same object is listed under every one that references it. So the listing is
+ * pushed and the bytes are asked for, one round trip that turns a whole workspace of files into only
+ * the ones this machine has not got.
+ *
+ * Under the same shape `GET /api/containers/:id/blobs` answers with, because the receiver stores it
+ * under that URL: the copy is keyed by the address a client would have asked at, and a listing
+ * written under any other key is a row nothing will ever read.
+ */
+export const syncBlobsSchema = z.object({
+    channel: z.literal("sync"),
+    type: z.literal("blobs"),
+    items: z.array(
+        z.object({
+            containerId: idSchema,
+            /** Every verified, ready blob this container references — the whole listing, or nothing. */
+            blobs: z.array(blobSchema)
+        })
+    )
+});
+
+/**
+ * **Send me these bytes** (ADR 0140).
+ *
+ * The other half of {@link syncBlobsSchema}, and the reason the push does not simply send everything:
+ * what a copy is missing is a fact only the copy has. Bounded by the client — it asks for a few at a
+ * time and asks again as they arrive — so that a workspace of ten thousand files is a queue rather
+ * than a demand.
+ *
+ * Every pair is checked against the ACL on the way out, exactly as `GET /api/blobs/:id/content` is:
+ * a blob is reached **through** a container, and a pair naming one the reader cannot see is answered
+ * the way that route answers, which is not at all.
+ */
+export const syncBlobFetchSchema = z.object({
+    channel: z.literal("sync"),
+    type: z.literal("blobFetch"),
+    items: z.array(z.object({ blobId: idSchema, containerId: idSchema })).max(64)
+});
+
+/**
+ * These bytes are not coming.
+ *
+ * The blob is gone, or was never readable through that container, or the store could not open it.
+ * Said out loud rather than left silent because the asker has a queue: a request that is answered
+ * with nothing at all is one slot of that queue held for ever, and a copy that stops making progress
+ * with no error anywhere is the shape of bug this whole design exists to avoid.
+ */
+export const syncBlobMissingSchema = z.object({
+    channel: z.literal("sync"),
+    type: z.literal("blobMissing"),
+    blobId: idSchema,
+    containerId: idSchema
+});
+
+/**
  * Structural changes the sidebar must reflect without polling.
  *
  * **Superseded in practice by {@link syncContainersSchema}** (ADR 0137) and kept because a shell
@@ -201,3 +277,6 @@ export type PresenceFrame = PresenceState | PresenceLeft;
 export type ContainerChanged = z.infer<typeof containerChangedSchema>;
 export type SyncContainersSince = z.infer<typeof syncContainersSinceSchema>;
 export type SyncContainers = z.infer<typeof syncContainersSchema>;
+export type SyncBlobs = z.infer<typeof syncBlobsSchema>;
+export type SyncBlobFetch = z.infer<typeof syncBlobFetchSchema>;
+export type SyncBlobMissing = z.infer<typeof syncBlobMissingSchema>;

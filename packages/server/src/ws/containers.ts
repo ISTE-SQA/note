@@ -83,7 +83,7 @@ export class ContainerPush {
      * stack copies up.
      */
     private readonly running = new WeakSet<Connection>();
-    private readonly waiting = new WeakMap<Connection, { since: number; blobs: boolean }>();
+    private readonly waiting = new WeakMap<Connection, { since: number; blobs: boolean; want: readonly string[] }>();
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -105,21 +105,21 @@ export class ContainerPush {
      * One at a time per connection, with the newest frame superseding whatever was waiting — see
      * {@link running}. Outside the chain is not outside a bound.
      */
-    async catchUp(connection: Connection, since: number, blobs = false): Promise<void> {
+    async catchUp(connection: Connection, since: number, blobs = false, want: readonly string[] = []): Promise<void> {
         if (this.running.has(connection)) {
-            this.waiting.set(connection, { since, blobs });
+            this.waiting.set(connection, { since, blobs, want });
             return;
         }
         this.running.add(connection);
         try {
-            await this.run(connection, since, blobs);
+            await this.run(connection, since, blobs, want);
             for (;;) {
                 const next = this.waiting.get(connection);
                 if (!next) {
                     return;
                 }
                 this.waiting.delete(connection);
-                await this.run(connection, next.since, next.blobs);
+                await this.run(connection, next.since, next.blobs, next.want);
             }
         } finally {
             this.running.delete(connection);
@@ -128,7 +128,7 @@ export class ContainerPush {
     }
 
     /** One catch-up, from the frame that asked for it. Bounded by {@link catchUp}, never called raw. */
-    private async run(connection: Connection, since: number, blobs: boolean): Promise<void> {
+    private async run(connection: Connection, since: number, blobs: boolean, want: readonly string[]): Promise<void> {
         const userId = connection.principal.userId;
         const started = Date.now();
         let sent: number;
@@ -140,6 +140,9 @@ export class ContainerPush {
         }
 
         try {
+            // Before the scan, and never instead of it: these rows are in the copy anyway, and this
+            // only decides that a client waiting to draw them does not wait for the rest first.
+            await this.pushWanted(connection, userId, want, since);
             sent =
                 since === 0
                     ? await this.pushEverything(connection, userId)
@@ -280,6 +283,47 @@ export class ContainerPush {
             }
         }
         return sent;
+    }
+
+    /**
+     * The handful of containers a client said it needs to draw, sent ahead of the copy (ADR 0141).
+     *
+     * **Ordering, not access.** Each id goes through `containers.get`, which is the same ACL every
+     * other row goes through, so one naming a container this reader may not see is left out exactly
+     * as the scan would have left it out. Nothing here is sent that the copy would not have sent.
+     *
+     * `complete: false`, always: this is a prefix of the copy and not the copy. A client that treated
+     * it as the whole answer would conclude that everything else had been deleted.
+     */
+    private async pushWanted(
+        connection: Connection,
+        userId: string,
+        want: readonly string[],
+        since: number
+    ): Promise<void> {
+        if (want.length === 0) {
+            return;
+        }
+        const rows: Container[] = [];
+        for (const containerId of want) {
+            try {
+                rows.push(await this.containers.get(userId, containerId));
+            } catch {
+                // Not readable, or gone. The copy is the authority on both and will say so by not
+                // carrying it; there is nothing to report here.
+            }
+        }
+        if (rows.length > 0) {
+            /*
+             * **The client's own watermark back to it**, which is what `since` is.
+             *
+             * A receiver takes the watermark off every frame it applies, so any other number here
+             * would move it: a higher one would skip whatever the scan is about to send, and a lower
+             * one would undo progress a reconnecting client had already made. This frame is a
+             * shortcut through the copy, not progress through it.
+             */
+            connection.sendRaw(this.frame({ rows, watermark: since, complete: false }));
+        }
     }
 
     /** What has changed since a watermark, from the feed (ADR 0124, 0134). */

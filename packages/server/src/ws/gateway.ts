@@ -457,7 +457,7 @@ export async function registerWebSocketGateway(
                          * up. Nothing it does depends on frame order: every batch is an upsert
                          * keyed by id.
                          */
-                        void containers.catchUp(owner, message.since, message.blobs === true);
+                        void containers.catchUp(owner, message.since, message.blobs === true, message.want ?? []);
                         return;
                     case "blobFetch":
                         if (refuseIfScoped(owner)) {

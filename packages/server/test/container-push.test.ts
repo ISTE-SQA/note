@@ -162,3 +162,68 @@ describe("a first copy", () => {
         expect(events).toEqual(["read:first", "read:cursor-1", "send", "send"]);
     });
 });
+
+/**
+ * The `want` hint (ADR 0141): a client that has to draw something says which rows it needs, and gets
+ * them ahead of the scan rather than somewhere inside it.
+ */
+describe("a copy that was asked for some containers first", () => {
+    function push(sent: unknown[], rows: Record<string, unknown>): ContainerPush {
+        const feed = {
+            firstCopy: async () => ({ rows: [], nextCursor: null, now: 9 }),
+            since: async () => ({ rows: [], removed: [], documents: [], watermark: 9, now: 9, complete: true })
+        } as unknown as ChangeFeed;
+        const containers = {
+            get: async (_userId: string, id: string) => {
+                const row = rows[id];
+                if (!row) {
+                    throw new Error("not readable");
+                }
+                return row;
+            }
+        } as unknown as ConstructorParameters<typeof ContainerPush>[2];
+        return new ContainerPush({} as never, feed, containers, {} as never, log);
+    }
+
+    function peer(sent: unknown[]): Connection {
+        return {
+            principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
+            socket: { readyState: 1, OPEN: 1 },
+            sendRaw: (frame: unknown) => sent.push(frame)
+        } as unknown as Connection;
+    }
+
+    it("sends them first, and does not call that the whole copy", async () => {
+        const sent: any[] = [];
+        await push(sent, { wanted: { id: "wanted" } }).catchUp(peer(sent), 0, false, ["wanted"]);
+
+        expect(sent[0].rows.map((row: { id: string }) => row.id)).toEqual(["wanted"]);
+        // Not `complete`: this is a prefix of the copy, and a client that took it for the whole
+        // answer would conclude everything else had been deleted.
+        expect(sent[0].complete).toBe(false);
+        expect(sent[sent.length - 1].complete).toBe(true);
+    });
+
+    it("carries the client's own watermark, so the shortcut is not mistaken for progress", async () => {
+        const sent: any[] = [];
+        await push(sent, { wanted: { id: "wanted" } }).catchUp(peer(sent), 5, false, ["wanted"]);
+
+        // A higher number here would skip whatever the feed is about to send; a lower one would undo
+        // progress a reconnecting client had already made.
+        expect(sent[0].watermark).toBe(5);
+    });
+
+    it("leaves out an id this reader may not see, rather than saying so", async () => {
+        const sent: any[] = [];
+        await push(sent, { mine: { id: "mine" } }).catchUp(peer(sent), 0, false, ["mine", "somebody-elses"]);
+
+        // The ACL is the same one every other row goes through: ordering, never access.
+        expect(sent[0].rows.map((row: { id: string }) => row.id)).toEqual(["mine"]);
+    });
+
+    it("sends nothing extra when nothing was asked for", async () => {
+        const sent: any[] = [];
+        await push(sent, {}).catchUp(peer(sent), 0, false, []);
+        expect(sent.every((frame: { rows: unknown[] }) => frame.rows.length === 0)).toBe(true);
+    });
+});

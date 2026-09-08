@@ -133,12 +133,16 @@ describe("a tree read out of the copy", () => {
         // unavailable — and `openContainer` went as far as dropping it from the shortlist for it.
         const asked = ensureContainer("still-coming");
         const found = findContainer("still-coming");
+        await Promise.resolve();
 
-        // Asked for by the read itself: a tab can be restored before the sidebar is mounted, so
-        // nothing else has started the copy yet.
-        expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 0 }]);
+        // Asked for by the read itself — a tab can be restored before the sidebar is mounted — and
+        // the id it is waiting on is named, so the server sends that row ahead of the scan.
+        expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 0, want: ["still-coming"] }]);
 
-        push([container("root", null), container("still-coming", "root")]);
+        // **The row, not the whole copy.** This frame is not `complete`, and the read still resolves:
+        // waiting for completeness here is what made a tab restoring at startup sit through the
+        // entire workspace arriving.
+        push([container("still-coming", "root")], false);
 
         await expect(asked).resolves.toMatchObject({ id: "still-coming" });
         await expect(found).resolves.toMatchObject({ id: "still-coming" });
@@ -147,6 +151,17 @@ describe("a tree read out of the copy", () => {
     it("stops waiting when the socket closes, rather than hanging on a copy nobody will finish", async () => {
         state.value = "closed";
         await expect(findContainer("never")).resolves.toBeUndefined();
+    });
+
+    it("calls a container absent once the copy is level, and not before", async () => {
+        const asked = findContainer("never-arrives");
+        await Promise.resolve();
+        // Still waiting: an incomplete copy says nothing about what it does not carry.
+        push([container("root", null)], false);
+        await Promise.resolve();
+
+        push([], true);
+        await expect(asked).resolves.toBeUndefined();
     });
 
     it("reads its one container over HTTP when the socket is scoped to it", async () => {

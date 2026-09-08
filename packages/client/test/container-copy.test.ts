@@ -9,12 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * container absent from the copy is absent rather than a 404, and that the one reader which still has
  * to ask — a shell scoped to a single container by a render token — still can.
  */
-const { sent, listeners, scope } = await vi.hoisted(async () => {
+const { sent, listeners, scope, state } = await vi.hoisted(async () => {
     const { ref } = await import("vue");
     return {
         sent: [] as ClientMessage[],
         listeners: [] as ((message: unknown) => void)[],
-        scope: ref<string | undefined>(undefined)
+        scope: ref<string | undefined>(undefined),
+        state: ref<"open" | "closed">("open")
     };
 });
 
@@ -31,7 +32,7 @@ vi.mock("@/lib/connection", () => ({
             listeners.push(listener);
             return () => {};
         },
-        state: { value: "open" },
+        state,
         scope,
         send: (message: ClientMessage) => sent.push(message)
     }
@@ -70,6 +71,7 @@ beforeEach(() => {
     resetCopy();
     sent.length = 0;
     scope.value = undefined;
+    state.value = "open";
     getContainer.mockClear();
 });
 
@@ -114,6 +116,29 @@ describe("a tree read out of the copy", () => {
         await expect(findContainer("never-heard-of")).resolves.toBeUndefined();
         await expect(ensureContainer("never-heard-of")).rejects.toThrow(/not available/);
         expect(getContainer).not.toHaveBeenCalled();
+    });
+
+    it("waits for the copy before calling a container absent", async () => {
+        // The bug this pins: a tab restored at startup, or the route the shell boots on, asks before
+        // the first batch has landed. "Not in the map" and "not in the map yet" are the same shape,
+        // and answering the second as though it were the first reported a perfectly good container as
+        // unavailable — and `openContainer` went as far as dropping it from the shortlist for it.
+        const asked = ensureContainer("still-coming");
+        const found = findContainer("still-coming");
+
+        // Asked for by the read itself: a tab can be restored before the sidebar is mounted, so
+        // nothing else has started the copy yet.
+        expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 0 }]);
+
+        push([container("root", null), container("still-coming", "root")]);
+
+        await expect(asked).resolves.toMatchObject({ id: "still-coming" });
+        await expect(found).resolves.toMatchObject({ id: "still-coming" });
+    });
+
+    it("stops waiting when the socket closes, rather than hanging on a copy nobody will finish", async () => {
+        state.value = "closed";
+        await expect(findContainer("never")).resolves.toBeUndefined();
     });
 
     it("reads its one container over HTTP when the socket is scoped to it", async () => {

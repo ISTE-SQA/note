@@ -202,6 +202,42 @@ function requestCopy(): void {
 }
 
 /**
+ * Resolves once the copy has said everything it is going to say.
+ *
+ * **Absence is only an answer once the copy is level.** Every read below concludes "there is no such
+ * container for this reader" from a map that fills asynchronously, and the things that ask earliest
+ * are the ones that ask at startup: a restored tab, a deep link, the route the shell boots on. Before
+ * this, those raced the first batch and lost — a tab whose container was still arriving was reported
+ * as unavailable, and `openContainer` went as far as dropping it from the shortlist for it.
+ *
+ * Settles rather than succeeds. A socket that has closed is not going to level the copy, and a caller
+ * left waiting on one would hang instead of being told the truth about what this window holds.
+ */
+function copySettled(): Promise<void> {
+    if (copyComplete.value) {
+        return Promise.resolve();
+    }
+    if (connection.state.value === "closed") {
+        return Promise.resolve();
+    }
+    if (!copyWanted) {
+        // Nobody has asked yet. A tab can be restored before the sidebar is mounted, and the read
+        // that restores it is a perfectly good reason to start the copy.
+        requestCopy();
+    }
+    return new Promise<void>((resolve) => {
+        // Checked before the watcher rather than by `immediate`, which runs its callback *during*
+        // the `watch` call — before the handle it wants to close over has been assigned.
+        const stop = watch([copyComplete, connection.state], ([complete, state]) => {
+            if (complete || state === "closed") {
+                stop();
+                resolve();
+            }
+        });
+    });
+}
+
+/**
  * Starts the copy, and resolves once there is a tree to draw.
  *
  * Named for what it did — the sidebar and the picker both call it on mount — and it no longer
@@ -221,19 +257,20 @@ export async function loadRoots(): Promise<void> {
     requestCopy();
     try {
         await new Promise<void>((resolve, reject) => {
-            const stop = watch(
-                [rootsLoaded, connection.state],
-                ([loaded, state]) => {
-                    if (loaded) {
-                        stop();
-                        resolve();
-                    } else if (state === "closed") {
-                        stop();
-                        reject(new Error("Cannot reach the server"));
-                    }
-                },
-                { immediate: true }
-            );
+            if (rootsLoaded.value) {
+                resolve();
+                return;
+            }
+            // Not `immediate`: it runs the callback during the `watch` call, before `stop` exists.
+            const stop = watch([rootsLoaded, connection.state], ([loaded, state]) => {
+                if (loaded) {
+                    stop();
+                    resolve();
+                } else if (state === "closed") {
+                    stop();
+                    reject(new Error("Cannot reach the server"));
+                }
+            });
         });
     } catch (error) {
         report("Could not load the container tree", error);
@@ -475,10 +512,13 @@ function openEverywhere(id: string): void {
  * Returns a container, over HTTP only when this window has no copy to read it out of.
  *
  * **Ordinarily this does not ask anybody anything** (ADR 0141): the copy carries every container this
- * account may read, so a container that is not in the map is one that does not exist for this reader
+ * account may read, so a container the copy does not carry is one that does not exist for this reader
  * — deleted, or never shared — and that is a statement the client can now make on its own. The throw
  * is what plugins and capability calls have always been given for a container they may not touch, and
  * `ContainerHost` is written against it.
+ *
+ * It waits for the copy to be level before saying so, because "not in the map" and "not in the map
+ * yet" are the same shape and only one of them is an answer.
  *
  * The exception is the **export shell**, whose socket is scoped to one container by a render token
  * and is refused a copy outright (ADR 0006). It reads that one container the old way, and it is the
@@ -490,6 +530,11 @@ export async function ensureContainer(id: string): Promise<Container> {
         return known;
     }
     if (connection.scope.value === undefined) {
+        await copySettled();
+        const arrived = containersById.get(id);
+        if (arrived) {
+            return arrived;
+        }
         throw new Error("That container is not available");
     }
     const fetched = await api.getContainer(id);
@@ -520,7 +565,8 @@ export async function findContainer(id: string): Promise<Container | undefined> 
         return known;
     }
     if (connection.scope.value === undefined) {
-        return undefined;
+        await copySettled();
+        return containersById.get(id);
     }
     try {
         return await ensureContainer(id);

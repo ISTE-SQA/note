@@ -2,6 +2,41 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, the shell reads its own copy: container reads are no longer requests.**
+
+ADR 0141. The browser was the client ADR 0135/0137 never finished: the desktop main process grew a
+store and answers `/api/containers/*` from rows, and the shell went on fetching — four of the forty
+container routes were on the socket and all four were writes. `ws/requests.ts` says "reads stopped
+being requests when the client grew a store of its own", which was true of one of the two clients.
+
+**What the shell does now.** It sends `containersSince` on connect like the desktop does, holds every
+pushed row rather than dropping the ones whose level nobody expanded, and answers roots, children,
+by-id and batch out of the map. Paging, cursors, `loadedChildren` and the end-of-level row are gone;
+a level is a filter over a map and is complete when the copy is. `complete` now gates exactly one
+claim — that a level shown as empty is empty rather than not arrived.
+
+**What it cost to find.** The start page was asking about sixteen containers on every mount, which is
+where this started: the shortlist in `note.recent-containers` is ids, the dev database was rebuilt
+this morning, and every id in it was from the 2 September seed. Sixteen 404s per mount, never pruned,
+for the life of the browser profile. That call site is deleted rather than fixed.
+
+**Two things worth knowing.** The export shell keeps its one HTTP read: a render token's socket is
+refused a copy outright, and `welcome` now carries `scope` so the client knows which kind of socket it
+holds before it asks. And the copy is emptied when the account changes — survivable while the map was
+a cache behind a fetch, not survivable now that it is the answer.
+
+**The first copy now overlaps its two halves.** A page is a recursive ACL scan (~245 ms per thousand
+rows here) and sending one waits for the peer to acknowledge each frame; the cursor for the next page
+is in the page that just arrived, so the next read starts before the current page's frames go out. One
+page ahead, not two — two would hold a scan's worth of rows for a client that may have stopped
+acknowledging.
+
+**Not done, and named in the ADR:** a container's _body_ is still fetched per view. Opening a document
+that embeds four others is still four subscriptions issued after the first render discovers what it
+points at. `container_reference` already records what embeds what and a subscribe frame names the
+container, so the server could push one level of embeds unasked. That is a separate ADR because it
+changes the sync channel's subscription model, and because "one level deep" wants measuring.
+
 **2026-09-08, the pre-release sweep: what was left, and the two things that are still a decision.**
 
 A whole-repo audit for legacy code, deprecated paths and migration residue ahead of the first

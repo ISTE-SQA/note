@@ -2,32 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-08, an open bug found while running the gate: a tree settle revives collateral.**
+**2026-09-08, trashing a folder could put its contents back at the top level.**
 
-`trash.integration`'s "does not treat collateral as a region of its own" fails whenever another
-suite runs before it, and passes when it runs alone. It is **not** new — it reproduces on
-`f3be3e3f`, before any of this session's work — and the full run had been passing on the luck of
-vitest's file ordering, which this session's new test files changed.
+Found by `trash.integration`'s "does not treat collateral as a region of its own", which failed
+whenever another suite ran before it and passed alone. Not new — it reproduced on `f3be3e3f`, before
+any of this session's work — and the full run had been green on the luck of vitest's file ordering,
+which this session's new test files changed.
 
-Reproduce with `npx vitest run packages/server/test/sharing.integration.test.ts
-packages/server/test/trash.integration.test.ts`. Any preceding suite will do; what matters is that
-the machine is busy enough for a CRDT settle to land inside the test.
+**The document names the subject of a delete; the columns hold its collateral.**
+`TreeDocument.setDeleted` flags one node and says why: writing the flag onto every descendant would
+make a restore depend on nobody having touched one of them in between. `ContainerService.remove`
+therefore marks one node in the document and a whole subtree in the columns.
 
-What the assertion sees is a child that is **alive again and re-homed to the root** after its parent
-was trashed and swept: `deletedAt: null`, `parentId: <the account root>`, while the parent itself is
-gone. The mechanism, as far as it was traced:
+`TreeService.reconcile` compared the two node by node, so every descendant of a trashed folder looked
+wrongly deleted — no flag of its own, a row in the trash — and the `!shouldBeDeleted &&
+row.deletedAt !== null` branch took it back out. `purgeSubtree` then found live rows under a trashed
+parent and _rescued_ them into the account root, which is what that code is for. So a folder went to
+the trash, its contents came back at the top level a moment later, and the sweep left them there with
+the folder gone. Whether it happened at all depended on when a CRDT settle landed, which is why it
+looked like a flaky test.
 
-- `ContainerService.remove` marks the **subject** deleted in the tree document and the **whole
-  subtree** in the columns. The document has no representation of collateral.
-- `crdt.onSettled` then runs `TreeService.reconcile`, which compares the document's per-node
-  `deletedAt` against each row's. Every descendant therefore looks wrongly deleted, and the
-  `!shouldBeDeleted && row.deletedAt !== null` branch "restores" it — `markSubtree(child, null)`.
-- With the child alive and moved, `purgeSubtree(parent)` no longer reaches it, so the sweep leaves
-  it behind.
-
-If that reading is right it is a data bug and not a test bug: trashing a folder can put its children
-back, at the top level, a moment later. It was left alone rather than patched — the fix belongs in
-`reconcile`'s deletion comparison, and a wrong one there loses somebody's tree.
+Fixed by reading the absence of a flag under a trashed parent as **no information** rather than as a
+disagreement: the document is not asserting the row is alive, it has nothing to say about it. A
+genuine restore still lands, because a restore's subject has a live parent — `restore` re-homes to
+the root rather than putting anything back inside the trash — and `tree.integration` now pins both
+halves without waiting for a settle to land by luck.
 
 **2026-09-08, the copy's files arrive with its containers.**
 

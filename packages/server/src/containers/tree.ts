@@ -272,8 +272,9 @@ export class TreeService {
                 continue;
             }
 
+            const parent = rows.get(placement.parentId);
+
             if (row.parentId !== placement.parentId) {
-                const parent = rows.get(placement.parentId);
                 const refusal = await this.refuses(row, parent);
                 if (refusal) {
                     this.deps.log.warn(
@@ -295,6 +296,33 @@ export class TreeService {
                 changes.push({ containerId: placement.containerId, parentId: placement.parentId, change: "moved" });
             }
 
+            /*
+             * **The document records the subject of a delete; the columns record its collateral, and
+             * the two are not the same list.**
+             *
+             * `TreeDocument.setDeleted` flags the container that was deleted and says so out loud —
+             * "the subtree beneath it follows in SQL, as it always has" — because writing the flag
+             * onto every descendant would make a restore depend on nobody having touched one of them
+             * in between. `ContainerService.remove` therefore marks one node here and a whole subtree
+             * there, on purpose.
+             *
+             * Compared node by node, that difference reads as a disagreement about every descendant:
+             * the child of a trashed folder has no flag, its row is in the trash, and the branch below
+             * "restores" it. It did. A folder was trashed, the next settle lifted its children back
+             * out, `purgeSubtree` then found live rows under a trashed parent and *rescued* them into
+             * the account root — which is what that code is for — and the sweep left them there,
+             * alive, at the top level, with the folder gone.
+             *
+             * So: **the absence of a flag under a trashed parent carries no information.** The
+             * document is not asserting that the row is alive; it has nothing to say about it, and the
+             * conservative reading is the only safe one — this is somebody's tree. A genuine restore
+             * still lands, because a restore's subject has a live parent: `ContainerService.restore`
+             * re-homes to the root rather than putting anything back inside the trash.
+             *
+             * The delete direction needs no such guard. A flag *is* information, and `markSubtree`
+             * applies it downwards exactly as a REST delete does.
+             */
+            const parentTrashed = parent?.deletedAt != null;
             const shouldBeDeleted = placement.deletedAt !== null;
             if (shouldBeDeleted && row.deletedAt === null) {
                 await this.markSubtree(placement.containerId, new Date(placement.deletedAt!));
@@ -303,7 +331,7 @@ export class TreeService {
                     parentId: placement.parentId,
                     change: "deleted"
                 });
-            } else if (!shouldBeDeleted && row.deletedAt !== null) {
+            } else if (!shouldBeDeleted && row.deletedAt !== null && !parentTrashed) {
                 await this.markSubtree(placement.containerId, null);
                 changes.push({
                     containerId: placement.containerId,

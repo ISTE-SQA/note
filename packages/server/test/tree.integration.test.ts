@@ -244,6 +244,61 @@ describe("a peer's structural edit", () => {
     });
 });
 
+/**
+ * **The document names the subject of a delete; the columns hold its collateral.**
+ *
+ * `TreeDocument.setDeleted` flags one node and says why: writing the flag onto every descendant would
+ * make a restore depend on nobody having touched one of them in between. `ContainerService.remove`
+ * therefore marks one node in the document and a whole subtree in the columns — and the mirror used
+ * to read that difference as a disagreement about every descendant.
+ */
+describe("what a delete swept up is not a disagreement", () => {
+    it("leaves collateral in the trash when the document is mirrored back", async () => {
+        /*
+         * The bug this pins, end to end. The child has no flag of its own, its row is in the trash,
+         * and the mirror "restored" it. `purgeSubtree` then found a live row under a trashed parent
+         * and rescued it into the account root — which is what that code is for — so trashing a
+         * folder put its contents back at the top level a moment later, and the sweep left them
+         * there with the folder gone.
+         *
+         * It surfaced as `trash.integration`'s "does not treat collateral as a region of its own"
+         * failing only when another suite ran first, because whether a settle lands inside the test
+         * depends on how busy the machine is. This asks the question directly instead.
+         */
+        const folder = await makeDirectory(rootId, "SweptFolder");
+        const inside = await makeDirectory(folder, "SweptPage");
+
+        await service.remove(owner.id, folder);
+        expect((await columns(inside)).deletedAt).not.toBeNull();
+
+        // The settle the delete caused, run rather than waited for.
+        await crdt.settleNow(rootId, "tree");
+
+        expect((await columns(inside)).deletedAt).not.toBeNull();
+        expect((await columns(inside)).parentId).toBe(folder);
+    });
+
+    it("still believes a peer that takes something out of the trash", async () => {
+        // The other half, so the guard above is not simply "never restore anything". A restore's
+        // subject has a live parent — `ContainerService.restore` re-homes to the root rather than
+        // putting anything back inside the trash — so this is what a genuine one looks like.
+        const id = await makeDirectory(rootId, "PeerRestored");
+        await service.remove(owner.id, id);
+        expect((await columns(id)).deletedAt).not.toBeNull();
+
+        const snapshot = await crdt.exportFrom(rootId, "tree", undefined);
+        const peer = new LoroDoc();
+        peer.import(snapshot);
+        const before = peer.oplogVersion();
+        new ContainerTree(peer, rootId).setDeleted(id, null);
+        peer.commit();
+        await crdt.applyUpdate(rootId, "tree", peer.export({ mode: "update", from: before }), "a-peer");
+        await crdt.settleNow(rootId, "tree");
+
+        expect((await columns(id)).deletedAt).toBeNull();
+    });
+});
+
 describe("a peer's placement is checked before it is believed (ADR 0112)", () => {
     const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test` };
     let strangerRootId: string;

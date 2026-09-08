@@ -266,6 +266,7 @@ async function runRefresh(): Promise<void> {
         }
     }
 
+    const fresh: PluginRuntime[] = [];
     for (const runtime of listing) {
         const entry = loaded.get(runtime.id);
         if (entry) {
@@ -276,12 +277,98 @@ async function runRefresh(): Promise<void> {
             userSettingsRefs.get(runtime.id)!.value = runtime.userSettings;
             continue;
         }
-        failures.value = failures.value.filter((failure) => failure.pluginId !== runtime.id);
-        await load(runtime);
+        fresh.push(runtime);
     }
+
+    /*
+     * **A few at a time, and whatever is on screen first.**
+     *
+     * This was a `for` loop with an `await` in it: every plugin's bundle and stylesheets were fetched
+     * only once the plugin before it had finished activating. Measured on the development instance,
+     * sixteen plugins were 229 asset requests in a staircase from 644 ms to about 2.8 s — and nothing
+     * on the page could mount until the plugin that renders it happened to come up, because the order
+     * was the server's listing order and had nothing to do with what the person was looking at.
+     *
+     * **Loading all of them at once is not the answer either**, and measuring said so. A browser opens
+     * six connections to an origin, so sixteen plugins pulling together delayed the one that mattered:
+     * a document that was fourth in the listing and ready at about 1.0 s arrived at about 2.4 s once
+     * everything else was competing with it. Faster in total, slower to the thing being looked at.
+     *
+     * So: a small pool, and {@link prioritisePluginFor} to jump it. `ContainerHost` names the type it
+     * is about to draw the moment it knows it, that plugin starts immediately, and the pool is left
+     * narrow enough that there is a connection free for it to start on.
+     *
+     * Nothing here depended on the old order. A plugin's activation touches only its own entry, and
+     * the one piece of shared state it writes — `byContainerType` — is a check and a set with no
+     * `await` between them, so two plugins claiming one type still produce exactly one winner and one
+     * recorded failure. Which of the two won was never defined before either: it was listing order.
+     */
+    failures.value = failures.value.filter((failure) => !fresh.some((runtime) => runtime.id === failure.pluginId));
+    for (const runtime of fresh) {
+        queued.set(runtime.id, runtime);
+    }
+    const pool = Array.from({ length: Math.min(loadConcurrency, fresh.length) }, async () => {
+        for (;;) {
+            const next = queued.values().next();
+            if (next.done) {
+                return;
+            }
+            await startLoad(next.value);
+        }
+    });
+    await Promise.all(pool);
+    // Anything `prioritisePluginFor` started is outside the pool's chain, and the pass is not settled
+    // until it is done: capabilities register as a plugin activates, and "is a calendar installed?"
+    // has no honest answer while one is still coming up.
+    await Promise.all(inFlight.values());
 
     status.value = "ready";
     settling = false;
+}
+
+/**
+ * How many plugins are imported at once.
+ *
+ * Deliberately well under the six connections a browser opens to one origin, so that a plugin
+ * promoted by {@link prioritisePluginFor} has a connection to start on rather than queueing behind
+ * the pool. The whole point of the pool is to leave that room.
+ */
+const loadConcurrency = 4;
+
+/** Plugins in this pass that have not been started yet, in the order the server listed them. */
+const queued = new Map<string, PluginRuntime>();
+
+/** Plugins being imported now, so a promotion joins one rather than starting a second. */
+const inFlight = new Map<string, Promise<void>>();
+
+function startLoad(runtime: PluginRuntime): Promise<void> {
+    const already = inFlight.get(runtime.id);
+    if (already) {
+        return already;
+    }
+    queued.delete(runtime.id);
+    const running = load(runtime).finally(() => inFlight.delete(runtime.id));
+    inFlight.set(runtime.id, running);
+    return running;
+}
+
+/**
+ * "I am about to draw this container type" — start its plugin now, ahead of whatever else is queued.
+ *
+ * Called by `ContainerHost` the moment it knows what it is mounting, which is the only place that
+ * knows. Idempotent and cheap: a type already provided, a plugin already importing, and a type no
+ * plugin declares are all nothing to do — the last of those is the ordinary "nothing provides this"
+ * the host draws for itself.
+ */
+export function prioritisePluginFor(type: string | undefined): void {
+    if (!type || byContainerType.has(type)) {
+        return;
+    }
+    const declaring = declaredBy.get(type);
+    const runtime = declaring ? queued.get(declaring.pluginId) : undefined;
+    if (runtime) {
+        void startLoad(runtime);
+    }
 }
 
 async function load(runtime: PluginRuntime): Promise<void> {

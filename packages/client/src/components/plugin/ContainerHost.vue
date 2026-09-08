@@ -17,6 +17,7 @@ import {
     declaringPluginFor,
     pluginEpoch,
     pluginFailureFor,
+    prioritisePluginFor,
     pluginRegistryStatus,
     refreshPluginRegistry,
     stylesheetsFor,
@@ -148,6 +149,22 @@ async function ensureLoaded(): Promise<void> {
 const coreView = computed(() => coreViewFor(container.value?.type, props.mode));
 
 const registration = computed(() => (coreView.value ? undefined : containerTypeFor(container.value?.type)));
+
+/**
+ * Says which plugin this pane is waiting for, so the registry loads that one first.
+ *
+ * The registry has no idea what is on screen — it loads what the server listed, in the order the
+ * server listed it — so the plugin a person is actually waiting for used to come up wherever its name
+ * happened to fall. This is the only place that knows, and saying so costs a map lookup.
+ *
+ * Not a fetch and not a guard: `registration` is reactive and the pane draws the moment the plugin
+ * registers, whether or not this hurried it along.
+ */
+watch(
+    () => (coreView.value ? undefined : container.value?.type),
+    (type) => prioritisePluginFor(type),
+    { immediate: true }
+);
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
 const pending = computed(
     () =>

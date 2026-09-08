@@ -151,6 +151,14 @@ export class Connection {
      * not fail — it hangs, and a rule that counts failures would wait for TCP exactly as before.
      */
     readonly looksOffline: Ref<boolean> = ref(false);
+    /**
+     * The one container this connection may see, when it was opened with a render token (ADR 0006).
+     *
+     * `undefined` for every session a person holds. Set from `welcome`, so it is known before
+     * anything asks: a scoped socket is refused a container copy outright (ADR 0141), and the tree
+     * reads over HTTP instead rather than asking and handling the refusal.
+     */
+    readonly scope: Ref<string | undefined> = ref(undefined);
     private offlineTimer: ReturnType<typeof setTimeout> | undefined;
     private closedByUs = false;
     private readonly listeners = new Set<Listener>();
@@ -414,6 +422,7 @@ export class Connection {
                     clearTimeout(this.offlineTimer);
                     this.offlineTimer = undefined;
                     this.ready = true;
+                    this.scope.value = message.scope;
                     this.state.value = "open";
                     this.startHeartbeat();
                     for (const queued of this.queue.splice(0)) {

@@ -59,7 +59,17 @@ export const serverWelcomeSchema = z.object({
     /** Server time, so clients can correct drift before stamping presence. */
     serverTime: z.iso.datetime(),
     /** Bumped whenever plugin assets change; the service worker uses it to invalidate its cache. */
-    pluginRegistryVersion: z.number().int().nonnegative()
+    pluginRegistryVersion: z.number().int().nonnegative(),
+    /**
+     * The one container this connection may see, when it is a render token's (ADR 0006).
+     *
+     * Absent for an ordinary session, which is every connection a person holds. Present, it is the
+     * client's own answer to a question it otherwise has to infer from which route it booted on:
+     * **this socket will not be given a copy** — `containersSince` is refused outright for a scoped
+     * principal rather than narrowed (`ws/gateway.ts`) — so a shell that reads containers out of a
+     * copy (ADR 0141) knows to read this one over HTTP instead, before asking and being refused.
+     */
+    scope: idSchema.optional()
 });
 
 /**

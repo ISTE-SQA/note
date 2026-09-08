@@ -57,6 +57,35 @@ per level, candidates that converge on a shared folder read it once, and an orig
 `admin` stops. `filterReadable` is the same walk with fewer answers kept rather than a second copy
 of the query.
 
+**2026-09-08, `1.0.0` for win-x64 is published to the dev instance — and it is the only copy of it.**
+
+Built and published from this checkout, carrying the desktop half of the protocol review (a file
+served from the local copy is replayed with the server's `sandbox` policy), which reaches an
+installed app no other way. Verified as ADR 0101 asks: the feed's sha512 against the 130,626,975
+bytes on disk, and a full download of the same digest **through 4242** rather than the API's own
+port. Token minted, used and revoked.
+
+**Published as `1.0.0` again rather than `1.0.1`, deliberately.** Nobody has it installed, so there
+is no update path to serve — and an app that _were_ on 1.0.0 would not be offered this, since
+electron-updater compares versions. The next desktop change that has to reach an installed app needs
+a bump.
+
+**The release rows did not survive the database rebuild.** The win-x64 `1.0.0` recorded on 6 September
+was gone: rebuilding the dev database from `0000_init.sql` earlier today took `desktop_release` with
+everything else, and the entry above was the only record that it had ever existed. Worth knowing
+before trusting any other "published to the dev instance" line in this file — the artefacts on disk
+outlive the rows that point at them.
+
+**`npm run desktop:build` does not load `.env`.** `--server` defaults to `process.env.PUBLIC_ORIGIN`,
+which is unset in a plain shell, so the first attempt baked _no_ address and would have shipped an
+installer that asks on first run instead of opening with the field filled. Pass `--server` explicitly,
+or export `PUBLIC_ORIGIN` first. The Dockerfile puts that `ARG` after `npm ci` on purpose, so getting
+it wrong costs the packaging step rather than the whole build.
+
+**The published linux-x64 `1.0.0` (09:16 today) predates the fix** and is still what a Linux download
+from this instance gets. `npm run desktop:package -- --linux` and a second publish is all it needs;
+it has not been done.
+
 **2026-09-08, the socket review's high and two of its mediums are closed.**
 
 **A render token is refused the three frames that name no container.** `refuseIfScoped` in

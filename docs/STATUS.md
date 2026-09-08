@@ -2,6 +2,53 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, the offline half asked whether it converges, and answered no five times (ADR 0143).**
+
+`test:offline` and `sync.test.ts` between them ask whether an offline edit reaches a server that comes
+back. They do not ask the harder question the same design makes: after _any_ interruption — a network
+that goes, a socket that dies without a word, a process killed with work in it, a relaunch over the
+same store — does every peer end up holding the same thing, and is nothing that was accepted lost?
+
+Two new suites ask it. `packages/desktop/test/convergence.test.ts` names each case;
+`convergence-random.test.ts` is a seeded random walk over three peers and every way of interrupting
+them, plus a second walk with **two machines moving things in one tree**. The invariant is stated
+once: a token is _accepted_ the moment the main process's own document holds it, and no accepted token
+may be missing from any peer at the end. 140 walks of 100–140 steps each were run while the fixes
+landed; the committed lists are eleven fixed seeds, because a seed that finds something has to be
+runnable again.
+
+**Five faults, four of them data loss.** All fixed, all with the bug put back afterwards to prove the
+test would have caught it:
+
+- **A crash lost up to five seconds of offline typing.** `LocalDocuments` wrote a debounced snapshot
+  and nothing else, so between the two the edit existed only in memory — while `gateway.ts` said in a
+  comment that it was persisted. There is a short update log beside the snapshot now, which is what
+  `CrdtService` does one layer down.
+- **A relaunch stranded whatever was on disk.** Upstream subscriptions live in the gateway's memory,
+  so a fresh process watches nothing and never offers anybody a week of offline work. Worse for a
+  tree document, which no window ever subscribes to: a move or a trashing made offline had no path
+  back across a restart at all. There is a durable `crdt-unsent:` mark now, read on every welcome.
+- **A structural edit was not written down and had no carrier.** `OfflineContainers` mutated the tree
+  document through `open()`, which `LocalDocuments` never heard about — so `flush()` on a clean quit
+  skipped it too — and the only thing that ever sent a tree document was the reconcile after a
+  subscribe. A move made while the socket was open (an HTTP write that could not be made for any
+  reason other than the network being gone) converged with nobody. This is the one the random walk
+  found on its own, as two machines agreeing about their whole history and disagreeing about where a
+  container was.
+- **The size limit could evict a document**, including one holding an edit no server had ever seen.
+  Exempt now, like a plugin bundle — and `forgetContainer` drops a container's documents, which no
+  prefix in it had ever reached.
+- **Every reconnect sent one junk update per subscription.** `export({ mode: "update", from })` never
+  returns zero bytes — an empty update is twenty-two bytes of framing — so `payload.length > 0` was
+  the peer's test for "did anything change" and "is the server missing anything", and it is `true`
+  always. Each junk update is a `crdt_update` row, a fan-out to everybody watching, and a settle that
+  re-derives and re-indexes that container. The browser's peer has had `beyond()` for this since it
+  was written; the desktop's now does too.
+
+Desktop is 335 tests over 23 files; build, lint, format and every unit suite outside the server are
+green. `test:offline`, `test:e2e` and the server integration suites were not run — nothing here
+touches the server, the shell or the read path.
+
 **2026-09-08, the copy measured at the scale it was designed for, and two costs it found.**
 
 Run on the instance with the data — 63,294 live containers, 10,073 readable by admin, the one ADR

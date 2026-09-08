@@ -50,6 +50,21 @@ function pluginAsset(path: string): boolean {
     return /^\/api\/plugins\/[^/]+\/assets\//.test(path);
 }
 
+/**
+ * A CRDT document or a logged update of one, which the size limit does not evict either.
+ *
+ * Everything else in here is an **answer**, and the whole argument for dropping the least recently
+ * used one is that it can be fetched again. A document cannot: a peer's copy is the only place an
+ * edit made offline exists until the server has been shown it, so evicting one is losing somebody's
+ * work with nothing failing anywhere. It is also small beside what fills the copy — a Loro snapshot
+ * against the blob bytes of the same container — so exempting it costs the limit very little.
+ *
+ * Turning the copy off entirely still takes them: `clear()` is not this loop.
+ */
+function document(path: string): boolean {
+    return path.startsWith("crdt:") || path.startsWith("crdt-log:");
+}
+
 /** Where a blob body is kept. See {@link LocalStore.blobsFor}. */
 const blobPrefix = "/api/blobs/";
 
@@ -298,7 +313,7 @@ export class LocalStore {
              *
              * Turning the copy off entirely still takes it: `clear()` is not this loop.
              */
-            if (pluginAsset(victim.path)) {
+            if (pluginAsset(victim.path) || document(victim.path)) {
                 continue;
             }
             remove.run(victim.path);
@@ -339,5 +354,24 @@ export class LocalStore {
                 "insert into meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value"
             )
             .run(key, value);
+    }
+
+    forgetMeta(key: string): void {
+        this.db.prepare("delete from meta where key = ?").run(key);
+    }
+
+    /**
+     * Every meta key beginning with a prefix.
+     *
+     * `meta` began as a handful of named watermarks, which is why everything else here reads one key
+     * by name. It now also carries a *set*: which documents hold work the server has not
+     * acknowledged (`sync/documents.ts`), whose whole purpose is to be enumerable by a process that
+     * was not running when the marks were made.
+     */
+    metaKeys(prefix: string): string[] {
+        const rows = this.db
+            .prepare("select key from meta where key >= ? and key < ? order by key")
+            .all(prefix, ceiling(prefix)) as { key: string }[];
+        return rows.map((row) => row.key);
     }
 }

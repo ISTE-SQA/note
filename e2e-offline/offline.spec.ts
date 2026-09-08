@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { revealRow } from "../e2e/fixtures.js";
 import { adminEmail, adminPassword, bridgeScript, serverUrl, startHarness, type Harness } from "./harness.js";
 
 /**
@@ -21,6 +22,24 @@ test.afterAll(async () => {
 
 const row = (page: Page, title: string) =>
     page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
+
+/**
+ * Scrolls the sidebar until a row is in the DOM, and only then hands it back.
+ *
+ * **The tree is a virtual list.** `SidebarRows` mounts `viewport / row + 12` rows and no more, so a
+ * row's absence says where the tree is scrolled and nothing about the tree. A fixture root here is a
+ * child of Home — the busiest level in the instance — and it is created last, so it sorts last: on a
+ * development instance carrying thirty other things in Home it is simply below the fold, and every
+ * spec that starts by clicking its chevron times out against a row that exists, is listed, is in the
+ * copy, and is not rendered. Nothing about that failure looks like what it is.
+ *
+ * `removeFixture` already deals with the copy's half of this (see there). This is the server's half,
+ * which no amount of cleaning up after ourselves can fix: what is in Home belongs to whoever is using
+ * the instance. `revealRow` is the browser suite's own sweep, and it is the same problem.
+ */
+async function reveal(page: Page, title: string): Promise<void> {
+    await revealRow(page, title);
+}
 
 /**
  * Signs in through the window, which is what fills the session the origin holds.
@@ -91,6 +110,7 @@ async function makeFixtureRoot(): Promise<{ id: string; title: string; child: st
  * landed before anything goes offline.
  */
 async function expandOnline(page: Page, fixture: { title: string; child: string }): Promise<void> {
+    await reveal(page, fixture.title);
     await row(page, fixture.title).getByRole("button").first().click();
     await expect(row(page, fixture.child)).toBeVisible({ timeout: 15_000 });
 }
@@ -135,6 +155,7 @@ test("makes a directory with no server: it appears in the tree, named, and opens
          */
         const openBefore = await page.getByTestId("layout-tab").count();
 
+        await reveal(page, fixture.title);
         await row(page, fixture.title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "New…" }).click();
         await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
@@ -155,6 +176,7 @@ test("makes a directory with no server: it appears in the tree, named, and opens
         const name = `Made offline ${Date.now()}`;
         await editor.fill(name);
         await editor.press("Enter");
+        await reveal(page, name);
         await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
 
         // And it can be opened, and says it is empty rather than that it could not be read. This is
@@ -353,6 +375,7 @@ test("keeps the new row across a reload, still with no server", async ({ page })
         await expandOnline(page, fixture);
         await harness.goOffline();
 
+        await reveal(page, fixture.title);
         await row(page, fixture.title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "New…" }).click();
         await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
@@ -361,6 +384,7 @@ test("keeps the new row across a reload, still with no server", async ({ page })
         await expect(editor).toBeFocused({ timeout: 15_000 });
         await editor.fill(name);
         await editor.press("Enter");
+        await reveal(page, name);
         await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
 
         /*
@@ -370,7 +394,9 @@ test("keeps the new row across a reload, still with no server", async ({ page })
          */
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await reveal(page, fixture.title);
         await row(page, fixture.title).getByRole("button").first().click();
+        await reveal(page, name);
         await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
         // And what was already there is still there: the create amended the level, it did not replace it.
         await expect(row(page, fixture.child)).toBeVisible();
@@ -387,6 +413,7 @@ test("renames one with no server, and the tree shows the new name after a reload
         await expandOnline(page, fixture);
         await harness.goOffline();
 
+        await reveal(page, fixture.title);
         await row(page, fixture.title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "New…" }).click();
         await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
@@ -395,6 +422,7 @@ test("renames one with no server, and the tree shows the new name after a reload
         await expect(editor).toBeFocused({ timeout: 15_000 });
         await editor.fill(first);
         await editor.press("Enter");
+        await reveal(page, first);
         await expect(row(page, first)).toBeVisible({ timeout: 15_000 });
 
         const second = `After ${Date.now()}`;
@@ -407,7 +435,9 @@ test("renames one with no server, and the tree shows the new name after a reload
 
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await reveal(page, fixture.title);
         await row(page, fixture.title).getByRole("button").first().click();
+        await reveal(page, second);
         await expect(row(page, second)).toBeVisible({ timeout: 15_000 });
         await expect(page.getByRole("treeitem", { name: first, exact: true })).toHaveCount(0);
     } finally {
@@ -423,6 +453,7 @@ test("deletes one with no server, and it stays gone across a reload", async ({ p
         await expandOnline(page, fixture);
         await harness.goOffline();
 
+        await reveal(page, fixture.title);
         await row(page, fixture.title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "New…" }).click();
         await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
@@ -431,6 +462,7 @@ test("deletes one with no server, and it stays gone across a reload", async ({ p
         await expect(editor).toBeFocused({ timeout: 15_000 });
         await editor.fill(name);
         await editor.press("Enter");
+        await reveal(page, name);
         await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
 
         const problems: string[] = [];
@@ -462,6 +494,7 @@ test("deletes one with no server, and it stays gone across a reload", async ({ p
 
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+        await reveal(page, fixture.title);
         await row(page, fixture.title).getByRole("button").first().click();
         await expect(row(page, fixture.child)).toBeVisible({ timeout: 15_000 });
         await expect(page.getByRole("treeitem", { name, exact: true })).toHaveCount(0);
@@ -529,6 +562,7 @@ test("makes the row on the server once there is one again", async ({ page }) => 
         await expandOnline(page, fixture);
         await harness.goOffline();
 
+        await reveal(page, fixture.title);
         await row(page, fixture.title).click({ button: "right" });
         await page.getByRole("menuitem", { name: "New…" }).click();
         await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
@@ -537,6 +571,7 @@ test("makes the row on the server once there is one again", async ({ page }) => 
         await expect(editor).toBeFocused({ timeout: 15_000 });
         await editor.fill(name);
         await editor.press("Enter");
+        await reveal(page, name);
         await expect(row(page, name)).toBeVisible({ timeout: 15_000 });
 
         expect(harness.outbox.pending().length).toBeGreaterThan(0);
@@ -694,12 +729,14 @@ test("goes offline when something else answers for the server", async ({ page })
     const fixture = await makeFixtureRoot();
     try {
         await signIn(page);
+        await reveal(page, fixture.title);
         await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
 
         harness.goRude();
         await page.reload();
 
         // The copy answers, exactly as it does when the network is simply gone.
+        await reveal(page, fixture.title);
         await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
         await expect(page.getByTestId("rail-connection-dot")).toHaveAttribute("data-state", "offline", {
             timeout: 30_000
@@ -803,6 +840,7 @@ test("gives up on a request that never begins, and answers from the copy", async
     const fixture = await makeFixtureRoot();
     try {
         await signIn(page);
+        await reveal(page, fixture.title);
         await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
 
         harness.goSilent();
@@ -858,6 +896,7 @@ test("goes red when the socket is fine and nothing else is", async ({ page }) =>
     const fixture = await makeFixtureRoot();
     try {
         await signIn(page);
+        await reveal(page, fixture.title);
         await expect(row(page, fixture.title)).toBeVisible({ timeout: 30_000 });
         const dot = page.getByTestId("rail-connection-dot");
         await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
@@ -1161,6 +1200,7 @@ test("copies a container made after the last pass, and opens it with no server",
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
 
+        await reveal(page, later);
         await expect(row(page, later)).toBeVisible({ timeout: 30_000 });
         await row(page, later).click();
         await expect(page.getByText(words, { exact: false }).first()).toBeVisible({ timeout: 30_000 });

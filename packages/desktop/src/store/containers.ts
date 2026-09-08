@@ -179,19 +179,34 @@ export class OfflineContainers {
         if (!existing || !docId) {
             return undefined;
         }
-        const doc = this.documents.open(docId, "tree");
-        const tree = new ContainerTree(doc, docId);
-        try {
-            tree.place(containerId, parentId, index);
-        } catch (error) {
-            this.log.warn({ err: error, containerId }, "that move is not one the tree accepts");
+        let sortKey: string | undefined;
+        let refused = false;
+        /*
+         * Through `edit`, not `open` — because this is a **write**, and the peer has to hear about it.
+         *
+         * It used to mutate the document in place and commit on it, which `LocalDocuments` never saw:
+         * the change was not logged, was not counted as unsaved (so `flush()` on quit skipped it),
+         * and was not marked as work the server has never had. A move made offline therefore did not
+         * survive quitting the app, and would not have been sent even if it had.
+         */
+        this.documents.edit(docId, "tree", (doc) => {
+            const tree = new ContainerTree(doc, docId);
+            try {
+                tree.place(containerId, parentId, index);
+            } catch (error) {
+                this.log.warn({ err: error, containerId }, "that move is not one the tree accepts");
+                refused = true;
+                return;
+            }
+            sortKey = tree.placementOf(containerId)?.sortKey;
+        });
+        if (refused) {
             return undefined;
         }
-        doc.commit();
         const updated: OfflineContainer = {
             ...existing,
             parentId,
-            sortKey: tree.placementOf(containerId)?.sortKey ?? existing.sortKey,
+            sortKey: sortKey ?? existing.sortKey,
             updatedAt: new Date().toISOString()
         };
         await this.remember(updated);
@@ -223,9 +238,10 @@ export class OfflineContainers {
         const existing = this.read(containerId);
         const docId = this.documentOf(containerId);
         if (docId) {
-            const doc = this.documents.open(docId, "tree");
-            new ContainerTree(doc, docId).setDeleted(containerId, new Date().toISOString());
-            doc.commit();
+            const deletedAt = new Date().toISOString();
+            this.documents.edit(docId, "tree", (doc) => {
+                new ContainerTree(doc, docId).setDeleted(containerId, deletedAt);
+            });
         } else {
             /*
              * **Not conditional on the copy holding a row for it**, which is the trap this fell into
@@ -505,15 +521,17 @@ export class OfflineContainers {
         if (!docId) {
             return undefined;
         }
-        const doc = this.documents.open(docId, "tree");
-        const tree = new ContainerTree(doc, docId);
-        try {
-            tree.place(containerId, parentId);
-        } catch (error) {
-            this.log.warn({ err: error, parentId }, "could not place a new container in the tree");
-            return undefined;
-        }
-        doc.commit();
-        return tree.placementOf(containerId)?.sortKey;
+        let sortKey: string | undefined;
+        this.documents.edit(docId, "tree", (doc) => {
+            const tree = new ContainerTree(doc, docId);
+            try {
+                tree.place(containerId, parentId);
+            } catch (error) {
+                this.log.warn({ err: error, parentId }, "could not place a new container in the tree");
+                return;
+            }
+            sortKey = tree.placementOf(containerId)?.sortKey;
+        });
+        return sortKey;
     }
 }

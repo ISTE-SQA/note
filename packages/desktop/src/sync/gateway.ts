@@ -189,6 +189,24 @@ export class SyncGateway {
     constructor(private readonly options: GatewayOptions) {
         this.server = new WebSocketServer({ noServer: true });
         this.knownRegistryVersion = options.registryVersion?.read();
+        /*
+         * **A change this process makes itself goes out like any other** (ADR 0046).
+         *
+         * The structural writes mutate a tree document in the main process. Nothing carried them:
+         * the only thing that ever sent one was the reconcile after a *subscribe*, and the only
+         * thing that subscribes is a reconnection — so a move made while the socket was up (which
+         * happens whenever an HTTP write could not be made for any reason other than the network
+         * being gone) sat in the copy indefinitely, converging with nobody.
+         *
+         * Subscribed first, because the platform refuses an update for a document this socket is not
+         * watching, and because this peer has to stay current on a document it has just changed.
+         */
+        this.options.documents.onEdited((containerId, kind, payload) => {
+            this.subscribeUpstream(containerId, kind);
+            const frame = encodeBinaryFrame({ channel: "sync", type: "update", containerId, kind }, payload);
+            this.toUpstream(frame, true);
+            this.toWindows(frame, true);
+        });
     }
 
     /** Whether there is a live connection to the real server. Read by the offline banner, later. */
@@ -455,7 +473,13 @@ export class SyncGateway {
         // Applied here **first**, and persisted, before anything is sent anywhere. That order is the
         // durability claim: a crash between this and the send loses nothing, because the send is what
         // gets retried on reconnect.
-        this.options.documents.apply(containerId, kind, frame.payload);
+        //
+        // `applyLocal`, not `apply`, and the difference is what survives this process. It marks the
+        // document as holding work the server has not acknowledged, so a relaunch can find it — see
+        // `documents.unsent()` and the welcome below. Without the mark, an edit made on a train was
+        // indistinguishable from one the server sent us the moment the app was closed, and nothing
+        // ever offered it upstream again unless somebody happened to reopen that very document.
+        this.options.documents.applyLocal(containerId, kind, frame.payload);
         this.toOtherWindows(window, data);
         this.toUpstream(data, true);
     }
@@ -587,6 +611,22 @@ export class SyncGateway {
             this.startHeartbeat();
             this.options.log.info("connected to the server");
             this.options.onChange?.(true);
+            /*
+             * **Everything this machine has that the server may not**, before anything else.
+             *
+             * The set below is built by windows subscribing, so a process that has just started is
+             * watching nothing at all — and a document holding a week of offline typing had no
+             * reason to be offered to anybody. Worse for a tree document, which no window ever
+             * subscribes to: a move or a deletion made with no server (ADR 0046 writes both there
+             * and queues neither) had no path back across a restart.
+             *
+             * Subscribing is the whole of the fix. The server answers with its version vector and
+             * `reconcile` sends the difference, which is the same exchange a reconnection already
+             * is; and the mark is cleared the moment that difference turns out to be nothing.
+             */
+            for (const held of this.options.documents.unsent()) {
+                this.upstreamSubscriptions.add(docKey(held.containerId, held.kind));
+            }
             // Re-establish everything this process was watching, each with its own version vector.
             for (const key of [...this.upstreamSubscriptions]) {
                 const [containerId = "", kind = "content"] = key.split("|") as [string, DocKind];

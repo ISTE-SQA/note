@@ -88,7 +88,7 @@ let blobCopy: BlobCopy | undefined;
 
 /** {@link forgetOne}, against this process's copy. See `store/forget.ts` for what it drops and why. */
 function forgetContainer(containerId: string): void {
-    forgetOne(containerId, store, projection);
+    forgetOne(containerId, store, projection, documents);
 }
 
 let snapshots: Snapshots | undefined;

@@ -302,7 +302,15 @@ export class Snapshots {
             }
             const containerId = entry.slice(0, -".loro".length);
             try {
-                this.documents.apply(containerId, "content", readFileSync(join(from, entry)));
+                /*
+                 * **`applyLocal`, because on this machine it is local work.**
+                 *
+                 * The bytes came off a disk rather than off a socket, so no server has ever seen
+                 * them — which is the whole case a snapshot exists for. Marked as unsent, they are
+                 * offered upstream at the next welcome (`sync/documents.ts`, `unsent()`), which is
+                 * the same push the restore's own `adopt` performs and does not depend on it.
+                 */
+                this.documents.applyLocal(containerId, "content", readFileSync(join(from, entry)));
                 documents += 1;
             } catch (error) {
                 this.log.warn({ err: error, containerId }, "a document in the snapshot could not be read");

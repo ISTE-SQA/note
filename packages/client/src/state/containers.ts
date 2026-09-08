@@ -348,22 +348,37 @@ export async function listChildrenPage(
     const sort = options.sort ?? "tree";
     const ascending = (options.dir ?? "asc") === "asc";
     const limit = options.limit ?? 500;
+    const ids = childIds.get(parentId) ?? [];
 
-    const all = resolve(childIds.get(parentId) ?? []).filter(
-        (child) => !options.query || titleMatches(child, options.query)
-    );
-    all.sort((left, right) => {
-        const by = compareBy(sort, left, right);
-        // The tie-break is the id in the same direction, because that is the second half of the
-        // server's keyset comparison: two rows called the same thing must page in the order the
-        // cursor assumes they are in.
-        const decided = by !== 0 ? by : left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
-        return ascending ? decided : -decided;
-    });
+    /*
+     * **The default order is the index's own order, so it is a slice and not a sort.**
+     *
+     * `childIds` is kept in `compareSiblings` order by `rebuild` — the fractional index, ties broken
+     * by id — which is precisely the tree keyset the server pages by. The first version of this
+     * resolved every row of the level, filtered, and sorted them again on every call; a caller paging
+     * through a room — `Conversation.readMessages` asks up to twelve times — paid twelve copies and
+     * twelve sorts of the whole level to read it once. Only a chosen order or a typed filter needs the
+     * general path, and those are a click and a keystroke rather than every open.
+     */
+    let ordered: readonly string[];
+    if (sort === "tree" && !options.query) {
+        ordered = ascending ? ids : [...ids].reverse();
+    } else {
+        const all = resolve(ids).filter((child) => !options.query || titleMatches(child, options.query));
+        all.sort((left, right) => {
+            const by = compareBy(sort, left, right);
+            // The tie-break is the id in the same direction, because that is the second half of the
+            // server's keyset comparison: two rows called the same thing must page in the order the
+            // cursor assumes they are in.
+            const decided = by !== 0 ? by : left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+            return ascending ? decided : -decided;
+        });
+        ordered = all.map((child) => child.id);
+    }
 
     let start = 0;
     if (options.after !== undefined) {
-        const at = all.findIndex((child) => child.id === options.after);
+        const at = ordered.indexOf(options.after);
         if (at === -1) {
             // The row the caller paged from is not in this level any more — moved, or deleted while
             // the walk was running. Ending the walk is the honest answer; starting it again from the
@@ -373,8 +388,11 @@ export async function listChildrenPage(
         start = at + 1;
     }
 
-    const page = all.slice(start, start + limit);
-    return { items: page, nextCursor: all.length > start + limit ? (page[page.length - 1]?.id ?? null) : null };
+    const pageIds = ordered.slice(start, start + limit);
+    return {
+        items: resolve(pageIds),
+        nextCursor: ordered.length > start + limit ? (pageIds[pageIds.length - 1] ?? null) : null
+    };
 }
 
 /**
@@ -517,7 +535,8 @@ export function ensureChildren(_parentId: string): Promise<void> {
  * the biggest folder.
  */
 function applyPushed(batch: SyncContainers): void {
-    const touched = new Set<string | null>();
+    /** What each level gained in this batch, so each is put in order exactly once. */
+    const gained = new Map<string | null, string[]>();
     for (const row of batch.rows) {
         // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
         // server did not send is not a deletion.
@@ -527,16 +546,22 @@ function applyPushed(batch: SyncContainers): void {
             }
             continue;
         }
-        const previousParentId = containersById.get(row.id)?.parentId ?? null;
-        if (previousParentId !== row.parentId) {
-            touched.add(previousParentId);
+        const previous = containersById.get(row.id);
+        const previousParentId = previous?.parentId ?? null;
+        if (previous && previousParentId !== row.parentId) {
+            // Order is preserved by taking one id out, so the old level needs no rebuild.
             unlink(row.id, previousParentId);
         }
         cache(row);
         // `cache` refuses a deleted row and this one is live, so it is in the map; all that is left
-        // is where it sits.
+        // is where it sits. A row already in its level is still noted: a rename can move it.
         if (containersById.has(row.id)) {
-            touched.add(row.parentId);
+            const list = gained.get(row.parentId);
+            if (list) {
+                list.push(row.id);
+            } else {
+                gained.set(row.parentId, [row.id]);
+            }
         }
     }
     // `?? []` for the same reason `deletedAt` is read for truthiness: a field an older server did not
@@ -556,8 +581,8 @@ function applyPushed(batch: SyncContainers): void {
             forget(id);
         }
     }
-    for (const parentId of touched) {
-        rebuild(parentId);
+    for (const [parentId, ids] of gained) {
+        rebuild(parentId, ids);
     }
     // Never backwards. A frame answering `want` carries the watermark this window already had
     // (ADR 0141), and a batch that arrives out of order must not undo progress either.
@@ -581,13 +606,22 @@ function applyPushed(batch: SyncContainers): void {
  * shared follow it. That order used to come from `GET /api/containers/roots` and could not be
  * reconstructed here, which is why a pushed root was ignored; with the whole set in hand it can.
  */
-function rebuild(parentId: string | null): void {
-    const owned: Container[] = [];
-    for (const container of containersById.values()) {
-        if (container.parentId === parentId) {
-            owned.push(container);
-        }
-    }
+function rebuild(parentId: string | null, added: readonly string[] = []): void {
+    /*
+     * **From the level's own index, never from a scan of the map.**
+     *
+     * The first version of this walked every container held to find the ones under `parentId` —
+     * O(n) per call, called once per parent a frame touched. A first copy of ten thousand rows in
+     * fifty-one frames touched a few dozen parents per frame, so applying it was on the order of a
+     * million comparisons a frame and 680 ms of main-thread stalls in pieces of up to 150 ms, all
+     * while the sidebar was trying to draw the rows as they landed. A level's index already names
+     * everything in it; what a frame adds is appended and the level is sorted once. `resolve` drops
+     * anything no longer held and the filter drops anything that has since moved, so the index stays
+     * self-correcting without ever reading past its own level.
+     */
+    const known = parentId === null ? rootIds.value : (childIds.get(parentId) ?? []);
+    const ids = added.length === 0 ? known : [...new Set([...known, ...added])];
+    const owned = resolve(ids).filter((container) => container.parentId === parentId);
     owned.sort(compareSiblings);
     if (parentId === null) {
         const home = owned.find((root) => root.ownerId === currentUser.value?.id);
@@ -1070,11 +1104,10 @@ export async function restore(id: string): Promise<void> {
 function place(row: Container, previousParentId: string | null = null): void {
     if (previousParentId !== null && previousParentId !== row.parentId) {
         unlink(row.id, previousParentId);
-        rebuild(previousParentId);
     }
     cache(row);
     if (containersById.has(row.id)) {
-        rebuild(row.parentId);
+        rebuild(row.parentId, [row.id]);
     }
 }
 

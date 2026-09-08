@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-26
-- **Follows:** [ADR 0021](0021-a-calendar-is-containers-all-the-way-down.md) — an event is a container
+- **Follows:** [ADR 0021](0021-an-event-is-configuration-not-a-document.md) — an event is a container
   and its fields are its config; a series is still one container
 - **Follows:** [ADR 0029](0029-contacts-are-a-question-every-plugin-answers.md) — an invitation goes
   out through whichever plugin owns the channel, and an answer comes back the same way

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-30
-- **Follows:** [ADR 0004](0004-a-plugin-is-a-url.md) — a plugin is a URL
+- **Follows:** [ADR 0004](0004-plugin-runtime-and-mounting.md) — a plugin is a URL
 
 ## Context
 

@@ -6,7 +6,7 @@
   and the views expand it, which is what made an occurrence a thing without a container
 - **Follows:** [0118](0118-inheritance-does-not-break.md) — a grant reaches everything under the
   container it is attached to, which is what decides where an exception is filed
-- **Follows:** [0080](0080-an-appointment-that-moved-says-so.md) — `changedAt`, and who is owed a
+- **Follows:** [0080](0080-an-invitation-that-was-sent-can-be-taken-back.md) — `changedAt`, and who is owed a
   message when an appointment moves
 
 ## Context

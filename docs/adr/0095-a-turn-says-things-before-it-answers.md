@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-08-29
 - **Extends:** [ADR 0091](0091-an-approval-belongs-where-the-decision-was-made.md) — the rail is where
-  a turn is drawn, and [ADR 0049](0049-a-turn-is-a-job.md) — a turn parks rather than blocks
+  a turn is drawn, and [ADR 0049](0049-a-turn-is-a-job-with-a-durable-spine.md) — a turn parks rather than blocks
 
 ## Context
 

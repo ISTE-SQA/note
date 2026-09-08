@@ -6,7 +6,7 @@
   `confirm` is put to a person does not
 - **Amends:** [ADR 0037](0037-a-workflow-is-a-graph-over-the-same-operations.md) — item 3's "a node
   that needs a person parks" now describes the `ask` node only
-- **Follows:** [ADR 0055](0055-an-agent-step-is-bounded-by-what-it-may-do.md) — an `agent` node
+- **Follows:** [ADR 0055](0055-an-agent-step-declares-its-authority.md) — an `agent` node
   already refuses `confirm` rather than asking, and this makes that the general rule rather than the
   exception
 

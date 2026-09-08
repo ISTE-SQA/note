@@ -4,7 +4,7 @@
 - **Date:** 2026-08-26
 - **Supersedes:** the "cells are content, not a place to hang containers" line in `table/manifest.ts`,
   and the `<textarea>` in `TableCell.vue`
-- **Follows:** [ADR 0011](0011-a-document-is-markdown-and-its-sections-are-containers.md) — the editor
+- **Follows:** [ADR 0011](0011-document-sections-are-containers.md) — the editor
   this borrows, and what "everything that can go into a document" means
 - **Follows:** [ADR 0025](0025-an-unsent-message-is-a-container.md) — the composer did this first: the
   document editor, bound to something that is not a document container

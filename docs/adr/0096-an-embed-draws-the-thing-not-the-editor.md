@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-29
-- **Refines:** [ADR 0052](0052-the-shell-is-a-host.md) — a container type ships one component, and
+- **Refines:** [ADR 0052](0052-a-platform-type-can-have-a-plugins-face.md) — a container type ships one component, and
   [ADR 0083](0083-an-embedded-document-is-a-document.md) — an embedded document is a document
 
 ## Context

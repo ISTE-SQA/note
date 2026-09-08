@@ -589,8 +589,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             server.log.error({ err: error, event }, "failed to announce a container change");
         });
         // And the row itself, to everyone who may see it (ADR 0137). Beside the nudge rather than
-        // instead of it: a shell older than this server still listens for `containerChanged`, and
-        // the two are cheap enough to send together until nothing is left that wants the nudge.
+        // instead of it: the nudge is the plugin API's published contract, and it carries the word
+        // for *what* changed — created, moved, restored — which a row does not. The shell stopped
+        // listening for it when the push landed; plugins did not. See `client/src/state/plugins.ts`.
         void containerPush.announce(event).catch((error: unknown) => {
             server.log.error({ err: error, event }, "failed to push a container row");
         });

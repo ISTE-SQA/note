@@ -107,8 +107,9 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   at the call site: both read as "append a step" and "append a point".
 
 - **Never hand-write, generate or copy shadcn-vue components.** Install them with the official CLI:
-  `npx shadcn-vue@latest add <name>` (run from `packages/client`). Re-add with `--overwrite` to update.
-  `src/components/ui/**` is CLI-owned output — excluded from prettier and eslint, never hand-edited.
+  `npx shadcn-vue@latest add <name>` (run from `packages/ui`, which is where `components.json` is).
+  Re-add with `--overwrite` to update. `packages/ui/src/components/ui/**` is CLI-owned output —
+  excluded from prettier and eslint, never hand-edited.
   If a primitive needs project-specific behaviour, wrap it in a component of ours outside `ui/`.
 
 ## 4. Non-negotiables from the spec

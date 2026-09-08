@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-26
-- **Follows:** [ADR 0040](0040-a-container-has-two-documents.md) — presence is about the container's
+- **Follows:** [ADR 0040](0040-the-containment-tree-is-a-movable-tree.md) — presence is about the container's
   _content_ document, which is why the snapshot rides that subscription and no other
 
 ## Context

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-07
-- **Follows:** [ADR 0125](0125-a-removal-is-a-fact.md), [ADR 0131](0131-a-cache-asks-what-changed.md)
+- **Follows:** [ADR 0125](0125-a-copy-is-not-a-census.md), [ADR 0131](0131-a-cache-asks-what-changed.md)
 
 ## Context
 

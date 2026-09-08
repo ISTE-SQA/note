@@ -1,7 +1,7 @@
 # 0126 — A remote caret belongs to the platform, not to the editor
 
 **Status:** accepted, 2026-09-06
-**Follows:** [0075](0075-a-new-subscriber-is-told-who-is-already-here.md) — a peer's presence state is
+**Follows:** [0075](0075-a-new-subscriber-is-told-who-is-here.md) — a peer's presence state is
 retained and handed to whoever subscribes next, which is where both faults below became visible
 
 **Context:** two reports, from two machines signed in as one account. "The cursor says unknown instead

@@ -4,7 +4,7 @@
 - **Date:** 2026-08-27
 - **Follows:** [ADR 0072](0072-a-table-cell-is-a-page.md) — a cell is an editor inside an editor, which
   is the same shape this gives an embed
-- **Related:** [ADR 0001](0001-a-document-is-a-crdt.md) — the CRDT binding this changes one line of
+- **Related:** [ADR 0001](0001-document-editor-core.md) — the CRDT binding this changes one line of
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-07
-- **Follows:** [ADR 0124](0124-a-cache-asks-what-changed.md), [ADR 0125](0125-a-removal-is-a-fact.md), [ADR 0134](0134-the-feed-carries-the-container.md)
+- **Follows:** [ADR 0124](0124-one-clock-and-what-it-cannot-tell-you.md), [ADR 0125](0125-a-copy-is-not-a-census.md), [ADR 0134](0134-the-feed-carries-the-container.md)
 
 ## Context
 

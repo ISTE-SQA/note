@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-30
-- **Follows:** [ADR 0006](0006-a-render-is-a-session-scoped-to-one-container.md) — a render is a
+- **Follows:** [ADR 0006](0006-background-jobs-and-the-render-service.md) — a render is a
   session scoped to one container
 
 ## Context
@@ -41,7 +41,7 @@ The token has its own audience (`note-token`), so `verifyAccessToken` — which 
 only thing that accepts it is `requireTokenScope(scope)`, a preHandler factory a route opts into by
 naming the scope it wants.
 
-That direction is deliberate, and it is [ADR 0006](0006-a-render-is-a-session-scoped-to-one-container.md)'s
+That direction is deliberate, and it is [ADR 0006](0006-background-jobs-and-the-render-service.md)'s
 lesson applied before the fact rather than after. The render token was first narrowed by a **denylist**
 — "every uuid in the path must be the scoped container" — which reads as though it covers everything
 and silently said nothing about routes carrying ids in the query string or no id at all. Two of those

@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-26
-- **Follows:** [ADR 0024](0024-a-comment-is-a-page-of-its-own.md) — the comment is ours, and a lookup
+- **Follows:** [ADR 0024](0024-the-prose-of-a-record-is-a-document-under-it.md) — the comment is ours, and a lookup
   was already forbidden from touching it. This extends the same rule to everything else somebody typed
 - **Related:** [ADR 0034](0034-three-questions-about-an-outbound-url.md) — the guard every outbound
   request in this service goes through, including the two new ones

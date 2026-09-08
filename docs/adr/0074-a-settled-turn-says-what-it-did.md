@@ -7,7 +7,7 @@
   item 4's promise that structured output "gives the chat something it wants"
 - **Follows:** [ADR 0035](0035-what-the-agent-may-do.md) — `own` is where "what this turn made" already
   lived
-- **Follows:** [ADR 0049](0049-a-turn-is-a-row-and-a-job.md) — a settlement is written at the same
+- **Follows:** [ADR 0049](0049-a-turn-is-a-job-with-a-durable-spine.md) — a settlement is written at the same
   boundary as everything else durable about a turn
 
 ## Context

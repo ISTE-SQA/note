@@ -21,19 +21,50 @@ import { toast } from "vue-sonner";
 /** Every container we have seen, whether or not it is currently visible. */
 export const containersById = reactive(new Map<string, Container>());
 
-/** parentId → child ids in tree order. Only present for parents whose children were fetched. */
+/**
+ * parentId → child ids in tree order.
+ *
+ * Complete for every parent once {@link copyComplete} is, because the copy carries every container
+ * this account may read (ADR 0141) — so a level is a lookup here rather than a listing, and a parent
+ * absent from this map has nothing in it rather than nothing fetched yet.
+ */
 const childIds = reactive(new Map<string, string[]>());
 
+/** Containers with no parent: this account's own root, and the roots other people have shared. */
 const rootIds = ref<string[]>([]);
 
 /** Ids the user has opened in the sidebar. */
 export const expanded = reactive(new Set<string>());
 
-/** Parents with a children request in flight — the row shows a skeleton while it is here. */
-export const loadingChildren = reactive(new Set<string>());
+/**
+ * Whether what is known about this container's children may still grow.
+ *
+ * A property of the copy rather than of the level (ADR 0141): rows arrive in id order across every
+ * level at once, so until the copy is level *any* open level may still be filling. It is what stops
+ * a folder drawing itself as empty in the second before its children land, and it was a per-parent
+ * request flag when a level was a request.
+ */
+export function levelPending(_id: string): boolean {
+    return !copyComplete.value;
+}
 
-/** Parents whose children have been fetched at least once; the guard that keeps loading lazy. */
-const loadedChildren = reactive(new Set<string>());
+/**
+ * Where this window's copy stands (ADR 0136), kept so a reconnect asks the feed from here rather
+ * than for everything again.
+ */
+const watermark = ref(0);
+
+/**
+ * Whether the server has said the copy is level.
+ *
+ * It gates exactly one claim: **that a level shown as empty is empty**, rather than not arrived yet.
+ * Rows are drawn as they land — they come in id order, which is roughly creation order, so a parent
+ * usually precedes its children — and this is what turns "nothing here" from a guess into a fact.
+ */
+const copyComplete = ref(false);
+
+/** Whether this window has asked for a copy, so a reconnect knows to ask again. */
+let copyWanted = false;
 
 const selectedId = ref<string | undefined>(undefined);
 const rootsLoading = ref(false);
@@ -70,12 +101,19 @@ export const topLevel: ComputedRef<Container[]> = computed(() =>
     homeContainer.value ? childrenOf(homeContainer.value.id) : []
 );
 
-/** True while the top level itself is still arriving — the roots call, or the listing under home. */
+/**
+ * True while the top level itself is still arriving.
+ *
+ * One question now rather than two: the copy carries the roots and their children in the same
+ * batches (ADR 0141), so there is no second listing to wait for behind the first. An empty top level
+ * is still pending until the copy is level, which is what stops a workspace drawing itself as empty
+ * for the second it takes the first batches to land.
+ */
 export const topLevelPending: ComputedRef<boolean> = computed(() => {
-    if (rootsPending.value || !homeContainer.value) {
-        return rootsLoading.value || !rootsLoaded.value;
+    if (!rootsLoaded.value || !homeContainer.value) {
+        return true;
     }
-    return loadingChildren.has(homeContainer.value.id) && topLevel.value.length === 0;
+    return !copyComplete.value && topLevel.value.length === 0;
 });
 
 /**
@@ -112,8 +150,13 @@ export function childrenOf(id: string): Container[] {
     return resolve(childIds.get(id) ?? []);
 }
 
+/**
+ * Whether what {@link childrenOf} answers for this container is all of it.
+ *
+ * Which is a property of the copy rather than of the container: every level is known, or none is.
+ */
 export function hasLoadedChildren(id: string): boolean {
-    return loadedChildren.has(id);
+    return copyComplete.value && containersById.has(id);
 }
 
 /**
@@ -127,36 +170,71 @@ export function isExpandable(container: Container): boolean {
         // close it again would be to reload.
         return true;
     }
-    if (loadedChildren.has(container.id)) {
+    if (copyComplete.value) {
         return (childIds.get(container.id)?.length ?? 0) > 0;
     }
+    // Until the copy is level a container's own row is the better answer: the children may simply
+    // not have landed yet, and a chevron that appears late is worse than one that turns out empty.
     return container.hasChildren;
 }
 
-// --- loading ----------------------------------------------------------------------------------------
+// --- the copy ---------------------------------------------------------------------------------------
 
+/**
+ * Asks the server for everything this account can read, and keeps asking after a reconnect (ADR 0141).
+ *
+ * One frame, and then nothing: `since: 0` says this window holds nothing and is answered from the
+ * ACL-scoped scan (ADR 0136); a watermark is answered from the change feed (ADR 0124); which of the
+ * two applies is the server's decision, because a client is not in a position to know. Every later
+ * change to anything in the set arrives on the same frame, so there is one code path for "here is
+ * your tree" and "somebody moved a folder".
+ *
+ * **A scoped connection is not given one** and must not ask. A render token carries one container
+ * (ADR 0006) and `containersSince` is refused for it outright rather than narrowed, so the export
+ * shell reads its one container over HTTP — see {@link ensureContainer}.
+ */
+function requestCopy(): void {
+    if (connection.scope.value !== undefined) {
+        return;
+    }
+    copyWanted = true;
+    connection.send({ channel: "sync", type: "containersSince", since: watermark.value });
+}
+
+/**
+ * Starts the copy, and resolves once there is a tree to draw.
+ *
+ * Named for what it did — the sidebar and the picker both call it on mount — and it no longer
+ * fetches anything: what it waits for is the first batch carrying this account's own root. The rest
+ * of the tree keeps arriving behind it.
+ */
 export async function loadRoots(): Promise<void> {
-    if (rootsLoading.value) {
+    if (rootsLoaded.value || rootsLoading.value) {
+        return;
+    }
+    if (connection.scope.value !== undefined) {
+        // Nothing to wait for: a scoped shell draws no tree, and asking would be refused.
         return;
     }
     rootsLoading.value = true;
     outOfReach.clear();
+    requestCopy();
     try {
-        const items = await api.listRoots();
-        for (const item of items) {
-            cache(item);
-        }
-        rootIds.value = items.map((item) => item.id);
-        rootsLoaded.value = true;
-
-        // The private root is never drawn, so nobody will ever expand it — and an unexpanded root is
-        // an empty sidebar. Its one level is fetched here instead, which keeps every *other* level
-        // lazy exactly as §6.2 asks.
-        const home = items.find((item) => item.ownerId === currentUser.value?.id);
-        if (home) {
-            expanded.add(home.id);
-            await loadChildren(home.id, true);
-        }
+        await new Promise<void>((resolve, reject) => {
+            const stop = watch(
+                [rootsLoaded, connection.state],
+                ([loaded, state]) => {
+                    if (loaded) {
+                        stop();
+                        resolve();
+                    } else if (state === "closed") {
+                        stop();
+                        reject(new Error("Cannot reach the server"));
+                    }
+                },
+                { immediate: true }
+            );
+        });
     } catch (error) {
         report("Could not load the container tree", error);
     } finally {
@@ -164,169 +242,148 @@ export async function loadRoots(): Promise<void> {
     }
 }
 
-/** Fetches exactly one level. Grandchildren wait until their own parent is expanded (§6.2). */
 /**
- * Fetches a container's children unless they are already cached. For a view that browses the tree
- * without *being* the sidebar — the container picker — which needs the loading but not the sidebar's
- * expansion state: two trees on screen must be able to be open at different places.
- */
-export function ensureChildren(parentId: string): Promise<void> {
-    return loadChildren(parentId);
-}
-
-/**
- * How many children a request asks for. The server's maximum, because the cost of a level is round
- * trips rather than rows: 8232 children were 42 requests at the old 200 and are 17 at this.
- */
-const PAGE = 500;
-
-/**
- * Where the next page of a parent's children starts, for the parents that have one. Its presence is
- * the answer to "is there more of this level", which the sidebar draws as a line at the end of it.
- */
-const nextChildCursor = reactive(new Map<string, string>());
-/** How many pages of each parent have been taken, so a refresh restores what was there. */
-const childPages = new Map<string, number>();
-
-/** Whether the server has more children of this container than the store has asked for. */
-export function hasMoreChildren(id: string): boolean {
-    return nextChildCursor.has(id);
-}
-
-function rememberCursor(parentId: string, cursor: string | undefined): void {
-    if (cursor) {
-        nextChildCursor.set(parentId, cursor);
-    } else {
-        nextChildCursor.delete(parentId);
-    }
-}
-
-/**
- * The **first** page of a level, or as many pages as it had before when refreshing.
+ * There is no level left to fetch.
  *
- * Opening a level used to fetch all of it before drawing any of it, which for a directory of eight
- * thousand was seventeen round trips and about three seconds of nothing happening. The rest arrives
- * through {@link loadMoreChildren} as the level is scrolled, so what a person waits for is one
- * request rather than the size of the folder.
- *
- * A refresh — after a create, a move, or somebody else's change on the socket — takes the pages the
- * level already had rather than dropping back to one. Resetting would be correct and would shorten
- * the list under a reader who had scrolled into it, which is worse than the requests it saves.
+ * Kept as a name because two views call it on expanding a row — the sidebar and the container picker
+ * — and what they mean by it, "make sure this level is there", is now answered by the copy. Expanding
+ * is drawing, and this is the seam where a request used to be.
  */
-async function loadChildren(parentId: string, force = false): Promise<void> {
-    if (loadingChildren.has(parentId) || (!force && loadedChildren.has(parentId))) {
-        return;
-    }
-    loadingChildren.add(parentId);
-    try {
-        const items: Container[] = [];
-        let after: string | undefined;
-        // Bounded so a server that never stops handing out cursors cannot spin the tab.
-        const wanted = force ? Math.min(50, Math.max(1, childPages.get(parentId) ?? 1)) : 1;
-        let taken = 0;
-        for (; taken < wanted; taken += 1) {
-            const result = await api.listChildren(parentId, { limit: PAGE, ...(after ? { after } : {}) });
-            items.push(...result.items);
-            after = result.nextCursor ?? undefined;
-            if (!after) {
-                taken += 1;
-                break;
+export function ensureChildren(_parentId: string): Promise<void> {
+    return Promise.resolve();
+}
+
+/**
+ * Puts a batch of pushed rows into the tree (ADR 0137, 0141).
+ *
+ * **Every row is held**, which is the change: this used to drop anything whose level nobody had
+ * expanded, on the reasoning that a pushed row for a closed folder has no business loading it. That
+ * is right when the map is a cache of what has been looked at and wrong when it is the model — and
+ * the model is what lets every read below be a lookup.
+ *
+ * Levels are re-sorted once per batch rather than once per row. A first copy is ten thousand rows in
+ * batches of a thousand, and sorting each level on every insertion made that quadratic in the size of
+ * the biggest folder.
+ */
+function applyPushed(batch: SyncContainers): void {
+    const touched = new Set<string | null>();
+    for (const row of batch.rows) {
+        // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
+        // server did not send is not a deletion.
+        if (row.deletedAt) {
+            if (containersById.has(row.id)) {
+                forget(row.id);
             }
+            continue;
         }
-        childPages.set(parentId, taken);
-        rememberCursor(parentId, after);
-        adoptChildren(parentId, items);
-    } catch (error) {
-        // Access revoked, or the container is gone: it is no longer part of this user's tree, which
-        // is a fact rather than a failure. `refresh` has always answered a 403/404 that way; a
-        // listing did not, so revoking a share while somebody had the folder open raised a toast
-        // blaming the network for a decision somebody had just made on purpose.
-        if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) {
-            forget(parentId);
-            return;
+        const previousParentId = containersById.get(row.id)?.parentId ?? null;
+        if (previousParentId !== row.parentId) {
+            touched.add(previousParentId);
+            unlink(row.id, previousParentId);
         }
-        report("Could not load the contents of that container", error);
-    } finally {
-        loadingChildren.delete(parentId);
+        cache(row);
+        // `cache` refuses a deleted row and this one is live, so it is in the map; all that is left
+        // is where it sits.
+        if (containersById.has(row.id)) {
+            touched.add(row.parentId);
+        }
+    }
+    for (const id of batch.removed) {
+        // Not permission-filtered by the server, because there is no row left to check one against
+        // (ADR 0125). A window acts on the ids it holds and ignores the rest.
+        if (containersById.has(id)) {
+            forget(id);
+        }
+    }
+    for (const parentId of touched) {
+        rebuild(parentId);
+    }
+    watermark.value = batch.watermark;
+    if (rootIds.value.length > 0) {
+        rootsLoaded.value = true;
+    }
+    if (batch.complete) {
+        copyComplete.value = true;
+        // And now every level is knowable, including the ones that turned out to hold nothing.
+        rootsLoaded.value = true;
     }
 }
 
 /**
- * The next page of a level already open, appended.
+ * Rebuilds one level out of the rows the map holds, in the order a listing would have returned them.
  *
- * Called by the sidebar when its window reaches the end of what has been fetched. It appends rather
- * than adopting, because adopting prunes anything not in the list it was given — which for a page is
- * every row above it.
+ * `null` is the roots, which are not a level like the others: this account's own root is drawn as the
+ * surface everything sits on rather than as a row, so it goes first and the roots other people have
+ * shared follow it. That order used to come from `GET /api/containers/roots` and could not be
+ * reconstructed here, which is why a pushed root was ignored; with the whole set in hand it can.
  */
-export async function loadMoreChildren(parentId: string): Promise<void> {
-    const after = nextChildCursor.get(parentId);
-    if (!after || loadingChildren.has(parentId)) {
+function rebuild(parentId: string | null): void {
+    const owned: Container[] = [];
+    for (const container of containersById.values()) {
+        if (container.parentId === parentId) {
+            owned.push(container);
+        }
+    }
+    owned.sort(compareSiblings);
+    if (parentId === null) {
+        const home = owned.find((root) => root.ownerId === currentUser.value?.id);
+        rootIds.value = [
+            ...(home ? [home.id] : []),
+            ...owned.filter((root) => root.id !== home?.id).map((root) => root.id)
+        ];
         return;
     }
-    loadingChildren.add(parentId);
-    try {
-        const result = await api.listChildren(parentId, { limit: PAGE, after });
-        rememberCursor(parentId, result.nextCursor ?? undefined);
-        childPages.set(parentId, (childPages.get(parentId) ?? 1) + 1);
-        appendChildren(parentId, result.items);
-    } catch (error) {
-        report("Could not load the rest of that container", error);
-    } finally {
-        loadingChildren.delete(parentId);
-    }
-}
-
-/** Adds a page to a level, leaving everything already there alone. */
-function appendChildren(parentId: string, items: Container[]): void {
-    for (const item of items) {
-        cache(item);
-    }
-    const known = new Set(childIds.get(parentId) ?? []);
-    const merged = [...(childIds.get(parentId) ?? [])];
-    for (const item of items) {
-        if (!known.has(item.id)) {
-            merged.push(item.id);
-        }
-    }
-    // Sorted rather than concatenated: a page arrives in order, but a container created while the
-    // level was open is already in the list at a position the server has not been asked about.
-    childIds.set(
-        parentId,
-        resolve(merged)
-            .sort(compareSiblings)
-            .map((item) => item.id)
-    );
-}
-
-function adoptChildren(parentId: string, items: Container[]): void {
-    const previous = childIds.get(parentId) ?? [];
-    const kept = new Set(items.map((item) => item.id));
-    for (const id of previous) {
-        if (kept.has(id)) {
-            continue;
-        }
-        const stale = containersById.get(id);
-        if (stale && stale.parentId !== parentId) {
-            // It moved to a parent we already know about; unlinking it here is enough, and dropping
-            // it would throw away a subtree — and the selection — that is still perfectly valid.
-            continue;
-        }
-        // Really gone from this listing: deleted, or no longer readable.
-        forget(id);
-    }
-    for (const item of items) {
-        cache(item);
+    if (owned.length === 0) {
+        childIds.delete(parentId);
+        return;
     }
     childIds.set(
         parentId,
-        [...items].sort(compareSiblings).map((item) => item.id)
+        owned.map((container) => container.id)
     );
-    loadedChildren.add(parentId);
+}
 
-    // Having listed them, we know the truth about the expander, whatever the parent's DTO claimed.
-    const parent = containersById.get(parentId);
-    if (parent && parent.hasChildren !== items.length > 0) {
-        containersById.set(parentId, { ...parent, hasChildren: items.length > 0 });
+/**
+ * Empties the copy.
+ *
+ * **A copy belongs to an account**, and one tab can hold two in a row: signing out and back in as
+ * somebody else leaves every row the first account could read sitting in a map the second one now
+ * reads out of. That was survivable while the map was a cache behind a fetch — the next listing
+ * corrected it — and is not survivable now that it *is* the answer.
+ *
+ * Watched rather than called from `logout`, because `state/auth.ts` is upstream of this module and
+ * importing back into it would close a cycle.
+ */
+export function resetCopy(): void {
+    containersById.clear();
+    childIds.clear();
+    rootIds.value = [];
+    expanded.clear();
+    outOfReach.clear();
+    watermark.value = 0;
+    copyComplete.value = false;
+    rootsLoaded.value = false;
+    copyWanted = false;
+}
+
+watch(currentUser, (now, before) => {
+    if (before && now?.id !== before.id) {
+        resetCopy();
+    }
+});
+
+/** Takes one id out of the level it was in, without touching the row itself. */
+function unlink(id: string, parentId: string | null): void {
+    if (parentId === null) {
+        rootIds.value = rootIds.value.filter((rootId) => rootId !== id);
+        return;
+    }
+    const siblings = childIds.get(parentId);
+    if (siblings) {
+        childIds.set(
+            parentId,
+            siblings.filter((siblingId) => siblingId !== id)
+        );
     }
 }
 
@@ -340,15 +397,12 @@ function adoptChildren(parentId: string, items: Container[]): void {
  * expanding a link to Projects used to expand Projects itself, which is one row answering for two —
  * while the children under it are still the target's, loaded once and shared.
  */
-export function toggleExpanded(id: string, childrenOfId: string = id): void {
+export function toggleExpanded(id: string): void {
     if (expanded.has(id)) {
         expanded.delete(id);
         return;
     }
     expanded.add(id);
-    if (!loadedChildren.has(childrenOfId)) {
-        void loadChildren(childrenOfId);
-    }
 }
 
 export function select(id: string): void {
@@ -412,27 +466,38 @@ function openEverywhere(id: string): void {
     for (const scope of ["tree", "shared"] as const) {
         const key = rowKey(scope, id);
         if (!expanded.has(key)) {
-            toggleExpanded(key, id);
+            toggleExpanded(key);
         }
     }
 }
 
 /**
- * Returns a container, fetching it if the tree has not reached it yet. Plugins and capability calls
- * name containers the sidebar may never have listed, and a 403 from here is how the server's ACL
- * answers "you may not touch that" — it is not caught, on purpose.
+ * Returns a container, over HTTP only when this window has no copy to read it out of.
+ *
+ * **Ordinarily this does not ask anybody anything** (ADR 0141): the copy carries every container this
+ * account may read, so a container that is not in the map is one that does not exist for this reader
+ * — deleted, or never shared — and that is a statement the client can now make on its own. The throw
+ * is what plugins and capability calls have always been given for a container they may not touch, and
+ * `ContainerHost` is written against it.
+ *
+ * The exception is the **export shell**, whose socket is scoped to one container by a render token
+ * and is refused a copy outright (ADR 0006). It reads that one container the old way, and it is the
+ * only reader in the product that still does.
  */
 export async function ensureContainer(id: string): Promise<Container> {
     const known = containersById.get(id);
     if (known) {
         return known;
     }
+    if (connection.scope.value === undefined) {
+        throw new Error("That container is not available");
+    }
     const fetched = await api.getContainer(id);
-    // A deleted row is **readable** on purpose (see `cache`), and it is not a container anybody can be
-    // handed: `cache` refuses to store it, so returning it here produced callers holding something the
-    // rest of the shell denies all knowledge of. An embed of a deleted event was the way this showed
-    // up — the fetch succeeded, the cache stayed empty, and the host drew "no plugin provides the
-    // container type ``" with an empty type, blaming the plugin registry for a container that is gone.
+    /*
+     * A deleted row is **readable** on purpose (see `cache`), and it is not a container anybody can
+     * be handed: `cache` refuses to store it, so returning it here produced callers holding something
+     * the rest of the shell denies all knowledge of.
+     */
     if (fetched.deletedAt) {
         throw new Error("That container has been deleted");
     }
@@ -441,64 +506,38 @@ export async function ensureContainer(id: string): Promise<Container> {
 }
 
 /**
- * A container, or nothing — **asked in a way that does not raise a 404**.
+ * A container, or nothing.
  *
- * The platform answers "you may not read this" and "this does not exist" identically and with a 404,
- * on purpose (`AclService.require`): telling them apart would tell somebody probing for ids which of
- * their guesses were real. That is right, and it means every ordinary `GET` for a container that
- * turns out not to be ours is a **red line in the browser console** — which the person using the
- * product sees, cannot act on, and reasonably reads as something being broken.
- *
- * There are three places that ask about a container they have every reason to expect not to get:
- * the walk up from something somebody shared, an embed pointing at a page that was not shared with
- * the reader, and a tab opening either of those. All three are ordinary states of a product with
- * sharing in it, not faults.
- *
- * So they ask the **batch** route instead (ADR 0059). It answers 200 with whatever of the set the
- * caller may read, so "not yours" arrives as an id missing from a map rather than as an error status
- * — the same information, through a door that is not an exception. A deleted row is absent here for
- * the same reason {@link ensureContainer} refuses one: `cache` will not store it, so handing it back
- * would produce callers holding something the rest of the shell denies all knowledge of.
+ * The distinction this used to carry — ask through the batch route so that "not yours" arrives as an
+ * absence rather than as a 404 in the console — has been dissolved rather than kept: there is no
+ * request, so there is no status, so absence is the only shape an answer can take. The three callers
+ * that went the long way round to avoid an error status have nothing left to avoid, and the comment
+ * that used to stand here explaining the workaround has been deleted along with it.
  */
 export async function findContainer(id: string): Promise<Container | undefined> {
     const known = containersById.get(id);
     if (known) {
         return known;
     }
-    let found: Container | undefined;
-    try {
-        found = (await api.getContainers([id])).get(id);
-    } catch {
-        /*
-         * **The batch route may simply not be answerable**, and offline it usually is not.
-         *
-         * The desktop copy is keyed by the URL a client asked with (ADR 0041), and a batch URL
-         * carries the ids in its query string — so the copy holds a row under `/api/containers/<id>`
-         * and has never seen the batch URL that names it beside four others. Falling through to the
-         * single-container route is what keeps a copied container openable with no server; it is the
-         * *online* path that has to avoid the 404, because that is where a console is being read.
-         */
-        try {
-            found = await api.getContainer(id);
-        } catch (error) {
-            logger.debug("could not look up a container", id, error);
-            return undefined;
-        }
-    }
-    if (!found || found.deletedAt) {
+    if (connection.scope.value === undefined) {
         return undefined;
     }
-    cache(found);
-    return found;
+    try {
+        return await ensureContainer(id);
+    } catch (error) {
+        logger.debug("could not look up a container", id, error);
+        return undefined;
+    }
 }
 
 /**
  * Where a container sits, from the root down to its parent — the answer to "where is this thing?"
  * for something the user is looking at somewhere other than where it lives.
  *
- * A request per level, which is the price of a flat cache with no path endpoint behind it, and it is
- * paid at most once per ancestor for the whole tab: each fetch lands in `containersById`, so the
- * second embed from the same folder resolves without touching the network.
+ * A walk in memory, and no requests at all (ADR 0141). This used to be a request per level, awaited
+ * one after another, so a breadcrumb four deep was four sequential round trips before it could draw
+ * anything — the single worst case of the read path this replaced, because it is on the path of
+ * opening a tab.
  *
  * Stops on the first ancestor it may not read rather than failing. A container shared out of somebody
  * else's tree is exactly the case where the location matters most, and the visible part of the path is
@@ -544,7 +583,7 @@ export async function create(parentId: string, type: string, title: string): Pro
         const created = await api.createContainer({ parentId, type, title });
         cache(created);
         expanded.add(parentId);
-        await place(created);
+        place(created);
         return created;
     } catch (error) {
         report("Could not create that container", error);
@@ -570,7 +609,7 @@ export async function createConfigured(
         const created = await api.createContainer({ parentId, type, title, config });
         cache(created);
         expanded.add(parentId);
-        await place(created);
+        place(created);
         return created;
     } catch (error) {
         report("Could not create that container", error);
@@ -603,7 +642,7 @@ export async function copy(id: string, parentId: string, index?: number): Promis
         const created = await api.copyContainer(id, index === undefined ? { parentId } : { parentId, index });
         cache(created);
         expanded.add(parentId);
-        await place(created);
+        place(created);
     } catch (error) {
         report("Could not copy that container", error);
     }
@@ -625,7 +664,7 @@ export async function link(targetId: string, parentId: string, index?: number): 
             cache(created);
         }
         expanded.add(parentId);
-        await place(created);
+        place(created);
     } catch (error) {
         report("Could not link that container", error);
     }
@@ -685,7 +724,7 @@ export async function move(id: string, parentId: string, index?: number): Promis
         const moved = await api.moveContainer(id, index === undefined ? { parentId } : { parentId, index });
         cache(moved);
         expanded.add(parentId);
-        await place(moved, previousParentId, true);
+        place(moved, previousParentId);
     } catch (error) {
         report("Could not move that container", error);
     }
@@ -703,10 +742,9 @@ export async function remove(id: string): Promise<void> {
 export async function restore(id: string): Promise<void> {
     try {
         const restored = await api.restoreContainer(id);
-        cache(restored);
-        if (restored.parentId && loadedChildren.has(restored.parentId)) {
-            await loadChildren(restored.parentId, true);
-        }
+        // A restore bumps `rev`, so the row is on its way over the socket as an ordinary change
+        // (ADR 0136). Placed here as well so the row is back the moment the menu closes.
+        place(restored);
     } catch (error) {
         report("Could not restore that container", error);
     }
@@ -715,185 +753,25 @@ export async function restore(id: string): Promise<void> {
 // --- reconciliation ---------------------------------------------------------------------------------
 
 /**
- * A batch of containers, pushed (ADR 0137).
- *
- * **This replaced `reconcile`, and with it the fifty-millisecond debouncer and every refetch it
- * scheduled.** What used to arrive was a `containerChanged` nudge — an id and a word for what kind of
- * change it was — so the only thing a client could do with one was ask the server what had actually
- * happened. Three places in this shell did exactly that, each with a debouncer of its own, because a
- * burst of nudges would otherwise be a burst of requests, and the burst is how changes actually
- * arrive: a mirror pass finishing, a bulk move, a workflow writing its results. Measured at the time:
- * **25 renames became 25 requests in every open window**, and 25 creations into one folder became 25
- * listings *of the same folder*, each one throwing away the answer the last had just fetched.
- *
- * The row arrives now, so there is nothing to ask and nothing to coalesce — twenty-five renames are
- * twenty-five rows in however many frames the server chose, and the work is a map write each. A
- * rename is `cache`, a move is a relink, a deletion is `forget`, and all three are synchronous, which
- * is what the old code wanted anyway and said so: "a row must leave the sidebar the moment it is
- * deleted rather than fifty milliseconds later". It is now true of the other two as well.
- *
- * **What is dropped, and why that is not a gap.** The server sends a row to everyone who may read it,
- * which includes containers this window has never heard of and does not want in memory. The rule is
- * the one the nudge path already used: keep a row this window knows, or one whose level is open;
- * ignore the rest. A level that is opened later is listed, and the listing carries it.
- */
-function applyPushed(batch: SyncContainers): void {
-    for (const row of batch.rows) {
-        // Truthiness, not `!== null`: a row is in the trash when it says so, and a field an older
-        // server did not send is not a deletion.
-        if (row.deletedAt) {
-            if (containersById.has(row.id)) {
-                forget(row.id);
-            }
-            continue;
-        }
-        const known = containersById.get(row.id);
-        const parentIsOpen = row.parentId !== null && loadedChildren.has(row.parentId);
-        if (!known && !parentIsOpen) {
-            // Not ours to hold yet. A parent that is merely *known* still learns it has something in
-            // it, so a collapsed row grows a chevron — the case that made this matter is a document's
-            // sections (ADR 0011), created by the server as you type into a row nobody has expanded.
-            if (row.parentId !== null && containersById.has(row.parentId)) {
-                markHasChildren(row.parentId);
-            }
-            continue;
-        }
-        const previousParentId = known?.parentId ?? null;
-        cache(row);
-        // `cache` refuses nothing here — the row is live — so it is in the map, and the only thing
-        // left is where it sits.
-        if (containersById.has(row.id)) {
-            relink(row, previousParentId, known !== undefined);
-        }
-    }
-    for (const id of batch.removed) {
-        // Not permission-filtered by the server, because there is no row left to check one against
-        // (ADR 0125). A window acts on the ids it holds and ignores the rest.
-        if (containersById.has(id)) {
-            forget(id);
-        }
-    }
-}
-
-/**
- * Puts a pushed row in the right place among its siblings, and takes it out of where it was.
- *
- * The ordering is `compareSiblings`, the same comparison a listing is sorted by, so a container
- * created elsewhere lands where the next listing would have put it rather than at the end.
- */
-/**
  * Puts a row this window has just been handed into the level it belongs to.
  *
- * **Rather than re-listing that level**, which is what these four did and what the push made
- * unnecessary: the server's answer to a create, a copy, a link or a move *is* the authoritative row,
- * sort key and all, so the position it should take is already known here. Re-fetching asked the same
- * question twice — and `loadChildren(force)` replays every page the level had, so making something in
- * a folder somebody had scrolled deep into cost up to fifty requests for one new row.
+ * The four structural writes answer with the authoritative row — sort key and all — so the position
+ * it should take is already known here, and re-listing the level would be asking a question this
+ * window can answer. It is the same rebuild the push uses, which is the point: one placement rule,
+ * whether a row arrived because this window asked for it or because somebody else changed it.
  *
- * It is the same {@link relink} the push uses, which is the point: one placement rule, whether a row
- * arrived because this window asked for it or because somebody else changed it.
- *
- * **With one thing `relink` alone will not do**, and it cost five browser tests to find: a row whose
- * level this window has never listed is *not* added there, only counted, because a pushed row for a
- * folder nobody has opened has no business loading it. That is right for the push and wrong here —
- * these four callers have just put something into a level they are about to show, and dropping a
- * container onto a closed folder left the folder with a chevron and nothing under it. So when the
- * level is unknown it is fetched: **one page**, not the fifty a forced reload would replay.
+ * The push delivers the same row a moment later, and that is not a duplicate: both are upserts keyed
+ * by id. Doing it here as well is what keeps the sidebar in step with the gesture rather than with
+ * the round trip.
  */
-async function place(row: Container, previousParentId: string | null = null, wasKnown = false): Promise<void> {
-    relink(row, previousParentId, wasKnown);
-    if (row.parentId !== null && !loadedChildren.has(row.parentId)) {
-        await ensureChildren(row.parentId);
-    }
-}
-
-function relink(row: Container, previousParentId: string | null, wasKnown: boolean): void {
+function place(row: Container, previousParentId: string | null = null): void {
     if (previousParentId !== null && previousParentId !== row.parentId) {
-        const siblings = childIds.get(previousParentId);
-        if (siblings) {
-            childIds.set(
-                previousParentId,
-                siblings.filter((siblingId) => siblingId !== row.id)
-            );
-        }
+        unlink(row.id, previousParentId);
+        rebuild(previousParentId);
     }
-    if (row.parentId === null) {
-        /*
-         * A root, and deliberately not added here.
-         *
-         * `rootIds` is not "every container with no parent" — it is what `GET /api/containers/roots`
-         * answers, which is this account's own root first and then the roots other people have
-         * shared, in an order this window cannot reconstruct. A root that is *already* known has just
-         * had its row updated by `cache` above, which is all a rename needs; a genuinely new one is
-         * rare and arrives with the `loadRoots` on the next reconnect.
-         */
-        return;
-    }
-    if (!loadedChildren.has(row.parentId)) {
-        markHasChildren(row.parentId);
-        return;
-    }
-    const siblings = childIds.get(row.parentId) ?? [];
-    if (wasKnown && siblings.includes(row.id)) {
-        // Already in the level. Re-sorted anyway: a rename moves a row in a title-ordered listing.
-        childIds.set(
-            row.parentId,
-            resolve(siblings)
-                .sort(compareSiblings)
-                .map((item) => item.id)
-        );
-        return;
-    }
-    childIds.set(
-        row.parentId,
-        resolve([...siblings, row.id])
-            .sort(compareSiblings)
-            .map((item) => item.id)
-    );
-    markHasChildren(row.parentId);
-}
-
-/**
- * The same question about many containers, as one request instead of one each.
- *
- * This runs on every reconnect, over every container the tree is holding without a listing behind it
- * — a tab opened by its own link, anything under a collapsed parent — and that set grows with how
- * long the window has been used rather than with anything on screen. As a `Promise.all` of single
- * `GET`s it was a burst at the exact moment the network has just come back, which is the worst moment
- * to send one: the connection is fresh, its capacity is unknown, and the
- * frames the socket is about to replay are queued behind them.
- *
- * The **batch** route (ADR 0059), for the second reason it exists as well as the first: an orphan may
- * have been shared out from under this account while the socket was down, and asking about it one id
- * at a time answers that with a 404 and a red line in the console for something that is an ordinary
- * state of a product with sharing in it. Here "not yours any more" arrives as an id missing from the
- * map, which is the same information through a door that is not an exception, rather than as a 403 or
- * a 404 this window can do nothing with.
- *
- * A request that fails outright forgets **nothing**. Absence is only an answer when the server
- * answered; a network that has dropped again mid-reconnect says nothing about who may read what, and
- * treating it as though it did would empty the tree.
- */
-async function refreshAll(ids: readonly string[]): Promise<void> {
-    if (ids.length === 0) {
-        return;
-    }
-    let found: Map<string, Container>;
-    try {
-        found = await api.getContainers(ids);
-    } catch (error) {
-        logger.warn("could not refresh the tree after reconnecting", error);
-        return;
-    }
-    for (const id of ids) {
-        const container = found.get(id);
-        if (container) {
-            // `cache` refuses a deleted row and forgets what it had, so a container deleted while the
-            // socket was down leaves here the same way one whose grant was revoked does.
-            cache(container);
-        } else {
-            forget(id);
-        }
+    cache(row);
+    if (containersById.has(row.id)) {
+        rebuild(row.parentId);
     }
 }
 
@@ -904,41 +782,33 @@ connection.on((message) => {
 });
 
 /**
- * A reconnect means we missed every change frame in between, so the visible part of the tree is
- * refetched. Only what is actually open is reloaded — lazy loading is not undone by a reconnect.
+ * A reconnect means every change frame in between was missed, and the copy says by how much.
+ *
+ * One frame, carrying the watermark this window last applied, and the server decides whether that is
+ * a question for the feed or for the scan. What this replaced was a reload of every open level plus a
+ * batch read of every orphan the window held — a burst sent at the exact moment the connection is
+ * fresh, its capacity unknown, and the frames the socket is about to replay already queued behind it.
+ *
+ * `copyWanted` rather than `rootsLoaded`: a window that asked and had not finished when the socket
+ * dropped still has to ask again, and it is the asking that says so.
  */
 watch(connection.state, (state, previous) => {
-    if (state !== "open" || previous === "open" || !rootsLoaded.value) {
+    if (state !== "open" || previous === "open" || !copyWanted) {
         return;
     }
-    void (async () => {
-        await loadRoots();
-        for (const id of [...expanded]) {
-            if (containersById.has(id)) {
-                await loadChildren(id, true);
-            }
-        }
-        /**
-         * And everything the levels above did not cover.
-         *
-         * A container reached by its own link, or one whose parent is collapsed, is cached without
-         * any listing standing behind it — so no reload ever asks about it again, and a **tab**
-         * showing one went on showing it long after it had been deleted. That is how a mail read in
-         * one tab kept offering Reply two hours after the mirror had removed it, and answering it
-         * failed with "Cannot create inside a deleted container".
-         *
-         * Bounded by what is open rather than by the tree: containers that came from a listing have
-         * their level reloaded above, which is the same question asked once for all of them.
-         */
-        const orphans = [...containersById.values()].filter(
-            (container) => container.parentId && !loadedChildren.has(container.parentId)
-        );
-        await refreshAll(orphans.map((container) => container.id));
-    })();
+    requestCopy();
 });
 
 // --- internals --------------------------------------------------------------------------------------
 
+/**
+ * Rows for ids, **in the order they were given**.
+ *
+ * Not re-sorted: both indexes are kept in order by {@link rebuild}, which is the one place a level's
+ * order is decided. Sorting again here would be work per read for an answer that cannot change — and
+ * it would be wrong for the roots, whose order is not `compareSiblings` at all: the private root
+ * leads, whatever it is called.
+ */
 function resolve(ids: readonly string[]): Container[] {
     const items: Container[] = [];
     for (const id of ids) {
@@ -947,7 +817,7 @@ function resolve(ids: readonly string[]): Container[] {
             items.push(container);
         }
     }
-    return items.sort(compareSiblings);
+    return items;
 }
 
 /**
@@ -981,24 +851,11 @@ function cache(container: Container): void {
         // arrives as a `containerChanged` refetch — reaches plugins on the same code path.
         shellEvents.emit("container.renamed", { containerId: container.id, title: container.title });
     }
-    if (existing?.hasChildren && !container.hasChildren && !loadedChildren.has(container.id)) {
+    if (existing?.hasChildren && !container.hasChildren && !copyComplete.value) {
         containersById.set(container.id, { ...container, hasChildren: true });
         return;
     }
     containersById.set(container.id, container);
-}
-
-/**
- * Notes that a container has something in it, without fetching what.
- *
- * The chevron is the only thing that changes, and the listing behind it is lazy on purpose — a
- * document that grew a section should offer to be opened, not open itself.
- */
-function markHasChildren(id: string): void {
-    const container = containersById.get(id);
-    if (container && !container.hasChildren) {
-        containersById.set(id, { ...container, hasChildren: true });
-    }
 }
 
 /**
@@ -1036,8 +893,6 @@ function forget(id: string): void {
         stack.push(...(childIds.get(current) ?? []));
         childIds.delete(current);
         expanded.delete(current);
-        loadedChildren.delete(current);
-        loadingChildren.delete(current);
         containersById.delete(current);
         // "Gone from this user's tree" — a revoked grant looks the same to a plugin as a deletion,
         // and for a mounted container instance the only correct response is identical either way.

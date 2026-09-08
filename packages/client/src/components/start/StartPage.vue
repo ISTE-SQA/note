@@ -10,7 +10,7 @@ import { rowContextFor } from "@/components/search/rows";
 import { fromIndex } from "@/state/container-search";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { containerIcon, ensureIcons } from "@/components/sidebar/icons";
-import { containersById, ensureContainer } from "@/state/containers";
+import { containersById } from "@/state/containers";
 import { recentContainers } from "@/state/recents";
 import { createSearchController, ensureContainerTypes } from "@/state/search";
 import { consumeSeed, seedFor } from "@/state/start";
@@ -113,13 +113,10 @@ function focusBox(): void {
 onMounted(() => {
     void ensureContainerTypes();
     ensureIcons();
-    // The shortlist is ids: a container it names may be one this tab has never listed — opened in
-    // another window, or before a reload. Asked for once each, and dropped if it is gone.
-    for (const entry of recentContainers.value.slice(0, suggestionLimit * 2)) {
-        if (!containersById.has(entry.id)) {
-            void ensureContainer(entry.id).catch(() => undefined);
-        }
-    }
+    // The shortlist is ids, and they are resolved out of the copy (ADR 0141) — so a container it
+    // names that this account can no longer read is simply absent from `suggestions`, and there is
+    // nothing to fetch. This was sixteen `GET`s on every mount, and sixteen 404s in the console for
+    // anything deleted or unshared since it was last opened.
     if (props.autofocus) {
         void nextTick(() => focusBox());
     }

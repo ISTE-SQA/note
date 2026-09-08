@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
-import {
-    containersById,
-    expanded,
-    isExpandable,
-    loadMoreChildren,
-    rowKey,
-    toggleExpanded,
-    type TreeScope
-} from "@/state/containers";
+import { containersById, expanded, isExpandable, rowKey, toggleExpanded, type TreeScope } from "@/state/containers";
 import ContainerRow from "./ContainerRow.vue";
 import { ROW_HEIGHT, type FlatRow } from "./flatten";
 import { anchorAt, markRange, publishRows } from "./selection";
@@ -87,28 +79,6 @@ watch(
     { immediate: true }
 );
 onBeforeUnmount(() => publishRows(props.scope, []));
-
-/**
- * Fetches the next page of a level whose end is in sight.
- *
- * The trigger is the line {@link flattenTree} puts at the end of a partly-loaded level, and the margin
- * is generous on purpose: arriving at the end and *then* asking is a stall the reader sees, where
- * asking twenty rows early is a request that has usually landed by the time they get there.
- */
-const REACH_AHEAD = 20;
-watch(
-    () => [range.value.first, range.value.last, props.rows.length] as const,
-    () => {
-        const upto = Math.min(props.rows.length, range.value.last + REACH_AHEAD);
-        for (let index = range.value.first; index < upto; index += 1) {
-            const row = props.rows[index];
-            if (row?.kind === "pending") {
-                void loadMoreChildren(row.parentId);
-            }
-        }
-    },
-    { immediate: true }
-);
 
 /* --- the keyboard ------------------------------------------------------------------------------- */
 
@@ -197,7 +167,7 @@ function toggle(row: FlatRow): void {
     if (row.kind !== "row") {
         return;
     }
-    toggleExpanded(rowKey(props.scope, row.container.id), row.container.linkTo ?? row.container.id);
+    toggleExpanded(rowKey(props.scope, row.container.id));
 }
 
 /**

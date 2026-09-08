@@ -10,7 +10,7 @@ import {
     homeContainer,
     isExpandable,
     loadRoots,
-    loadingChildren,
+    levelPending,
     sharedRoots,
     topLevel,
     topLevelPending
@@ -143,7 +143,7 @@ const children = computed<Container[]>(() =>
 );
 
 const listPending = computed(() =>
-    folder.value ? loadingChildren.has(folder.value) && children.value.length === 0 : topLevelPending.value
+    folder.value ? levelPending(folder.value) && children.value.length === 0 : topLevelPending.value
 );
 
 function goTo(containerId: string | undefined): void {

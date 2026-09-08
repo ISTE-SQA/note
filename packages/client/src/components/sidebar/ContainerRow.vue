@@ -44,7 +44,7 @@ import {
     ensureContainer,
     expanded,
     isExpandable,
-    loadingChildren,
+    levelPending,
     remove as removeContainer,
     rename as renameContainer,
     rowKey,
@@ -198,7 +198,7 @@ watch(
 
 const isOpen = computed(() => expanded.has(openKey.value));
 /** Still the row's own business: the spinner it shows while the level it opened is being fetched. */
-const childrenPending = computed(() => loadingChildren.has(treeId.value));
+const childrenPending = computed(() => levelPending(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
 /**
  * Drawn as selected for either reason: the panes are showing this container, or the person has
@@ -388,7 +388,7 @@ function open(event: MouseEvent): void {
         // holding nothing, and vanished again the moment the row was closed.
         select(props.container.id);
         if (expandable.value) {
-            toggleExpanded(openKey.value, treeId.value);
+            toggleExpanded(openKey.value);
         }
         return;
     }
@@ -427,7 +427,7 @@ function openPermanently(): void {
 }
 
 function toggle(): void {
-    toggleExpanded(openKey.value, treeId.value);
+    toggleExpanded(openKey.value);
 }
 
 // --- inline rename ----------------------------------------------------------------------------

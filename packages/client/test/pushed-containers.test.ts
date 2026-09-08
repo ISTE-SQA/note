@@ -158,32 +158,31 @@ describe("a burst of pushed rows", () => {
         expect(containersById.has("purged")).toBe(false);
     });
 
-    it("ignores a container it has never heard of, whose level is not open", async () => {
+    it("holds a container it has never heard of, whose level nobody has opened", async () => {
         adopt([container("folder", null)]);
 
-        // The server sends a row to everyone who may read it, which is not the same set as everyone
-        // who wants it in memory. A level that is opened later is listed, and the listing carries it.
+        // This used to be dropped: the map was a cache of what had been looked at, and a row for a
+        // level nobody had expanded was not worth keeping. It is the model now (ADR 0141), so a row
+        // this account may read is held whether or not anything is drawn from it — which is what
+        // makes every read below a lookup instead of a request.
         push([container("stranger", "somewhere-else")]);
         await settle();
 
-        expect(containersById.has("stranger")).toBe(false);
+        expect(containersById.has("stranger")).toBe(true);
         expect(getContainers).not.toHaveBeenCalled();
     });
 
     it("gives a collapsed parent its chevron when a child arrives beneath it", () => {
-        // A level of its own, never expanded by another test in this file: `loadedChildren` is module
-        // state and the suite has no way to reset it, so reusing "folder" here would be testing a
-        // level the test above happened to open.
         adopt([container("collapsed", null)]);
         expect(containersById.get("collapsed")?.hasChildren).toBe(false);
 
-        // The level is not open, so the child itself is not kept — but the parent has just gained its
-        // first child and must start offering to be expanded. The case that made this matter is a
-        // document's sections (ADR 0011), created by the server as you type into a collapsed row.
+        // The case that made this matter is a document's sections (ADR 0011), created by the server
+        // as you type into a collapsed row. The child is kept now as well as counted, so the chevron
+        // and the level behind it are the same fact rather than two.
         push([container("section", "collapsed")]);
 
-        expect(containersById.has("section")).toBe(false);
-        expect(containersById.get("collapsed")?.hasChildren).toBe(true);
+        expect(containersById.has("section")).toBe(true);
+        expect(childrenOf("collapsed").map((child) => child.id)).toEqual(["section"]);
     });
 
     it("takes a row out of the level it left when it moves", async () => {

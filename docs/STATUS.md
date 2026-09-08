@@ -2,6 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-08, the embed prefetch: the second wave is gone.**
+
+ADR 0142, and the design is yours: the client decides, the server states a fact.
+
+**The copy carries the embed edges.** `container_reference` already records what embeds what and is
+tiny — 23 rows across 22 sources here — so `sync/containers` and `GET /api/containers/all` carry a
+`references` array. With the rows already in hand the client then knows what a page embeds and what
+type each one is, and therefore which plugin bundles to start, before it has imported a single one.
+Both ends are ACL-checked: an edge naming a container the reader may not see would say it exists,
+which is the distinction `require` answers 404 to erase. Verified by deleting the filter and watching
+the test fail.
+
+**A hint, never the authority.** Embeds are still discovered by rendering. That is what makes it safe
+for the projection to reconcile the edges _after_ a document is written: a stale edge costs a wasted
+head start, a missing one costs nothing.
+
+**The policy is in the manifest, not in plugin code** — `prefetchEmbeds: "none" | "all"`, and
+`document` sets `all`. The registry listing arrives before any bundle is imported, so a container just
+opened can act on it; a runtime declaration could only be read after the import it was meant to run
+alongside, and would help the second document opened and never the first.
+
+**Measured**, reload of a document with two embeds: the copy lands at ~460ms carrying three edges, and
+the document and both embeds are subscribed within 50ms of it. The embeds used to subscribe at ~890ms,
+after the first paint. The editor is unchanged at ~700ms.
+
+**Two things deliberately not built, both recorded in the ADR.** There is no `first N`, because
+`placement` is null throughout the product and opaque to the platform by design, so nothing outside a
+plugin knows which embed comes first — a count without an order would mean "first N by id". And the
+content bound is a count of twenty rather than the byte budget the ADR first claimed: nothing on the
+wire reports a document's size before it is fetched, so a budget in bytes would guess at the number it
+exists to enforce. It needs a size beside each entry in `documents` or `references`, and is worth
+doing when a second type sets `all`.
+
 **2026-09-08, three fixes after the copy landed: a reload went from about 3s to about 0.9s.**
 
 Found by driving the real shell with Playwright and reading the socket frames, after the copy work

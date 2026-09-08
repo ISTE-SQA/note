@@ -57,6 +57,33 @@ per level, candidates that converge on a shared folder read it once, and an orig
 `admin` stops. `filterReadable` is the same walk with fewer answers kept rather than a second copy
 of the query.
 
+**2026-09-08, the socket review's high and two of its mediums are closed.**
+
+**A render token is refused the three frames that name no container.** `refuseIfScoped` in
+`ws/gateway.ts` covers `containersSince`, `blobFetch` and `request`, which is where ADR 0006's
+narrowing had stopped: HTTP allows that credential only GETs naming its own container and the hub
+allows it only that container's documents, while the frames added for the push asked which _account_
+the socket belonged to and nothing more. Refused rather than narrowed, because an export loads a page
+and the page reads one container — none of the three has ever been sent by one.
+
+**A copied file is replayed with the policy the server sends.** `blobPolicy` in `desktop/origin.ts`
+puts `sandbox; default-src 'none'` and `nosniff` back on the blob routes. The copy keeps a status, a
+type and bytes and has no headers to have kept, which was survivable while an HTTP walk filled a
+bounded store and stopped being so when ADR 0140 started copying every file the account can read. It
+needs a desktop release to reach anybody.
+
+**One catch-up and one file stream per connection.** Both were dispatched outside the ordered chain,
+which was right, and counted nowhere, which was not. The newest `containersSince` supersedes whatever
+was waiting; fetch frames queue eight deep and the rest are answered `blobMissing` so the asker's own
+queue keeps moving.
+
+**Left open, and it is the live one: M1.** The first copy's readable set is cached for five minutes,
+and a row the ACL no longer returns is sent anyway with `permission` defaulted to `"view"`
+(`changes.ts`). The review first called that latent for want of a sharing UI and was wrong — the
+dialog shipped on 4 September and has a Remove button — so today somebody revokes a share, is told it
+is gone, and a copy in flight goes on answering with rows for the rest of it. `filter` rather than
+`?? "view"`, and drop the user's copy set on `aclChanged`.
+
 **2026-09-08, a security review of the socket protocol, and one hole it opened.**
 
 `docs/security-review-2026-09-08-protocol.md` reviews everything that moved onto the socket since the

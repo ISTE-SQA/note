@@ -13,8 +13,8 @@ below arrived after it, in the sixty commits between `fcf31242` and `aae8489a`:
 - **A page of permissions as a climb** rather than a recursive CTE (`0325ee3d`).
 - **Files** over the socket (ADR 0140, `6862a255`): listings pushed behind the rows, bytes asked for
   and streamed back as binary frames, and a container's revision bumped when a file is attached.
-- The **tree-settle guard** for collateral of a delete, which is in the working tree and not yet
-  committed.
+- The **tree-settle guard** for the collateral of a delete (`6496ccbc`), which was still in the
+  working tree while this was being written.
 
 Every finding was traced through the code path named. The two that matter most were also
 **reproduced against the running code** by an integration test written for the purpose, run once,
@@ -27,9 +27,26 @@ rename, move or trash anything the requesting user owns. Three mediums, one of w
 push making an older desktop gap reach much further than it used to. The ACL core, the climb, the
 blob reachability rule, the bus, and the settle guard are sound.
 
+## What was fixed, the same day
+
+H1, M2 and M3 were taken and are marked below where they appear; each has a regression test, and the
+reasoning lives beside the code rather than here. **M1 is open**, and the correction under it matters
+more than the finding did: this review first called it latent for want of a sharing UI, and there has
+been one since 4 September — a dialog with a Remove button on it. It is live, and it is the next
+thing to do.
+
+| Fixed                                               | Left open                                                   |
+| --------------------------------------------------- | ----------------------------------------------------------- |
+| H1, the scope guard on the three frames             | M1, the revoked grant a copy in flight keeps answering      |
+| M2, the policy a copied file is replayed with       | L1, L3, L4 — recorded against the settle commit and sharing |
+| M3, one catch-up and one file stream per connection | L2 went with H1                                             |
+
 ## High
 
 ### H1. A render token is not narrowed on `containersSince`, `blobFetch` or `request`
+
+**Fixed 2026-09-08.** `refuseIfScoped` in `ws/gateway.ts`, on all three frames, with the
+`container-push.integration.test.ts` case that also proves an export's own `subscribe` still lands.
 
 ADR 0006's render token is an ordinary access token with a `cid` claim
 (`packages/server/src/auth/tokens.ts:101-110`). It is minted by the export service and put in the
@@ -102,8 +119,15 @@ HTTP walk is affected identically.
 confirm `ContainerService.get` now refuses the second account, page on: the shared folder and its
 child both arrive, both with `permission: "view"`.
 
-This is latent until a sharing UI ships (revocation today is `PUT …/acl` by hand or the seed script),
-which is exactly the class the 2 September review asked to be closed before then.
+**This is live, and this review said otherwise the first time.** It was written as "latent until a
+sharing UI ships", carried across from a note made on 2 September that was true then and had stopped
+being true by 4 September: `9bb8d39e` and `a4ec38b1` shipped `ShareDialog.vue`, it is mounted in
+`ShellView.vue`, and it has a per-person Remove button (`share-remove-<id>`) whose Save is
+`PUT /api/containers/:id/acl` with that person left out. Revoking is two clicks, `e2e/sharing.spec.ts`
+drives them, and the finding is therefore what somebody sees today: the dialog says the share is
+gone, and a copy already in flight keeps sending that person rows for the rest of it, up to five
+minutes. The lesson for the next review is the ordinary one — a claim about what the product does not
+have yet is a claim to check against the product, not against a note about it.
 
 **Fix.** Filter, do not default: `page.filter((row) => levels.has(row.id))`. That alone closes the
 disclosure, at the cost of a page that can be shorter than `limit` — which the cursor already
@@ -112,6 +136,10 @@ user ids affected via `subjectsWithAccess`), so a revoke mid-copy also stops the
 revoked subtree being read at all.
 
 ### M2. The desktop replays a copied file with none of the headers the HTTP route sets, and the file push now copies every file
+
+**Fixed 2026-09-08.** `blobPolicy` in `desktop/src/origin.ts` reattaches the two headers on the blob
+routes and on nothing else, with the pair of tests in `desktop/test/offline.test.ts` — an SVG that
+comes back sandboxed, and a plugin module that must not.
 
 `GET /api/blobs/:id/content` serves an allowlisted inline type with
 `content-security-policy: sandbox; default-src 'none'`, `x-content-type-options: nosniff` and a
@@ -146,6 +174,11 @@ signal). That is the desktop's own header set to fix, not the protocol's.
 
 ### M3. `containersSince` and `blobFetch` have no in-flight bound
 
+**Fixed 2026-09-08**, apart from the per-user socket cap. One catch-up per connection with the newest
+frame superseding whatever waited (`ws/containers.ts`), and one fetch frame streaming at a time with
+eight allowed to queue behind it and the rest answered `blobMissing` (`ws/blobs.ts`). Tested in
+`container-push.test.ts` and `blob-push.test.ts`.
+
 Writes over the socket are bounded twice — 16 in flight, 600 a minute per connection
 (`packages/server/src/ws/requests.ts:30-31`). The two read frames are dispatched with `void` and no
 counter (`packages/server/src/ws/gateway.ts:413, :422`), outside the ordered chain on purpose so a
@@ -176,15 +209,17 @@ per-user socket cap in `ConnectionRegistry.add` closes the fan-out.
   it. A peer with `edit` on the root can therefore revive things the owner trashed on purpose, by
   restoring a folder above them. Pre-existing; the new guard narrows _when_ the branch runs, not what
   it does. Fix by giving `markSubtree(null)` the same `deleted_at = <subject's>` predicate.
-- **L2. `blobFetch` and `containersSince` are not refused on an expired principal.** `request` checks
+- **L2. `blobFetch` and `containersSince` are not refused on an expired principal.** _Still open; the
+  scope guard that went in for H1 sits in the same place and this belongs beside it._ `request` checks
   `expiresAt` (`requests.ts:107`); the read frames do not. The heartbeat closes the socket within
   thirty seconds of expiry, and a copy in flight ends with it, so the window is that long. Cheap to
   make consistent.
 - **L3. Revocation never reaches an offline copy.** The feed's `removed` is instance-wide tombstones
   only (`changes.ts:346`, ADR 0125, by design); rows a reader has lost access to are simply no longer
   _sent_. A desktop that held a shared folder — now with every file in it — keeps it, readable
-  offline, indefinitely. Latent until sharing has a UI; the 2 September review listed "desktop store
-  not wiped on sign-out" beside it, and this is the same gap from the other side. The push has the
+  offline, indefinitely. **Live for the same reason M1 is** — the dialog that revokes a share shipped
+  on 4 September — and the 2 September review listed "desktop store not wiped on sign-out" beside it,
+  which is this gap from the other side. The push has the
   information to close it: `aclChanged` fan-out could send `removed` ids to the users who lost the
   container, and the desktop applies `removed` already.
 - **L4. `reauth` to a token of a different scope does not stop a running push.** `gateway.ts` detaches
@@ -237,8 +272,10 @@ per-user socket cap in `ConnectionRegistry.add` closes the fan-out.
 
 ## Suggested order of work
 
-1. H1 — the scope check in the gateway, one `if`, three cases, with the hub's scope test extended.
-2. M1 — `filter` instead of `?? "view"` in `firstCopy`, and a copy-set drop on `aclChanged`.
-3. M2 — the three headers in `answerFromStore` for `/api/blobs/` paths. A desktop release.
-4. M3 — one push of each kind per connection; a socket cap per user.
-5. L2 with H1; L1 with the settle guard commit; L3 and L4 recorded against the sharing milestone.
+1. ~~H1 — the scope check in the gateway.~~ Done.
+2. **M1 — `filter` instead of `?? "view"` in `firstCopy`, and a copy-set drop on `aclChanged`.** The
+   one still open, and live rather than latent: it is what a person revoking a share gets today.
+3. ~~M2 — the policy on a copied file.~~ Done, and it needs a desktop release to reach anybody: the
+   main process is the half no shell rebuild delivers (`CLAUDE.md`, releasing the desktop app).
+4. ~~M3 — one push of each kind per connection.~~ Done, apart from a socket cap per user.
+5. L2 beside the H1 guard; L1 with the settle guard commit; L3 and L4 against the sharing milestone.

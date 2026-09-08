@@ -52,6 +52,7 @@ COPY packages/ui/package.json                     packages/ui/
 COPY packages/plugins/calendar/package.json       packages/plugins/calendar/
 COPY packages/plugins/chat/package.json           packages/plugins/chat/
 COPY packages/plugins/directory/package.json      packages/plugins/directory/
+COPY packages/plugins/disposable/package.json     packages/plugins/disposable/
 COPY packages/plugins/document/package.json       packages/plugins/document/
 COPY packages/plugins/excalidraw/package.json     packages/plugins/excalidraw/
 COPY packages/plugins/file/package.json           packages/plugins/file/

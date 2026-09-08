@@ -33,6 +33,15 @@ export const manifest = {
             creatableIn: ["*"],
             // What a document holds is what is embedded in it, and that is anything.
             contains: ["*"],
+            /**
+             * A document draws its embeds inline, in the text, as soon as it is drawn — so the
+             * documents behind them are wanted at the same moment the document itself is, not one
+             * round trip later once the markdown has been parsed and the embed nodes found (ADR 0142).
+             *
+             * This is the type the policy was written for. A type whose embeds sit below the fold
+             * should leave it at `none` and let them be fetched when they are reached.
+             */
+            prefetchEmbeds: "all",
             referencable: true,
             copyable: true,
             requiresConfiguration: false,

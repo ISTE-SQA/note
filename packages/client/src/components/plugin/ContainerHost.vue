@@ -9,6 +9,7 @@ import { coreViewFor } from "@/components/plugin/core-views";
 import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
 import { containersById, embedsOf, findContainer } from "@/state/containers";
+import { documents } from "@/lib/document";
 import { registerContainerInstance } from "@/state/container-instances";
 import {
     containerTypeFor,
@@ -17,6 +18,7 @@ import {
     declaringPluginFor,
     pluginEpoch,
     pluginFailureFor,
+    prefetchPolicyFor,
     prioritisePluginFor,
     pluginRegistryStatus,
     refreshPluginRegistry,
@@ -179,9 +181,52 @@ watch(
         for (const embedded of embedsOf(props.containerId)) {
             prioritisePluginFor(embedded.type);
         }
+        prefetchEmbeddedDocuments();
     },
     { immediate: true }
 );
+
+/**
+ * How many embedded documents one container will fetch ahead of drawing them.
+ *
+ * A count rather than the byte budget ADR 0142 asks for, and the reason is worth stating: the size of
+ * a snapshot is not known to this side until it has been fetched, and nothing on the wire reports it
+ * beforehand. A budget in bytes needs the server to say how big each document is — until it does,
+ * this bounds the damage by the only number available. A page showing more than this many embeds at
+ * once is not one where a prefetch decides how it feels.
+ */
+const prefetchLimit = 20;
+
+/** Leases held only to keep prefetched documents alive until whatever draws them takes its own. */
+let prefetched: { release: () => void }[] = [];
+
+/**
+ * Fetches the documents this container embeds, when its type says it draws them straight away.
+ *
+ * **The policy comes from the manifest, not from the plugin**, which is what makes it usable here:
+ * the manifest is in the registry listing and is known before any bundle is imported, so a container
+ * that has only just been opened can already act on it. A plugin's own opinion, expressed in code,
+ * could only be read after the import it was meant to run alongside.
+ *
+ * The leases are held until this host goes away. An embed that then mounts opens its own, so the
+ * document outlives the head start; one that never mounts — below the fold, or an edge the projection
+ * had not caught up with — is released here and unsubscribed, costing one snapshot nobody read.
+ */
+function prefetchEmbeddedDocuments(): void {
+    if (prefetched.length > 0 || prefetchPolicyFor(container.value?.type) !== "all") {
+        return;
+    }
+    for (const embedded of embedsOf(props.containerId).slice(0, prefetchLimit)) {
+        prefetched.push(documents.open(embedded.id));
+    }
+}
+
+function releasePrefetched(): void {
+    for (const lease of prefetched) {
+        lease.release();
+    }
+    prefetched = [];
+}
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
 const pending = computed(
     () =>
@@ -433,9 +478,15 @@ onMounted(() => {
 onBeforeUnmount(() => {
     generation += 1;
     teardown();
+    releasePrefetched();
 });
 
-watch(containerId, () => void ensureLoaded());
+watch(containerId, () => {
+    // A pane showing something else has no use for the last container's head start, and holding it
+    // would keep a document subscribed for a page nobody is looking at.
+    releasePrefetched();
+    void ensureLoaded();
+});
 
 watch([containerId, () => props.mode, registration, epoch], () => {
     mountInstance();

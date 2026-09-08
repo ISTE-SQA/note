@@ -133,6 +133,29 @@ const userSettingsRefs = new Map<string, Ref<Record<string, unknown>>>();
 const declaredBy = shallowReactive(new Map<string, { pluginId: string; name: string }>());
 
 /**
+ * Each container type's manifest, from the **listing** rather than from a loaded plugin.
+ *
+ * The distinction is the whole reason this exists beside `byContainerType`: that one is populated as
+ * a plugin activates, so anything read from it is known only after the bundle has been imported —
+ * and the questions worth asking before the first paint are exactly the ones that must be answered
+ * before then (ADR 0142). The registry listing carries every manifest and arrives in one request.
+ */
+const declaredManifests = shallowReactive(new Map<string, ContainerTypeManifest>());
+
+/**
+ * Whether a container of this type wants the documents it embeds fetched before it is drawn.
+ *
+ * `"none"` for a type nobody has declared, which is also the manifest's own default: a prefetch is an
+ * optimisation, and the honest answer to "I have never heard of this type" is to do nothing.
+ */
+export function prefetchPolicyFor(type: string | undefined): "none" | "all" {
+    if (!type) {
+        return "none";
+    }
+    return declaredManifests.get(type)?.prefetchEmbeds ?? "none";
+}
+
+/**
  * Bumped whenever a plugin's code is replaced or withdrawn. `ContainerHost` watches it and remounts,
  * which is the only way to be rid of components created by a module version that is going away — the
  * browser's module map has no eviction, so the old module object lives until the tab closes.
@@ -249,11 +272,15 @@ async function runRefresh(): Promise<void> {
     const wanted = new Map(listing.map((entry) => [entry.id, entry]));
 
     declaredBy.clear();
+    declaredManifests.clear();
     for (const runtime of listing) {
         // `renders` as well as `containerTypes`: a workflow whose canvas failed to load has to be
         // able to say *which* bundle failed, and the answer is the same question.
         for (const type of [...runtime.containerTypes.map((manifest) => manifest.type), ...runtime.renders]) {
             declaredBy.set(type, { pluginId: runtime.id, name: runtime.name || runtime.id });
+        }
+        for (const manifest of runtime.containerTypes) {
+            declaredManifests.set(manifest.type, manifest);
         }
     }
 

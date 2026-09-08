@@ -86,13 +86,23 @@ sentence with no meaning to the person waiting. Two honest routes exist if it is
 plugins begin writing a sort key into `placement`, which makes it declarable; or it becomes a runtime
 call, which necessarily comes after the bundle loads and so can only help the second render onwards.
 
-### Content is budgeted in bytes, not in count
+### Content is bounded by a count, and it should be bounded by bytes
 
 A CRDT snapshot is the expensive thing — ADR 0110 measures documents at 602 KB — so `all` on a page
 embedding fifty drawings would put megabytes in front of live frames. The push's acknowledgement
-pacing (ADR 0137) bounds what is in flight but does not stop it competing with somebody's typing. The
-prefetch therefore stops at a byte budget, and what it does not reach is fetched the way it always
-was: when it is rendered.
+pacing (ADR 0137) bounds what is in flight but does not stop it competing with somebody's typing.
+
+This was written as "budgeted in bytes" and is implemented as a **count of twenty**, because the
+budget cannot be spent without knowing what things cost: **nothing on the wire says how large a
+document is before it is fetched.** The `documents` array on a push frame names the containers whose
+content moved and not their size, and a subscription's snapshot arrives as one binary frame with no
+announcement in front of it. So the count bounds the damage by the only number available at the
+moment the decision is made.
+
+Making it a real budget needs one addition — a size beside each entry in `documents`, or in the
+`references` this ADR adds — and is worth doing the day a type other than `document` sets `all`. It
+is deliberately not done here rather than approximated: a budget in bytes that guesses at the bytes
+is a number that will be wrong exactly when it matters.
 
 ## What it costs, and what it is worth
 

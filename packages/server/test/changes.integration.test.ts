@@ -618,3 +618,73 @@ describe("the first copy", () => {
         expect(caught.rows.map((row) => row.container.id)).toContain(later.id);
     });
 });
+
+/**
+ * **A copy answers with the grants that hold now, not the ones it started with** (M1, the
+ * 2026-09-08 protocol review).
+ *
+ * A first copy's readable set is derived once and held between its pages, which is what makes the
+ * copy proportional to what somebody can read (ADR 0139). It is therefore a set that can go stale
+ * mid-copy, and one way of going stale matters: a grant revoked between two pages. The permission
+ * lookup runs per page and already knew — the row was sent anyway, with `permission` defaulted to
+ * `"view"`, so somebody removing a person from a share was told it was done while that person's copy
+ * went on being handed rows.
+ */
+describe("a share revoked while a copy is running", () => {
+    it("stops sending what the reader may no longer read, rather than inventing a permission", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await folder(root.id, "shared, then not");
+        const inside = await folder(shared.id, "and what was in it");
+        await app.server.sharing.share(owner.id, shared.id, [{ subjectId: stranger.id, level: "view" }]);
+
+        // One row at a time, so there is a "between two pages" to revoke in. The first page is what
+        // derives the set the rest of the copy is served from.
+        const first = await feed.firstCopy(stranger.id, undefined, 1);
+        expect(first.nextCursor).not.toBeNull();
+
+        // Removing the last person from the dialog is this: the grants for that container, replaced
+        // with none.
+        await app.server.sharing.share(owner.id, shared.id, []);
+
+        const rest: string[] = [];
+        let after = first.nextCursor;
+        while (after) {
+            const page = await feed.firstCopy(stranger.id, after, 1);
+            rest.push(...page.rows.map((row) => row.id));
+            after = page.nextCursor;
+        }
+
+        expect(rest).not.toContain(shared.id);
+        // The whole subtree, because the grant that reached the child was the one on its parent.
+        expect(rest).not.toContain(inside.id);
+    });
+
+    it("still pages to the end of what is left, rather than stopping at the gap", async () => {
+        // The other half. Filtering a page can leave it short or empty, and a short page is a page:
+        // the cursor is a position in an id-ordered set and not a count of what came back. A reader
+        // that ended on the first empty one would lose everything after a revoked share.
+        const theirs = await service.ensureUserRoot(stranger.id);
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await folder(root.id, "shared out, revoked mid-copy");
+        await app.server.sharing.share(owner.id, shared.id, [{ subjectId: stranger.id, level: "view" }]);
+        const afterwards = await folder(root.id, "shared out, and kept");
+        await app.server.sharing.share(owner.id, afterwards.id, [{ subjectId: stranger.id, level: "view" }]);
+
+        const first = await feed.firstCopy(stranger.id, undefined, 1);
+        await app.server.sharing.share(owner.id, shared.id, []);
+
+        const seen = first.rows.map((row) => row.id);
+        let after = first.nextCursor;
+        while (after) {
+            const page = await feed.firstCopy(stranger.id, after, 1);
+            seen.push(...page.rows.map((row) => row.id));
+            after = page.nextCursor;
+        }
+
+        expect(seen).not.toContain(shared.id);
+        // Ids are uuidv7, so the one granted *after* the revoked container sorts after it: reaching
+        // this one means the copy carried on past the hole rather than ending at it.
+        expect(seen).toContain(afterwards.id);
+        expect(seen).toContain(theirs.id);
+    });
+});

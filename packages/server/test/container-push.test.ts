@@ -87,3 +87,40 @@ describe("a peer that asks to be caught up more than once", () => {
         expect(asked).toEqual(["everything", "since:3"]);
     });
 });
+
+/**
+ * The other half of M1: **a set derived before a revoke is not one to go on answering from.**
+ *
+ * The filter in `ChangeFeed.firstCopy` is what makes a revoked grant safe; this is what stops the
+ * rows being read at all. It hangs off the announce because that is the one funnel both halves of a
+ * change reach — the local one and, over the bus, an instance that did not make it. `aclChanged` is
+ * raised by the two ACL routes (`containers/routes.ts`), so this is wiring that fires.
+ */
+describe("a grant that changed somewhere on the instance", () => {
+    function push(drops: { count: number }): ContainerPush {
+        const feed = {
+            forgetCopySets: () => {
+                drops.count += 1;
+            }
+        } as unknown as ChangeFeed;
+        return new ContainerPush({ all: () => [] } as never, feed, {} as never, {} as never, log);
+    }
+
+    it("drops the readable sets a copy in flight pages from", async () => {
+        const drops = { count: 0 };
+        await push(drops).announce({ containerId: "c", parentId: null, change: "aclChanged" });
+        expect(drops.count).toBe(1);
+    });
+
+    it("leaves them alone for a change that cannot narrow what anybody reads", async () => {
+        // A rename, and every other ordinary change. The sets are what keeps a copy proportional to
+        // what a reader can see (ADR 0139); dropping them on anything that moves would be paying the
+        // descent again for a title.
+        const drops = { count: 0 };
+        const pushing = push(drops);
+        for (const change of ["created", "updated", "moved", "deleted", "restored"] as const) {
+            await pushing.announce({ containerId: "c", parentId: null, change });
+        }
+        expect(drops.count).toBe(0);
+    });
+});

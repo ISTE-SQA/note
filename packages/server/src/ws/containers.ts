@@ -163,6 +163,19 @@ export class ContainerPush {
      * user instead of encoding once.
      */
     async announce(event: ContainerChangeEvent): Promise<void> {
+        if (event.change === "aclChanged") {
+            /*
+             * Before the early return below, and before anything is sent: a copy being served over
+             * HTTP has no connection here at all, and the sets are what it pages from.
+             *
+             * This is the one funnel both halves of a change reach — the local one through
+             * `containerService.onChange` and another instance's through `SyncHub.onContainerChanged`
+             * — which is why the drop lives here rather than beside either of them. An instance that
+             * did not make the revoke is exactly the one that must not go on answering from a set it
+             * derived before it.
+             */
+            this.feed.forgetCopySets();
+        }
         const connections = this.registry.all();
         if (connections.length === 0) {
             return;

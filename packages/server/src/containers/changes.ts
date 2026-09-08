@@ -435,9 +435,35 @@ export class ChangeFeed {
         );
 
         return {
-            rows: page.map((row) =>
-                toDto(rowToContainer(row), levels.get(row.id) ?? "view", children.get(row.id) ?? false)
-            ),
+            /*
+             * **Filtered against the ACL as it stands now, rather than defaulted.**
+             *
+             * The set this page's ids came from is derived once per copy and held for five minutes
+             * (see {@link readableSet}), which is what makes a copy proportional to what somebody can
+             * read. It is therefore a set that can go *stale mid-copy*, and there is one way for it
+             * to go stale that matters: a grant revoked between two pages.
+             *
+             * `resolveMany` is asked per page and already knew — it simply returns nothing for a
+             * container this reader has lost. The row was then sent anyway, with `permission`
+             * defaulted to `"view"`, which invented an answer for the one case where the ACL had
+             * given a real one. So somebody removed a person from a share, was told it was done, and
+             * that person's copy went on being handed rows — title, type, config, where it sits —
+             * for the rest of the copy.
+             *
+             * A default is the wrong shape here whatever it defaults to: this map is the permission
+             * check, and a row it does not name is a row this reader may not have. `since()` has
+             * always read it that way.
+             */
+            rows: page
+                .filter((row) => levels.has(row.id))
+                .map((row) => toDto(rowToContainer(row), levels.get(row.id)!, children.get(row.id) ?? false)),
+            /*
+             * From the page as it was **read**, not as it was filtered. The cursor is a position in
+             * an id-ordered set rather than a count of what came back, and both readers page on it
+             * alone: `ContainerPush.pushEverything` answers a page with nothing in it with an empty
+             * frame and carries on, and the desktop walk ends only on a `null`. A short page is
+             * therefore a page, not the end of one.
+             */
             nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
             now
         };
@@ -517,6 +543,28 @@ export class ChangeFeed {
             this.copySets.delete(key);
         }
         return ids;
+    }
+
+    /**
+     * Forget every held readable set, because a grant changed somewhere on this instance.
+     *
+     * The filter in {@link firstCopy} is what makes a revoked grant safe; this is what stops the
+     * rows being read at all. Without it a copy in flight goes on selecting, resolving and counting
+     * children for containers it is about to discard, for as long as the set is held.
+     *
+     * **All of them, not the reader's.** After a revoke the person who lost the grant is no longer
+     * named by anything — that is what was revoked — so there is nobody to look up. Sets are only
+     * held while a first copy is actually running, an ACL change is a person clicking Save in a
+     * dialog, and the cost of being wrong here is one re-derivation. Cheap, in the direction that
+     * fails safe.
+     *
+     * A `moved` change can narrow what somebody reaches too, and deliberately does not come through
+     * here: the filter covers it, moving a row is something people do all day, and dropping every
+     * copy set on each drag would trade a bounded amount of wasted reading for the descent ADR 0139
+     * exists to keep rare.
+     */
+    forgetCopySets(): void {
+        this.copySets.clear();
     }
 
     async now(): Promise<number> {

@@ -381,10 +381,35 @@ describe("the feed", () => {
      * keeps it current afterwards. That is the next piece of work, not a defect in this one.
      */
     it("pages the whole instance clock from zero, not just this account's containers", async () => {
+        /*
+         * **The churn is made here rather than assumed.**
+         *
+         * This read `since(owner, 0, 500)` and expected the first page to fall short of a container
+         * created a moment earlier — which is only true on an instance that already has five hundred
+         * revisions of somebody else's history behind it. That was true of the development database
+         * and false of a fresh one, so the property this test names went from proven to unprovable
+         * depending on which machine ran it, and the failure it gave was `expected 1256 to be less
+         * than 1256`, which says nothing about the design at all.
+         *
+         * Eight rows and a page of four say the same thing as six hundred and a page of five hundred:
+         * the scan is over the clock and the filter is over the account, so a reader holding nothing
+         * pages other people's revisions to reach its own.
+         */
+        const theirs = await service.ensureUserRoot(stranger.id);
+        for (let index = 0; index < 8; index += 1) {
+            await service.create(stranger.id, {
+                type: "directory",
+                parentId: theirs.id,
+                title: `churn ${index}`,
+                icon: null,
+                config: null
+            });
+        }
+
         const root = await service.ensureUserRoot(owner.id);
         const made = await folder(root.id, "from zero");
 
-        const first = await feed.since(owner.id, 0, 500);
+        const first = await feed.since(owner.id, 0, 4);
         // The watermark moves by the *scan*, not by what survived the filter — which is the property
         // that stops a quiet account getting stuck behind a busy region, and equally the reason this
         // is an expensive way to arrive at a first copy.

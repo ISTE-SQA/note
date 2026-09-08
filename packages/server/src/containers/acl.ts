@@ -9,6 +9,20 @@ import type { Logger } from "../logger.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 
 /**
+ * How far a walk over the containment tree will follow parents or children before deciding the tree
+ * is broken.
+ *
+ * The real ones are single digits — the deepest account on the development instance is seven. This is
+ * not a limit on how deep anybody may nest; it is the thing that stops a corrupt parent chain turning
+ * one request into an endless one. Shared with the copy's descent (`changes.ts`), because a bound one
+ * direction respects and the other does not is a bound nobody could reason about.
+ */
+export const maxTreeDepth = 64;
+
+/** The top of {@link grantRank}'s ladder, and therefore the point past which climbing is pointless. */
+const adminRank = 3;
+
+/**
  * Access control (Note.md §3.5). Everything that reads or writes a container goes through
  * {@link AclService.require} — REST handlers, WebSocket subscribes, and later search results and
  * blob presigning — or, when the caller may also be a plugin service, through
@@ -615,65 +629,62 @@ export class AclService {
     /**
      * Filters a list of container ids down to those the user may read. Used by search and by the tree.
      *
-     * One query for the whole candidate set, not one per id. It is {@link resolve}'s recursion with an
-     * `origin` column threaded through it: every seed row remembers which candidate it descends from,
-     * so a single walk climbs all the chains at once and the grouping at the end asks the same
-     * question per origin that `resolve` asks for one container. The verdict is the same too: readable
-     * means owning any container in the chain, or holding any grant on one, at any level (`view` is
-     * the weakest, so any grant at all is enough to read).
+     * The same walk as {@link resolveMany}, asked for less. Readable and `view` are the same fact —
+     * `view` is the weakest level there is, so an id the walk gives any answer for is one this reader
+     * may read — and two queries expressing that would be two places to get the ACL wrong. It was two
+     * queries, identical but for the aggregates, until the walk below stopped being a CTE.
      *
-     * An id that names no row simply produces no seed and is absent from the result, which is how the
-     * previous implementation's existence check behaved. Soft-deleted containers stay readable: the
-     * trash belongs to whoever could read what is in it.
+     * An id that names no row is absent from the result, which is how the existence check this
+     * replaced behaved. Soft-deleted containers stay readable: the trash belongs to whoever could read
+     * what is in it.
      */
     async filterReadable(userId: string, containerIds: readonly string[]): Promise<Set<string>> {
-        const readable = new Set<string>();
-        if (containerIds.length === 0) {
-            return readable;
-        }
-
-        const candidates = sql.join(
-            [...new Set(containerIds)].map((id) => sql`${id}::uuid`),
-            sql`, `
-        );
-        const rows = await this.db.execute<{ origin: string }>(sql`
-            with recursive chain as (
-                select c.id as origin, c.id, c.parent_id, c.owner_id
-                from ${containers} c
-                where c.id in (${candidates})
-                union all
-                select chain.origin, parent.id, parent.parent_id, parent.owner_id
-                from ${containers} parent
-                join chain on parent.id = chain.parent_id
-            )
-            select chain.origin as origin
-            from chain
-            left join ${aclGrants} g
-                on g.container_id = chain.id
-                and g.subject_type = 'user'
-                and g.subject_id = ${userId}
-            group by chain.origin
-            having bool_or(chain.owner_id = ${userId}) or count(g.id) > 0
-        `);
-
-        for (const row of rows) {
-            readable.add(row.origin);
-        }
-        return readable;
+        return new Set((await this.resolveMany(userId, containerIds)).keys());
     }
 
     /**
-     * The same walk as {@link filterReadable}, answering **how strongly** rather than whether.
+     * How strongly this reader may read each of a list of containers — the guard's verdict, for many
+     * ids at once.
      *
-     * The change feed needs this: it carries whole container rows now (ADR 0134), and `permission` is
-     * a field of the DTO that belongs to the reader rather than to the container. Deciding readability
-     * already climbed every chain; taking `max(rank)` and `bool_or(owner)` out of the same grouping is
-     * the same query with two more aggregates, not a second walk.
+     * The change feed needs it: a feed carries whole container rows (ADR 0134) and `permission` is a
+     * field of the DTO that belongs to the reader rather than to the container, so a page of a
+     * thousand rows is a thousand permission walks unless they are done together. An id absent from
+     * the map is one this user may not read — the same meaning {@link filterReadable}'s absence has.
+     * The verdict matches {@link resolve} exactly: owning anything on the chain is `admin`, otherwise
+     * the strongest grant anywhere on it.
      *
-     * An id absent from the map is one this user may not read — the same meaning `filterReadable`'s
-     * absence has, so callers can use either without learning a second convention. The verdict matches
-     * {@link resolve} exactly: owning anything in the chain is `admin`, otherwise the strongest grant
-     * anywhere on it.
+     * ### Why this is a loop and not a recursive CTE
+     *
+     * It was one — {@link resolve}'s recursion with an `origin` column threaded through it, so a
+     * single walk climbed every chain at once — and it had the same fault the copy's descent had
+     * before ADR 0139 took it apart, for the same reason. **A recursive CTE's cardinality is a guess
+     * at ten times the seed**, and the seed here is a whole page: a thousand candidates are estimated
+     * to produce ten thousand ancestors when the true number is a few dozen, and against an estimate
+     * like that the planner stops believing in the index and reads `container` sequentially instead.
+     *
+     * Measured on a purpose-built instance, one page of a copy through the CTE: **15.1 ms** at 65,000
+     * containers and **5.8 ms** at 1,170,000. That shape is what gives it away. It is a cliff in the
+     * middle rather than a slope — at 65,000 rows a sequential scan looks cheap enough to choose and
+     * is not, and by a million it looks expensive again so the index comes back — and nothing about
+     * the reader's own page changed between those two numbers. What decided the cost was how much
+     * **everybody else** had, which is exactly backwards, and a plan that happens to come out right at
+     * both ends of the range is not a plan anybody chose.
+     *
+     * A level at a time, the frontier is a real array of primary keys, so every level is an index
+     * lookup and there is nothing left to estimate. It costs one round trip per level of depth — the
+     * deepest account on the development instance is seven — against one for the CTE, and each of
+     * those reads only rows on the chains actually being climbed.
+     *
+     * ### The fan-in, which a per-chain walk cannot have
+     *
+     * Candidates converge. A page of a copy is a thousand ids in `id` order, and containers made
+     * together sit together, so the ancestors above them are shared: the first step collapses a
+     * thousand chains onto a few dozen parents and the second onto fewer still. The CTE climbed the
+     * same folder once per candidate; this climbs it once and remembers who is riding on it.
+     *
+     * An origin also **stops as soon as it reaches `admin`**, by ownership or by a grant, because
+     * nothing above can beat it. For the ordinary case — an account paging through containers it owns
+     * — that is the whole walk done at the first level.
      */
     async resolveMany(userId: string, containerIds: readonly string[]): Promise<Map<string, PermissionLevel>> {
         const levels = new Map<string, PermissionLevel>();
@@ -681,46 +692,87 @@ export class AclService {
             return levels;
         }
 
-        const candidates = sql.join(
-            [...new Set(containerIds)].map((id) => sql`${id}::uuid`),
-            sql`, `
-        );
-        const rows = await this.db.execute<{ origin: string; owns: boolean | null; level: number | null }>(sql`
-            with recursive chain as (
-                select c.id as origin, c.id, c.parent_id, c.owner_id
-                from ${containers} c
-                where c.id in (${candidates})
-                union all
-                select chain.origin, parent.id, parent.parent_id, parent.owner_id
-                from ${containers} parent
-                join chain on parent.id = chain.parent_id
-            )
-            select
-                chain.origin as origin,
-                bool_or(chain.owner_id = ${userId}) as owns,
-                -- Inlined against the alias rather than the shared grantRank fragment, which names
-                -- the grant table in full and so cannot be used inside a join that aliases it. Same
-                -- ladder as resolve() above.
-                max(
+        /*
+         * Every candidate still climbing, grouped by the ancestor it has reached. The grouping is the
+         * fan-in: two candidates that meet at a folder are one key from there upwards, and the list
+         * behind that key is who the answer found there will be handed to.
+         */
+        let frontier = new Map<string, string[]>();
+        for (const id of new Set(containerIds)) {
+            frontier.set(id, [id]);
+        }
+        /** The strongest rank each candidate has been given by anything on its chain so far. */
+        const strongest = new Map<string, number>();
+
+        // A tree deep enough to reach this is a corrupt one; the bound is what stops a cycle spinning.
+        for (let level = 0; level < maxTreeDepth && frontier.size > 0; level += 1) {
+            /*
+             * One row per ancestor, and no aggregate: `acl_grant_unique` makes a user's grant on a
+             * container unique, so this left join cannot multiply a row and the `max()` the CTE
+             * needed would be grouping a single value.
+             *
+             * `sql.param`, because drizzle spreads a bare array into one placeholder per element —
+             * which for a page of a thousand is a thousand parameters and a syntax error where the
+             * cast should be. One parameter, one array, one plan.
+             */
+            const rows = await this.db.execute<{
+                id: string;
+                parent_id: string | null;
+                owns: boolean;
+                level: number | null;
+            }>(sql`
+                select
+                    c.id,
+                    c.parent_id,
+                    (c.owner_id = ${userId}) as owns,
                     case g.level
                         when 'admin' then 3
                         when 'edit' then 2
                         when 'view' then 1
                         else 0
-                    end
-                ) as level
-            from chain
-            left join ${aclGrants} g
-                on g.container_id = chain.id
-                and g.subject_type = 'user'
-                and g.subject_id = ${userId}
-            group by chain.origin
-        `);
+                    end as level
+                from ${containers} c
+                left join ${aclGrants} g
+                    on g.container_id = c.id
+                    and g.subject_type = 'user'
+                    and g.subject_id = ${userId}
+                where c.id = any(${sql.param([...frontier.keys()])}::uuid[])
+            `);
 
-        for (const row of rows) {
-            const level = row.owns ? "admin" : levelFromRank(row.level);
+            const next = new Map<string, string[]>();
+            for (const row of rows) {
+                const riding = frontier.get(row.id);
+                if (!riding) {
+                    continue;
+                }
+                // Ownership anywhere on the chain is admin — the rule `resolve` states with
+                // `bool_or` — and a grant is worth whatever it was made at.
+                const here = row.owns ? adminRank : (row.level ?? 0);
+                const climbing: string[] = [];
+                for (const origin of riding) {
+                    const held = Math.max(strongest.get(origin) ?? 0, here);
+                    strongest.set(origin, held);
+                    if (held < adminRank) {
+                        climbing.push(origin);
+                    }
+                }
+                if (climbing.length === 0 || row.parent_id === null) {
+                    continue;
+                }
+                const waiting = next.get(row.parent_id);
+                if (waiting) {
+                    waiting.push(...climbing);
+                } else {
+                    next.set(row.parent_id, climbing);
+                }
+            }
+            frontier = next;
+        }
+
+        for (const [origin, rank] of strongest) {
+            const level = levelFromRank(rank);
             if (level) {
-                levels.set(row.origin, level);
+                levels.set(origin, level);
             }
         }
         return levels;

@@ -5,16 +5,8 @@ import type { Database } from "../db/index.js";
 /** What both a `Database` and a transaction handed to `db.transaction` can do. */
 type Executor = Pick<Database, "execute">;
 
-/**
- * How far a descent will follow parents before deciding the tree is broken.
- *
- * The real ones are single digits — the deepest account on the development instance is seven. This
- * is not a limit on how deep anybody may nest; it is the thing that stops a corrupt parent chain
- * turning one request into an endless one.
- */
-const maxTreeDepth = 64;
 import { aclGrants, containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
-import type { AclService } from "./acl.js";
+import { maxTreeDepth, type AclService } from "./acl.js";
 import { childCounts, toDto } from "./service.js";
 
 /**

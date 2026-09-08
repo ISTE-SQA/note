@@ -554,3 +554,154 @@ describe("an account's configuration is its owner's (ADR 0117)", () => {
         expect(response.statusCode).toBe(200);
     });
 });
+
+/**
+ * `resolveMany`, which is `resolve` for a whole page at once (ADR 0139).
+ *
+ * It is the ACL's hottest read — every row the change feed and the container push carry has this
+ * reader's own `permission` on it, so a page of a thousand rows is a thousand permission walks unless
+ * they are done together — and since it stopped being a recursive CTE it is a **loop in this process**
+ * rather than one statement. That is what these are for: the query could be trusted to agree with
+ * `resolve` because it was the same recursion; a loop that climbs a level at a time, dedupes the
+ * ancestors and stops early has to be *shown* to agree with it.
+ */
+describe("one walk for a whole page (ADR 0139)", () => {
+    /** top → middle → bottom → leaf, all made by the owner, so ownership is a constant here. */
+    async function chain(): Promise<{ top: string; middle: string; bottom: string; leaf: string }> {
+        const root = await service.ensureUserRoot(owner.id);
+        const top = (await directory(owner.id, root.id, "top")).id;
+        const middle = (await directory(owner.id, top, "middle")).id;
+        const bottom = (await directory(owner.id, middle, "bottom")).id;
+        const leaf = (await directory(owner.id, bottom, "leaf")).id;
+        return { top, middle, bottom, leaf };
+    }
+
+    it("gives each container the strongest grant anywhere above it, not the one that let the reader in", async () => {
+        const { top, middle, bottom, leaf } = await chain();
+        expect(await share(owner.token, top, friend.id, "view")).toBe(204);
+        expect(await share(owner.token, bottom, friend.id, "edit")).toBe(204);
+
+        const levels = await acl.resolveMany(friend.id, [top, middle, bottom, leaf]);
+        expect(levels.get(top)).toBe("view");
+        // Nothing of its own, so it inherits the only grant above it.
+        expect(levels.get(middle)).toBe("view");
+        expect(levels.get(bottom)).toBe("edit");
+        // The deeper grant wins on the way down as well: `leaf` has none of its own and the
+        // strongest thing on its chain is `bottom`'s.
+        expect(levels.get(leaf)).toBe("edit");
+    });
+
+    it("stops climbing at admin, and the chain above it changes nothing", async () => {
+        /*
+         * The early stop is the one shortcut in the walk that could lose an answer: an origin that
+         * reaches `admin` is not read past. It is safe because `admin` is the top of the ladder and
+         * nothing above can add to it — this is what says so.
+         *
+         * The grant is written straight into the table because {@link setAclRequestSchema} refuses to
+         * record one: `admin` is what the platform computes for an *owner*, so a share may not confer
+         * it (ADR 0116). The column's enum still has the value and the dialog still displays it, which
+         * means the resolver still has to answer for a row like this — and a resolver that skips the
+         * rest of a chain on seeing one had better be right about it.
+         */
+        const { top, middle, leaf } = await chain();
+        expect(await share(owner.token, top, friend.id, "view")).toBe(204);
+        // And one of its own on the leaf, weaker than what is above it. This is what makes the test
+        // sharp: a walk that stopped one rung too early would find this and answer `edit`, which is
+        // a real permission for a real container and looks like nothing at all going wrong.
+        expect(await share(owner.token, leaf, friend.id, "edit")).toBe(204);
+        await db
+            .insert(aclGrants)
+            .values({ id: uuidv7(), containerId: middle, subjectType: "user", subjectId: friend.id, level: "admin" });
+
+        const levels = await acl.resolveMany(friend.id, [top, middle, leaf]);
+        expect(levels.get(top)).toBe("view");
+        expect(levels.get(middle)).toBe("admin");
+        expect(levels.get(leaf)).toBe("admin");
+    });
+
+    it("answers admin for anything the reader owns, however deep, with no grant anywhere", async () => {
+        const { top, leaf } = await chain();
+        const levels = await acl.resolveMany(owner.id, [top, leaf]);
+        expect(levels.get(top)).toBe("admin");
+        expect(levels.get(leaf)).toBe("admin");
+    });
+
+    it("leaves out what the reader cannot read, and an id that names nothing at all", async () => {
+        const { top, leaf } = await chain();
+        const missing = uuidv7();
+
+        const levels = await acl.resolveMany(stranger.id, [top, leaf, missing]);
+        expect(levels.size).toBe(0);
+        // Absent rather than refused, which is the same distinction `filterReadable` draws: a reader
+        // must not be able to tell "you may not" from "there is no such thing".
+        expect(await acl.filterReadable(stranger.id, [top, leaf, missing])).toEqual(new Set());
+    });
+
+    it("agrees with resolve(), one id at a time, for every reader", async () => {
+        /*
+         * The invariant the loop replaced a query to keep. `resolveMany` is allowed to be faster than
+         * `resolve` and is not allowed to be different from it — the guard is `resolve`, so anything
+         * this says that the guard would not is a permission the platform never granted.
+         */
+        const { top, middle, bottom, leaf } = await chain();
+        expect(await share(owner.token, middle, friend.id, "view")).toBe(204);
+        expect(await share(owner.token, leaf, friend.id, "edit")).toBe(204);
+
+        const ids = [top, middle, bottom, leaf];
+        for (const reader of [owner, friend, stranger]) {
+            const many = await acl.resolveMany(reader.id, ids);
+            const one = new Map(
+                (await Promise.all(ids.map(async (id) => [id, await acl.resolve(reader.id, id)] as const))).filter(
+                    (entry): entry is readonly [string, "view" | "comment" | "edit" | "admin"] => entry[1] !== undefined
+                )
+            );
+            expect(Object.fromEntries(many)).toEqual(Object.fromEntries(one));
+            expect([...(await acl.filterReadable(reader.id, ids))].sort()).toEqual([...one.keys()].sort());
+        }
+    });
+
+    it("climbs a shared ancestor once however many candidates are riding on it", async () => {
+        /*
+         * The fan-in, which is the saving a per-chain walk cannot have: a dozen ids in one folder are
+         * one key from their first step upwards, and the recursive CTE this replaced climbed that
+         * folder once per candidate.
+         *
+         * Counted as **queries** rather than as milliseconds. A timing would measure this machine;
+         * what is claimed is that the walk is bounded by the tree's depth and not by the size of the
+         * page, and one number against the other is the only way to say that. The count is taken
+         * through a database of this test's own rather than by spying on the shared one — the writes
+         * above set off indexing work that runs in this process, and its statements would otherwise
+         * arrive in the middle of the measurement.
+         */
+        const { top, bottom } = await chain();
+        // Granted at the very top, so every candidate has to climb the whole chain to find it — the
+        // case the early stop cannot shorten, and therefore the honest one to count.
+        expect(await share(owner.token, top, friend.id, "view")).toBe(204);
+        const siblings = await Promise.all(
+            Array.from({ length: 12 }, (_, index) => directory(owner.id, bottom, `sibling ${index}`))
+        );
+        const ids = siblings.map((sibling) => sibling.id);
+
+        let queries = 0;
+        const counted = new AclService({
+            execute: (query: Parameters<Database["execute"]>[0]) => {
+                queries += 1;
+                return db.execute(query);
+            }
+        } as unknown as Database);
+
+        const one = await counted.resolveMany(friend.id, ids.slice(0, 1));
+        const forOne = queries;
+        queries = 0;
+        const twelve = await counted.resolveMany(friend.id, ids);
+
+        // Five levels from a sibling to the root, so five queries — and the twelfth candidate adds
+        // none of them, because it met the other eleven at their first step.
+        expect(queries).toBe(forOne);
+        expect(queries).toBeLessThanOrEqual(6);
+        // And the answers are the same ones, which is what stops this measuring a walk that stopped
+        // early for the wrong reason.
+        expect(twelve.size).toBe(ids.length);
+        expect(twelve.get(ids[0]!)).toBe(one.get(ids[0]!));
+    });
+});

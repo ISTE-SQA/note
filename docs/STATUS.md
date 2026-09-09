@@ -2,6 +2,38 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, a copied PDF would not open, and the reason arrived as `Request failed with 503`.**
+
+Reported as "I set the desktop app to store everything offline, it said it completed, and a PDF
+attached to a paper is a 503". Three faults, and the first is the one that broke it.
+
+`GET /api/blobs/:id` — the blob's own row, which carries the safety flag — was classified `copy` in
+`store/offline.ts` and **nothing has ever written it**. The walk fetches a container's listing and
+each blob's bytes; the file push (ADR 0140) writes the same two. So it was a route declared copyable
+that nothing fills, which is the failure that table's own comments warn about and which `blobSource`
+and the batched reads were each rescued from in turn. This one was left behind, in front of every
+file the product draws: `FileView` reads the row before it will fetch a byte, so `previewable` never
+opened and the bytes — which were on the disk, in full — were never asked for. It answers from
+`container_blob` now, which already held the object.
+
+The 503 **read** as a bare number because `offlineError` in `origin.ts` returned `{ code, message }`
+while `lib/api.ts` reads `error.error.message`. Every sentence the app composes about being offline
+was discarded at the last hop, in every surface, for every route — the three reasons `store/offline.ts`
+exists to distinguish, flattened back into one string at the end. The flat fields are still written
+beside the envelope, because this main process is installed and the shell is fetched.
+
+Save was a third 503: it asks with `&download=1` and the copy is keyed by the whole URL. Answered
+from the plain bytes with a `content-disposition` this process writes itself.
+
+And the panel: the rows finish before the files, so "Finished — everything this account can read is on
+this machine" sat above "Files: 812 still to come". `describeCopy` takes both queues now and makes the
+claim once, with a bar each while each is moving. An app too old to report files says so rather than
+implying a yes.
+
+**None of the desktop half reaches an installed app until an installer is built and published**, and
+`packages/desktop/package.json` is still 1.0.1 — the release section's step 1 has not been done. The
+client half (`FileView`, the panel, `describeFailure`) reaches every app on its next launch.
+
 **2026-09-09, win-x64 1.0.0 republished, because what was on the instance predated the fixes.**
 
 No code changed. The instance was carrying a `Note Setup 1.0.0.exe` built on 2026-09-08 at 12:11,

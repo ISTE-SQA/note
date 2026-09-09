@@ -1399,6 +1399,84 @@ describe("the first copy", () => {
         expect(backfill.progress().total).toBe(3);
     });
 
+    /**
+     * **The listing and the bodies run together** (2026-09-09).
+     *
+     * They used to be two halves in sequence — page the whole readable set into an array, then fetch
+     * the bodies for it — and the join between them was what somebody watching reported: "the
+     * containers for a while did show no progress". The first half copies nothing, so the bar sat at
+     * zero for as long as the paging took, which on the instance this was reported from is a second
+     * and on the hundred thousand containers it has to scale to is a minute and a half.
+     *
+     * Written as a **gate rather than an order**: the second page is not answered until a body from
+     * the first has been asked for. A pass that lists everything before it copies anything can never
+     * open that gate and `settle` fails it, which is the shape of assertion that cannot pass by
+     * accident of scheduling.
+     */
+    it("copies a page's bodies while the next page is still being listed", async () => {
+        const map = server();
+        map.set("/api/containers/all?limit=1000", { rows: rows.slice(0, 1), nextCursor: "root", now: 900, total: 3 });
+        map.set("/api/containers/all?after=root&limit=1000", { rows: rows.slice(1), nextCursor: null, now: 900 });
+        let copying = (): void => {};
+        const bodyAsked = new Promise<void>((resolve) => (copying = resolve));
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                if (path.startsWith("/api/containers/texts?")) {
+                    copying();
+                }
+                if (path.startsWith("/api/containers/all?") && path.includes("after=")) {
+                    await bodyAsked;
+                }
+                const value = map.get(path);
+                return { status: 200, body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value)) };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async () => {},
+            store: { meta: () => undefined, setMeta: () => {} },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().state).toBe("done");
+        expect(backfill.progress().containers).toBe(rows.length);
+    });
+
+    /**
+     * **One denominator for the whole copy.**
+     *
+     * The server derives it per page from a set it holds for five minutes, so a copy that outlives
+     * that cache is answered from a freshly derived one — and a bar whose total changed underneath it
+     * would move backwards for reasons nobody watching could see. The first page's is the size of the
+     * job as it was understood when the copy began, which is what somebody watching a bar is told.
+     */
+    it("keeps the total the first page gave it", async () => {
+        const map = server();
+        map.set("/api/containers/all?limit=1000", { rows: rows.slice(0, 1), nextCursor: "root", now: 900, total: 3 });
+        map.set("/api/containers/all?after=root&limit=1000", {
+            rows: rows.slice(1),
+            nextCursor: null,
+            now: 900,
+            total: 900
+        });
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                const value = map.get(path);
+                return { status: 200, body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value)) };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async () => {},
+            store: { meta: () => undefined, setMeta: () => {} },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().total).toBe(3);
+    });
+
     /** A server too old to send one leaves it absent — which must not read as a total of zero. */
     it("leaves the total absent when the server does not send one", async () => {
         const map = withFirstCopy();

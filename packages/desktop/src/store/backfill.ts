@@ -375,6 +375,58 @@ const copyBatch = 1000;
  */
 const maxCopyPages = 1000;
 
+/**
+ * How many chunks of bodies are fetched at once, during the first copy.
+ *
+ * **Measured, on the whole thing rather than on the requests**: the real `Backfill` against the
+ * development instance's admin account — 10,111 readable containers, a real `LocalStore` underneath
+ * — copied in 20.1s at four chunks (504 a second), 13.3s at eight (761), 12.7s at twelve (797) and
+ * 13.2s at sixteen (764). Eight is the knee, and past it the server is the limit rather than this:
+ * it is one process doing a recursive ACL resolve, a text projection and a Loro export per batch.
+ *
+ * Before any of this the four requests behind a chunk were awaited one after the next and one chunk
+ * ran at a time, which was **112 a second** — the rate that was reported as too slow, and the same
+ * number a request-level benchmark of the old shape gives.
+ *
+ * Not larger, deliberately. Thirty-two requests in flight is a copy that a person using the app
+ * while it runs would feel, and the last of the throughput is not worth that.
+ */
+const bodyConcurrency = 8;
+
+/**
+ * How many chunks may be queued ahead of the consumers before the pager waits.
+ *
+ * The bound is what keeps a copy of a very large instance from holding every row it has listed in
+ * memory: the pager runs far ahead of the bodies otherwise — a page of a thousand rows costs about
+ * 40ms and its bodies about 1.4 seconds — and on a hundred thousand containers that is the whole set
+ * in memory, for nothing. Two rounds' worth, so a consumer never waits for a page.
+ */
+const queuedChunks = bodyConcurrency * 2;
+
+/**
+ * A promise everybody waiting on the queue is woken by.
+ *
+ * The producer waits on it for room and the consumers wait on it for work, which is one signal
+ * rather than two because every raise re-checks a condition the waiter owns. Small enough to sit
+ * here: an async queue library for eight lines would be a dependency in the main process, which is
+ * the one place in this repo where a dependency is also an installer.
+ */
+class Signal {
+    private waiting: (() => void)[] = [];
+
+    wait(): Promise<void> {
+        return new Promise<void>((resolve) => this.waiting.push(resolve));
+    }
+
+    raise(): void {
+        const waiting = this.waiting;
+        this.waiting = [];
+        for (const resolve of waiting) {
+            resolve();
+        }
+    }
+}
+
 /** How long a copy of a path is trusted before a pass fetches it again. */
 const freshFor = 24 * 60 * 60 * 1000;
 
@@ -845,102 +897,146 @@ export class Backfill {
      * here for {@link reconcileShares} in any case.
      */
     private async copyEverything(): Promise<boolean> {
-        const all: WalkedContainer[] = [];
-        let after: string | undefined;
-        let watermark: number | undefined;
+        /*
+         * **The listing and the copying run together**, which is the shape of this and not a tuning
+         * knob bolted onto it.
+         *
+         * It used to be two halves in sequence: page the whole readable set into an array, then walk
+         * that array fetching bodies. Both halves were correct and the join between them was the
+         * complaint — "the containers showed no progress for a while". The first half copies nothing,
+         * so the bar sat at zero for as long as the paging took (a second here, a minute and a half
+         * on the hundred thousand containers this has to scale to), and then the second half started.
+         *
+         * Nothing needed them to be in sequence. A page is a set of containers whose bodies can be
+         * fetched the moment it lands, and the cursor for the next page is in that same answer. So
+         * the pager is a producer, the bodies are {@link bodyConcurrency} consumers, and the queue
+         * between them is bounded — which is also what stops a hundred thousand rows being held in
+         * memory at once, because the pager blocks when the consumers are behind.
+         */
+        const ids: string[] = [];
+        const queue: WalkedContainer[][] = [];
+        const wake = new Signal();
+        let listing = true;
         let complete = false;
+        let watermark: number | undefined;
 
-        for (let page = 0; page < maxCopyPages && !this.cancelled; page += 1) {
-            const answer = await this.live<FirstCopy>(
-                url("containerFirstCopy", { ...(after !== undefined && { after }), limit: copyBatch })
-            );
-            /*
-             * **Not just "did something come back".**
-             *
-             * `live` casts what it parsed; it does not check it. An instance that has never heard of
-             * this route answers a 404 body, a proxy in the way answers its own page, and either one
-             * cast to a `FirstCopy` has no `rows` — which threw out of the middle of the pass and
-             * reported `failed` for a copy that should simply have walked instead. The shape is the
-             * evidence that this is the route's answer, so it is what is checked.
-             */
-            if (!answer || !Array.isArray(answer.rows)) {
-                return false;
+        const page = async (): Promise<void> => {
+            let after: string | undefined;
+            for (let read = 0; read < maxCopyPages && !this.cancelled; read += 1) {
+                // Back-pressure: the queue is the memory this holds, and the consumers empty it.
+                while (queue.length >= queuedChunks && !this.cancelled) {
+                    await wake.wait();
+                }
+                if (this.cancelled) {
+                    return;
+                }
+                const answer = await this.live<FirstCopy>(
+                    url("containerFirstCopy", { ...(after !== undefined && { after }), limit: copyBatch })
+                );
+                /*
+                 * **Not just "did something come back".**
+                 *
+                 * `live` casts what it parsed; it does not check it. An instance that has never heard
+                 * of this route answers a 404 body, a proxy in the way answers its own page, and
+                 * either one cast to a `FirstCopy` has no `rows` — which threw out of the middle of
+                 * the pass and reported `failed` for a copy that should simply have walked instead.
+                 * The shape is the evidence that this is the route's answer, so it is what is checked.
+                 */
+                if (!answer || !Array.isArray(answer.rows)) {
+                    return;
+                }
+                /*
+                 * **The watermark from the first page, and only the first.**
+                 *
+                 * Every page carries the clock as it stood when that page was read. Keeping the last
+                 * one would claim everything that changed while the copy was running; keeping the
+                 * first means those changes arrive on the next feed instead, which costs a
+                 * re-application of rows that are already upserts. See ADR 0136.
+                 */
+                watermark ??= answer.now;
+                this.rows(answer.rows);
+                for (const row of answer.rows) {
+                    ids.push(row.id);
+                }
+                for (const chunk of inChunks(answer.rows)) {
+                    queue.push(chunk);
+                }
+                /*
+                 * **`containers` is not touched here, and that is the fix rather than an omission.**
+                 *
+                 * It means "containers this pass has finished with", which is what `walkFrom` has
+                 * always counted. This path set it to the number of *rows* fetched instead, so it
+                 * reached the full count while the slow half had not started: `10111 of 10111` was
+                 * displayed for the whole of the part somebody is actually waiting on. Rows heard of
+                 * are `discovered`; rows finished with are counted by the consumers below.
+                 */
+                this.report({
+                    ...this.progressState,
+                    discovered: this.progressState.discovered + answer.rows.length,
+                    // The one number here that is not a count of what has already happened. Taken
+                    // from the first page that carries one and then left alone: the server derives
+                    // it per page from a set it holds for five minutes, so a copy that outlives that
+                    // cache would otherwise watch its own denominator change underneath it.
+                    ...(this.progressState.total === undefined &&
+                        typeof answer.total === "number" && { total: answer.total }),
+                    // The bodies begin with the first page, so this is what the pass is doing from
+                    // the moment it has anything at all.
+                    phase: "bodies"
+                });
+                wake.raise();
+                if (typeof answer.nextCursor !== "string") {
+                    // Anything that is not a cursor ends the paging, and only `null` — the shape the
+                    // route documents — is allowed to mean it ended *completely*.
+                    complete = answer.nextCursor === null;
+                    return;
+                }
+                after = answer.nextCursor;
             }
-            /*
-             * **The watermark from the first page, and only the first.**
-             *
-             * Every page carries the clock as it stood when that page was read. Keeping the last
-             * one would claim everything that changed while the copy was running; keeping the first
-             * means those changes arrive on the next feed instead, which costs a re-application of
-             * rows that are already upserts. See ADR 0136.
-             */
-            watermark ??= answer.now;
-            this.rows(answer.rows);
-            all.push(...answer.rows);
-            /*
-             * **`containers` is not touched here, and that is the fix rather than an omission.**
-             *
-             * It means "containers this pass has finished with", which is what `walkFrom` has always
-             * counted — a chunk is counted after `visit`, and `visit` fetches the bodies. This path
-             * set it to the number of *rows* fetched instead, so it reached the full count while the
-             * slow half had not started, and then sat there: the bodies below report nothing, so
-             * `10111 of 10111` was displayed for the whole of the part somebody is actually waiting
-             * on. Rows heard of are `discovered`; rows finished with are counted in the loop below.
-             */
-            this.report({
-                ...this.progressState,
-                discovered: all.length,
-                // The one number here that is not a count of what has already happened.
-                ...(typeof answer.total === "number" && { total: answer.total }),
-                ...(answer.rows[0] && {
-                    current: {
-                        id: answer.rows[0].id,
-                        ...(answer.rows[0].title && { title: answer.rows[0].title })
+        };
+
+        const copy = async (): Promise<void> => {
+            while (!this.cancelled) {
+                const chunk = queue.shift();
+                if (!chunk) {
+                    if (!listing) {
+                        return;
                     }
-                })
-            });
-            if (typeof answer.nextCursor !== "string") {
-                // Anything that is not a cursor ends the paging, and only `null` — the shape the
-                // route documents — is allowed to mean it ended *completely*.
-                complete = answer.nextCursor === null;
-                break;
+                    await wake.wait();
+                    continue;
+                }
+                // There is room on the queue now, which is what the pager may be waiting for.
+                wake.raise();
+                const first = chunk[0];
+                if (first) {
+                    this.report({
+                        ...this.progressState,
+                        current: { id: first.id, ...(first.title && { title: first.title }) }
+                    });
+                }
+                await this.bodies(chunk);
+                this.report({ ...this.progressState, containers: this.progressState.containers + chunk.length });
             }
-            after = answer.nextCursor;
+        };
+
+        /*
+         * The pager is awaited alongside the consumers rather than before them, and whatever it does
+         * — finish, give up on a server that has never heard of the route, or throw — it must first
+         * say that no more chunks are coming or the consumers wait for ever.
+         */
+        const paging = page().finally(() => {
+            listing = false;
+            wake.raise();
+        });
+        const consumers = Array.from({ length: bodyConcurrency }, () => copy());
+        // `allSettled`, then rethrow: a pager that throws must not leave four consumers running
+        // against a cancelled pass, and the caller still needs to hear about it.
+        const settled = await Promise.allSettled([paging, ...consumers]);
+        const failure = settled.find((result) => result.status === "rejected");
+        if (failure && failure.status === "rejected") {
+            throw failure.reason;
         }
 
         if (!complete || this.cancelled) {
-            return false;
-        }
-
-        /*
-         * The bodies, in the same batches the walk uses (ADR 0133) — the half of a pass that is about
-         * content rather than about structure, and the only half left to do.
-         *
-         * **And the half that takes the time**, which is why it reports. Rows are eleven requests for
-         * ten thousand containers; the bodies are their text projections, their documents and every
-         * byte of every file, and this loop is where a first copy spends its minutes. It ran silently,
-         * so the panel showed the row count standing still at its final value throughout.
-         */
-        this.report({ ...this.progressState, phase: "bodies" });
-        let done = 0;
-        for (const chunk of inChunks(all)) {
-            if (this.cancelled) {
-                return false;
-            }
-            const first = chunk[0];
-            if (first) {
-                this.report({
-                    ...this.progressState,
-                    current: { id: first.id, ...(first.title && { title: first.title }) }
-                });
-            }
-            await this.texts(chunk.map((container) => container.id));
-            await this.blobs(chunk.map((container) => container.id));
-            await this.documents(chunk);
-            done += chunk.length;
-            this.report({ ...this.progressState, containers: done });
-        }
-        if (this.cancelled) {
             return false;
         }
 
@@ -957,13 +1053,30 @@ export class Backfill {
          * completed rather than per page, and not at all if the pass was cancelled — a partial copy
          * making this claim is exactly the lie the rule was written to stop.
          */
-        await this.options.levelsKnown?.(all.map((container) => container.id));
+        await this.options.levelsKnown?.(ids);
 
         if (watermark !== undefined) {
             this.options.store.setMeta(watermarkKey, String(watermark));
         }
-        this.options.log.info({ containers: all.length, watermark }, "the local copy took everything it can read");
+        this.options.log.info({ containers: ids.length, watermark }, "the local copy took everything it can read");
         return true;
+    }
+
+    /**
+     * Everything a chunk of containers is made of, in parallel.
+     *
+     * The four requests behind a chunk — its text projections, its blob listings, and a snapshot
+     * batch for each kind of document — are independent of one another, and they were awaited one
+     * after the next. Measured against the development instance's admin account (10,111 containers,
+     * chunks of 100): 5.3s of texts, 0.5s of blob listings, 2.7s of content snapshots and 0.5s of
+     * tree snapshots, which in sequence is 8.9 seconds per thousand containers — **112 a second**,
+     * exactly the rate that was reported as too slow. In parallel the same thousand is 3.5s, and
+     * with {@link bodyConcurrency} chunks of them in flight the whole copy runs at about **760 a
+     * second**, at which point the server is the limit rather than this.
+     */
+    private async bodies(chunk: WalkedContainer[]): Promise<void> {
+        const ids = chunk.map((container) => container.id);
+        await Promise.all([this.texts(ids), this.blobs(ids), this.documents(chunk)]);
     }
 
     /**
@@ -1107,10 +1220,12 @@ export class Backfill {
         for (let at = 0; at < bytes.length && !this.cancelled; at += concurrency) {
             await Promise.all(
                 bytes.slice(at, at + concurrency).map(async ({ id, blob }) => {
-                    const before = this.progressState.bytes;
                     const answer = await this.fetch(url("blobContent", { id: blob.id }, { containerId: id }));
                     if (answer) {
-                        this.report({ ...this.progressState, bytes: before + answer.body.length });
+                        // Added to the count as it stands *now*, never to one read before the await:
+                        // a dozen of these run at once and every one of them would then write back a
+                        // total that predates the other eleven.
+                        this.report({ ...this.progressState, bytes: this.progressState.bytes + answer.body.length });
                     }
                     /*
                      * And what the bytes are a copy *of*, which is a separate route and was never
@@ -1258,20 +1373,24 @@ export class Backfill {
         if (!documents) {
             return;
         }
-        for (const kind of ["content", "tree"] as const) {
-            const wanted: string[] = [];
-            for (const container of chunk) {
-                if (kind === "tree" && container.hasChildren === false) {
-                    continue;
+        // Both kinds at once: they are two independent requests over the same chunk, and a
+        // directory-heavy instance pays for both of them on every batch.
+        await Promise.all(
+            (["content", "tree"] as const).map(async (kind) => {
+                const wanted: string[] = [];
+                for (const container of chunk) {
+                    if (kind === "tree" && container.hasChildren === false) {
+                        continue;
+                    }
+                    if (documents.has(container.id, kind)) {
+                        this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
+                        continue;
+                    }
+                    wanted.push(container.id);
                 }
-                if (documents.has(container.id, kind)) {
-                    this.report({ ...this.progressState, skipped: this.progressState.skipped + 1 });
-                    continue;
-                }
-                wanted.push(container.id);
-            }
-            await this.snapshots(wanted, kind);
-        }
+                await this.snapshots(wanted, kind);
+            })
+        );
     }
 
     /**

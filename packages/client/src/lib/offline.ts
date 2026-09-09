@@ -152,7 +152,7 @@ export interface OfflineState {
      * whose rows are all here and whose images are not is exactly the state that used to be
      * indistinguishable from a finished one — every container opening, every picture a 503.
      */
-    files?: { copied: number; bytes: number; waiting: number };
+    files?: FileCopyProgress;
 
     /**
      * What this launch did about the shell's own code, or absent in an app older than the field.
@@ -391,7 +391,7 @@ export type CopyStage = "never" | "starting" | "copying" | "waiting" | "done" | 
 export interface CopyStatus {
     stage: CopyStage;
     /**
-     * Whether anything is moving. The bar is drawn only when it is — a bar at 100% is a picture of a
+     * Whether anything is moving. A bar is drawn only when it is — a bar at 100% is a picture of a
      * copy that is *still going* and has nearly finished, which is exactly the wrong thing to leave on
      * screen for one that has finished. The finished state is a sentence.
      */
@@ -402,6 +402,42 @@ export interface CopyStatus {
     headline: string;
     /** What it is doing at this moment, or what it did — when there is anything to add. */
     detail?: string;
+    /**
+     * The two queues, as two bars under the one heading.
+     *
+     * They were two entries on this panel, and that was the bug in it: the rows finish first and said
+     * "Finished — everything this account can read is on this machine" while the files were still
+     * arriving underneath, in a separate sentence with no bar and no relation to the one above it.
+     * Both halves were accurate and the panel as a whole was not, because completeness is a claim
+     * about the pair.
+     *
+     * Empty while there is nothing with a denominator to draw.
+     */
+    bars: CopyBar[];
+}
+
+/** One queue's bar. Two of them, and neither is the copy on its own. */
+export interface CopyBar {
+    kind: "containers" | "files";
+    label: string;
+    /** The count beside the bar — "1204 of 1560", "48 still to come". */
+    count: string;
+    /** 0–100, or absent when there is no denominator yet and the bar cannot be honest. */
+    percent?: number;
+    moving: boolean;
+}
+
+/**
+ * The files half of the copy (ADR 0140), as the main process reports it.
+ *
+ * **Absent means this app cannot say**, which is not the same as none: a main process older than the
+ * file push sends nothing here, and the rule (CLAUDE.md, "Releasing") is that the shell renders that
+ * absence as an admission rather than as a zero it made up.
+ */
+export interface FileCopyProgress {
+    copied: number;
+    bytes: number;
+    waiting: number;
 }
 
 const phaseWords: Record<NonNullable<BackfillProgress["phase"]>, string> = {
@@ -432,28 +468,91 @@ function stageOf(progress: BackfillProgress): CopyStage {
 }
 
 /**
- * The panel's whole account of one pass (ADR 0041), in words rather than in a bar.
+ * The two bars, or as many of them as there is an honest denominator for.
+ *
+ * **Only while the thing is moving.** A bar at 100% is a picture of a copy that is nearly done, which
+ * is the reason the finished state has always been a sentence here; two bars at 100% are that mistake
+ * twice. So a queue that is finished contributes no bar and lets the sentence above speak for it.
+ *
+ * The containers' denominator is `discovered`, floored at what is already done: a walk that discovers
+ * as it goes would otherwise draw over 100% for as long as the two numbers disagree. The files' is
+ * simply what has arrived plus what is queued, which is the only total the receiving end can know —
+ * the sender never says how many there will be, because it does not know either until this side has
+ * said what it is missing.
+ */
+function barsFor(
+    progress: BackfillProgress,
+    files: FileCopyProgress | undefined,
+    stage: CopyStage
+): CopyBar[] {
+    const bars: CopyBar[] = [];
+    const rowsMoving = stage === "starting" || stage === "copying" || stage === "waiting";
+    const rowsTotal = Math.max(progress.discovered, progress.containers);
+    if (rowsMoving && rowsTotal > 0 && progress.containers < rowsTotal) {
+        bars.push({
+            kind: "containers",
+            label: "Containers",
+            count: `${progress.containers} of ${rowsTotal}`,
+            percent: Math.min(100, Math.round((progress.containers / rowsTotal) * 100)),
+            moving: true
+        });
+    }
+    if (files && files.waiting > 0) {
+        const total = files.copied + files.waiting;
+        bars.push({
+            kind: "files",
+            label: "Files",
+            count: `${files.copied} of ${total}`,
+            percent: Math.min(100, Math.round((files.copied / total) * 100)),
+            moving: true
+        });
+    }
+    return bars;
+}
+
+/**
+ * The panel's whole account of the copy (ADR 0041, 0140), in words rather than in a bar.
  *
  * Here rather than in the component because these are the sentences, and the sentences are the
  * feature: "a full progress bar" was the entire report a finished copy gave, which says *nearly done*
  * to anybody who has not been told to read it as *done*. A function can be tested against a state; a
  * template cannot.
  *
+ * **It takes both queues**, because the claim it exists to make is about both. The rows arrive over
+ * the container push and the bytes over the file push, and the rows finish first — so a version of
+ * this that saw only the rows announced that everything readable was on the machine while the files
+ * were still coming down, which is the state somebody then opens a PDF in. `files` is optional and
+ * absent means *this app cannot say*, which the finished sentence now admits rather than papering
+ * over.
+ *
  * `now` is passed in so the countdown a waiting pass shows is a subtraction rather than a clock read
  * — the same reason `desktop/survival` takes one.
  */
-export function describeCopy(progress: BackfillProgress | undefined, now: number = Date.now()): CopyStatus | undefined {
+export function describeCopy(
+    progress: BackfillProgress | undefined,
+    options: { files?: FileCopyProgress; now?: number } = {}
+): CopyStatus | undefined {
     if (!progress) {
         return undefined;
     }
-    const stage = stageOf(progress);
+    const { files, now = Date.now() } = options;
+    const rows = stageOf(progress);
+    /*
+     * **The files can hold the whole copy open.** A pass whose rows are done is not a copy that is
+     * done while bytes are still queued, and every other stage is the rows' own — a walk that is
+     * still running or has failed is the thing to report, whatever the file queue is doing.
+     */
+    const filesLeft = files ? files.waiting : 0;
+    const stage: CopyStage = rows === "done" && filesLeft > 0 ? "copying" : rows;
     const copied = `${progress.containers} ${progress.containers === 1 ? "container" : "containers"}`;
     const size = progress.bytes > 0 ? `, ${formatBytes(progress.bytes)}` : "";
+    const bars = barsFor(progress, files, stage);
 
     switch (stage) {
         case "never":
             return {
                 stage,
+                bars,
                 moving: false,
                 label: "not started",
                 headline: "Nothing has been copied yet.",
@@ -462,6 +561,7 @@ export function describeCopy(progress: BackfillProgress | undefined, now: number
         case "starting":
             return {
                 stage,
+                bars,
                 moving: true,
                 label: "starting…",
                 // Said out loud, because the first thing a pass does is ask a question and wait for
@@ -470,9 +570,29 @@ export function describeCopy(progress: BackfillProgress | undefined, now: number
                 ...(progress.phase && { detail: phaseWords[progress.phase] })
             };
         case "copying": {
+            /*
+             * **The rows are done and the files are not.** Its own sentence, because the generic one
+             * ("Copying from the server") under a full containers bar and a half-empty files bar is
+             * the panel inviting somebody to read the first bar and stop. What is true here is worth
+             * a whole line: the tree is here, the bytes in it are not, and opening a file now is the
+             * one thing that will not work.
+             */
+            if (rows === "done") {
+                return {
+                    stage,
+                    bars,
+                    moving: true,
+                    label: "copying files",
+                    headline: `Containers are all here. ${filesLeft} ${
+                        filesLeft === 1 ? "file is" : "files are"
+                    } still on the way.`,
+                    detail: "A file that has not arrived cannot be opened offline yet; the rest can."
+                };
+            }
             const at = progress.current?.title ? ` Now at “${progress.current.title}”.` : "";
             return {
                 stage,
+                bars,
                 moving: true,
                 label: "copying",
                 headline: "Copying from the server.",
@@ -485,6 +605,7 @@ export function describeCopy(progress: BackfillProgress | undefined, now: number
                 : undefined;
             return {
                 stage,
+                bars,
                 moving: true,
                 label: "waiting",
                 headline: progress.message ?? "Waiting for the server's rate limit.",
@@ -496,17 +617,41 @@ export function describeCopy(progress: BackfillProgress | undefined, now: number
             // and after an incremental pass the two are wildly different numbers.
             const did = progress.containers === 0 ? "Nothing had changed." : `${copied}${size} arrived.`;
             const at = progress.finishedAt ? ` at ${new Date(progress.finishedAt).toLocaleTimeString()}` : "";
+            const checks = `Last checked${at}; it checks again when the app starts, and every few hours.`;
+            /*
+             * **The claim is about both halves, so the sentence names both.**
+             *
+             * "Everything this account can read is on this machine" was said on the rows alone, and
+             * the files it did not mention are the half that decides whether a container can actually
+             * be *opened*. Where the app is too old to report them the sentence says that outright:
+             * an admission is the one honest answer, and a silence here reads as a yes.
+             */
+            if (!files) {
+                return {
+                    stage,
+                    bars,
+                    moving: false,
+                    label: "up to date",
+                    headline:
+                        "Finished — everything this account can read is on this machine, as far as its containers go.",
+                    detail: `${did} This app is too old to say whether their files came too. ${checks}`
+                };
+            }
+            const withFiles =
+                files.copied > 0 ? ` ${files.copied} ${files.copied === 1 ? "file" : "files"} came with them.` : "";
             return {
                 stage,
+                bars,
                 moving: false,
                 label: "up to date",
-                headline: "Finished — everything this account can read is on this machine.",
-                detail: `${did} Last checked${at}; it checks again when the app starts, and every few hours.`
+                headline: "Finished — everything this account can read is on this machine, files and all.",
+                detail: `${did}${withFiles} ${checks}`
             };
         }
         case "stopped":
             return {
                 stage,
+                bars,
                 moving: false,
                 label: "stopped",
                 headline: progress.message ?? "Stopped part way. It carries on from here next time.",
@@ -515,10 +660,82 @@ export function describeCopy(progress: BackfillProgress | undefined, now: number
         case "failed":
             return {
                 stage,
+                bars,
                 moving: false,
                 label: "failed",
                 headline: progress.message ?? "The last pass could not finish.",
                 detail: "It is tried again when the app starts, and every few hours."
             };
     }
+}
+
+/**
+ * What to put in front of somebody when a request failed because there is no server.
+ *
+ * ### Why this exists
+ *
+ * The app has always known which of three things went wrong — the copy is meant to hold this and
+ * does not yet; this needs the server and always will; the app could not answer it itself — and
+ * `store/offline.ts` is a whole table dedicated to keeping them apart. None of it arrived: the local
+ * origin wrote its sentence one level up from where `lib/api.ts` reads, so every one of them reached
+ * a person as `Request failed with 503`, which says nothing about what happened, nothing about what
+ * to do, and looks like a crash. The envelope is fixed; this is the other half — the words, in one
+ * place, so a surface does not have to invent them.
+ *
+ * ### What it adds that the message cannot
+ *
+ * Whether **waiting** is a reasonable thing to do, which is a question about this machine rather than
+ * about the request: the same "not copied yet" means "it is on its way" during a copy and "it is not
+ * coming without the server" after one has finished. The copy's own state is right here, so the
+ * answer costs a lookup.
+ *
+ * `undefined` for anything that is not an offline failure — an ordinary 404 or 403 has its own
+ * message and this must not paper over it.
+ */
+export interface FailureWords {
+    /** The sentence to lead with. */
+    headline: string;
+    /** What to add underneath, when there is something true to add. */
+    detail?: string;
+    /** Whether waiting could change this answer — for a caller deciding whether to offer a retry. */
+    waiting: boolean;
+}
+
+export function describeFailure(error: unknown): FailureWords | undefined {
+    // Duck-typed rather than an `instanceof ApiRequestError`: the same shape crosses into plugin
+    // code, which has no access to the shell's classes, and nothing here needs the class anyway.
+    const failure = error as { code?: unknown; message?: unknown; copyable?: unknown } | null | undefined;
+    if (!failure || failure.code !== "offline") {
+        return undefined;
+    }
+    const headline =
+        typeof failure.message === "string" && failure.message.length > 0
+            ? failure.message
+            : "There is no server, and this could not be answered from this machine.";
+    if (failure.copyable !== true) {
+        // Needs the server, on purpose. Nothing about this machine will change that, so there is
+        // nothing to add and nothing to wait for.
+        return { headline, waiting: false };
+    }
+
+    const state = offlineState.value;
+    const files = state?.files;
+    const stage = describeCopy(state?.backfill ?? undefined, { files })?.stage;
+    if (stage === "copying" || stage === "starting" || stage === "waiting") {
+        const left = files && files.waiting > 0 ? ` ${files.waiting} still to come.` : "";
+        return { headline, detail: `The copy is still running, so this may yet arrive.${left}`, waiting: true };
+    }
+    if (stage === "done") {
+        /*
+         * The uncomfortable one, and the reason it is worth saying: the copy has finished and this is
+         * still not here. Waiting will not fix it, and a panel that keeps saying "not copied yet"
+         * indefinitely is the thing that made this failure unreadable in the first place.
+         */
+        return {
+            headline,
+            detail: "The last copy finished without it, so it needs the server rather than more time.",
+            waiting: false
+        };
+    }
+    return { headline, detail: "It arrives when the copy next runs, or when the server is back.", waiting: true };
 }

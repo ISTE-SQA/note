@@ -4,7 +4,7 @@ import FileDropZone from "../components/FileDropZone.vue";
 import { formatSize, isImage, isPdf, readFileConfig, type FileConfig } from "../lib/config";
 import { objectUrlForBlob } from "../lib/image";
 import { attachFile } from "../lib/upload";
-import type { ContainerContext } from "@note/plugin-api";
+import { offlineFailure, type ContainerContext, type OfflineFailure } from "@note/plugin-api";
 import type { Blob as BlobRecord } from "@note/protocol";
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
@@ -40,6 +40,15 @@ const config = computed(() => attached.value ?? readFileConfig(props.ctx.contain
 const blob = shallowRef<BlobRecord>();
 const bytes = shallowRef<ArrayBuffer>();
 const failure = ref<string>();
+/**
+ * Set when the failure above is the app answering with no server, rather than something broken.
+ *
+ * The two deserve different pictures. A file that has not been copied to this machine yet is a state
+ * this product is *designed* to have — the copy is still running, or this is one it did not take —
+ * and drawing it in destructive red beside "Request failed with 503" made the ordinary offline case
+ * look like data loss. `waiting` says whether it is worth coming back.
+ */
+const offline = ref<OfflineFailure>();
 const revealed = ref(false);
 
 const uploading = ref(false);
@@ -216,6 +225,7 @@ watch(
         bytes.value = undefined;
         revealed.value = false;
         failure.value = undefined;
+        offline.value = undefined;
         releaseObjectUrl();
         if (!blobId) {
             return;
@@ -223,7 +233,16 @@ watch(
         try {
             blob.value = await props.ctx.blobs.get(blobId, props.ctx.containerId);
         } catch (error) {
-            failure.value = error instanceof Error ? error.message : "This file could not be read.";
+            /*
+             * **This row, not the bytes, is what a file offline used to fail on.** It carries the
+             * safety flag, `previewable` waits for it, and the desktop app could not answer it from
+             * the copy — so a PDF whose bytes had been copied in full showed "Request failed with
+             * 503" and never asked for them. The route answers from rows now; this stays because the
+             * row can still be genuinely absent, and when it is, the reason is worth reading.
+             */
+            offline.value = offlineFailure(error);
+            failure.value =
+                offline.value?.message ?? (error instanceof Error ? error.message : "This file could not be read.");
             props.ctx.log.warn("could not read the blob behind a file container", { blobId });
         }
     },
@@ -254,7 +273,10 @@ watch(
         try {
             bytes.value = await props.ctx.blobs.bytes(blobId, props.ctx.containerId);
         } catch (error) {
-            failure.value = error instanceof Error ? error.message : "This PDF could not be downloaded.";
+            offline.value = offlineFailure(error);
+            failure.value =
+                offline.value?.message ??
+                (error instanceof Error ? error.message : "This PDF could not be downloaded.");
         }
     },
     { immediate: true }
@@ -353,7 +375,18 @@ const action =
                 </a>
             </header>
 
-            <p v-if="failure" class="text-[0.875rem] text-destructive" data-testid="file-error">{{ failure }}</p>
+            <!--
+                Two pictures, because they are two situations. A file the copy has not got is the
+                ordinary offline state and reads as one; anything else is a failure and stays red.
+            -->
+            <div v-if="failure" data-testid="file-error">
+                <p :class="offline ? 'text-[0.875rem] text-muted-foreground' : 'text-[0.875rem] text-destructive'">
+                    {{ failure }}
+                </p>
+                <p v-if="offline?.waiting" class="text-[0.8125rem] text-muted-foreground">
+                    It arrives when the copy reaches it, or when the server is back.
+                </p>
+            </div>
 
             <!--
                 Nothing is known yet. Not the unsafe panel — that is an answer, and there isn't one —

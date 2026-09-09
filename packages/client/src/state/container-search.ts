@@ -1,4 +1,5 @@
 import { ApiRequestError } from "@/lib/api";
+import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import { containerInstance } from "@/state/container-instances";
@@ -654,7 +655,14 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
                 return;
             }
             logger.warn("a container search failed", viewKey, section.scope.containerId, thrown);
-            section.error.value = thrown instanceof ApiRequestError ? thrown.message : "That search could not be run";
+            // The offline sentence when there is one — a search with no server is one of the three
+            // things `store/offline.ts` distinguishes, and "Request failed with 503" was all of them.
+            const offline = describeFailure(thrown);
+            section.error.value = offline
+                ? offline.headline
+                : thrown instanceof ApiRequestError
+                  ? thrown.message
+                  : "That search could not be run";
         }
     }
 

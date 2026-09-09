@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, win-x64 1.0.2: the copy has a denominator (ADR 0144).**
+
+Everything the panel reported counted what had already happened, and on a first copy `containers` and
+`discovered` are the **same number** — `copyEverything` reports both as `all.length` — so the bar read
+`10111 of 10111` at 100% from the first page. No arrangement of two past-tense numbers answers "how
+much is left", which is why three shell-side attempts each said nothing in a different way.
+
+The number was there and being discarded: `ChangesService.firstCopy` materialises `readableSet` in
+full to slice a page out of it, so `readable.length` is the whole job. It now rides both paths that
+fill a copy — `firstCopySchema.total` for the walk, `syncContainersSchema.total` on every frame of a
+first copy for the push — optional at every hop, with absent kept distinct from zero.
+
+A second fault underneath it: `copyEverything` set the numerator to **rows fetched** (eleven requests
+for ten thousand containers) and then ran the loop that fetches every text projection, document and
+file byte in silence. That loop is where a first copy spends its minutes. The numerator counts
+containers _finished with_ now, as `walkFrom` always did, and the body loop names its batch and
+carries a `bodies` phase.
+
+Verified against the live instance before publishing: `GET /api/containers/all?limit=2` answers
+`total: 10111`, which is the same number that account had been showing as its numerator.
+
+`Note Setup 1.0.2.exe`, 130,655,948 bytes, sha512 `EbYJQSql…`, `nativeContract` 3. Built on a cleared
+`dist/desktop`, checked inside the artefact (`answer.total`, the `bodies` phase, `batch.total`, and
+the reworded phases in `resources/shell`), feed against disk, byte-identical download through 4242,
+token revoked. **An app on 1.0.1 is offered this one**, which 1.0.0-over-1.0.0 never was.
+
 **2026-09-09, the copy panel drew two instantaneous numbers as if they were totals.**
 
 Reported from a real first copy: the files bar "disappeared, probably after it finished", the

@@ -55,6 +55,18 @@ function container(overrides: Partial<Container> & { id: string }): Container {
     };
 }
 
+/** The PDF attached to a paper, as `GET /api/containers/:id/blobs` lists it. */
+const paperPdf = {
+    id: "01a00000-0000-7000-8000-000000000b0b",
+    sha256: "a".repeat(64),
+    size: 16,
+    contentType: "application/pdf",
+    status: "ready",
+    safety: "safe",
+    extractionStatus: "ready",
+    createdAt: "2026-08-18T10:00:00.000Z"
+};
+
 const children = [
     container({ id: id(1), title: "Bread", sortKey: "a1" }),
     container({ id: id(2), title: "apricot", sortKey: "a2" }),
@@ -77,6 +89,13 @@ beforeEach(async () => {
             request.socket.destroy();
             return;
         }
+        // The PDF's bytes, under the URL `lib/blobs.ts` builds — its own content type, so it goes
+        // ahead of the JSON header every other answer here shares.
+        if (request.url === `/api/blobs/${paperPdf.id}/content?containerId=${parent}`) {
+            response.writeHead(200, { "content-type": "application/pdf" });
+            response.end("%PDF-1.7 a paper");
+            return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         // The **one** URL the walk uses, and the only one this server ever answers. Everything the
         // tests ask for afterwards is a different key, which is the point.
@@ -86,6 +105,11 @@ beforeEach(async () => {
         }
         if (request.url === `/api/containers/${id(1)}/text`) {
             response.end(JSON.stringify({ text: "a loaf", source: "document", truncated: false }));
+            return;
+        }
+        // The listing the walk fetches. Never the blob's own row — nothing has ever asked for that.
+        if (request.url === `/api/containers/${parent}/blobs`) {
+            response.end(JSON.stringify([paperPdf]));
             return;
         }
         response.writeHead(404);
@@ -250,5 +274,90 @@ describe("a level copied once", () => {
         const text = await ask(`/api/containers/${id(1)}/text`);
         expect(text.status).toBe(200);
         expect(await text.json()).toEqual({ text: "a loaf", source: "document", truncated: false });
+    });
+});
+
+/**
+ * A file the copy holds in full (ADR 0140), asked for the way a viewer asks for it.
+ *
+ * The bytes were never the hard part: the file push copies them and the walk covers for it, so a
+ * machine set to "Everything" **had** the PDF. What it could not answer was the blob's own row —
+ * `GET /api/blobs/:id`, which the file view fetches first because it carries the safety flag and
+ * gates everything else on it. Classified `copy`, it was a URL no walk has ever fetched: the
+ * guaranteed 503 that `store/offline.ts` warns about in its own comments. So a paper's PDF, fully
+ * copied, would not open, and the reason reached the reader as `Request failed with 503`.
+ *
+ * These are the three requests that view makes, in order, on a machine with no server.
+ */
+describe("a file the copy holds", () => {
+    async function copyTheFileAndDisconnect(): Promise<void> {
+        expect((await ask(`/api/containers/${parent}/blobs`)).status).toBe(200);
+        expect((await ask(`/api/blobs/${paperPdf.id}/content?containerId=${parent}`)).status).toBe(200);
+        await projection.flush();
+        answering = false;
+    }
+
+    it("answers the blob row the viewer reads the safety flag from", async () => {
+        await copyTheFileAndDisconnect();
+
+        const row = await ask(`/api/blobs/${paperPdf.id}?containerId=${parent}`);
+        expect(row.status).toBe(200);
+        expect(row.headers.get(offlineHeader)).toBe("1");
+        expect(await row.json()).toMatchObject({ id: paperPdf.id, contentType: "application/pdf", safety: "safe" });
+    });
+
+    it("answers all three of the requests that open a PDF", async () => {
+        await copyTheFileAndDisconnect();
+
+        const listing = await ask(`/api/containers/${parent}/blobs`);
+        const row = await ask(`/api/blobs/${paperPdf.id}?containerId=${parent}`);
+        const content = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${parent}`);
+        expect([listing.status, row.status, content.status]).toEqual([200, 200, 200]);
+        expect(await content.text()).toContain("%PDF");
+    });
+
+    /**
+     * Save asks with one parameter more than the viewer does, and the copy is keyed by the whole URL,
+     * so the button beside a picture that had just drawn was a 503 of its own.
+     */
+    it("answers a download, which asks with a parameter nothing copies", async () => {
+        await copyTheFileAndDisconnect();
+
+        const download = await ask(`/api/blobs/${paperPdf.id}/content?containerId=${parent}&download=1`);
+        expect(download.status).toBe(200);
+        expect(download.headers.get("content-disposition")).toBe("attachment");
+        expect(await download.text()).toContain("%PDF");
+    });
+
+    /** A blob this machine has genuinely never been told about is still an honest refusal. */
+    it("still refuses a file it has never seen, in the shape the shell can read", async () => {
+        await copyTheFileAndDisconnect();
+
+        const missing = await ask(`/api/blobs/01a00000-0000-7000-8000-00000000dead?containerId=${parent}`);
+        expect(missing.status).toBe(503);
+        /*
+         * **The envelope, which is the whole of why any of this reached anybody as a bare number.**
+         * `lib/api.ts` reads `error.error.message` and falls back to `Request failed with ${status}`,
+         * and this file wrote `{ code, message }` one level up from that — so every sentence the app
+         * composed about being offline was discarded at the last hop.
+         */
+        expect(await missing.json()).toMatchObject({
+            error: {
+                code: "offline",
+                message: "There is no server, and this has not been copied to this machine yet."
+            },
+            copyable: true
+        });
+    });
+
+    it("says a route that needs the server needs the server, rather than saying it may yet arrive", async () => {
+        await copyTheFileAndDisconnect();
+
+        const trash = await ask("/api/containers/trash");
+        expect(trash.status).toBe(503);
+        expect(await trash.json()).toMatchObject({
+            error: { code: "offline", message: "This needs the server." },
+            copyable: false
+        });
     });
 });

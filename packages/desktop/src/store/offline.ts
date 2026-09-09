@@ -114,7 +114,20 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // The bytes of a container are copied with it, under the URL the shell builds (`lib/blobs.ts`),
     // `containerId` and all. Uploading needs somewhere to put them: an upload is a presigned ticket
     // against object storage (ADR 0005), which is not something this app can issue or stand in for.
-    blob: "copy",
+    /**
+     * **From rows, because no walk has ever fetched this URL.**
+     *
+     * `copy` for its whole life, and wrong for the same reason `blobSource` was: the walk fetches a
+     * container's *listing* and each blob's *bytes*, and nothing has ever asked for the row on its
+     * own. So it was a route declared copyable that nothing writes — the unconditional 503 wearing
+     * the words "not copied yet" that the comment on the batched reads below warns about — and it
+     * was the one in front of every file the product draws, because the viewer reads the safety
+     * flag off this row before it will fetch a byte. A paper's PDF, fully copied, would not open.
+     *
+     * The listing the walk *does* fetch already contains this exact object, and the projection
+     * already keeps it in `container_blob`. So there was never anything to copy: only a row to read.
+     */
+    blob: "model",
     blobContent: "copy",
     /**
      * Which container these bytes were exported from — what draws an attachment as the thing it is

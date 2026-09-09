@@ -316,6 +316,37 @@ export class ContainerModel {
     }
 
     /**
+     * One blob's row, as `GET /api/blobs/:id` answers it.
+     *
+     * **The file's bytes were never the hard part.** The push copies them and the walk covers for
+     * it, so a machine set to "Everything" holds the PDF — and could not open it, because the
+     * viewer asks for this row first (it carries the safety flag) and nothing on this side could
+     * answer. Classified `copy`, it was a URL no walk ever fetched: the guaranteed 503 that
+     * `store/offline.ts` warns about in its own comments and that `blobSource` and the batch reads
+     * were each rescued from in turn. This one was left behind.
+     *
+     * The answer is a row this machine already has. `container_blob.body` is the listing's own
+     * entry for the blob — the same `blobSchema` object the route replies with — so this is a
+     * `select`, not a second copy of the same fact under another key.
+     *
+     * Scoped by container, as the platform's guard is: a blob is reachable only *through* a
+     * container that references it, which is what stops naming an id being a way to read somebody
+     * else's file. Without one, any container this machine holds that lists the blob will do —
+     * the reader has already been shown to hold it.
+     */
+    async blob(blobId: string, containerId?: string): Promise<unknown | undefined> {
+        const [row] = containerId
+            ? await this.db.query<{ body: string }>(
+                  "select body from container_blob where blob_id = $1 and container_id = $2",
+                  [blobId, containerId]
+              )
+            : await this.db.query<{ body: string }>("select body from container_blob where blob_id = $1 limit 1", [
+                  blobId
+              ]);
+        return row && (JSON.parse(row.body) as unknown);
+    }
+
+    /**
      * Which blobs a container references, in the order the server listed them.
      *
      * `undefined` for a container whose listing this machine has never seen, because an empty array

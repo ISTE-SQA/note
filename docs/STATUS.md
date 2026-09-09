@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, the copy panel drew two instantaneous numbers as if they were totals.**
+
+Reported from a real first copy: the files bar "disappeared, probably after it finished", the
+containers line read **10111 of 10111** while still walking, and "Now at “Delta”" sat there twenty
+seconds. One mistake, three faces.
+
+`discovered` is not a total — it is what the pass has heard of, and `Backfill.initial` (ADR 0136)
+reports it as `all.length`, the _same number_ as `containers`. So the bar was pinned at 100% for the
+whole of a first pass. A ratio is drawn only when something is known to be ahead now; otherwise the
+count is the report and the bar is indeterminate.
+
+`waiting` is a queue depth, not a remaining count: it hits zero every time the file queue drains
+before the next listings arrive, so the files row blinked out and then vanished. The row stays now;
+the bar is what goes when nothing is outstanding.
+
+And "Now at X" was naming `chunk[0]` of a chunk of up to `CONTENTS_LIMIT`, which then spends that
+whole chunk's cost — children, texts, blob bytes, documents for all hundred — before the name moves.
+Twenty seconds was a hundred containers, not one.
+
+All three are shell-side, so they reach an installed app on its next launch with no installer.
+
 **2026-09-09, win-x64 1.0.1 published — a version of its own, so it actually arrives.**
 
 1.0.0 was republished over itself twice today and both times reached only fresh installs, because

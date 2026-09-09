@@ -58,6 +58,33 @@ interface Harvested {
 /** How long a burst of responses is allowed to accumulate before it reaches the database. */
 const flushAfterMs = 750;
 
+/**
+ * How many rows go into one statement.
+ *
+ * PGlite is a real Postgres over a message channel, and the cost of a write is dominated by the
+ * round trip rather than by the row: measured, 2,000 upserts one at a time is 327ms and the same
+ * 2,000 as one statement is 13ms. A first copy projects five rows per container — the container, its
+ * search row, its text, its attachments, its level — so this is not a marginal saving. Measured on
+ * the whole thing, the development instance's 10,111 readable containers copied end to end with the
+ * index built as it goes: **493 containers a second at one row per statement, 708 at two hundred**.
+ * Every one of those writes is also serialised against the single connection the shell reads
+ * through, so it is the app's own responsiveness while a copy runs as much as it is the copy's.
+ *
+ * Two hundred rather than everything at once because a statement's parameters are held in memory on
+ * both sides of that channel, and a batch that has to be retried row by row after a failure should
+ * be a batch somebody can read in a log line.
+ */
+const rowsPerStatement = 200;
+
+/** A list in {@link rowsPerStatement}-sized pieces, which is the unit every write below goes in. */
+function inBatches<T>(items: readonly T[]): T[][] {
+    const batches: T[][] = [];
+    for (let at = 0; at < items.length; at += rowsPerStatement) {
+        batches.push(items.slice(at, at + rowsPerStatement));
+    }
+    return batches;
+}
+
 export class Projection {
     private readonly queued = new Map<string, Harvested>();
     /** Containers whose text has changed under us and whose row needs its body read again. */
@@ -214,6 +241,33 @@ export class Projection {
      * close.
      */
     async apply(containers: readonly Container[]): Promise<void> {
+        /*
+         * **In batches, and one at a time only when a batch would not go in.**
+         *
+         * The push delivers a thousand rows in a frame and this used to be a thousand round trips to
+         * PGlite, serialised against the same single connection the shell reads through — so a first
+         * copy of a large instance was also the app at its least responsive. De-duplicated by id
+         * first, because `on conflict do update` refuses a statement that names the same row twice
+         * and a batch is only correct if every row in it is distinct.
+         */
+        const distinct = new Map(containers.map((container) => [container.id, container]));
+        const rows = [...distinct.values()];
+        for (let at = 0; at < rows.length; at += rowsPerStatement) {
+            const batch = rows.slice(at, at + rowsPerStatement);
+            try {
+                await this.rows(batch);
+            } catch (error) {
+                // The batch is the optimisation; the row is the behaviour. Anything a batch would not
+                // take is retried one at a time below, where a single bad row costs only itself and
+                // the level it belongs to.
+                this.log.debug({ err: error, containers: batch.length }, "a batch of rows went in one at a time");
+                await this.applyOneByOne(batch);
+            }
+        }
+    }
+
+    /** {@link apply}, for rows a batch would not take. Its error handling is the reason it exists. */
+    private async applyOneByOne(containers: readonly Container[]): Promise<void> {
         for (const container of containers) {
             try {
                 await this.row(container);
@@ -261,8 +315,19 @@ export class Projection {
      * empty. See `database.ts` on `listed`.
      */
     async markManyListed(containerIds: readonly string[]): Promise<void> {
-        for (const containerId of containerIds) {
-            await this.markListed(containerId);
+        /*
+         * One statement per batch, not one per container. This is called with **every id in the copy**
+         * once a first copy completes (`Backfill.copyEverything`), so at a hundred thousand containers
+         * a round trip each is a minute of database time after the copy has otherwise finished — the
+         * app looking busy with nothing left to fetch.
+         */
+        for (const batch of inBatches(containerIds)) {
+            await this.db.write(
+                `insert into container (id, type, listed)
+                 select unnest($1::uuid[]), '', true
+                 on conflict (id) do update set listed = true`,
+                [batch]
+            );
         }
     }
 
@@ -357,94 +422,97 @@ export class Projection {
             return;
         }
 
-        for (const container of containers) {
+        /*
+         * **In batches, and one at a time only when a batch would not go in.**
+         *
+         * A first copy projects five rows per container — the container, its search row, its text,
+         * its attachments and its level — and every one of them used to be its own round trip to
+         * PGlite. See {@link rowsPerStatement} for what that costs at the scale this has to reach.
+         *
+         * The per-container `try` that used to be here is not gone, it has moved: a batch that fails
+         * is retried row by row, and the warning still names the container that could not be written.
+         * That was the fix for a `try` around the whole drain, where one row the database would not
+         * take threw away every row after it — and it stays true here, because a batch is only ever
+         * an optimisation of the loop below it.
+         */
+        for (let at = 0; at < containers.length; at += rowsPerStatement) {
+            const batch = containers.slice(at, at + rowsPerStatement);
             try {
-                if (container.container) {
-                    await this.row(container.container);
-                } else {
-                    await this.mention(container);
-                }
-                /**
-                 * The searchable row, written **without** touching the body.
-                 *
-                 * A listing arriving must not wipe text that a CRDT put there: the two arrive from
-                 * different places at different times, and the last one in would otherwise win. So a
-                 * new row starts with an empty body and an existing one keeps whatever it has, and
-                 * the body is only ever written by {@link body}.
-                 */
-                await this.db.write(
-                    `insert into search_document (container_id, type, title, updated_at)
-                     values ($1, $2, $3, $4)
-                     on conflict (container_id) do update set
-                        type = excluded.type,
-                        title = excluded.title,
-                        updated_at = excluded.updated_at`,
-                    [container.id, container.type, container.title, container.updatedAt]
-                );
+                await this.rows(batch.map((container) => container.container).filter((row) => row !== undefined));
+                await this.mentions(batch.filter((container) => !container.container));
+                await this.searchable(batch);
             } catch (error) {
-                /*
-                 * **Per container, and that is the whole point of the try being here.**
-                 *
-                 * It used to wrap the entire drain, so one row the database would not take threw
-                 * away every row after it in the same batch — silently, with a single warning that
-                 * named neither the container nor how many had been lost with it. That is survivable
-                 * for an index and not for a read surface: the rows dropped this way are exactly the
-                 * ones a listing is then quietly missing.
-                 */
-                this.log.warn({ err: error, containerId: container.id }, "could not project a container");
+                this.log.debug({ err: error, containers: batch.length }, "a batch of rows went in one at a time");
+                await this.projectOneByOne(batch);
             }
         }
 
         try {
-            for (const id of levels) {
-                // `insert … on conflict` rather than an update: a level can be listed before anything
-                // has described the parent itself, and the mark has to survive that order.
-                await this.db.write(
-                    `insert into container (id, type, listed) values ($1, '', true)
-                     on conflict (id) do update set listed = true`,
-                    [id]
-                );
-            }
+            // `insert … on conflict` rather than an update: a level can be listed before anything has
+            // described the parent itself, and the mark has to survive that order.
+            await this.markManyListed([...levels]);
 
-            for (const [id, projected] of texts) {
+            for (const batch of inBatches([...texts])) {
+                const params: unknown[] = [];
+                const tuples = batch.map(([id, projected]) => {
+                    const at = params.length;
+                    params.push(id, projected.text, projected.source, projected.truncated);
+                    return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
+                });
                 await this.db.write(
                     `insert into container_text (container_id, text, source, truncated)
-                     values ($1, $2, $3, $4)
+                     values ${tuples.join(", ")}
                      on conflict (container_id) do update set
                         text = excluded.text, source = excluded.source, truncated = excluded.truncated`,
-                    [id, projected.text, projected.source, projected.truncated]
+                    params
                 );
             }
 
-            for (const [id, rows] of attachments) {
+            if (attachments.length > 0) {
                 // Replaced whole rather than merged: the listing *is* the set, and a row left behind
                 // is a card for an attachment somebody removed. Both statements, always, so that an
                 // empty listing clears the container out.
-                await this.db.write("delete from container_blob where container_id = $1", [id]);
-                for (const [position, row] of rows.entries()) {
+                for (const batch of inBatches(attachments.map(([id]) => id))) {
+                    await this.db.write("delete from container_blob where container_id = any($1::uuid[])", [batch]);
+                }
+                const rows = attachments.flatMap(([id, listing]) =>
+                    listing.map((row, position) => ({ id, position, blob: row }))
+                );
+                for (const batch of inBatches(rows)) {
+                    const params: unknown[] = [];
+                    const tuples = batch.map((row) => {
+                        const at = params.length;
+                        params.push(row.id, row.blob.id, row.position, row.blob.body);
+                        return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
+                    });
                     await this.db.write(
                         `insert into container_blob (container_id, blob_id, position, body)
-                         values ($1, $2, $3, $4)
+                         values ${tuples.join(", ")}
                          on conflict (container_id, blob_id) do update set
                             position = excluded.position, body = excluded.body`,
-                        [id, row.id, position, row.body]
+                        params
                     );
                 }
             }
 
-            for (const id of stale) {
-                const text = this.body(id);
-                if (text === undefined) {
-                    continue;
-                }
-                // `insert … on conflict` rather than an update: the CRDT can reach this peer before
-                // any listing mentions the container, and text with no row to put it in is text that
-                // is not findable until something else happens to mention it.
+            // `insert … on conflict` rather than an update: the CRDT can reach this peer before any
+            // listing mentions the container, and text with no row to put it in is text that is not
+            // findable until something else happens to mention it.
+            const bodies = stale
+                .map((id) => ({ id, text: this.body(id) }))
+                .filter((row): row is { id: string; text: string } => row.text !== undefined);
+            for (const batch of inBatches(bodies)) {
+                const params: unknown[] = [];
+                const tuples = batch.map((row) => {
+                    const at = params.length;
+                    params.push(row.id, row.text);
+                    return `($${at + 1}, '', '', $${at + 2})`;
+                });
                 await this.db.write(
                     `insert into search_document (container_id, type, title, body)
-                     values ($1, '', '', $2)
+                     values ${tuples.join(", ")}
                      on conflict (container_id) do update set body = excluded.body`,
-                    [id, text]
+                    params
                 );
             }
         } catch (error) {
@@ -511,6 +579,70 @@ export class Projection {
     }
 
     /**
+     * {@link row}, for several at once — the same statement with more tuples in it.
+     *
+     * The columns and the conflict clause are the ones above, deliberately duplicated rather than
+     * generated: this is the read surface's own table, and a statement somebody can read beside the
+     * single-row one is worth more than the seventeen column names it repeats. `complete` is a
+     * literal in both, because a row written from a complete answer is complete by construction.
+     */
+    private async rows(containers: readonly Container[]): Promise<void> {
+        if (containers.length === 0) {
+            return;
+        }
+        const params: unknown[] = [];
+        const tuples = containers.map((container) => {
+            const values = [
+                container.id,
+                container.parentId,
+                container.type ?? "",
+                container.pluginId ?? "",
+                container.title ?? "",
+                container.icon,
+                container.color,
+                container.ownerId,
+                container.sortKey ?? "",
+                container.config === null ? null : JSON.stringify(container.config),
+                container.linkTo,
+                container.hasChildren,
+                container.permission,
+                container.createdAt,
+                container.updatedAt,
+                container.deletedAt
+            ];
+            const at = params.length;
+            params.push(...values);
+            const holder = values.map((_, index) => `$${at + index + 1}`);
+            return `(${holder.slice(0, 13).join(", ")}, true, ${holder.slice(13).join(", ")})`;
+        });
+        await this.db.write(
+            `insert into container (
+                 id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
+                 link_to, has_children, permission, complete, created_at, updated_at, deleted_at
+             )
+             values ${tuples.join(", ")}
+             on conflict (id) do update set
+                parent_id = excluded.parent_id,
+                type = excluded.type,
+                plugin_id = excluded.plugin_id,
+                title = excluded.title,
+                icon = excluded.icon,
+                color = excluded.color,
+                owner_id = excluded.owner_id,
+                sort_key = excluded.sort_key,
+                config = excluded.config,
+                link_to = excluded.link_to,
+                has_children = excluded.has_children,
+                permission = excluded.permission,
+                complete = true,
+                created_at = excluded.created_at,
+                updated_at = excluded.updated_at,
+                deleted_at = excluded.deleted_at`,
+            params
+        );
+    }
+
+    /**
      * A container something merely *mentioned* — a search hit, an embed card, a plugin's payload.
      *
      * `where not container.complete` is the whole of the rule: this may create a row and may correct
@@ -541,6 +673,91 @@ export class Projection {
                 container.updatedAt
             ]
         );
+    }
+
+    /** {@link mention}, for several at once. The `where not container.complete` rule is per row. */
+    private async mentions(containers: readonly Harvested[]): Promise<void> {
+        if (containers.length === 0) {
+            return;
+        }
+        const params: unknown[] = [];
+        const tuples = containers.map((container) => {
+            const values = [
+                container.id,
+                container.parentId,
+                container.type,
+                container.title,
+                container.icon,
+                container.deletedAt,
+                container.updatedAt
+            ];
+            const at = params.length;
+            params.push(...values);
+            return `(${values.map((_, index) => `$${at + index + 1}`).join(", ")})`;
+        });
+        await this.db.write(
+            `insert into container (id, parent_id, type, title, icon, deleted_at, updated_at)
+             values ${tuples.join(", ")}
+             on conflict (id) do update set
+                parent_id = excluded.parent_id,
+                type = excluded.type,
+                title = excluded.title,
+                icon = excluded.icon,
+                deleted_at = excluded.deleted_at,
+                updated_at = excluded.updated_at
+             where not container.complete`,
+            params
+        );
+    }
+
+    /**
+     * The searchable rows, written **without** touching the body.
+     *
+     * A listing arriving must not wipe text that a CRDT put there: the two arrive from different
+     * places at different times, and the last one in would otherwise win. So a new row starts with an
+     * empty body and an existing one keeps whatever it has, and the body is only ever written by
+     * {@link body}.
+     */
+    private async searchable(containers: readonly Harvested[]): Promise<void> {
+        if (containers.length === 0) {
+            return;
+        }
+        const params: unknown[] = [];
+        const tuples = containers.map((container) => {
+            const at = params.length;
+            params.push(container.id, container.type, container.title, container.updatedAt);
+            return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
+        });
+        await this.db.write(
+            `insert into search_document (container_id, type, title, updated_at)
+             values ${tuples.join(", ")}
+             on conflict (container_id) do update set
+                type = excluded.type,
+                title = excluded.title,
+                updated_at = excluded.updated_at`,
+            params
+        );
+    }
+
+    /**
+     * A batch the database would not take, row by row.
+     *
+     * The behaviour the batch is an optimisation of: one row that cannot be written costs only
+     * itself, and says which one it was. See {@link drain}.
+     */
+    private async projectOneByOne(containers: readonly Harvested[]): Promise<void> {
+        for (const container of containers) {
+            try {
+                if (container.container) {
+                    await this.row(container.container);
+                } else {
+                    await this.mention(container);
+                }
+                await this.searchable([container]);
+            } catch (error) {
+                this.log.warn({ err: error, containerId: container.id }, "could not project a container");
+            }
+        }
     }
 
     /** The text this peer holds for a container, or `undefined` when it holds none. */

@@ -198,6 +198,34 @@ describe("the projection", () => {
         ).toEqual([{ blob_id: second }]);
     });
 
+    /**
+     * **A whole first copy's worth of levels, in batches** (2026-09-09).
+     *
+     * `Backfill.copyEverything` calls this once with every id in the copy, and it used to be a round
+     * trip to PGlite each — a minute of database time at a hundred thousand containers, spent after
+     * the copy has otherwise finished. Written as a statement per two hundred, which also means the
+     * ids go through the `uuid[]` cast rather than one at a time: this is the test that they do.
+     */
+    it("marks a whole copy's levels known in one go", async () => {
+        const ids = Array.from(
+            { length: 250 },
+            (_, index) => `01a00000-0000-7000-8000-${String(index).padStart(12, "0")}`
+        );
+        // One of them already exists as a real row, so the conflict clause is exercised as well as
+        // the insert: a level is usually marked on a container the copy already holds.
+        projection.absorb("application/json", json({ items: [container({ id: ids[0] })] }));
+        await projection.flush();
+
+        await projection.markManyListed(ids);
+
+        const [counted] = await database.query<{ listed: number }>(
+            "select count(*)::int as listed from container where listed"
+        );
+        expect(counted?.listed).toBe(ids.length);
+        // And the row that was already there kept everything it had.
+        expect((await rowFor(ids[0]!))?.title).toBe("Tuesday meeting");
+    });
+
     it("still makes a mentioned container findable", async () => {
         const peer = new LoroDoc();
         peer.getText("content").insert(0, "the hardware migration");

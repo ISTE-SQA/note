@@ -171,33 +171,26 @@ const receivingCount = computed(() => {
  * `now` is a dependency on purpose: the waiting countdown ticks off the same second timer the restore
  * progress uses, so the number moves rather than sitting where the last poll left it.
  */
-const copyStatus = computed(() => (mode.value === "all" ? describeCopy(backfill.value, now.value) : undefined));
+const copyStatus = computed(() =>
+    mode.value === "all" ? describeCopy(backfill.value, { files: files.value, now: now.value }) : undefined
+);
 
 /**
  * The files, which are the other half of the copy and finish later (ADR 0140).
  *
- * Its own line rather than a number folded into the one above, because they are two queues: the rows
- * come from the container push and the bytes from the file push. A copy whose containers are all here
- * and whose images are not is precisely the state that was reported as "all containers were
- * downloaded correctly, but not the blob storage files needed for them to work" — and nothing on this
- * panel could have told you.
+ * **Handed to `describeCopy` rather than drawn beside it**, which is the correction. This was a line
+ * of its own under the rows' own sentence, and the two were independently true and jointly
+ * misleading: the rows finish first, so "Finished — everything this account can read is on this
+ * machine" sat above "Files: 812 still to come". Completeness is a claim about the pair, so one
+ * function makes it and this panel draws what it says.
  *
  * **Absent means the app cannot say**, which is not the same as none: an installed main process older
- * than this field sends nothing, and the rule (CLAUDE.md, "Releasing") is that the shell renders that
- * as silence rather than as a zero it made up.
+ * than this field sends nothing, and the finished sentence now admits that rather than implying a yes
+ * (CLAUDE.md, "Releasing").
  */
 const files = computed(() => {
     const progress = offlineState.value?.files;
-    if (!progress || mode.value === "nothing") {
-        return undefined;
-    }
-    const size = progress.bytes > 0 ? ` · ${formatBytes(progress.bytes)}` : "";
-    if (progress.waiting > 0) {
-        return `Files: ${progress.waiting} still to come, ${progress.copied} on this machine${size}.`;
-    }
-    return progress.copied === 0
-        ? undefined
-        : `Files: all ${progress.copied} this connection asked for are here${size}.`;
+    return progress && mode.value !== "nothing" ? progress : undefined;
 });
 
 /**
@@ -742,23 +735,33 @@ const options = [
                 >
                     {{ copyStatus.headline }}
                 </p>
-                <!-- Only while something is moving, and only with a denominator. A bar at 100% is a
-                     picture of a copy that is nearly done; a copy that *is* done says so above. -->
-                <Progress
-                    v-if="copyStatus?.moving && receiving.percent !== undefined"
-                    :model-value="receiving.percent"
-                />
+                <!--
+                    One bar per queue, and each one only while it is moving and has a denominator
+                    (`barsFor` decides both). A bar at 100% is a picture of a copy that is nearly
+                    done; a copy that *is* done says so in the sentence above and draws nothing.
+
+                    Two of them because they are two queues that finish at different times — the rows
+                    over the container push, the bytes over the file push — and the panel that drew
+                    only the first announced a finished copy over files that were still arriving.
+                -->
+                <div
+                    v-for="bar in copyStatus?.bars ?? []"
+                    :key="bar.kind"
+                    class="flex flex-col gap-1"
+                    :data-testid="`offline-receiving-bar-${bar.kind}`"
+                >
+                    <div class="flex items-baseline justify-between gap-3">
+                        <span class="text-xs text-muted-foreground">{{ bar.label }}</span>
+                        <span class="text-xs text-muted-foreground tabular-nums">{{ bar.count }}</span>
+                    </div>
+                    <Progress v-if="bar.percent !== undefined" :model-value="bar.percent" />
+                </div>
                 <p
                     v-if="copyStatus?.detail"
                     class="text-xs text-muted-foreground"
                     data-testid="offline-receiving-detail"
                 >
                     {{ copyStatus.detail }}
-                </p>
-                <!-- The files, which are a second queue and finish later. Nothing at all in an app
-                     older than the field: it cannot say, which is not the same as none. -->
-                <p v-if="files" class="text-xs text-muted-foreground" data-testid="offline-receiving-files">
-                    {{ files }}
                 </p>
             </div>
 

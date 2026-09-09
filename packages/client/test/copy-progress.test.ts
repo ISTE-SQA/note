@@ -64,7 +64,7 @@ describe("what the panel says about the copy", () => {
                 bytes: 3_400_000,
                 finishedAt: "2026-09-08T10:30:00.000Z"
             },
-            Date.parse("2026-09-08T10:30:05.000Z")
+            { now: Date.parse("2026-09-08T10:30:05.000Z") }
         );
         expect(status?.stage).toBe("done");
         // The whole point: nothing is moving, so the panel draws a sentence instead of a full bar.
@@ -90,7 +90,7 @@ describe("what the panel says about the copy", () => {
                 message: "Waiting for the server's limit.",
                 resumesAt: "2026-09-08T10:30:38.000Z"
             },
-            Date.parse("2026-09-08T10:30:00.000Z")
+            { now: Date.parse("2026-09-08T10:30:00.000Z") }
         );
         expect(status?.stage).toBe("waiting");
         // Still moving: a pass sitting out a rate limit has not stopped, and the bar stays.
@@ -120,5 +120,72 @@ describe("what the panel says about the copy", () => {
 
     it("has nothing to say about an installation that keeps nothing", () => {
         expect(describeCopy(undefined)).toBeUndefined();
+    });
+});
+
+/**
+ * The two queues, as one claim (ADR 0140).
+ *
+ * The rows arrive over the container push and the bytes over the file push, and the rows finish
+ * first. Reported separately — a sentence about the rows above a line about the files — the panel
+ * said "Finished — everything this account can read is on this machine" over a file queue that was
+ * still hundreds deep, which is the state somebody then opens a PDF in and gets a 503.
+ */
+const finished: BackfillProgress = {
+    ...idle,
+    state: "done",
+    containers: 12,
+    discovered: 12,
+    bytes: 3_400_000,
+    finishedAt: "2026-09-08T10:30:00.000Z"
+};
+
+describe("the copy is both halves", () => {
+    it("does not call it finished while the files are still coming", () => {
+        const status = describeCopy(finished, { files: { copied: 40, waiting: 812, bytes: 1_000_000 } });
+        expect(status?.stage).toBe("copying");
+        expect(status?.moving).toBe(true);
+        expect(status?.headline).not.toMatch(/Finished/);
+        expect(status?.headline).toMatch(/812 files are still on the way/);
+    });
+
+    it("draws a bar for the files that are still coming, and none for the rows that are done", () => {
+        const status = describeCopy(finished, { files: { copied: 40, waiting: 60, bytes: 1_000_000 } });
+        expect(status?.bars.map((bar) => bar.kind)).toEqual(["files"]);
+        expect(status?.bars[0]).toMatchObject({ count: "40 of 100", percent: 40 });
+    });
+
+    it("draws both bars while both are moving", () => {
+        const status = describeCopy(
+            { ...idle, state: "running", containers: 30, discovered: 120 },
+            { files: { copied: 5, waiting: 15, bytes: 100 } }
+        );
+        expect(status?.bars.map((bar) => bar.kind)).toEqual(["containers", "files"]);
+        expect(status?.bars[0]).toMatchObject({ count: "30 of 120", percent: 25 });
+    });
+
+    it("says finished, and says it about both, once the files are here too", () => {
+        const status = describeCopy(finished, {
+            files: { copied: 96, waiting: 0, bytes: 1_000_000 },
+            now: Date.parse("2026-09-08T10:30:05.000Z")
+        });
+        expect(status?.stage).toBe("done");
+        expect(status?.moving).toBe(false);
+        expect(status?.headline).toMatch(/files and all/);
+        expect(status?.detail).toContain("96 files came with them");
+        // Nothing is moving, so there is no bar to leave at 100%.
+        expect(status?.bars).toEqual([]);
+    });
+
+    /**
+     * An installed main process older than the file push sends no `files` at all. The rule is that
+     * the shell renders that as an admission — a silence here reads as a yes about the half that
+     * decides whether a copied container can be opened.
+     */
+    it("admits it cannot speak for the files in an app too old to report them", () => {
+        const status = describeCopy(finished, { now: Date.parse("2026-09-08T10:30:05.000Z") });
+        expect(status?.stage).toBe("done");
+        expect(status?.headline).toMatch(/as far as its containers go/);
+        expect(status?.detail).toMatch(/too old to say whether their files came/);
     });
 });

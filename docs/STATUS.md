@@ -2,6 +2,47 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10, no release needed: the batched reads batch their lookups (ADR 0146).**
+
+The entry below made the copy six times faster and turned the question into "what is the bottleneck
+now". It was `GET /api/containers/texts` — 40% of a first copy's wall clock — and the cause was a
+`for` loop calling the single-container path once per id. ADR 0133 batched the wire and left the work
+alone.
+
+Per container, before any of the actual work: an ACL walk to the root, the container's row, and (for
+the two exactly-keyed layouts) the CRDT log position. Measured: **2.91 queries and 3.3ms**, and a
+warm projection cache saved **none** of it, because two of those three exist to build its key —
+twenty identical requests for the same hundred documents cost 329ms each. It was not the plugin
+services either, which is what the loop was written to protect: `document` (never leaves the process)
+3.2ms, `rocketchat-message` (a real RPC) 3.4ms. Same hundred containers: 318ms as one request, 45ms
+as ten concurrent requests of ten.
+
+`GET /api/containers/crdt` had the identical fault — 2.47 queries and 2.4ms per container — under a
+byte-budget loop that is worth keeping serial.
+
+Both now do the guard (`resolveMany`/`resolveActorMany`), the rows (`ContainerService.rows`) and the
+log positions (`CrdtService.logPositions`) once for the batch. Text projections then derive eight at
+a time — the burst concern was answered, not dismissed — and the snapshot loop stays one at a time so
+the budget can decide where to stop.
+
+Five consecutive copies of the 10,111-container account after a server restart, same box, same
+account:
+
+|                             | cold      |      |      |      |          |
+| --------------------------- | --------- | ---- | ---- | ---- | -------- |
+| a loop of `project()`       | 513/s     | 540  | 752  | 695  | 677      |
+| texts batched               | 623/s     | 868  | 1036 | 1101 | 1073     |
+| texts and snapshots batched | **823/s** | 1182 | 1175 | 1225 | **1268** |
+
+Server-side only, so it reaches every installed app on its next launch — 1.0.3 is still the installer.
+Server suite 698 passing, 2 skipped. The two ACL tests fail if the row map is bypassed with an
+unguarded read, which is how they were checked.
+
+**What is next, measured rather than guessed.** On a warm server the copy is now 9.9s for 10,111
+containers, of which the client's own synchronous SQLite writes and AES sealing are **5.0s — half the
+wall clock**, up from a third, because it no longer overlaps with waiting for the server. The
+snapshot exports are the largest remaining server-side item.
+
 **2026-09-09, win-x64 1.0.3: the first copy is a pipeline (ADR 0145), and the files bar stays.**
 
 The denominator above showed the rate, and the rate was **112 containers a second** — "why is copying

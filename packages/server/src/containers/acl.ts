@@ -413,6 +413,30 @@ export class AclService {
             : this.requireService(actor.service, containerId);
     }
 
+    /**
+     * {@link requireActor}, for many ids at once: the ones this actor may read, and how strongly.
+     *
+     * The batched reads a copy is made of ask about a hundred containers, and asking the guard once
+     * per container is how a batched route stays unbatched — an ACL walk to the root each, in series,
+     * before any of the work begins. A user's hundred is one frontier walk ({@link resolveMany}); a
+     * service's is still one call each, because `requireService` is a question about the container's
+     * *type* rather than about a chain, and there is no cheaper form of it. An id absent from the map
+     * is one this actor may not read, which is what every caller here already treated a refusal as.
+     */
+    async resolveActorMany(actor: Actor, containerIds: readonly string[]): Promise<Map<string, PermissionLevel>> {
+        if (typeof actor === "string") {
+            return this.resolveMany(actor, containerIds);
+        }
+        const levels = new Map<string, PermissionLevel>();
+        for (const containerId of containerIds) {
+            const level = await this.requireService(actor.service, containerId).catch(() => undefined);
+            if (level) {
+                levels.set(containerId, level);
+            }
+        }
+        return levels;
+    }
+
     /** {@link requireActor}'s counterpart for a page of children. */
     async resolveActorChildren(
         actor: Actor,

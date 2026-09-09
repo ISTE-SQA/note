@@ -599,6 +599,65 @@ describe("content written by a service", () => {
         expect(refused.json().items).toEqual([]);
     });
 
+    /**
+     * The batch's own lookups are done for the batch (2026-09-10), which means the loop reads its
+     * rows out of a map rather than from the database — so what it does about an id that is *not* in
+     * that map is now the guard rather than an incidental `catch`. Three ways to be absent, in one
+     * request: refused, never existed, and readable-but-of-a-type this instance cannot describe.
+     */
+    it("answers a mixed batch of snapshots with exactly the ones it may read", async () => {
+        const { rootId, accountId } = await makeAccount();
+        const token = await serviceToken();
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-message", parentId: accountId, title: "Mixed" }
+        });
+        const mine = message.json().id as string;
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${mine}/content`,
+            headers: auth(token),
+            payload: { text: "some words", mode: "replace" }
+        });
+        const document = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "document", parentId: rootId, title: `${prefix}-mixed` }
+        });
+        const readable = [mine, document.json().id as string];
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/crdt?kind=content&ids=${readable.join(",")},${crypto.randomUUID()}`,
+            headers: auth(owner.token)
+        });
+        expect(together.statusCode).toBe(200);
+        const body = together.json() as { items: { id: string; snapshot: string }[]; remaining: string[] };
+        expect(body.items.map((item) => item.id).sort()).toEqual([...readable].sort());
+        // A short answer is not a cut-short one: `remaining` is only ever the byte budget speaking.
+        expect(body.remaining).toEqual([]);
+
+        // And the same bytes the single-container route hands back, which is what the copy files
+        // under that route's meaning.
+        const alone = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${mine}/crdt?kind=content`,
+            headers: auth(owner.token)
+        });
+        const found = body.items.find((item) => item.id === mine)!;
+        expect(found.snapshot).toBe(alone.json().snapshot);
+
+        const stranger_ = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/crdt?kind=content&ids=${readable.join(",")}`,
+            headers: auth(stranger.token)
+        });
+        expect(stranger_.json().items).toEqual([]);
+    });
+
     it("reads many blob listings at once, and leaves out the ones the caller may not read", async () => {
         const { accountId } = await makeAccount();
         const token = await serviceToken();

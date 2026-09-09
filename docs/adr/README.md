@@ -185,3 +185,4 @@ Nothing outstanding.
 | [0143](0143-an-offline-edit-is-durable-and-findable.md)                    | An offline edit is durable, and findable afterwards                                                      | accepted   |
 | [0144](0144-a-copy-in-progress-has-a-denominator.md)                       | A copy in progress has a denominator                                                                     | accepted   |
 | [0145](0145-a-first-copy-is-a-pipeline.md)                                 | A first copy is a pipeline                                                                               | accepted   |
+| [0146](0146-a-batched-read-batches-its-lookups.md)                         | A batched read batches its lookups                                                                       | accepted   |

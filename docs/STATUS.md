@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, win-x64 1.0.0 republished with the offline fixes in it.**
+
+The main-process half of the fixes below reaches nobody without an installer, so one was built and
+published — **onto 1.0.0 rather than a new number**, at the user's request, which is the same call as
+the 2026-09-07 republish and has the same consequence: `ReleaseService.publish` upserts on
+`(version, platform)`, so the row keeps its id (`6bb6c6c0`) and there is one 1.0.0 win-x64 in the
+listing, and **electron-updater compares versions, so an app already on 1.0.0 is offered nothing.**
+Fresh installations only.
+
+The build directory on this box held a `Note Setup 1.0.0.exe` from 2026-09-07, and with the version
+unchanged the new artefact has the **identical filename** — so the dry run naming it would have looked
+correct while pointing at the old build. The check that actually settles it is the digest: the stale
+file was `5jTjrAKJ…`/130,611,712 and the feed was serving exactly that, the new one is
+`yrSGIroL…`/130,650,683, and the feed now names the new one.
+
+Verified further **inside** the artefact rather than only around it, because that is the thing a hash
+cannot tell you: `dist/desktop/win-unpacked/resources/app.asar` carries `blob: "model"`, the new
+`container_blob where blob_id = $1 and container_id = $2` read, and the reworded search refusal, and
+no longer carries the old one. Then the feed's sha512 against the bytes on disk, and a 130,650,683-byte
+download **through 4242** that is byte-identical to both. Token minted, used, revoked (`live=0`).
+
+`nativeContract` is **3**, unchanged — no preload change in any of this.
+
 **2026-09-09, a copied PDF would not open, and the reason arrived as `Request failed with 503`.**
 
 Reported as "I set the desktop app to store everything offline, it said it completed, and a PDF

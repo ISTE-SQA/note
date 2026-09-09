@@ -362,6 +362,14 @@ describe("checking the copy", () => {
      * key no longer opens, which is what a changed keyring looks like from in here.
      */
     it("finds a value it can no longer open", async () => {
+        /*
+         * **A turn, first.** The store commits what a turn of the event loop wrote in one transaction
+         * (see `LocalStore.group`), so a second connection opened inside that turn meets an open
+         * write lock and is refused with `database is locked`. There is one connection per copy in
+         * the app; this test is the only thing in the repo that opens a second, and it is simulating
+         * somebody else's key rather than anything the product does.
+         */
+        await new Promise((resolve) => setImmediate(resolve));
         const stranger = new LocalStore(join(dir, "store.sqlite"), new Sealer(Buffer.alloc(32, 9)), log);
         stranger.put("/api/containers/unreadable", {
             status: 200,

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createSecretKey, randomBytes, type KeyObject } from "node:crypto";
 import type { SecretBox } from "../session.js";
 
 /**
@@ -34,13 +34,59 @@ const algorithm = "aes-256-gcm";
 const nonceBytes = 12;
 const tagBytes = 16;
 
+/**
+ * How many nonces are drawn from the operating system at a time.
+ *
+ * `randomBytes(12)` is a syscall's worth of ceremony for twelve bytes, and a first copy asks for tens
+ * of thousands of them: a V8 CPU profile of one put `randomFillSync` at 3.8% of the process's own
+ * time, above the encryption it is for. Drawing a page of them and handing out slices is the same
+ * bytes from the same generator, which is what makes this a buffering change rather than a
+ * cryptographic one — the pool is never reused, never persisted, and refilled before it runs out.
+ */
+const noncePool = 4096 - (4096 % nonceBytes);
+
 export class Sealer {
-    constructor(private readonly key: Buffer) {}
+    /**
+     * The key as a `KeyObject`, made once.
+     *
+     * `createCipheriv` accepts the raw bytes and turns them into one of these on **every call** — and
+     * a first copy makes tens of thousands of calls. Measured with a V8 CPU profile of a copy of
+     * 10,111 containers: `getKeyObjectSlots` and `createCipherBase` together were about 15% of the
+     * process's own time, which is the key being re-derived 60,000 times rather than the encryption.
+     * The bytes are the same object either way; this only says so once.
+     */
+    private readonly secret: KeyObject;
+
+    /** Random bytes drawn ahead, and how far into them {@link Sealer.nonce} has got. */
+    private pool = randomBytes(noncePool);
+    private drawn = 0;
+
+    constructor(key: Buffer) {
+        this.secret = createSecretKey(key);
+    }
+
+    /**
+     * A nonce that has never been used with this key. See {@link noncePool}.
+     *
+     * `subarray` rather than a copy: the slice is handed to `createCipheriv`, which reads it, and it
+     * is then written into the sealed value — after which nothing holds a reference to it. A fresh
+     * pool is drawn the moment the current one cannot serve a whole nonce, so no nonce ever spans two
+     * pools and none is ever handed out twice.
+     */
+    private nonce(): Buffer {
+        if (this.drawn + nonceBytes > this.pool.length) {
+            this.pool = randomBytes(noncePool);
+            this.drawn = 0;
+        }
+        const nonce = this.pool.subarray(this.drawn, this.drawn + nonceBytes);
+        this.drawn += nonceBytes;
+        return nonce;
+    }
 
     /** `nonce | ciphertext | tag`, which is self-contained: nothing else has to be stored beside it. */
     seal(plain: Buffer | string): Buffer {
-        const nonce = randomBytes(nonceBytes);
-        const cipher = createCipheriv(algorithm, this.key, nonce);
+        const nonce = this.nonce();
+        const cipher = createCipheriv(algorithm, this.secret, nonce);
         const body = Buffer.concat([cipher.update(Buffer.from(plain)), cipher.final()]);
         return Buffer.concat([nonce, body, cipher.getAuthTag()]);
     }
@@ -59,7 +105,7 @@ export class Sealer {
         const nonce = sealed.subarray(0, nonceBytes);
         const tag = sealed.subarray(sealed.length - tagBytes);
         const body = sealed.subarray(nonceBytes, sealed.length - tagBytes);
-        const decipher = createDecipheriv(algorithm, this.key, nonce);
+        const decipher = createDecipheriv(algorithm, this.secret, nonce);
         decipher.setAuthTag(tag);
         return Buffer.concat([decipher.update(body), decipher.final()]);
     }

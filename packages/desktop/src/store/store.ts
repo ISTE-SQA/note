@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Sealer } from "./crypto.js";
@@ -105,6 +105,15 @@ export class LocalStore {
     private readonly db: DatabaseSync;
     /** The last number handed out by {@link LocalStore.stamp}. */
     private lastUse = 0;
+    /**
+     * Statements, kept rather than re-prepared.
+     *
+     * `prepare` parses and plans; these run tens of thousands of times during a copy, and the same
+     * dozen strings every time. Keyed by the SQL itself so that a caller cannot get the wrong one.
+     */
+    private readonly statements = new Map<string, StatementSync>();
+    /** Whether a write transaction is open, waiting for this turn of the event loop to end. */
+    private grouping = false;
 
     constructor(
         file: string,
@@ -122,6 +131,8 @@ export class LocalStore {
     }
 
     close(): void {
+        // Whatever this turn wrote goes in before the file does.
+        this.settle();
         this.db.close();
     }
 
@@ -140,6 +151,65 @@ export class LocalStore {
         return this.lastUse;
     }
 
+    /** A prepared statement, kept. See {@link LocalStore.statements}. */
+    private statement(sql: string): StatementSync {
+        const held = this.statements.get(sql);
+        if (held) {
+            return held;
+        }
+        const prepared = this.db.prepare(sql);
+        this.statements.set(sql, prepared);
+        return prepared;
+    }
+
+    /**
+     * Puts every write of one turn of the event loop into **one transaction**.
+     *
+     * A cache write is a WAL commit, and a commit is most of what a write costs: measured on this
+     * box, 20,000 sealed rows are 2.6 seconds one statement at a time and 1.1 seconds in a single
+     * transaction. A first copy makes about three of these per container — the row, the text
+     * projection, the blob listing — so on the development instance's 10,111 containers it was
+     * **4.2 seconds of the 8.2 the whole copy took**, spent in `node:sqlite`, which is synchronous
+     * and therefore blocking the process while it happens.
+     *
+     * The window is one turn, not a timer: `setImmediate` fires after the callbacks already queued,
+     * so a burst of responses arriving together is one commit and a single write on an idle app is
+     * still committed before anything else can observe it. There is no case where a caller has to
+     * know about this — reads go through the same connection and see the transaction's own writes.
+     *
+     * What it costs is that a crash loses this turn's writes rather than the last statement's, which
+     * is the trade `synchronous = normal` already makes and for the same reason: these are cached
+     * responses, and the worst of losing one is fetching it again. **The outbox is a different
+     * database** with its own connection and its own durability, and nothing here touches it.
+     *
+     * The one constraint it adds: **a second connection to this file, opened while the transaction is
+     * open, is refused** with `database is locked`. There is one connection per copy — that is the
+     * design, not an accident of this — and the only thing in the repo that opens a second is the
+     * survival test simulating somebody else's key, which now waits a turn first.
+     */
+    private group(): void {
+        if (this.grouping) {
+            return;
+        }
+        this.db.exec("begin");
+        this.grouping = true;
+        setImmediate(() => this.settle());
+    }
+
+    private settle(): void {
+        if (!this.grouping) {
+            return;
+        }
+        this.grouping = false;
+        try {
+            this.db.exec("commit");
+        } catch (error) {
+            // A commit that fails leaves the rows behind rather than the process: this is a cache,
+            // and the next pass writes them again.
+            this.log.warn({ err: error }, "a turn's worth of cached responses could not be committed");
+        }
+    }
+
     /**
      * What was answered for this path, if anything, and marks it used — which is what makes eviction
      * least-recently-*used* rather than least-recently-written. A row that will not open is deleted
@@ -154,7 +224,8 @@ export class LocalStore {
         }
         try {
             const body = this.sealer.open(Buffer.from(row.body));
-            this.db.prepare("update response set used_at = ? where path = ?").run(this.stamp(), path);
+            this.group();
+            this.statement("update response set used_at = ? where path = ?").run(this.stamp(), path);
             return {
                 status: row.status,
                 contentType: this.sealer.openText(Buffer.from(row.content_type, "base64")),
@@ -163,13 +234,15 @@ export class LocalStore {
             };
         } catch (error) {
             this.log.warn({ err: error, path }, "a stored response could not be opened; dropping it");
-            this.db.prepare("delete from response where path = ?").run(path);
+            this.group();
+            this.statement("delete from response where path = ?").run(path);
             return undefined;
         }
     }
 
     put(path: string, response: { status: number; contentType: string; body: Buffer }): void {
         const sealed = this.sealer.seal(response.body);
+        this.group();
         const now = this.stamp();
         this.db
             .prepare(
@@ -195,7 +268,8 @@ export class LocalStore {
     }
 
     forget(path: string): void {
-        this.db.prepare("delete from response where path = ?").run(path);
+        this.group();
+        this.statement("delete from response where path = ?").run(path);
     }
 
     /**
@@ -255,6 +329,7 @@ export class LocalStore {
 
     /** Everything, for a sign-out or a change of account. The file stays; what was in it does not. */
     clear(): void {
+        this.group();
         this.db.exec("delete from response");
         // And the watermarks with it. Every one of them is a statement *about the contents* — how far
         // the walk got, which registry version's plugin files are all here — and the contents are now
@@ -263,7 +338,7 @@ export class LocalStore {
     }
 
     size(): { bytes: number; rows: number } {
-        const row = this.db.prepare("select coalesce(sum(bytes), 0) as bytes, count(*) as rows from response").get() as
+        const row = this.statement("select coalesce(sum(bytes), 0) as bytes, count(*) as rows from response").get() as
             { bytes: number; rows: number } | undefined;
         return { bytes: row?.bytes ?? 0, rows: row?.rows ?? 0 };
     }
@@ -289,11 +364,12 @@ export class LocalStore {
         if (bytes <= policy.limitBytes) {
             return { dropped: 0, bytes };
         }
-        const victims = this.db.prepare("select path, bytes from response order by used_at asc").all() as {
+        const victims = this.statement("select path, bytes from response order by used_at asc").all() as {
             path: string;
             bytes: number;
         }[];
-        const remove = this.db.prepare("delete from response where path = ?");
+        this.group();
+        const remove = this.statement("delete from response where path = ?");
         let dropped = 0;
         for (const victim of victims) {
             if (bytes <= policy.limitBytes) {
@@ -334,21 +410,22 @@ export class LocalStore {
      * every row it touched while it was at it.
      */
     has(path: string): boolean {
-        return this.db.prepare("select 1 from response where path = ?").get(path) !== undefined;
+        return this.statement("select 1 from response where path = ?").get(path) !== undefined;
     }
 
     /** Every path the copy holds, for the offline index to walk. */
     paths(): string[] {
-        return (this.db.prepare("select path from response").all() as { path: string }[]).map((row) => row.path);
+        return (this.statement("select path from response").all() as { path: string }[]).map((row) => row.path);
     }
 
     /** Small values that belong to the store rather than to the session — the backfill's watermark. */
     meta(key: string): string | undefined {
-        const row = this.db.prepare("select value from meta where key = ?").get(key) as { value: string } | undefined;
+        const row = this.statement("select value from meta where key = ?").get(key) as { value: string } | undefined;
         return row?.value;
     }
 
     setMeta(key: string, value: string): void {
+        this.group();
         this.db
             .prepare(
                 "insert into meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value"
@@ -357,7 +434,8 @@ export class LocalStore {
     }
 
     forgetMeta(key: string): void {
-        this.db.prepare("delete from meta where key = ?").run(key);
+        this.group();
+        this.statement("delete from meta where key = ?").run(key);
     }
 
     /**

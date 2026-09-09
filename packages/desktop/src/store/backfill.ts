@@ -165,13 +165,14 @@ export interface BackfillProgress {
      * so "it is still going after ten minutes" had no answer, when the answer is that this is the
      * first pass and it is walking an instance.
      */
-    phase?: "registry" | "changes" | "walking" | "shares";
+    phase?: "registry" | "changes" | "walking" | "bodies" | "shares";
     /**
-     * The container being copied at this moment.
+     * The **first container of the batch being copied**, not the only one.
      *
-     * Six go out at once, so this is the most recent of them rather than the only one — which is what
-     * a person reading a progress line wants anyway: not a list, but evidence that it is moving and
-     * whereabouts it has got to.
+     * A chunk is up to `CONTENTS_LIMIT`, and the name does not change until the whole chunk's
+     * children, texts, blob bytes and documents are done — so read as "the container being copied at
+     * this moment" it looks like one container taking twenty seconds. Whoever renders it should say
+     * so; `client/src/lib/offline.ts` does.
      */
     current?: { id: string; title?: string };
 }
@@ -876,9 +877,18 @@ export class Backfill {
             watermark ??= answer.now;
             this.rows(answer.rows);
             all.push(...answer.rows);
+            /*
+             * **`containers` is not touched here, and that is the fix rather than an omission.**
+             *
+             * It means "containers this pass has finished with", which is what `walkFrom` has always
+             * counted — a chunk is counted after `visit`, and `visit` fetches the bodies. This path
+             * set it to the number of *rows* fetched instead, so it reached the full count while the
+             * slow half had not started, and then sat there: the bodies below report nothing, so
+             * `10111 of 10111` was displayed for the whole of the part somebody is actually waiting
+             * on. Rows heard of are `discovered`; rows finished with are counted in the loop below.
+             */
             this.report({
                 ...this.progressState,
-                containers: all.length,
                 discovered: all.length,
                 // The one number here that is not a count of what has already happened.
                 ...(typeof answer.total === "number" && { total: answer.total }),
@@ -902,15 +912,33 @@ export class Backfill {
             return false;
         }
 
-        // The bodies, in the same batches the walk uses (ADR 0133) — the half of a pass that is
-        // about content rather than about structure, and the only half left to do.
+        /*
+         * The bodies, in the same batches the walk uses (ADR 0133) — the half of a pass that is about
+         * content rather than about structure, and the only half left to do.
+         *
+         * **And the half that takes the time**, which is why it reports. Rows are eleven requests for
+         * ten thousand containers; the bodies are their text projections, their documents and every
+         * byte of every file, and this loop is where a first copy spends its minutes. It ran silently,
+         * so the panel showed the row count standing still at its final value throughout.
+         */
+        this.report({ ...this.progressState, phase: "bodies" });
+        let done = 0;
         for (const chunk of inChunks(all)) {
             if (this.cancelled) {
                 return false;
             }
+            const first = chunk[0];
+            if (first) {
+                this.report({
+                    ...this.progressState,
+                    current: { id: first.id, ...(first.title && { title: first.title }) }
+                });
+            }
             await this.texts(chunk.map((container) => container.id));
             await this.blobs(chunk.map((container) => container.id));
             await this.documents(chunk);
+            done += chunk.length;
+            this.report({ ...this.progressState, containers: done });
         }
         if (this.cancelled) {
             return false;

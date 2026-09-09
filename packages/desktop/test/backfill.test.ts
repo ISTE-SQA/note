@@ -1359,6 +1359,46 @@ describe("the first copy", () => {
         expect(backfill.progress().containers).toBe(rows.length);
     });
 
+    /**
+     * **The numerator counts finished containers, in both paths.**
+     *
+     * This one used to set it to the number of *rows* fetched, which reaches the full count in eleven
+     * requests and then stands still for the whole of the bodies — the text projections, the
+     * documents and every byte of every file, which is where a first copy spends its minutes. So the
+     * panel read `10111 of 10111` throughout the part somebody is actually waiting on.
+     */
+    it("counts containers it has finished with, not rows it has fetched", async () => {
+        const map = server();
+        map.set("/api/containers/all?limit=1000", { rows, nextCursor: null, now: 900, total: 3 });
+        const seen: { phase?: string; containers: number }[] = [];
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                // Sampled while the bodies are being fetched, which is the window that reported
+                // nothing at all before.
+                const at = backfill.progress();
+                if (at.phase === "bodies") {
+                    seen.push({ phase: at.phase, containers: at.containers });
+                }
+                const value = map.get(path);
+                return { status: 200, body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value)) };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async () => {},
+            store: { meta: () => undefined, setMeta: () => {} },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        // It reached the bodies, and while it was there the count had not already run to the end.
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen[0]!.containers).toBeLessThan(rows.length);
+        // And it finishes on the whole set.
+        expect(backfill.progress().containers).toBe(rows.length);
+        expect(backfill.progress().total).toBe(3);
+    });
+
     /** A server too old to send one leaves it absent — which must not read as a total of zero. */
     it("leaves the total absent when the server does not send one", async () => {
         const map = withFirstCopy();

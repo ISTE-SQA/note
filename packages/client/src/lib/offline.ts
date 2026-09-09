@@ -64,7 +64,7 @@ export interface BackfillProgress {
      * and only this tells them apart — which is the difference between "this is taking a long time"
      * and "this is the one that takes a long time".
      */
-    phase?: "registry" | "changes" | "walking" | "shares";
+    phase?: "registry" | "changes" | "walking" | "bodies" | "shares";
     /** The container being copied at this moment, when the app is new enough to say. */
     current?: { id: string; title?: string };
 }
@@ -469,7 +469,10 @@ export interface FileCopyProgress {
 const phaseWords: Record<NonNullable<BackfillProgress["phase"]>, string> = {
     registry: "Copying the plugin registry.",
     changes: "Reading what has changed since the last pass.",
-    walking: "Walking the tree — this is the first pass on this machine, and it copies everything.",
+    walking: "Taking the list of everything this account can read.",
+    // Where a first copy spends its minutes: the text projections, the documents and every byte of
+    // every file. It used to run with the row count standing still at its final value throughout.
+    bodies: "Copying the contents — documents, text and files.",
     shares: "Copying a folder somebody has just shared."
 };
 

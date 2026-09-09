@@ -41,7 +41,7 @@ describe("what the panel says about the copy", () => {
         expect(status?.stage).toBe("copying");
         // The phase is the headline now: it used to sit under a section already titled "Copying
         // from the server", below a second "Copying from the server." saying nothing.
-        expect(status?.headline).toMatch(/Walking the tree/);
+        expect(status?.headline).toMatch(/list of everything this account can read/);
     });
 
     it("names the container it is on, when the app is new enough to say", () => {
@@ -281,6 +281,6 @@ describe("numbers that are not totals", () => {
         expect(status?.detail).toContain("batch");
         expect(status?.detail).toContain("Delta");
         // The phase is the headline; it used to be repeated under a section of the same name.
-        expect(status?.headline).toMatch(/Walking the tree/);
+        expect(status?.headline).toMatch(/list of everything this account can read/);
     });
 });

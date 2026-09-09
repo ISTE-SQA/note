@@ -475,6 +475,36 @@ export class CrdtService {
         return row?.version ?? "0";
     }
 
+    /**
+     * {@link logPosition}, for many containers in one query.
+     *
+     * The text projection keys its cache on this, so it is asked for **every** container of a batched
+     * read whether or not the answer is then a cache hit — a hundred round trips to build a hundred
+     * keys, before a single character of text was produced. `unnest` with a correlated subquery per
+     * id is the same two index lookups each, in one round trip.
+     *
+     * An id with no updates and no snapshot answers `"0"`, exactly as the single-container form does,
+     * so a caller does not have to tell "nothing yet" apart from "not asked".
+     */
+    async logPositions(containerIds: readonly string[], kind: DocKind = "content"): Promise<Map<string, string>> {
+        const asked = [...new Set(containerIds)];
+        if (asked.length === 0) {
+            return new Map();
+        }
+        const rows = await this.db.execute<{ container_id: string; version: string }>(sql`
+            select
+                asked.id::text as container_id,
+                greatest(
+                    coalesce((select max(seq) from ${crdtUpdates}
+                              where container_id = asked.id and doc_kind = ${kind}::crdt_doc_kind), 0),
+                    coalesce((select max(through_seq) from ${crdtSnapshots}
+                              where container_id = asked.id and doc_kind = ${kind}::crdt_doc_kind), 0)
+                )::text as version
+            from unnest(${sql.param(asked)}::uuid[]) as asked(id)
+        `);
+        return new Map(rows.map((row) => [row.container_id, row.version]));
+    }
+
     /** Restarts the quiet period. The last update of a burst is the one whose timer survives. */
     private scheduleSettle(entry: Entry): void {
         if (this.settleListeners.size === 0) {

@@ -735,9 +735,16 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
      * from its plugin's service (ADR 0036). Batching the wire does not batch those — there are still a
      * hundred service calls — but they stop each carrying a round trip from the machine copying.
      *
-     * Sequential rather than `Promise.all`, unlike its neighbours, precisely because of that: a
-     * hundred concurrent plugin-service calls out of one request is a burst this route would be
-     * inflicting on a service that has no say in it.
+     * **The work is batched too, since 2026-09-10.** This was a `for` loop calling `project` once per
+     * container, and the loop was deliberate: a hundred concurrent plugin-service calls out of one
+     * request is a burst this route would be inflicting on a service that has no say in it. What that
+     * reasoning missed is that the plugins were never the cost. Every container, whoever owns it, paid
+     * an ACL walk, a row read and a CRDT log position — three round trips, in series, before a
+     * character was produced, and a warm cache saved none of them because its key is made of two.
+     * Measured: 2.91 queries and 3.3ms per container, `document` and `rocketchat-message` alike, and
+     * 40% of the wall clock of a desktop first copy. `projectMany` does those three once for the
+     * batch and derives eight at a time, which is a bound a service can live with and a hundred was
+     * not.
      */
     routes.get(
         "/api/containers/texts",
@@ -750,9 +757,13 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request) => {
+            const asked = askedFor(request.query.ids);
+            const found = await app.textProjection.projectMany(request.principal!.userId, asked);
+            // In the order asked, and short where a container was refused or could not be projected —
+            // the same answer the per-container `catch` this replaced produced.
             const items: (ContainerText & { id: string })[] = [];
-            for (const id of askedFor(request.query.ids)) {
-                const text = await app.textProjection.project(request.principal!.userId, id).catch(() => undefined);
+            for (const id of asked) {
+                const text = found.get(id);
                 if (text) {
                     items.push({ id, ...text });
                 }

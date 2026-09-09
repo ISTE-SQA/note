@@ -536,7 +536,7 @@ describe("content written by a service", () => {
      */
 
     it("reads many text projections at once, and leaves out the ones the caller may not read", async () => {
-        const { accountId } = await makeAccount();
+        const { rootId, accountId } = await makeAccount();
         const token = await serviceToken();
         const ids: string[] = [];
         for (const title of ["Alpha", "Beta"]) {
@@ -548,6 +548,21 @@ describe("content written by a service", () => {
             });
             ids.push(message.json().id as string);
         }
+        /*
+         * **And one of a layout the platform reads itself**, because the two kinds take different
+         * branches and the batch prepares them differently: `document@1` is keyed on its CRDT log
+         * position, so a batched read looks that position up for the whole batch in one query. A
+         * container whose prefetched version disagreed with the one the single route reads would
+         * answer out of the wrong cache entry, and only a comparison across both routes shows it.
+         */
+        const document = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "document", parentId: rootId, title: `${prefix}-projected` }
+        });
+        expect(document.statusCode).toBe(201);
+        ids.push(document.json().id as string);
 
         const together = await app.server.inject({
             method: "GET",
@@ -557,6 +572,9 @@ describe("content written by a service", () => {
         expect(together.statusCode).toBe(200);
         const items = together.json().items as { id: string; text: string; source: string; truncated: boolean }[];
         expect(items.map((item) => item.id).sort()).toEqual([...ids].sort());
+        // The added container is read by the platform rather than by a service, so the comparison
+        // below covers a projection whose cache key names a CRDT log position.
+        expect(items.find((item) => item.id === ids[2])?.source).toBe("document");
         // The same answer the single route gives, field for field — the walk files these under that
         // route's URL, so a difference here would be a copy that disagrees with the server.
         for (const id of ids) {

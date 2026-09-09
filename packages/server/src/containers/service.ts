@@ -1187,6 +1187,24 @@ export class ContainerService {
         return row;
     }
 
+    /**
+     * {@link row}, for many at once. An id that names no row is simply absent from the map.
+     *
+     * No ACL: this is the same unguarded read {@link row} is, and every caller guards before it asks.
+     * It exists because a batched route that reads its rows one at a time has not batched anything —
+     * `GET /api/containers/texts` was a hundred of these, in series, before it produced a character.
+     */
+    async rows(containerIds: readonly string[]): Promise<Map<string, ContainerRow>> {
+        if (containerIds.length === 0) {
+            return new Map();
+        }
+        const found = await this.db
+            .select()
+            .from(containers)
+            .where(inArray(containers.id, [...new Set(containerIds)]));
+        return new Map(found.map((row) => [row.id, row]));
+    }
+
     emit(event: ContainerChangeEvent): void {
         for (const listener of this.listeners) {
             try {

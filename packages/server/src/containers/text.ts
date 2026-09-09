@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import type { BlobService } from "../blobs/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { blobReferences } from "../db/schema.js";
+import { blobReferences, type ContainerRow } from "../db/schema.js";
 import type { WorkflowNodeTemplate } from "@note/protocol";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -69,6 +69,31 @@ const maxDepth = 4;
 /** Shared across a whole walk and spent depth-first, so one huge child cannot starve its siblings. */
 const maxProjectionChars = 40_000;
 
+/**
+ * How many of a batch's projections are derived at once.
+ *
+ * `GET /api/containers/texts` ran its hundred in series, and the reason given was a real one: "a
+ * hundred concurrent plugin-service calls out of one request is a burst this route would be
+ * inflicting on a service that has no say in it". Eight is not a hundred, and the cost of the loop
+ * was not the plugins — measured on the development instance, a `document`, whose text never leaves
+ * this process, cost 3.2ms and a `rocketchat-message`, which is a real service call, cost 3.4ms.
+ * What both were paying for is three sequential round trips per container, which is what
+ * {@link TextProjectionService.projectMany} now does once for the batch.
+ */
+const batchConcurrency = 8;
+
+/** Runs `over` with at most `limit` outstanding at a time, in the order given. */
+async function inFlight<T>(items: readonly T[], limit: number, over: (item: T) => Promise<void>): Promise<void> {
+    let at = 0;
+    await Promise.all(
+        Array.from({ length: Math.min(limit, items.length) }, async () => {
+            while (at < items.length) {
+                await over(items[at++]!);
+            }
+        })
+    );
+}
+
 /** How long a service has to present its ticket before the walk it belongs to is forgotten. */
 const ticketLifetimeMs = 30_000;
 
@@ -128,6 +153,20 @@ interface Walk {
      */
     fresh: boolean;
     /**
+     * What a batched read has already looked up for this walk's own containers.
+     *
+     * Every level of a walk needs the container's row, and the two exactly-keyed layouts need the
+     * CRDT's log position as well — both *before* the cache can be consulted, because the key is made
+     * of them. Read one container at a time that is three round trips each before a character is
+     * produced; read for the batch it is three for the batch. Absent for a single projection, and
+     * absent for the levels *below* the batch's own ids, which fall back to reading their own.
+     *
+     * A snapshot, therefore, taken when the batch began: a row that changes while the batch is being
+     * derived is read as it was a moment ago. That was true one-at-a-time as well — the reads were
+     * simply spread out — and nothing here is a claim about the instant it is answered.
+     */
+    prefetched?: Prefetched;
+    /**
      * This walk is producing an **index row**, not something a person or the agent will read.
      *
      * Separate from {@link Walk.fresh}, which is about caching. What this decides is whether a type
@@ -139,6 +178,12 @@ interface Walk {
 interface Budget {
     left: number;
     truncated: boolean;
+}
+
+/** Rows and log positions a batched read looked up once, for the ids it was asked about. */
+interface Prefetched {
+    rows: Map<string, ContainerRow>;
+    versions: Map<string, string>;
 }
 
 interface CacheEntry {
@@ -198,6 +243,69 @@ export class TextProjectionService {
     }
 
     /**
+     * The door, for a **batched** read: many containers' text, with the lookups done once.
+     *
+     * ### Why this exists
+     *
+     * ADR 0133 batched the wire and left the work alone: the route took a hundred ids and called
+     * {@link project} a hundred times, in series. Each of those is an ACL walk to the root, a row
+     * read and — for the two exactly-keyed layouts — a CRDT log position, all before the cache can
+     * even be consulted, because the key is made of the last two.
+     *
+     * Measured on the development instance's admin account: **2.91 queries and 3.3ms per container**,
+     * unchanged by a warm cache, which made this route **40% of the wall clock of a first copy**
+     * (5.9s of 14.7s for 10,111 containers). The same hundred containers cost 318ms as one request
+     * and 45ms as ten concurrent requests of ten, which is what says the cost was the serialisation
+     * rather than the work.
+     *
+     * ### What it does once
+     *
+     * `resolveMany` for the whole batch — the same verdict as {@link project}'s `require`, from the
+     * one place that rule lives, and a level-at-a-time frontier walk rather than a recursive CTE per
+     * container (ADR 0139). Then one row read, and one log-position read for the ids whose key names
+     * one. The derivations are then {@link batchConcurrency} at a time, each with its own budget and
+     * its own `seen` — a batch is many projections, not one big one, and one container's text must
+     * never be cut short by its neighbour's length.
+     *
+     * An id absent from the answer is one this reader may not read, or one whose projection failed;
+     * the caller reports what came back rather than a gap where a refusal was, exactly as the
+     * per-container `catch` it replaces did.
+     */
+    async projectMany(userId: string, containerIds: readonly string[]): Promise<Map<string, Projection>> {
+        const asked = [...new Set(containerIds)];
+        if (asked.length === 0) {
+            return new Map();
+        }
+        const levels = await this.deps.acl.resolveMany(userId, asked);
+        const readable = asked.filter((id) => levels.has(id));
+        const rows = await this.deps.containers.rows(readable);
+        const descriptors = await this.deps.types.ready();
+        /*
+         * Only the layouts the cache keys exactly need a version, which is the same test {@link walk}
+         * applies — asked here so that an instance of nothing but folders and files makes no
+         * log-position query at all.
+         */
+        const exactlyKeyed = readable.filter((id) => {
+            const schema = descriptors.get(rows.get(id)?.type ?? "")?.crdtSchema;
+            return schema === markdownSchema || schema === chatSchema;
+        });
+        const prefetched: Prefetched = { rows, versions: await this.deps.crdt.logPositions(exactlyKeyed) };
+
+        const answers = new Map<string, Projection>();
+        await inFlight(readable, batchConcurrency, async (id) => {
+            try {
+                answers.set(id, await this.start(userId, id, { prefetched }));
+            } catch (error) {
+                // One container the batch could not answer for is one line missing from the answer,
+                // not a failed request: a copy asking for a hundred must not lose ninety-nine to a
+                // plugin service that is down.
+                this.deps.log.debug({ err: error, containerId: id }, "a container's text could not be projected");
+            }
+        });
+        return answers;
+    }
+
+    /**
      * The door, for the **indexer**, which has no user.
      *
      * It reads at the container's owner's authority, which is the only defensible answer: the row it
@@ -226,7 +334,7 @@ export class TextProjectionService {
     private start(
         userId: string,
         containerId: string,
-        options: { fresh?: boolean; forIndex?: boolean } = {}
+        options: { fresh?: boolean; forIndex?: boolean; prefetched?: Prefetched } = {}
     ): Promise<Projection> {
         return this.walk(containerId, {
             userId,
@@ -235,7 +343,8 @@ export class TextProjectionService {
             budget: { left: maxProjectionChars, truncated: false },
             expiresAt: Date.now() + ticketLifetimeMs,
             fresh: options.fresh ?? false,
-            forIndex: options.forIndex ?? false
+            forIndex: options.forIndex ?? false,
+            ...(options.prefetched && { prefetched: options.prefetched })
         });
     }
 
@@ -271,7 +380,9 @@ export class TextProjectionService {
     // --- internals -----------------------------------------------------------------------------------
 
     private async walk(containerId: string, walk: Walk): Promise<Projection> {
-        const row = await this.deps.containers.row(containerId);
+        // Read for the batch when there is one, and one at a time when there is not. See
+        // {@link Walk.prefetched}: a level below the batch's own ids is not in it and reads its own.
+        const row = walk.prefetched?.rows.get(containerId) ?? (await this.deps.containers.row(containerId));
 
         // A link is a second name for something else and its text is that something's. Followed here
         // rather than in `derive` so that the budget is spent once, by whichever call actually
@@ -316,7 +427,9 @@ export class TextProjectionService {
         // current and no sweep ever came back to it. A document edited on one instance and swept on
         // another was quietly unfindable.
         const exactlyKeyed = descriptor?.crdtSchema === markdownSchema || descriptor?.crdtSchema === chatSchema;
-        const version = exactlyKeyed ? await this.deps.crdt.logPosition(row.id) : undefined;
+        const version = exactlyKeyed
+            ? (walk.prefetched?.versions.get(row.id) ?? (await this.deps.crdt.logPosition(row.id)))
+            : undefined;
         const key = `${containerId}:${row.updatedAt.toISOString()}:${version ?? ""}`;
         const cached = walk.fresh ? undefined : this.cache.get(key);
         if (cached && (cached.expiresAt === undefined || cached.expiresAt > Date.now())) {

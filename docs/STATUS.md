@@ -2,6 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, win-x64 1.0.0 republished, because what was on the instance predated the fixes.**
+
+No code changed. The instance was carrying a `Note Setup 1.0.0.exe` built on 2026-09-08 at 12:11,
+while `b32035cd` (the durable offline edit) and `34ed12e5` (the read path with no server) landed at
+20:00 and 22:19 that evening. So the published installer was a main process without the ADR 0143
+durability work in it — the half that reaches nobody until an installer is built, exactly as the
+release section of `CLAUDE.md` says. Rebuilt from `34ed12e5` and republished; the row is an upsert on
+`(version, platform)`, so 1.0.0 now names the new bytes and there is one answer to which one it is.
+
+**An app already running 1.0.0 will not be offered this**, because electron-updater compares versions
+and this one is unchanged. It reaches fresh installations only. That was the deliberate cost of
+republishing rather than bumping, and it is the reason a fix that has to reach an installed app needs
+a version of its own.
+
+**`desktop:build` takes its server from `PUBLIC_ORIGIN`, which a plain shell does not have.** `.env`
+is read by the server through `--env-file-if-exists`, not exported into the environment, so
+`npm run desktop:build` with nothing else said builds an installer that asks on first run rather than
+one pointed at this instance — it says so on the last line, and that line is the only place it shows.
+The first build of this session was thrown away for it. Pass `--server` explicitly, or `set -a` the
+file first.
+
+Verified the way the release section asks: `sha512` and size in
+`/api/desktop/updates/win-x64/latest.yml` against the bytes on disk, and the installer downloaded
+**through 4242** rather than 8080 — 130,643,081 bytes, hash equal to the build's. The publish token
+was minted for a day and revoked; `GET /api/tokens` lists revoked rows too, so a revoked token still
+appearing there is not a token that is still live — `revoked_at` in the row is the thing to read.
+
 **2026-09-08, the offline half asked whether it converges, and answered no five times (ADR 0143).**
 
 `test:offline` and `sync.test.ts` between them ask whether an offline edit reaches a server that comes

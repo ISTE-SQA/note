@@ -158,7 +158,13 @@ const receivingCount = computed(() => {
     if (!progress) {
         return "";
     }
-    const parts = [progress.total ? `${progress.done} of ${progress.total}` : `${progress.done} copied`];
+    /*
+     * **No ratio here either.** `receiving.total` is `Math.max(discovered, done)`, so on a first copy
+     * it is `done` — and this line read "10111 of 10111" beside a bar that had already stopped
+     * claiming one. The counts and the rate are what this corner is for; how much is left is not
+     * something either number knows.
+     */
+    const parts = [`${progress.done} containers`];
     if (progress.bytes > 0) {
         parts.push(formatBytes(progress.bytes));
     }
@@ -773,9 +779,12 @@ const options = [
                         should show that something is moving and claim nothing else.
                     -->
                     <Progress v-if="bar.percent !== undefined" :model-value="bar.percent" />
-                    <div v-else-if="bar.moving" class="bg-primary/20 relative h-2 w-full overflow-hidden rounded-full">
-                        <div class="note-indeterminate bg-primary absolute inset-y-0 w-1/3 rounded-full"></div>
-                    </div>
+                    <!--
+                        And **no track at all** when there is no fraction to put in one. The row keeps
+                        its place for the whole sync — it is the count that reports — but an empty
+                        track reads as "nothing done" and a full one as "finished", and on a first
+                        copy both were shown at once, each wrong in the opposite direction.
+                    -->
                 </div>
                 <p
                     v-if="copyStatus?.detail"
@@ -1037,30 +1046,4 @@ const options = [
     </div>
 </template>
 
-<style scoped>
-/*
- * The indeterminate bar. Only this template can match it, so it lives here rather than in the
- * plugin-wide sheet (CLAUDE.md, "Where a rule lives is decided by who can match it").
- */
-.note-indeterminate {
-    animation: note-indeterminate 1.4s ease-in-out infinite;
-}
-
-@keyframes note-indeterminate {
-    0% {
-        left: -35%;
-    }
-    100% {
-        left: 100%;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .note-indeterminate {
-        animation: none;
-        left: 0;
-        width: 100%;
-        opacity: 0.4;
-    }
-}
-</style>
+<style scoped></style>

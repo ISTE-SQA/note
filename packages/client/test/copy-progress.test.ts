@@ -39,7 +39,9 @@ describe("what the panel says about the copy", () => {
     it("stops saying it is starting as soon as anything has been discovered", () => {
         const status = describeCopy({ ...idle, state: "running", discovered: 40, phase: "walking" });
         expect(status?.stage).toBe("copying");
-        expect(status?.detail).toMatch(/Walking the tree/);
+        // The phase is the headline now: it used to sit under a section already titled "Copying
+        // from the server", below a second "Copying from the server." saying nothing.
+        expect(status?.headline).toMatch(/Walking the tree/);
     });
 
     it("names the container it is on, when the app is new enough to say", () => {
@@ -210,7 +212,7 @@ describe("numbers that are not totals", () => {
         expect(rows).toBeDefined();
         // No denominator is known, so no ratio is claimed — and certainly not 100%.
         expect(rows?.percent).toBeUndefined();
-        expect(rows?.count).toBe("10111 copied");
+        expect(rows?.count).toBe("10111 copied so far");
     });
 
     it("draws a ratio once something is genuinely known to be ahead", () => {
@@ -231,8 +233,9 @@ describe("numbers that are not totals", () => {
         );
         const filesBar = status?.bars.find((bar) => bar.kind === "files");
         expect(filesBar).toBeDefined();
-        expect(filesBar?.count).toBe("852 here");
-        // A count, and no bar: nothing is known to be outstanding, so nothing is claimed about it.
+        expect(filesBar?.count).toBe("852 copied so far");
+        // The row stays; the bar does not fill. A full bar here sat beside a containers row that was
+        // still working, so one sync read "finished" and "not started" at the same time.
         expect(filesBar?.percent).toBeUndefined();
     });
 
@@ -247,5 +250,7 @@ describe("numbers that are not totals", () => {
         });
         expect(status?.detail).toContain("batch");
         expect(status?.detail).toContain("Delta");
+        // The phase is the headline; it used to be repeated under a section of the same name.
+        expect(status?.headline).toMatch(/Walking the tree/);
     });
 });

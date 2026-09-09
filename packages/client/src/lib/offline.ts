@@ -504,26 +504,31 @@ function barsFor(
 ): CopyBar[] {
     const bars: CopyBar[] = [];
     const rowsMoving = rowsStage === "starting" || rowsStage === "copying" || rowsStage === "waiting";
-    if (rowsMoving && (progress.containers > 0 || progress.discovered > 0)) {
+    /*
+     * **Both rows stay for the whole sync.** They are what somebody watches to know it is still
+     * going; a row that vanishes because a queue happened to drain, or because one half finished
+     * before the other, reads as the sync having stopped. Only a *finished* copy draws no bars, and
+     * that case returns before this is called.
+     */
+    if (rowsMoving) {
         /*
-         * **`discovered` is not a total, and treating it as one draws a full bar over a copy that has
-         * barely started.**
-         *
-         * It is how many containers this pass has *heard of* — `seen.size` in the breadth-first walk,
-         * and in the first copy (ADR 0136) literally `all.length`, the same number as `containers`.
-         * So `containers of discovered` reads `10111 of 10111` for the whole of a first pass, at 100%,
-         * while it is still fetching. That is the exact picture this module exists to avoid, arrived
-         * at from the other direction: not a bar left full at the end, but one that starts full.
+         * **`discovered` is not a total.** It is what the pass has heard of — the breadth-first
+         * frontier in `walkFrom`, and in the first copy (ADR 0136) literally `all.length`, the same
+         * number as `containers`. So `containers of discovered` read `10111 of 10111` at 100% for the
+         * whole of a first pass while it was still fetching.
          *
          * A ratio is drawn only when something is genuinely known to be ahead. Otherwise the count is
-         * the honest report and the bar is indeterminate — motion, without a claim about how much is
-         * left.
+         * the honest report, and the bar keeps its place without claiming a fraction — the server
+         * knows the real total (`readableSet` has it on every page of `firstCopy`) and does not send
+         * it, which is the only thing that would make this a percentage.
          */
         const ahead = progress.discovered > progress.containers;
         bars.push({
             kind: "containers",
             label: "Containers",
-            count: ahead ? `${progress.containers} of ${progress.discovered}` : `${progress.containers} copied`,
+            count: ahead
+                ? `${progress.containers} of ${progress.discovered}`
+                : `${progress.containers} copied so far`,
             ...(ahead && {
                 percent: Math.min(100, Math.round((progress.containers / progress.discovered) * 100))
             }),
@@ -532,20 +537,24 @@ function barsFor(
     }
     /*
      * **`waiting` is a queue depth, not a remaining count**, so it is legitimately zero in the middle
-     * of the copy — every time the queue drains before the next batch of listings arrives. Hanging
-     * the row's existence on it made the files bar blink out repeatedly and then vanish for good,
-     * which is what it looked like from outside: "the progress bar of the files disappeared".
+     * of the copy — every time the queue drains before the next listings arrive. Hanging the row on
+     * it made the files bar blink out and then vanish, which is exactly what it looked like.
      *
-     * The row now stays for as long as this connection has anything to say about files, and it is the
-     * *bar* that goes when there is nothing outstanding — a count with no bar claims nothing about
-     * what is left, which is right, because at that moment nothing is known to be.
+     * The ratio is over what this connection *knows about*: everything it has been told to fetch,
+     * fetched. That reads 100% during a lull and drops again when the next listings land, which is
+     * true of the question it answers and, unlike an empty space, never looks like a stall.
      */
     if (files && (files.waiting > 0 || files.copied > 0)) {
         const total = files.copied + files.waiting;
         bars.push({
             kind: "files",
             label: "Files",
-            count: files.waiting > 0 ? `${files.copied} of ${total}` : `${files.copied} here`,
+            count: files.waiting > 0 ? `${files.copied} of ${total}` : `${files.copied} copied so far`,
+            /*
+             * **Only when something is outstanding.** Filling it to 100% because the queue happened
+             * to be empty drew a full black bar beside a containers row that was still working — the
+             * two halves of one sync reading "finished" and "not started", both wrong.
+             */
             ...(files.waiting > 0 && { percent: Math.min(100, Math.round((files.copied / total) * 100)) }),
             moving: files.waiting > 0
         });
@@ -600,7 +609,9 @@ export function describeCopy(
         return files.waiting > 0
             ? {
                   stage: "copying",
-                  bars: barsFor(idle, files, "copying"),
+                  // `never` for the rows: there is no walk here, so there is no containers row to
+                  // draw. Passing a moving stage put an empty "0 copied so far" bar beside the files.
+                  bars: barsFor(idle, files, "never"),
                   moving: true,
                   label: "copying files",
                   headline: `Copying files — ${files.waiting} still to come.`,
@@ -678,13 +689,19 @@ export function describeCopy(
             const at = progress.current?.title
                 ? ` Now on a batch of up to ${CONTENTS_LIMIT}, from “${progress.current.title}”.`
                 : "";
+            /*
+             * The phase **is** the headline. It used to be "Copying from the server." with the phase
+             * underneath, directly below a section already titled "Copying from the server" — the
+             * same sentence twice, and the one line that said what was actually happening demoted to
+             * a footnote.
+             */
             return {
                 stage,
                 bars,
                 moving: true,
                 label: "copying",
-                headline: "Copying from the server.",
-                ...(progress.phase && { detail: `${phaseWords[progress.phase]}${at}` })
+                headline: progress.phase ? phaseWords[progress.phase] : "Copying from the server.",
+                ...(at && { detail: at.trim() })
             };
         }
         case "waiting": {

@@ -44,7 +44,6 @@ import {
     ensureContainer,
     expanded,
     isExpandable,
-    levelPending,
     remove as removeContainer,
     rename as renameContainer,
     rowKey,
@@ -66,7 +65,6 @@ import {
     ClipboardPaste,
     Copy,
     Link2,
-    Loader2,
     LogOut,
     Pencil,
     Plus,
@@ -197,8 +195,17 @@ watch(
 );
 
 const isOpen = computed(() => expanded.has(openKey.value));
-/** Still the row's own business: the spinner it shows while the level it opened is being fetched. */
-const childrenPending = computed(() => levelPending(treeId.value));
+/*
+ * **No per-row spinner.** There was a `Loader2` here, and what it actually reported was
+ * `levelPending`, which ignores the id it is given and answers `!copyComplete` — a fact about the
+ * *whole copy*, not about this row's children. So on a first pass every open row in the tree span
+ * for as long as the copy ran, on rows whose children were already drawn underneath them. It said
+ * nothing a person could act on and it never stopped.
+ *
+ * The claim worth making is still made, once, where it belongs: an expanded level with nothing under
+ * it yet draws the `pending` placeholder (a skeleton line, `flatten.ts`) instead of asserting that
+ * the folder is empty, and the settings panel reports the copy itself.
+ */
 const expandable = computed(() => isExpandable(subject.value));
 /**
  * Drawn as selected for either reason: the panes are showing this container, or the person has
@@ -1470,11 +1477,6 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         tabindex="-1"
                         aria-label="Shared with you"
                         data-testid="shared-with-me-badge"
-                    />
-
-                    <Loader2
-                        v-if="childrenPending"
-                        class="ml-auto size-3.5 shrink-0 animate-spin text-muted-foreground"
                     />
                 </div>
             </ContextMenuTrigger>

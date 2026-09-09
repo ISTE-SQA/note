@@ -306,6 +306,7 @@ const containerRoutes = new Set<RouteName>([
     "containerBatch",
     "containerText",
     "containerBlobs",
+    "blob",
     "blobSource"
 ]);
 
@@ -494,7 +495,13 @@ export class LocalOrigin {
         const remote = this.options.session.serverUrl();
         if (!remote) {
             response.writeHead(503, { "content-type": "application/json" });
-            response.end(JSON.stringify({ code: "not_configured", message: "No server is configured yet." }));
+            response.end(
+                JSON.stringify({
+                    error: { code: "not_configured", message: "No server is configured yet." },
+                    code: "not_configured",
+                    message: "No server is configured yet."
+                })
+            );
             return;
         }
 
@@ -809,6 +816,32 @@ export class LocalOrigin {
             return;
         }
 
+        /*
+         * **The same bytes, asked for with `&download=1`.**
+         *
+         * The copy is keyed by the URL the shell asked with, and Save asks with one more parameter
+         * than the viewer does (`lib/blobs.ts`, `blobContentUrl`). Nothing writes that key — the
+         * push and the walk both store the plain one — so Save on a fully copied file was a 503
+         * beside a preview that had just drawn the very same object.
+         *
+         * The parameter does not change the bytes. It changes what the *server* puts in
+         * `content-disposition`, which is a header this can write for itself.
+         */
+        const plain = withoutDownload(url);
+        if (plain && store) {
+            let bytes: ReturnType<LocalStore["get"]> | undefined;
+            try {
+                bytes = store.get(plain);
+            } catch (storeError) {
+                this.options.log.warn({ err: storeError, path: plain }, "the local copy could not be read");
+            }
+            if (bytes) {
+                this.options.log.debug({ path }, "answered a download from the copy's own bytes");
+                this.answerFromStore(plain, response, bytes, { "content-disposition": "attachment" });
+                return;
+            }
+        }
+
         // The batched reads, composed from rows this machine holds under other keys. See
         // {@link OfflineContainers.batch} for why a stored response can never answer them.
         if (this.answerBatched(request, url, response)) {
@@ -832,17 +865,10 @@ export class LocalOrigin {
             { err: error, path, route, copyable },
             copyable ? "no server, and the copy does not hold this" : "no server, and this needs one"
         );
-        response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
-        response.end(
-            JSON.stringify({
-                code: "offline",
-                message: whyUnavailable(route),
-                // So the shell can tell a gap in the copy from something that was never going to work
-                // here: "it has not been copied yet" and "this needs the server" are different
-                // sentences to put in front of somebody, and only one of them is worth waiting on.
-                copyable
-            })
-        );
+        // `copyable` so the shell can tell a gap in the copy from something that was never going to
+        // work here: "it has not been copied yet" and "this needs the server" are different
+        // sentences to put in front of somebody, and only one of them is worth waiting on.
+        this.answerJson(response, 503, offlineError(whyUnavailable(route), { copyable }));
     }
 
     /**
@@ -939,6 +965,11 @@ export class LocalOrigin {
             const blobs = await model.blobs(id);
             return blobs !== undefined && this.answeredJson(response, route, blobs);
         }
+        if (route === "blob" && id) {
+            // Scoped by the container the shell asked through, exactly as the platform's guard is.
+            const blob = await model.blob(id, url.searchParams.get("containerId") ?? undefined);
+            return blob !== undefined && this.answeredJson(response, route, blob);
+        }
         if (route === "blobSource" && id) {
             const containerId = await model.sourceOf(id);
             return containerId !== undefined && this.answeredJson(response, route, { containerId });
@@ -1018,10 +1049,13 @@ export class LocalOrigin {
         const user = session.user();
         const proven = session.provenAt();
         if (!session.refreshCookie() || !user || proven === undefined || Date.now() - proven > offlineSessionFor) {
-            this.answerJson(response, 401, {
-                code: "offline",
-                message: "This machine cannot reach the server, and has no session it can continue."
-            });
+            this.answerJson(
+                response,
+                401,
+                offlineError("This machine cannot reach the server, and has no session it can continue.", {
+                    copyable: false
+                })
+            );
             return;
         }
         this.options.log.info({ proven: new Date(proven).toISOString() }, "continued the session with no server");
@@ -1061,8 +1095,13 @@ export class LocalOrigin {
             // The index is a cache of a cache; one that cannot answer is not a reason to hang the
             // request that asked. The shell shows the offline failure it already knows how to show.
             this.options.log.warn({ err: error }, "the local index could not answer a search");
-            response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
-            response.end(JSON.stringify({ code: "offline", message: "This machine cannot search right now." }));
+            this.answerJson(
+                response,
+                503,
+                offlineError("There is no server, and this machine's own index could not answer the search.", {
+                    copyable: false
+                })
+            );
         }
     }
 
@@ -1108,12 +1147,10 @@ export class LocalOrigin {
         }
 
         if (!outbox.deferrable(match[1]!, action)) {
-            response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
-            response.end(
-                JSON.stringify({
-                    code: "offline",
-                    message: "This needs the server, and this machine cannot reach it."
-                })
+            this.answerJson(
+                response,
+                503,
+                offlineError("This needs the server, and this machine cannot reach it.", { copyable: false })
             );
             return true;
         }
@@ -1197,7 +1234,7 @@ export class LocalOrigin {
             this.answerJson(
                 response,
                 changed ? 200 : 503,
-                changed ?? offlineError("This machine has no copy of that container.")
+                changed ?? offlineError("This machine has no copy of that container.", { copyable: true })
             );
             return true;
         }
@@ -1211,7 +1248,11 @@ export class LocalOrigin {
                 parentId,
                 typeof parsed.index === "number" ? parsed.index : undefined
             );
-            this.answerJson(response, moved ? 200 : 503, moved ?? offlineError("That move needs the server."));
+            this.answerJson(
+                response,
+                moved ? 200 : 503,
+                moved ?? offlineError("That move needs the server.", { copyable: false })
+            );
             return true;
         }
         // Delete answers 204, as the platform's route does.
@@ -1220,7 +1261,11 @@ export class LocalOrigin {
             response.writeHead(204, { [offlineHeader]: "1" });
             response.end();
         } else {
-            this.answerJson(response, 503, offlineError("This machine has no copy of that container."));
+            this.answerJson(
+                response,
+                503,
+                offlineError("This machine has no copy of that container.", { copyable: true })
+            );
         }
         return true;
     }
@@ -1293,7 +1338,8 @@ export class LocalOrigin {
     private answerFromStore(
         path: string,
         response: ServerResponse,
-        held: { status: number; contentType: string; body: Buffer; fetchedAt: number }
+        held: { status: number; contentType: string; body: Buffer; fetchedAt: number },
+        extra: Record<string, string> = {}
     ): void {
         response.writeHead(held.status, {
             "content-type": held.contentType,
@@ -1301,7 +1347,8 @@ export class LocalOrigin {
             // "this is what this machine remembers", and show it.
             [offlineHeader]: "1",
             "x-note-fetched-at": new Date(held.fetchedAt).toISOString(),
-            ...blobPolicy(path)
+            ...blobPolicy(path),
+            ...extra
         });
         response.end(held.body);
     }
@@ -1707,9 +1754,47 @@ async function fromThePlatform(upstream: Response): Promise<boolean> {
     }
 }
 
-/** The platform's error shape, so a failure offline reads like any other failure. */
-function offlineError(message: string): { code: string; message: string } {
-    return { code: "offline", message };
+/**
+ * `/api/blobs/:id/content?…&download=1` as the plain content URL, or `undefined` for anything else.
+ *
+ * Only that one route and only that one parameter: this exists to undo a difference the client puts
+ * in on purpose, not to make the copy answer approximately.
+ */
+function withoutDownload(url: URL): string | undefined {
+    if (!url.searchParams.has("download") || match("GET", url.pathname) !== "blobContent") {
+        return undefined;
+    }
+    const plain = new URL(url);
+    plain.searchParams.delete("download");
+    return `${plain.pathname}${plain.search}`;
+}
+
+/**
+ * The platform's error shape — **actually the platform's, at last**.
+ *
+ * This wrote `{ code, message }` for its whole life, one level up from where the shell reads it.
+ * `lib/api.ts` takes `error?.error?.message` and falls back to `Request failed with ${status}`, so
+ * every sentence this file writes was discarded at the last hop and every offline failure in the
+ * product — a PDF, a listing, a search, a send — arrived as the same five words and a number. The
+ * three reasons `store/offline.ts` exists to tell apart were flattened back into one string by the
+ * envelope, after all the work of keeping them separate.
+ *
+ * `copyable` stays a top-level field of its own rather than going into `details`, which the platform
+ * has already spoken for: it is `Record<string, string>` keyed by JSON path, for saying which field
+ * of a request failed validation. A boolean about the copy is not that.
+ *
+ * The flat fields are written **beside** the envelope rather than replaced by it. Nothing in the
+ * shell ever read them, but this main process is installed and the shell is fetched, so the two are
+ * versioned apart (CLAUDE.md, "Releasing") — a body that satisfies both readings cannot be the thing
+ * that breaks a shell this build has never met.
+ */
+function offlineError(message: string, details?: { copyable: boolean }): Record<string, unknown> {
+    return {
+        error: { code: "offline", message },
+        code: "offline",
+        message,
+        ...details
+    };
 }
 
 /** Reads a request body into memory. Only used for a plugin call, which is a small JSON object. */

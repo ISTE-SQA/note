@@ -74,10 +74,19 @@ import { ref, type Ref } from "vue";
 
 export class ApiRequestError extends Error {
     constructor(
-        readonly code: ErrorCode | "network" | "totp_required",
+        readonly code: ErrorCode | "network" | "totp_required" | "offline",
         message: string,
         readonly status: number,
-        readonly details?: Record<string, string>
+        readonly details?: Record<string, string>,
+        /**
+         * Whether waiting could change this answer — set only by the desktop app, on `offline`.
+         *
+         * `true` means the copy is *meant* to hold this and does not yet, so finishing the copy or
+         * reaching the server would make it work. `false` means it needs the server and no amount of
+         * waiting offline will do. `undefined` means nobody said, which is every failure that did not
+         * come from the local origin (see `store/offline.ts`, and `describeFailure` for the words).
+         */
+        readonly copyable?: boolean
     ) {
         super(message);
         this.name = "ApiRequestError";
@@ -299,11 +308,19 @@ export class ApiClient {
                 this.clearSession();
                 this.options.onSessionLost?.();
             }
+            /*
+             * `copyable` is the desktop app's, and it is read from the top level of the body rather
+             * than from `error.details`, which the platform has spoken for (a `Record<string,string>`
+             * of validation paths). Absent from every answer a real server writes, which is correct:
+             * only the local origin is in a position to say whether waiting would help.
+             */
+            const local = payload as { copyable?: unknown } | null;
             throw new ApiRequestError(
                 error?.error?.code ?? "internal",
                 error?.error?.message ?? `Request failed with ${response.status}`,
                 response.status,
-                error?.error?.details
+                error?.error?.details,
+                typeof local?.copyable === "boolean" ? local.copyable : undefined
             );
         }
 

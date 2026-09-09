@@ -341,6 +341,29 @@ export class BlobService {
      * given, and an empty listing is a frame nobody needs.
      */
     async listForContainers(userId: string, containerIds: readonly string[]): Promise<Map<string, Blob[]>> {
+        return this.listings(userId, containerIds, false);
+    }
+
+    /**
+     * The same listings, with **an entry for every container the reader may see** — the empty list
+     * included.
+     *
+     * The difference from {@link listForContainers} is what absence means, and the two callers need
+     * opposite answers. The push sends a frame per listing, so a container that references nothing is
+     * nothing to send. `GET /api/containers/blobs` is stored by the copy under each container's own
+     * URL, and "this container has no files" is an answer worth keeping: without it the copy holds no
+     * row for the nine thousand containers that reference nothing, and asks about them again on every
+     * pass. So absence here means *not readable*, which is the rule every batched read follows.
+     */
+    async listEachContainer(userId: string, containerIds: readonly string[]): Promise<Map<string, Blob[]>> {
+        return this.listings(userId, containerIds, true);
+    }
+
+    private async listings(
+        userId: string,
+        containerIds: readonly string[],
+        includeEmpty: boolean
+    ): Promise<Map<string, Blob[]>> {
         const listings = new Map<string, Blob[]>();
         if (containerIds.length === 0) {
             return listings;
@@ -348,6 +371,11 @@ export class BlobService {
         const readable = await this.acl.filterReadable(userId, containerIds);
         if (readable.size === 0) {
             return listings;
+        }
+        if (includeEmpty) {
+            for (const containerId of readable) {
+                listings.set(containerId, []);
+            }
         }
         const rows = await this.db
             .select({ containerId: blobReferences.containerId, blob: blobs })

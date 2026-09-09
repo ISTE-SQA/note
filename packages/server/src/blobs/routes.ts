@@ -229,6 +229,29 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
         async (request) => {
             const actor = actorOf(request);
             const ids = [...new Set(request.query.ids.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
+            /*
+             * **One walk and one query for the hundred** (ADR 0146).
+             *
+             * This was sixteen concurrent `listForContainer` calls at a time, each of which is a
+             * permission walk to the root and a join — a hundred of both for a question that is one
+             * of each. `listEachContainer` is the form written for the socket push, which had this
+             * reasoning first; the comment beside it said a route "making requests over a network"
+             * was right to pay the per-item cost, and measuring a copy said otherwise. It was the
+             * most expensive route left: 338ms for a hundred containers, against 101ms for their text
+             * projections.
+             *
+             * A **service** actor keeps the loop: its reach is by container type (D9) rather than by
+             * an ACL, so there is no set to filter and no walk to share.
+             */
+            if (typeof actor === "string") {
+                const listings = await blobs.listEachContainer(actor, ids);
+                return {
+                    items: ids.flatMap((id) => {
+                        const found = listings.get(id);
+                        return found ? [{ id, blobs: found }] : [];
+                    })
+                };
+            }
             const items: { id: string; blobs: Blob[] }[] = [];
             // Sixteen at a time, as the batched container reads do: a hundred listings starting
             // together would hold the database pool for the length of the read.

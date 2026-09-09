@@ -261,3 +261,66 @@ describe("the files a copy is told about", () => {
         expect(asked).toEqual([]);
     });
 });
+
+/**
+ * Turning the copy off and on again (ADR 0041's setting, ADR 0140's queue).
+ *
+ * "Nothing" runs `LocalStore.clear()`, which drops every response **and every `meta` row** — so both
+ * watermarks go with the contents, and switching back to "Everything" calls `gateway.askAgain()`,
+ * which asks from `since: 0` and is answered with every listing again. The question this asks of
+ * *this* class is the one it is responsible for: given those listings a second time, against a copy
+ * that no longer holds the bytes, does it ask for them again — or does it remember having asked?
+ *
+ * It has to be told twice, because `queued` is emptied when a batch is sent and the class has no
+ * other memory of what it has fetched. The only thing standing between a re-announced listing and a
+ * re-download is `has()`, which reads the store — and the store is empty.
+ */
+describe("the copy is turned off and then on again", () => {
+    it("asks for the files again once the copy no longer holds them", () => {
+        const blobs = copy();
+
+        // A full copy: both files arrive and are held.
+        blobs.listings([{ containerId: container, blobs: [one, two] }]);
+        expect(asked.flat()).toHaveLength(2);
+        for (const it of [one, two]) {
+            blobs.piece(
+                { blobId: it.id, containerId: container, contentType: "image/png", last: true },
+                new Uint8Array([1])
+            );
+            holds.add(contentPath(it.id));
+        }
+        expect(blobs.progress()).toMatchObject({ copied: 2, waiting: 0 });
+
+        // "Nothing": the store is cleared, so nothing is held any more.
+        wanted = false;
+        blobs.listings([{ containerId: container, blobs: [one, two] }]);
+        expect(asked.flat()).toHaveLength(2); // nothing asked for while the setting says no
+        holds.clear();
+        kept.length = 0;
+
+        // "Everything" again, and the push re-announces from `since: 0`.
+        wanted = true;
+        asked.length = 0;
+        blobs.listings([{ containerId: container, blobs: [one, two] }]);
+
+        expect(
+            asked
+                .flat()
+                .map((item) => item.blobId)
+                .sort()
+        ).toEqual([one.id, two.id].sort());
+        expect(blobs.progress().waiting).toBe(2);
+    });
+
+    /** And the listing itself is written again, so the attachment cards have something to read. */
+    it("writes the listing again on the way back", () => {
+        const blobs = copy();
+        wanted = false;
+        blobs.listings([{ containerId: container, blobs: [one] }]);
+        expect(kept).toHaveLength(0);
+
+        wanted = true;
+        blobs.listings([{ containerId: container, blobs: [one] }]);
+        expect(kept.map((k) => k.path)).toContain(url("containerBlobs", { id: container }));
+    });
+});

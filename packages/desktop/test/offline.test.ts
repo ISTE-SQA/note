@@ -210,6 +210,29 @@ describe("reading with no server", () => {
     });
 });
 
+describe("turning the copy off and on again", () => {
+    /**
+     * **The watermarks go with the contents**, which is what makes switching back to "Everything" a
+     * *full* copy rather than a no-op.
+     *
+     * Both live in `meta` (see `store/watermarks.ts`), and both are claims about what the copy holds.
+     * Left behind after a `clear()` they would tell the next push it had already delivered everything
+     * — so the server would announce no listings, the file queue would stay empty, and somebody who
+     * had just asked for everything again would watch nothing happen.
+     */
+    it("drops the watermarks when the setting says nothing", async () => {
+        await ask("/api/containers/roots");
+        store.setMeta("push.watermark", "4242");
+        expect(store.meta("push.watermark")).toBe("4242");
+        expect(store.size().rows).toBeGreaterThan(0);
+
+        store.enforce({ mode: "nothing" });
+
+        expect(store.meta("push.watermark")).toBeUndefined();
+        expect(store.size().rows).toBe(0);
+    });
+});
+
 describe("what the copy costs", () => {
     it("drops the least recently used until it fits", async () => {
         for (const id of ["a", "b", "c"]) {

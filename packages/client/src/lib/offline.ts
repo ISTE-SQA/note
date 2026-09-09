@@ -281,6 +281,15 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             // wrong once already: a field added to the IPC answer and to the type, and not to this
             // literal, reached the panel as `undefined` and drew the older-app sentence on an app
             // that had just sent it.
+            //
+            // **And then it happened again, to `files`.** ADR 0140 added it to the IPC answer and to
+            // both types, and not to this literal, so every app reported its file queue and every
+            // panel dropped it on the floor here — the "Files: N still to come" line never rendered
+            // once, and neither did the bar that replaced it. The warning above was written about
+            // `shell` by somebody who had just fixed exactly this, which is as loud as a comment can
+            // be. A field is not plumbed through until something *reads it back out* of the state:
+            // see `copy-plumbing.test.ts`, which is that check rather than another comment.
+            ...(answer.files && { files: answer.files }),
             ...(answer.shell && { shell: answer.shell })
         };
         return undefined;
@@ -483,12 +492,26 @@ function stageOf(progress: BackfillProgress): CopyStage {
 function barsFor(
     progress: BackfillProgress,
     files: FileCopyProgress | undefined,
-    stage: CopyStage
+    /**
+     * The **rows'** own stage, never the combined one.
+     *
+     * Passing the combined stage put a containers bar at 100% under "the containers are all here,
+     * the files are still coming" — the rows were done and the combined stage said `copying` on the
+     * files' behalf. Each bar answers to its own queue; that is the whole point of there being two.
+     */
+    rowsStage: CopyStage
 ): CopyBar[] {
     const bars: CopyBar[] = [];
-    const rowsMoving = stage === "starting" || stage === "copying" || stage === "waiting";
+    const rowsMoving = rowsStage === "starting" || rowsStage === "copying" || rowsStage === "waiting";
     const rowsTotal = Math.max(progress.discovered, progress.containers);
-    if (rowsMoving && rowsTotal > 0 && progress.containers < rowsTotal) {
+    /*
+     * `containers < rowsTotal` was also required here, and it made the bar **disappear** for as long
+     * as the two numbers agreed — which they do constantly during a walk that discovers as it goes,
+     * and always at the moment a level finishes. A bar that blinks out mid-copy reads as a copy that
+     * stopped. `rowsMoving` is already false once the pass is done, which is the case that condition
+     * was reaching for.
+     */
+    if (rowsMoving && rowsTotal > 0) {
         bars.push({
             kind: "containers",
             label: "Containers",
@@ -532,10 +555,46 @@ export function describeCopy(
     progress: BackfillProgress | undefined,
     options: { files?: FileCopyProgress; now?: number } = {}
 ): CopyStatus | undefined {
-    if (!progress) {
-        return undefined;
-    }
     const { files, now = Date.now() } = options;
+    if (!progress) {
+        /*
+         * **No walk to report on, which is not the same as nothing happening.**
+         *
+         * The rows arrive over the container push (ADR 0137) on a machine that has never run a walk,
+         * so `backfill` is null there while files are streaming in over the same socket. Returning
+         * `undefined` for that hid the file queue behind the absence of the *other* queue — the panel
+         * drew nothing at all, which is what a copy that is doing nothing also looks like.
+         */
+        if (!files || (files.waiting === 0 && files.copied === 0)) {
+            return undefined;
+        }
+        const idle: BackfillProgress = {
+            state: "idle",
+            containers: 0,
+            discovered: 0,
+            requests: 0,
+            skipped: 0,
+            bytes: 0
+        };
+        const size = files.bytes > 0 ? `, ${formatBytes(files.bytes)}` : "";
+        return files.waiting > 0
+            ? {
+                  stage: "copying",
+                  bars: barsFor(idle, files, "copying"),
+                  moving: true,
+                  label: "copying files",
+                  headline: `Copying files — ${files.waiting} still to come.`,
+                  detail: `${files.copied} on this machine${size}.`
+              }
+            : {
+                  stage: "done",
+                  bars: [],
+                  moving: false,
+                  label: "up to date",
+                  headline: "Finished — the files this connection asked for are all on this machine.",
+                  detail: `${files.copied} ${files.copied === 1 ? "file" : "files"}${size}.`
+              };
+    }
     const rows = stageOf(progress);
     /*
      * **The files can hold the whole copy open.** A pass whose rows are done is not a copy that is
@@ -546,7 +605,7 @@ export function describeCopy(
     const stage: CopyStage = rows === "done" && filesLeft > 0 ? "copying" : rows;
     const copied = `${progress.containers} ${progress.containers === 1 ? "container" : "containers"}`;
     const size = progress.bytes > 0 ? `, ${formatBytes(progress.bytes)}` : "";
-    const bars = barsFor(progress, files, stage);
+    const bars = barsFor(progress, files, rows);
 
     switch (stage) {
         case "never":

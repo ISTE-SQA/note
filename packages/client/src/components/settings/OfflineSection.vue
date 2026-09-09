@@ -120,10 +120,21 @@ const backfill = computed(() => offlineState.value?.backfill ?? undefined);
  * 0130) — the shell is refused by anything older — but the shape they protected against is worth
  * remembering: it shipped once as `0 of NaN` above a full bar.
  */
+/*
+ * **Either queue is a reason to draw this section.**
+ *
+ * This used to require `backfill`, which is the *walk's* progress — so on a machine whose rows came
+ * over the container push (ADR 0137) rather than over a walk, the whole block was hidden, and the
+ * file bar inside it could not render however many files were in flight. The rows and the bytes are
+ * two queues and only one of them was allowed to open the section.
+ */
 const receiving = computed(() => {
     const progress = backfill.value;
-    if (mode.value !== "all" || !progress) {
+    if (mode.value !== "all") {
         return undefined;
+    }
+    if (!progress) {
+        return files.value && (files.value.waiting > 0 || files.value.copied > 0) ? { done: 0, bytes: 0 } : undefined;
     }
     const done = progress.containers;
     const bytes = progress.bytes;

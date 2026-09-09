@@ -765,7 +765,17 @@ const options = [
                         <span class="text-xs text-muted-foreground">{{ bar.label }}</span>
                         <span class="text-xs text-muted-foreground tabular-nums">{{ bar.count }}</span>
                     </div>
+                    <!--
+                        A real ratio when one is known, and an indeterminate stripe when it is not —
+                        never `Progress` at a made-up number. `discovered` is what the pass has heard
+                        of rather than a total (it equals `containers` for the whole of a first copy),
+                        so a bar drawn from it starts full and stays there. A bar with no denominator
+                        should show that something is moving and claim nothing else.
+                    -->
                     <Progress v-if="bar.percent !== undefined" :model-value="bar.percent" />
+                    <div v-else-if="bar.moving" class="bg-primary/20 relative h-2 w-full overflow-hidden rounded-full">
+                        <div class="note-indeterminate bg-primary absolute inset-y-0 w-1/3 rounded-full"></div>
+                    </div>
                 </div>
                 <p
                     v-if="copyStatus?.detail"
@@ -1026,3 +1036,31 @@ const options = [
         </p>
     </div>
 </template>
+
+<style scoped>
+/*
+ * The indeterminate bar. Only this template can match it, so it lives here rather than in the
+ * plugin-wide sheet (CLAUDE.md, "Where a rule lives is decided by who can match it").
+ */
+.note-indeterminate {
+    animation: note-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes note-indeterminate {
+    0% {
+        left: -35%;
+    }
+    100% {
+        left: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .note-indeterminate {
+        animation: none;
+        left: 0;
+        width: 100%;
+        opacity: 0.4;
+    }
+}
+</style>

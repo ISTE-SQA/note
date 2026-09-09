@@ -1,3 +1,4 @@
+import { CONTENTS_LIMIT } from "@note/protocol";
 import { logger } from "@/lib/logger";
 import { ref, type Ref } from "vue";
 
@@ -503,31 +504,50 @@ function barsFor(
 ): CopyBar[] {
     const bars: CopyBar[] = [];
     const rowsMoving = rowsStage === "starting" || rowsStage === "copying" || rowsStage === "waiting";
-    const rowsTotal = Math.max(progress.discovered, progress.containers);
-    /*
-     * `containers < rowsTotal` was also required here, and it made the bar **disappear** for as long
-     * as the two numbers agreed — which they do constantly during a walk that discovers as it goes,
-     * and always at the moment a level finishes. A bar that blinks out mid-copy reads as a copy that
-     * stopped. `rowsMoving` is already false once the pass is done, which is the case that condition
-     * was reaching for.
-     */
-    if (rowsMoving && rowsTotal > 0) {
+    if (rowsMoving && (progress.containers > 0 || progress.discovered > 0)) {
+        /*
+         * **`discovered` is not a total, and treating it as one draws a full bar over a copy that has
+         * barely started.**
+         *
+         * It is how many containers this pass has *heard of* — `seen.size` in the breadth-first walk,
+         * and in the first copy (ADR 0136) literally `all.length`, the same number as `containers`.
+         * So `containers of discovered` reads `10111 of 10111` for the whole of a first pass, at 100%,
+         * while it is still fetching. That is the exact picture this module exists to avoid, arrived
+         * at from the other direction: not a bar left full at the end, but one that starts full.
+         *
+         * A ratio is drawn only when something is genuinely known to be ahead. Otherwise the count is
+         * the honest report and the bar is indeterminate — motion, without a claim about how much is
+         * left.
+         */
+        const ahead = progress.discovered > progress.containers;
         bars.push({
             kind: "containers",
             label: "Containers",
-            count: `${progress.containers} of ${rowsTotal}`,
-            percent: Math.min(100, Math.round((progress.containers / rowsTotal) * 100)),
+            count: ahead ? `${progress.containers} of ${progress.discovered}` : `${progress.containers} copied`,
+            ...(ahead && {
+                percent: Math.min(100, Math.round((progress.containers / progress.discovered) * 100))
+            }),
             moving: true
         });
     }
-    if (files && files.waiting > 0) {
+    /*
+     * **`waiting` is a queue depth, not a remaining count**, so it is legitimately zero in the middle
+     * of the copy — every time the queue drains before the next batch of listings arrives. Hanging
+     * the row's existence on it made the files bar blink out repeatedly and then vanish for good,
+     * which is what it looked like from outside: "the progress bar of the files disappeared".
+     *
+     * The row now stays for as long as this connection has anything to say about files, and it is the
+     * *bar* that goes when there is nothing outstanding — a count with no bar claims nothing about
+     * what is left, which is right, because at that moment nothing is known to be.
+     */
+    if (files && (files.waiting > 0 || files.copied > 0)) {
         const total = files.copied + files.waiting;
         bars.push({
             kind: "files",
             label: "Files",
-            count: `${files.copied} of ${total}`,
-            percent: Math.min(100, Math.round((files.copied / total) * 100)),
-            moving: true
+            count: files.waiting > 0 ? `${files.copied} of ${total}` : `${files.copied} here`,
+            ...(files.waiting > 0 && { percent: Math.min(100, Math.round((files.copied / total) * 100)) }),
+            moving: files.waiting > 0
         });
     }
     return bars;
@@ -648,7 +668,16 @@ export function describeCopy(
                     detail: "A file that has not arrived cannot be opened offline yet; the rest can."
                 };
             }
-            const at = progress.current?.title ? ` Now at “${progress.current.title}”.` : "";
+            /*
+             * **A batch, not a container.** The walk reports `chunk[0]` of a chunk of up to
+             * `CONTENTS_LIMIT`, and then spends that chunk's whole cost — children, text projections,
+             * blob bytes and documents for all hundred — before the name changes. Said as "Now at
+             * X" it reads as one container taking twenty seconds, and the honest version of that
+             * sentence is the one that mentions the other ninety-nine.
+             */
+            const at = progress.current?.title
+                ? ` Now on a batch of up to ${CONTENTS_LIMIT}, from “${progress.current.title}”.`
+                : "";
             return {
                 stage,
                 bars,
@@ -688,7 +717,8 @@ export function describeCopy(
             if (!files) {
                 return {
                     stage,
-                    bars,
+                    // A finished copy is a sentence. See `barsFor`.
+                    bars: [],
                     moving: false,
                     label: "up to date",
                     headline:
@@ -700,7 +730,7 @@ export function describeCopy(
                 files.copied > 0 ? ` ${files.copied} ${files.copied === 1 ? "file" : "files"} came with them.` : "";
             return {
                 stage,
-                bars,
+                bars: [],
                 moving: false,
                 label: "up to date",
                 headline: "Finished — everything this account can read is on this machine, files and all.",

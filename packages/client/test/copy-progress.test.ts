@@ -189,3 +189,63 @@ describe("the copy is both halves", () => {
         expect(status?.detail).toMatch(/too old to say whether their files came/);
     });
 });
+
+/**
+ * The two states that were reported as "wtf" on 2026-09-09, from a real first copy.
+ *
+ * Both came from treating an instantaneous number as a total: `discovered` as "how many there are",
+ * and `waiting` as "how many are left". Neither is that.
+ */
+describe("numbers that are not totals", () => {
+    it("does not draw a full bar over a first copy that has barely started", () => {
+        // Exactly what `Backfill.initial` reports (ADR 0136): both counters are `all.length`.
+        const status = describeCopy({
+            ...idle,
+            state: "running",
+            phase: "walking",
+            containers: 10_111,
+            discovered: 10_111
+        });
+        const rows = status?.bars.find((bar) => bar.kind === "containers");
+        expect(rows).toBeDefined();
+        // No denominator is known, so no ratio is claimed — and certainly not 100%.
+        expect(rows?.percent).toBeUndefined();
+        expect(rows?.count).toBe("10111 copied");
+    });
+
+    it("draws a ratio once something is genuinely known to be ahead", () => {
+        const status = describeCopy({ ...idle, state: "running", containers: 30, discovered: 120 });
+        const rows = status?.bars.find((bar) => bar.kind === "containers");
+        expect(rows?.count).toBe("30 of 120");
+        expect(rows?.percent).toBe(25);
+    });
+
+    /**
+     * `waiting` is a queue depth. It is zero every time the queue drains before the next batch of
+     * listings arrives, and hanging the row on it made the files bar blink out and then vanish.
+     */
+    it("keeps the files row when the queue is momentarily empty mid-copy", () => {
+        const status = describeCopy(
+            { ...idle, state: "running", containers: 30, discovered: 120 },
+            { files: { copied: 852, waiting: 0, bytes: 9_000_000 } }
+        );
+        const filesBar = status?.bars.find((bar) => bar.kind === "files");
+        expect(filesBar).toBeDefined();
+        expect(filesBar?.count).toBe("852 here");
+        // A count, and no bar: nothing is known to be outstanding, so nothing is claimed about it.
+        expect(filesBar?.percent).toBeUndefined();
+    });
+
+    it("says the walk is on a batch, not on one container that is taking twenty seconds", () => {
+        const status = describeCopy({
+            ...idle,
+            state: "running",
+            phase: "walking",
+            containers: 200,
+            discovered: 900,
+            current: { id: "d", title: "Delta" }
+        });
+        expect(status?.detail).toContain("batch");
+        expect(status?.detail).toContain("Delta");
+    });
+});

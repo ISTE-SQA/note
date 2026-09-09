@@ -2,6 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, the file progress never reached the panel, and had not since ADR 0140.**
+
+Reported as "I did not see any progress for the blob download, and there was no progress bar at all".
+Three causes, and the first makes the other two invisible.
+
+`apply()` in `lib/offline.ts` builds `offlineState` by listing the IPC answer's fields **by hand**,
+and `files` was never added to that literal. So every app has reported its file queue since ADR 0140
+and the shell has dropped it every time: the "Files: N still to come" line that ADR added never
+rendered once, and neither did the two-bar UI built on it. The comment beside that literal warns
+about this having already happened to `shell`. `packages/client/test/copy-plumbing.test.ts` is the
+check that a comment was not — it reads the field back out of the state instead of handing it to the
+function that formats it, which is what all fifteen green `copy-progress` tests were doing.
+
+Two more, found while proving the first: the section was gated on `backfill`, the **walk's** progress,
+so a machine whose rows came over the container push had the whole block hidden while files streamed
+in; and the containers bar took the _combined_ stage, so a finished row queue drew a bar at 100%
+under "the containers are all here, the files are still coming".
+
+Verified in Chromium against a stubbed `window.note`, because the symptom is "nothing is drawn" and
+no unit test can see that: the files bar now draws at `translateX(-735.3)` of a 774px track — 5%, for
+40 of 852 — where before it was absent and the panel said "this app is too old to say whether their
+files came too" on an app that had just said so.
+
+**This half is the shell**, so it reaches every installed app on its next launch with no installer.
+
 **2026-09-09, win-x64 1.0.0 republished with the offline fixes in it.**
 
 The main-process half of the fixes below reaches nobody without an installer, so one was built and

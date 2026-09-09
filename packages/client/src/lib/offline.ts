@@ -27,9 +27,25 @@ export type OfflinePolicy =
  */
 export interface BackfillProgress {
     state: "idle" | "running" | "waiting" | "done" | "failed";
-    /** Containers finished, and containers known about: the two halves of the bar. */
+    /** Containers this pass has finished with — the numerator. */
     containers: number;
+    /**
+     * Containers it has heard of. **Not a denominator**: on a first copy it is the same number as
+     * {@link containers}, which is why a bar built on it read `10111 of 10111` while still fetching.
+     */
     discovered: number;
+    /**
+     * **How many containers this account can read** — the denominator, from the server.
+     *
+     * The count of `readableSet`, which `firstCopy` materialises anyway to take a page from it, so it
+     * is free and it is the size of the whole job rather than of the part already done. It reaches
+     * the panel from whichever half of the copy heard it first (the walk's route, or the push's
+     * frames); the app reconciles them so this is one number.
+     *
+     * **Absent means the app or the server is older than the field**, and absent is not zero: a copy
+     * whose size is unknown must not draw as a copy of nothing.
+     */
+    total?: number;
     requests: number;
     skipped: number;
     bytes: number;
@@ -522,16 +538,31 @@ function barsFor(
          * knows the real total (`readableSet` has it on every page of `firstCopy`) and does not send
          * it, which is the only thing that would make this a percentage.
          */
-        const ahead = progress.discovered > progress.containers;
+        /*
+         * **`total` when the server said one, and only then a real bar.**
+         *
+         * `discovered` is the fallback and a poor one — it counts what has been heard of, so on a
+         * first copy it equals `containers` and the bar reads `N of N` from the first page. It is
+         * still used when it is genuinely ahead (a walk mid-frontier knows something about what is
+         * left); otherwise the count is the honest report and no track is drawn.
+         */
+        const denominator =
+            progress.total !== undefined && progress.total >= progress.containers
+                ? progress.total
+                : progress.discovered > progress.containers
+                  ? progress.discovered
+                  : undefined;
         bars.push({
             kind: "containers",
             label: "Containers",
-            count: ahead
-                ? `${progress.containers} of ${progress.discovered}`
-                : `${progress.containers} copied so far`,
-            ...(ahead && {
-                percent: Math.min(100, Math.round((progress.containers / progress.discovered) * 100))
-            }),
+            count:
+                denominator === undefined
+                    ? `${progress.containers} copied so far`
+                    : `${progress.containers} of ${denominator}`,
+            ...(denominator !== undefined &&
+                denominator > 0 && {
+                    percent: Math.min(100, Math.round((progress.containers / denominator) * 100))
+                }),
             moving: true
         });
     }

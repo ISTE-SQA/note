@@ -199,6 +199,36 @@ describe("the copy is both halves", () => {
  * and `waiting` as "how many are left". Neither is that.
  */
 describe("numbers that are not totals", () => {
+    it("draws a real bar from the server's total", () => {
+        // 10111 rows in, and the server has said the account can read 40000. The first number this
+        // panel has ever had that is not a count of what already happened.
+        const status = describeCopy({
+            ...idle,
+            state: "running",
+            phase: "walking",
+            containers: 10_111,
+            discovered: 10_111,
+            total: 40_000
+        });
+        const rows = status?.bars.find((bar) => bar.kind === "containers");
+        expect(rows?.count).toBe("10111 of 40000");
+        expect(rows?.percent).toBe(25);
+    });
+
+    it("prefers the total over `discovered`, which is only what has been heard of", () => {
+        const status = describeCopy({
+            ...idle,
+            state: "running",
+            containers: 100,
+            discovered: 120,
+            total: 1000
+        });
+        expect(status?.bars.find((bar) => bar.kind === "containers")).toMatchObject({
+            count: "100 of 1000",
+            percent: 10
+        });
+    });
+
     it("does not draw a full bar over a first copy that has barely started", () => {
         // Exactly what `Backfill.initial` reports (ADR 0136): both counters are `all.length`.
         const status = describeCopy({

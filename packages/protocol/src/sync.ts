@@ -207,6 +207,17 @@ export const syncContainersSchema = z.object({
      */
     watermark: z.number().int(),
     /**
+     * **How many containers this reader can read**, in total — the denominator for a first copy.
+     *
+     * Sent while the push is still catching a reader up, which is the only time anything is waiting
+     * on it. Absent once `complete` has been true: a later frame is somebody else's edit arriving,
+     * and there is nothing to be a fraction of.
+     *
+     * The same number `firstCopySchema.total` carries, from the same place, because the two paths
+     * fill the same copy and a person watching should not be able to tell which one is running.
+     */
+    total: z.number().int().nonnegative().optional(),
+    /**
      * False while the server is still catching this reader up, true once it is level.
      *
      * A client uses it to know when its copy is usable as a whole rather than in part — the desktop's

@@ -454,6 +454,45 @@ describe("the feed", () => {
  * mostly comparisons against `filterReadable`.
  */
 describe("the first copy", () => {
+    /**
+     * The denominator a copy in progress otherwise does not have (2026-09-09).
+     *
+     * Every other number on a first copy counts what has already arrived, so a progress bar built
+     * from them reads `N of N` from the first page. This is the size of the job, and it is free:
+     * `readableSet` is materialised in full to take a page out of it.
+     */
+    it("says how many containers the reader can read, and counts the same set the pages come from", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        await folder(root.id, "one");
+        await folder(root.id, "two");
+
+        // A page small enough to force paging, so the total cannot be "what happened to be on this page".
+        const first = await feed.firstCopy(owner.id, undefined, 1);
+        expect(first.total).toBeGreaterThanOrEqual(3);
+        expect(first.rows.length).toBe(1);
+        expect(first.nextCursor).not.toBeNull();
+
+        // Walk the whole thing and count: the total is the size of the set the pages are slices of.
+        let seen = first.rows.length;
+        let after = first.nextCursor ?? undefined;
+        while (after) {
+            const page = await feed.firstCopy(owner.id, after, 1);
+            expect(page.total).toBe(first.total);
+            seen += page.rows.length;
+            after = page.nextCursor ?? undefined;
+        }
+        expect(seen).toBe(first.total);
+    });
+
+    it("is a total about the reader, not about the instance", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        await folder(root.id, "mine");
+
+        const ours = await feed.firstCopy(owner.id, undefined, 500);
+        const theirs = await feed.firstCopy(stranger.id, undefined, 500);
+        expect(ours.total).toBeGreaterThan(theirs.total ?? 0);
+    });
+
     it("is scoped to the reader, and a stranger's copy holds none of it", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const mine = await folder(root.id, "mine");

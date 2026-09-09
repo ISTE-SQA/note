@@ -478,6 +478,20 @@ export class ChangeFeed {
              */
             references,
             nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+            /*
+             * **The denominator, from the set this page was sliced out of.**
+             *
+             * `readableSet` is materialised in full to take a page from it, so its length is the
+             * count of everything this reader can read and costs nothing to report. Without it a copy
+             * has only numbers that count what has already arrived, and a progress bar built on those
+             * reads `N of N` from the first page — which is what it did.
+             *
+             * The *unfiltered* length on purpose: `rows` above drops anything whose grant was revoked
+             * mid-copy, and a total that shrank as pages went by would make a bar go backwards. It is
+             * the size of the job as it was understood when the copy began, which is what somebody
+             * watching a bar is being told.
+             */
+            total: readable.length,
             now
         };
     }

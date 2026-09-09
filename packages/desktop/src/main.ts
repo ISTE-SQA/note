@@ -10,7 +10,7 @@ import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { url } from "@note/protocol";
-import { Backfill } from "./store/backfill.js";
+import { Backfill, type BackfillProgress } from "./store/backfill.js";
 import { pushSince, rememberPush } from "./store/watermarks.js";
 import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
@@ -85,6 +85,16 @@ let database: LocalDatabase | undefined;
 let projection: Projection | undefined;
 let model: ContainerModel | undefined;
 let blobCopy: BlobCopy | undefined;
+/**
+ * The denominator the **push** learned, kept because the walk may never learn one of its own.
+ *
+ * Both paths fill the same copy and a person watching a bar should not be able to tell which is
+ * running, so whichever hears the number first reports it. The walk's own is preferred when it has
+ * one — it comes from the same place — and this is what covers a copy the push filled.
+ *
+ * Cleared with the copy it describes: it is a fact about one account's set of readable containers.
+ */
+let pushTotal: number | undefined;
 
 /** {@link forgetOne}, against this process's copy. See `store/forget.ts` for what it drops and why. */
 function forgetContainer(containerId: string): void {
@@ -227,6 +237,22 @@ async function start(): Promise<void> {
 }
 
 /** Where one account's copy lives: its own directory, so that opening one never touches another. */
+/**
+ * The walk's progress, with a denominator from whichever half of the copy knows one.
+ *
+ * The walk learns it from `firstCopy` and the push from its own frames; they are the same number
+ * from the same place (`readableSet`), and a copy filled by one should not report differently from a
+ * copy filled by the other. Absent from both against a server too old to send it, and absent stays
+ * absent — a shell that is handed a zero draws a copy of nothing.
+ */
+function withTotal(
+    progress: BackfillProgress,
+    completedAt: string | undefined
+): BackfillProgress & { completedAt: string | undefined } {
+    const total = progress.total ?? pushTotal;
+    return { ...progress, ...(total !== undefined && { total }), completedAt };
+}
+
 function copyDirectory(userData: string, accountId: string): string {
     return join(userData, "local", "accounts", accountId);
 }
@@ -358,6 +384,9 @@ function openCopy(account: { id: string; email: string }): void {
         containers: {
             since: () => pushSince(openedStore),
             apply: async (batch) => {
+                if (typeof batch.total === "number") {
+                    pushTotal = batch.total;
+                }
                 await projection?.apply(batch.rows.filter((row) => !row.deletedAt));
                 for (const row of batch.rows) {
                     // Truthiness, not `!== null`: a row is in the trash when it says so, and a field
@@ -583,6 +612,8 @@ function openCopy(account: { id: string; email: string }): void {
  * step that cannot finish synchronously; `will-quit` holds the quit for it.
  */
 function closeCopy(): Promise<void> | undefined {
+    // The denominator belongs to the account whose copy this was.
+    pushTotal = undefined;
     origin?.detachCopy();
     clearInterval(backfilling);
     clearInterval(copyingPlugins);
@@ -1003,7 +1034,7 @@ function registerHandlers(): void {
             others: otherCopies(app.getPath("userData")),
             // What the copy is doing about it, so "Everything" is visibly a thing that happens
             // rather than a checkbox that goes quiet.
-            backfill: backfill ? { ...backfill.progress(), completedAt: backfill.completedAt() } : null,
+            backfill: backfill ? withTotal(backfill.progress(), backfill.completedAt()) : null,
             // And the plugins' own code, which is the half that decides whether what was copied can
             // be *opened* with no server (ADR 0105).
             plugins: pluginAssets ? pluginAssets.progress() : null,

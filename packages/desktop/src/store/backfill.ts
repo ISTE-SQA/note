@@ -115,8 +115,24 @@ export interface BackfillProgress {
     state: "idle" | "running" | "waiting" | "done" | "failed";
     /** Containers the walk has finished with — the numerator of the bar. */
     containers: number;
-    /** Containers it knows exist: the finished ones plus everything still queued. The denominator. */
+    /**
+     * Containers it knows exist: the finished ones plus everything still queued.
+     *
+     * **Not a denominator, whatever it looks like.** It counts what this pass has *heard of*, so on a
+     * first copy it is the same number as {@link containers} and a bar built on it reads `N of N`
+     * from the first page. {@link total} is the denominator; this is kept because it is the only
+     * thing a walk that is still discovering can say about what is ahead of it.
+     */
     discovered: number;
+    /**
+     * **How many containers this account can read** — the real denominator, from the server.
+     *
+     * `readableSet` is materialised in full on every page of `firstCopy` in order to slice one out of
+     * it, so its length costs nothing and is the size of the whole job. Absent against a server too
+     * old to send it, and absent has to stay different from zero: a copy of nothing and a copy whose
+     * size is unknown are not the same picture.
+     */
+    total?: number;
     /** Requests it has made — a request it skipped because the copy holds it is not one. */
     requests: number;
     /** Paths it skipped because the copy already had them, fresh. */
@@ -864,6 +880,8 @@ export class Backfill {
                 ...this.progressState,
                 containers: all.length,
                 discovered: all.length,
+                // The one number here that is not a count of what has already happened.
+                ...(typeof answer.total === "number" && { total: answer.total }),
                 ...(answer.rows[0] && {
                     current: {
                         id: answer.rows[0].id,

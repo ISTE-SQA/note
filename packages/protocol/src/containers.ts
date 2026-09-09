@@ -1083,6 +1083,22 @@ export const firstCopySchema = z.object({
     /** Present when more remain; pass it back as `after`. */
     nextCursor: idSchema.nullable(),
     /**
+     * **How many containers this reader can read**, in total, as of this page.
+     *
+     * The denominator, and the only one there is. A copy in progress otherwise has two numbers that
+     * both count what has already happened — how many rows have arrived, and how many the pass has
+     * heard of — and no way to say how much is left; a progress bar built on either reads `N of N`
+     * from the first page onwards, because on a first copy they are the same number.
+     *
+     * Free to compute: `readableSet` is materialised in full on every page in order to slice one out
+     * of it, so this is the length of a list already in hand.
+     *
+     * Optional because a client may be talking to a server older than this field, and absent has to
+     * stay distinguishable from zero — a reader that treats a missing total as "none" draws a copy of
+     * nothing.
+     */
+    total: z.number().int().nonnegative().optional(),
+    /**
      * The clock as it stood when this page was answered, over committed rows only — the same value
      * {@link changesSchema.now} carries, and it is here on **every** page for one reason.
      *

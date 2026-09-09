@@ -1329,6 +1329,56 @@ describe("the first copy", () => {
         return map;
     }
 
+    /**
+     * The denominator (2026-09-09). Everything this pass reports is otherwise a count of what has
+     * already happened — `containers` and `discovered` are the *same number* on a first copy — so a
+     * bar built from them read `N of N` from the first page while it was still fetching. The server
+     * has the real total in hand on every page (`readableSet` is materialised to slice one out of
+     * it); this is that number arriving.
+     */
+    it("reports the server's total as the denominator", async () => {
+        const map = server();
+        map.set("/api/containers/all?limit=1000", { rows, nextCursor: null, now: 900, total: 40_000 });
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                const value = map.get(path);
+                return { status: 200, body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value)) };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async () => {},
+            store: { meta: () => undefined, setMeta: () => {} },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().total).toBe(40_000);
+        // And it stays distinct from the two counts, which agree with each other and say nothing
+        // about what is left.
+        expect(backfill.progress().containers).toBe(rows.length);
+    });
+
+    /** A server too old to send one leaves it absent — which must not read as a total of zero. */
+    it("leaves the total absent when the server does not send one", async () => {
+        const map = withFirstCopy();
+        const backfill = new Backfill({
+            ...fetching(async (path) => {
+                const value = map.get(path);
+                return { status: 200, body: Buffer.from(value === undefined ? "{}" : JSON.stringify(value)) };
+            }),
+            held: () => undefined,
+            keep: () => {},
+            levelsKnown: async () => {},
+            store: { meta: () => undefined, setMeta: () => {} },
+            log
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().total).toBeUndefined();
+    });
+
     it("takes the whole readable set without listing a single level", async () => {
         const asked: string[] = [];
         const map = withFirstCopy();

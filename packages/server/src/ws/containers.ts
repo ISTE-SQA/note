@@ -266,6 +266,9 @@ export class ContainerPush {
                         // which frame carried them, so splitting them would be work for nothing.
                         ...(index === 0 && { references: page.references }),
                         watermark,
+                        // The denominator, on every frame of the copy — a receiver that joined late,
+                        // or dropped and resumed, still knows the size of the job it is watching.
+                        ...(page.total !== undefined && { total: page.total }),
                         complete: last && lastOfPage
                     })
                 );
@@ -278,7 +281,15 @@ export class ContainerPush {
             // A page with nothing in it still has to be answered, or a reader with nothing readable
             // waits for a `complete` that never comes.
             if (page.rows.length === 0) {
-                connection.sendRaw(this.frame({ rows: [], references: page.references, watermark, complete: last }));
+                connection.sendRaw(
+                    this.frame({
+                        rows: [],
+                        references: page.references,
+                        watermark,
+                        ...(page.total !== undefined && { total: page.total }),
+                        complete: last
+                    })
+                );
             }
             /*
              * And what those containers hold (ADR 0140) — a page at a time, behind the rows.

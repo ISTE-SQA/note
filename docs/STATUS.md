@@ -2,6 +2,47 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10, win-x64 1.0.4: the copy is 3,900 containers a second (ADR 0146, 0147).**
+
+Asked for more, and there was more — measured with a V8 CPU profile and route-by-route attribution
+rather than guessed. Four things, in the order they were the bottleneck:
+
+- **`GET /api/containers/blobs`** was the last route paying per container: sixteen concurrent
+  `listForContainer` calls at a time, each a permission walk to the root and a join. The batched form
+  already existed for the socket push (ADR 0140), whose comment said a route "making requests over a
+  network" was right to pay the per-item cost. **338ms → 6ms** for a hundred containers. The push and
+  the route need opposite meanings for absence, so the shared query is private: `listForContainers`
+  omits a container that references nothing, `listEachContainer` keeps the empty list, because the
+  copy stores that under the container's own URL and would otherwise ask again every pass.
+- **A commit per cached write.** `node:sqlite` is synchronous, so this was not merely time spent, it
+  was the app not doing anything else: 30,703 writes, 4,244ms. Grouped into one transaction per turn
+  of the event loop → 1,549ms (ADR 0147).
+- **The key re-derived on every seal.** `createCipheriv` makes a `KeyObject` out of raw bytes each
+  call, 60,000 times a copy: 1,549 → 710ms.
+- **`match` splitting two hundred route patterns per call**, 30,000 times — 5% of the client process.
+  Prepared once, bucketed by method. Pooled nonces took the writes to 584ms.
+
+The copy of the 10,111-container account, end to end with a real store and index: **2.7s, about 3,900
+a second.** It was 14.5s and 690/s at the start of the day, and 90s and 112/s before any of this.
+
+`Note Setup 1.0.4.exe`, 130,662,647 bytes, sha512 `5O7/H/HW…`, `nativeContract` 3. Cleared
+`dist/desktop`, checked inside the artefact both ways — the asar carries `this.grouping`,
+`createSecretKey`, `noncePool`, the statement cache and `byMethod`, and has lost
+`randomBytes(nonceBytes)` and `createCipheriv(algorithm, this.key`. Feed against disk, byte-identical
+download through 4242, token revoked.
+
+Everything green: desktop 341, client+protocol 488, server 698 (2 skipped), typecheck, lint, format.
+`test:offline` 23 of 24 — the same "keeps the new row across a reload" as yesterday, which passes on
+its own and fails in a full run because **Home now has more top-level rows than the virtual list
+mounts** (38 in the DOM, the newest fixture below the window). That is the accumulation this file
+describes further down, and it is now permanent rather than intermittent: the instance's Home level
+wants clearing, or that spec wants a fixture that does not sort last.
+
+**Where the time goes now**, for whoever picks this up: `/api/blobs/:id/content` and
+`/api/blobs/:id/source`, one request per blob each. Pricing `source` out of a copy on this instance
+changed nothing measurable — there are 81 file containers — so it is left alone, but on a file-heavy
+instance it is one request per file per copy and the same defect class ADR 0146 is about.
+
 **2026-09-10, no release needed: the batched reads batch their lookups (ADR 0146).**
 
 The entry below made the copy six times faster and turned the question into "what is the bottleneck

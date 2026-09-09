@@ -186,3 +186,4 @@ Nothing outstanding.
 | [0144](0144-a-copy-in-progress-has-a-denominator.md)                       | A copy in progress has a denominator                                                                     | accepted   |
 | [0145](0145-a-first-copy-is-a-pipeline.md)                                 | A first copy is a pipeline                                                                               | accepted   |
 | [0146](0146-a-batched-read-batches-its-lookups.md)                         | A batched read batches its lookups                                                                       | accepted   |
+| [0147](0147-a-cached-write-costs-a-commit.md)                              | A cached write costs a commit                                                                            | accepted   |

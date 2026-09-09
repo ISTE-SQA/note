@@ -2,6 +2,57 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, win-x64 1.0.3: the first copy is a pipeline (ADR 0145), and the files bar stays.**
+
+The denominator above showed the rate, and the rate was **112 containers a second** — "why is copying
+the containers so slow… in the end I need performance to be able to sync hundreds of thousands of
+containers". Nothing was broken; the shape was wrong in three places, and none of them is visible in
+any one method.
+
+`copyEverything` paged the whole readable set into an array and _then_ fetched bodies for it, so the
+bar sat at zero for the whole of the paging (a second on ten thousand containers, a minute and a half
+on a hundred thousand — the other half of the same report, "the copying containers for a while did
+show no progress"). A chunk's four requests were awaited one after the next, one chunk at a time:
+measured per thousand containers, 5.3s of texts + 0.5s of blob listings + 2.7s of content snapshots +
+0.5s of tree snapshots = 8.9s, which is exactly the 112/s that was reported. And every projected row
+was its own round trip to PGlite — five per container on a first copy, plus `markManyListed`, which
+`copyEverything` calls once with _every id in the copy_.
+
+It is now a producer, a bounded queue and eight consumers: a page's bodies are fetched while the next
+page is being listed, a chunk's four requests go out together, and the projection writes two hundred
+rows per statement (a batch the database refuses is retried row by row, so the per-row error handling
+is unchanged). Measured end to end on the same box — the real `Backfill`, the development instance's
+10,111 readable containers, a real store and index underneath:
+
+|                                 | containers/second | 10,111 containers |
+| ------------------------------- | ----------------- | ----------------- |
+| before                          | 112               | ~90s              |
+| pipelined, requests in parallel | 493               | 20.5s             |
+| and projection writes batched   | **708**           | **14.3s**         |
+
+Six times faster; a hundred thousand containers is about two and a half minutes. The extrapolation to
+three hundred thousand is an extrapolation — the largest account this repo can measure holds 16,733 —
+and ADR 0145 says what to watch when somebody has one that large.
+
+**And the files bar stays for the whole sync**, which was reported again: "the files progress bar
+still disappeared, even though the copying the contents is still doing sth". `waiting` is a queue
+depth, so it is legitimately zero whenever the queue drains, and dropping the _track_ on that was the
+same mistake as dropping the row. A drained queue is genuinely 100% of what the file copy knows
+about, so it is drawn that way and the count says what stops it meaning "done": "105 here — more come
+with the containers". Verified in a browser rather than in a test: both tracks drawn, the containers
+indicator at 36% of 10,111 and the files one full.
+
+`Note Setup 1.0.3.exe`, 130,659,946 bytes, sha512 `pSVgbOk7…`, `nativeContract` 3. Built on a cleared
+`dist/desktop`, checked inside the artefact in both places — the asar carries `queuedChunks`, `class
+Signal`, `rowsPerStatement` and the `uuid[]` cast, and has lost `all.push(...answer.rows)`;
+`resources/shell` carries "a few batches of up to" and "more come with the containers" and has lost
+"Now on a batch of up to". Feed against disk, byte-identical download through 4242, token revoked.
+
+`test:offline` was 23 of 24: "keeps the new row across a reload" failed on `expand` not finding the
+_fixture root_ after a reload, and passes on its own. That is the accumulation flake this file
+describes two entries down — the sidebar is a virtual list and the fixtures pile up — not this
+change, which does not run in that suite's copy path.
+
 **2026-09-09, win-x64 1.0.2: the copy has a denominator (ADR 0144).**
 
 Everything the panel reported counted what had already happened, and on a first copy `containers` and

@@ -180,3 +180,8 @@ Nothing outstanding.
 | [0138](0138-a-write-is-a-frame.md)                                         | A write is a frame                                                                                       | accepted   |
 | [0139](0139-a-read-costs-what-you-can-see.md)                              | A read costs what you can see                                                                            | accepted   |
 | [0140](0140-files-ride-the-same-socket.md)                                 | Files ride the same socket as the rows                                                                   | accepted   |
+| [0141](0141-the-shell-reads-its-own-copy.md)                               | The shell reads its own copy                                                                             | accepted   |
+| [0142](0142-the-embed-graph-rides-the-copy.md)                             | The embed graph rides the copy, and prefetching is the client's call                                     | accepted   |
+| [0143](0143-an-offline-edit-is-durable-and-findable.md)                    | An offline edit is durable, and findable afterwards                                                      | accepted   |
+| [0144](0144-a-copy-in-progress-has-a-denominator.md)                       | A copy in progress has a denominator                                                                     | accepted   |
+| [0145](0145-a-first-copy-is-a-pipeline.md)                                 | A first copy is a pipeline                                                                               | accepted   |

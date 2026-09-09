@@ -255,18 +255,23 @@ describe("numbers that are not totals", () => {
     /**
      * `waiting` is a queue depth. It is zero every time the queue drains before the next batch of
      * listings arrives, and hanging the row on it made the files bar blink out and then vanish.
+     *
+     * **And the track goes with the row** (2026-09-09). Leaving the count and dropping the bar was
+     * the first answer to this and it was reported again the same way — "the files progress bar still
+     * disappeared, even though the copying the contents is still doing sth" — because a gap where a
+     * bar was reads as the file copy having stopped, whatever the line beside it says. The rule is
+     * that a bar goes when the sync is finished and at no other time; what stops a full one meaning
+     * "done" is the count, which says the rest come with the containers.
      */
-    it("keeps the files row when the queue is momentarily empty mid-copy", () => {
+    it("keeps the files row and its bar when the queue is momentarily empty mid-copy", () => {
         const status = describeCopy(
             { ...idle, state: "running", containers: 30, discovered: 120 },
             { files: { copied: 852, waiting: 0, bytes: 9_000_000 } }
         );
         const filesBar = status?.bars.find((bar) => bar.kind === "files");
         expect(filesBar).toBeDefined();
-        expect(filesBar?.count).toBe("852 copied so far");
-        // The row stays; the bar does not fill. A full bar here sat beside a containers row that was
-        // still working, so one sync read "finished" and "not started" at the same time.
-        expect(filesBar?.percent).toBeUndefined();
+        expect(filesBar?.count).toBe("852 here — more come with the containers");
+        expect(filesBar?.percent).toBe(100);
     });
 
     it("says the walk is on a batch, not on one container that is taking twenty seconds", () => {

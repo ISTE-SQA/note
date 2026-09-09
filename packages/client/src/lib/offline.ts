@@ -575,21 +575,28 @@ function barsFor(
      * it made the files bar blink out and then vanish, which is exactly what it looked like.
      *
      * The ratio is over what this connection *knows about*: everything it has been told to fetch,
-     * fetched. That reads 100% during a lull and drops again when the next listings land, which is
-     * true of the question it answers and, unlike an empty space, never looks like a stall.
+     * fetched. So a drained queue is genuinely 100% of the question this bar answers, and **it is
+     * drawn that way** rather than left as an empty space: the rule is that a bar goes when the sync
+     * is finished and at no other time, and a track that vanishes for the ten seconds between two
+     * batches of listings reads as the file copy having stopped. It said `105 copied so far` with
+     * nothing beside it while the containers were at 3,600 of 10,111, which is the report this is
+     * written from.
+     *
+     * The count is what stops a full bar meaning "done": while the rows are still arriving, so are
+     * the files they reference, and the line says so.
      */
     if (files && (files.waiting > 0 || files.copied > 0)) {
-        const total = files.copied + files.waiting;
+        const known = files.copied + files.waiting;
         bars.push({
             kind: "files",
             label: "Files",
-            count: files.waiting > 0 ? `${files.copied} of ${total}` : `${files.copied} copied so far`,
-            /*
-             * **Only when something is outstanding.** Filling it to 100% because the queue happened
-             * to be empty drew a full black bar beside a containers row that was still working — the
-             * two halves of one sync reading "finished" and "not started", both wrong.
-             */
-            ...(files.waiting > 0 && { percent: Math.min(100, Math.round((files.copied / total) * 100)) }),
+            count:
+                files.waiting > 0
+                    ? `${files.copied} of ${known}`
+                    : rowsMoving
+                      ? `${files.copied} here — more come with the containers`
+                      : `${files.copied} copied`,
+            percent: Math.min(100, Math.round((files.copied / Math.max(1, known)) * 100)),
             moving: files.waiting > 0
         });
     }
@@ -714,14 +721,18 @@ export function describeCopy(
                 };
             }
             /*
-             * **A batch, not a container.** The walk reports `chunk[0]` of a chunk of up to
-             * `CONTENTS_LIMIT`, and then spends that chunk's whole cost — children, text projections,
-             * blob bytes and documents for all hundred — before the name changes. Said as "Now at
-             * X" it reads as one container taking twenty seconds, and the honest version of that
-             * sentence is the one that mentions the other ninety-nine.
+             * **A batch, not a container — and now several batches at once.**
+             *
+             * The pass reports `chunk[0]` of a chunk of up to `CONTENTS_LIMIT`, and then spends that
+             * chunk's whole cost — children, text projections, blob bytes and documents for all
+             * hundred — before the name changes. Said as "Now at X" it reads as one container taking
+             * twenty seconds, and the honest version of that sentence is the one that mentions the
+             * other ninety-nine. Since the first copy fetches several chunks at a time, the one named
+             * here is the most recently started of them rather than the only one in flight, and the
+             * sentence says that too: a name that jumps about is otherwise a copy that looks lost.
              */
             const at = progress.current?.title
-                ? ` Now on a batch of up to ${CONTENTS_LIMIT}, from “${progress.current.title}”.`
+                ? ` A few batches of up to ${CONTENTS_LIMIT} at once; the latest starts at “${progress.current.title}”.`
                 : "";
             /*
              * The phase **is** the headline. It used to be "Copying from the server." with the phase

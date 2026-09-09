@@ -207,8 +207,15 @@ interface Downstream {
      * in neither. So the window is given the copy so that it can draw something, and the question
      * stays on the list for the server — which is what makes the difference arrive when there is one
      * again. This flag is only so the copy is not sent again on every rung of the retry ladder.
+     *
+     * **Which kind of answer it was decides whether it may be given again.** `"provisional"` is what
+     * a window is sent while a dial is in flight: rows to draw, and no `complete`, because the
+     * server is still coming and only it can say that word. `"final"` is what it is sent when there
+     * is no server to wait for — the copy is then the whole of the answer available and carries
+     * `complete`, or nothing would ever stop waiting. A window answered provisionally by a dial that
+     * then fails is answered again, finally, which is the one transition this exists to allow.
      */
-    answeredLocally: boolean;
+    answeredLocally: "provisional" | "final" | undefined;
 }
 
 const docKey = (containerId: string, kind: DocKind): string => `${containerId}|${kind}`;
@@ -330,7 +337,7 @@ export class SyncGateway {
             clientId: undefined,
             subscriptions: new Set(),
             wants: undefined,
-            answeredLocally: false
+            answeredLocally: undefined
         };
         this.windows.add(window);
         socket.binaryType = "nodebuffer";
@@ -875,19 +882,31 @@ export class SyncGateway {
         const waiting = [...this.windows].filter((window) => window.wants !== undefined);
         if (!this.upstreamReady) {
             /*
-             * **Not yet, if a dial is in flight.** A window asks in the first milliseconds of a
-             * launch — this process welcomes it locally and at once — and at that moment the socket
-             * to the server is usually a second away. Answering out of the copy there would hand the
-             * shell a `complete` that is true of this machine and not of the account, and on a first
-             * launch that is `complete` with nothing in it.
+             * **Draw from the copy now, and still ask the server.**
              *
-             * So the request waits for the handshake to resolve either way. A server that is not
-             * there refuses the connection in a millisecond and this runs again from `scheduleRetry`;
-             * one that is there answers it properly.
+             * A window asks in the first milliseconds of a launch — this process welcomes it locally
+             * and at once — and at that moment the socket to the server is usually a second away.
+             * This used to wait for that handshake to resolve either way, which meant a machine
+             * holding a complete copy on disk still drew its sidebar at the speed of the network, on
+             * every launch. Two handshakes stand between the shell and the server here (the window's
+             * to this process, then this process's upstream, which cannot even start until a window
+             * has handed it a token), so that wait is longer than a browser tab's, not shorter.
+             *
+             * What made it a wait was `complete`, and only `complete`. The rows are safe to send —
+             * the shell's skeletons go the moment it has any — while the word that means "this is
+             * everything the account can read" is not this machine's to say. So the copy goes out
+             * provisionally, without it, and the request stays on the list for the server.
+             *
+             * A dial that then fails leaves a window holding rows and no `complete`, which would
+             * wait for ever: `scheduleRetry` runs this again with no socket in flight, and the
+             * `"final"` answer below is what closes it.
              */
-            const unanswered = waiting.filter((window) => !window.answeredLocally);
-            if (unanswered.length > 0 && !this.upstream) {
-                void this.answerFromCopy(unanswered);
+            const dialling = this.upstream !== undefined;
+            const unanswered = waiting.filter((window) =>
+                dialling ? window.answeredLocally === undefined : window.answeredLocally !== "final"
+            );
+            if (unanswered.length > 0) {
+                void this.answerFromCopy(unanswered, dialling);
             }
             return;
         }
@@ -914,7 +933,7 @@ export class SyncGateway {
         );
         for (const window of waiting) {
             window.wants = undefined;
-            window.answeredLocally = false;
+            window.answeredLocally = undefined;
         }
     }
 
@@ -931,7 +950,7 @@ export class SyncGateway {
      * does come back, the welcome's `containersSince` continues from exactly where this left off and
      * the window is sent the difference, not the workspace.
      */
-    private async answerFromCopy(waiting: readonly Downstream[]): Promise<void> {
+    private async answerFromCopy(waiting: readonly Downstream[], provisional: boolean): Promise<void> {
         const held = this.options.containers?.held;
         if (!held) {
             // No copy on this installation (a box with no keyring). The window is on its own, which
@@ -941,7 +960,7 @@ export class SyncGateway {
         // **`wants` is deliberately left set.** See `Downstream.answeredLocally`: this is what the
         // machine can say, and the question is still one only the server can answer properly.
         for (const window of waiting) {
-            window.answeredLocally = true;
+            window.answeredLocally = provisional ? "provisional" : "final";
         }
         let rows: Container[];
         try {
@@ -973,9 +992,21 @@ export class SyncGateway {
                 "the copy holds rows the protocol would not carry; they are left out of this answer"
             );
         }
-        const watermark = this.options.containers?.since() ?? 0;
+        /*
+         * **A provisional answer claims nothing about how current it is.**
+         *
+         * The window takes the highest watermark it is sent and never goes backwards, and it re-asks
+         * from that mark on a reconnect. So a frame that says "the copy's mark" is a claim to hold
+         * everything up to it — true of the copy, and not something to assert on the strength of an
+         * answer the server is about to supersede. Zero is the honest thing to say here: draw these,
+         * and ask for everything again if this connection dies before the real answer lands.
+         */
+        const watermark = provisional ? 0 : (this.options.containers?.since() ?? 0);
         const batches = Math.max(1, Math.ceil(valid.length / localBatch));
-        this.options.log.info({ rows: valid.length, watermark }, "answered a window's copy from this machine");
+        this.options.log.info(
+            { rows: valid.length, watermark, provisional },
+            "answered a window's copy from this machine"
+        );
         for (let index = 0; index < batches; index += 1) {
             const batch = valid.slice(index * localBatch, (index + 1) * localBatch);
             const frame = JSON.stringify({
@@ -986,7 +1017,15 @@ export class SyncGateway {
                 documents: [],
                 references: [],
                 watermark,
-                complete: index === batches - 1
+                /*
+                 * **Never on a provisional answer.** `complete` is the shell's word for "you now
+                 * hold everything this account can read", and this machine cannot say it: a
+                 * container made on the server a moment ago is in no copy. Withholding it is what
+                 * makes drawing from the copy safe — the rows land, the sidebar's skeletons go
+                 * (`topLevelPending` is satisfied by rows, not by `complete`), and the request is
+                 * still open for the server, whose answer says the word properly.
+                 */
+                complete: provisional ? false : index === batches - 1
             });
             for (const window of waiting) {
                 if (window.socket.readyState === WebSocket.OPEN) {

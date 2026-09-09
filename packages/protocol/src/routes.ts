@@ -295,6 +295,43 @@ function search(query: Query | undefined): string {
     return text ? `?${text}` : "";
 }
 
+/** One route, with the work that does not depend on the request done once. See {@link byMethod}. */
+interface Prepared {
+    name: RouteName;
+    pattern: string[];
+    wildcard: boolean;
+}
+
+/**
+ * The table, split and bucketed by method — **once**, not per call.
+ *
+ * {@link match} is on the desktop app's path for every request the window makes and for every
+ * response its copy stores, and it used to walk all of the routes and `split("/")` each pattern every
+ * time. A V8 CPU profile of one first copy put it at 5% of the process's own time: two hundred
+ * patterns split thirty thousand times, to answer a question whose answer never changes.
+ *
+ * Built lazily so that importing this module costs nothing, and by method so that a `GET` never looks
+ * at a `DELETE`.
+ */
+const prepared = new Map<string, Prepared[]>();
+
+function byMethod(method: string): Prepared[] {
+    const held = prepared.get(method);
+    if (held) {
+        return held;
+    }
+    const made: Prepared[] = [];
+    for (const name of Object.keys(routes) as RouteName[]) {
+        if (routes[name].method !== method) {
+            continue;
+        }
+        const pattern = routes[name].pattern.split("/");
+        made.push({ name, pattern, wildcard: pattern[pattern.length - 1] === "*" });
+    }
+    prepared.set(method, made);
+    return made;
+}
+
 /**
  * Which route a request belongs to, or nothing if the platform has no such route.
  *
@@ -310,13 +347,8 @@ function search(query: Query | undefined): string {
 export function match(method: string, pathname: string): RouteName | undefined {
     const asked = pathname.split("/");
     let best: { name: RouteName; literals: number } | undefined;
-    for (const name of Object.keys(routes) as RouteName[]) {
-        const route = routes[name];
-        if (route.method !== method) {
-            continue;
-        }
-        const pattern = route.pattern.split("/");
-        const wildcard = pattern[pattern.length - 1] === "*";
+    for (const candidate of byMethod(method)) {
+        const { name, pattern, wildcard } = candidate;
         if (wildcard ? asked.length < pattern.length : asked.length !== pattern.length) {
             continue;
         }

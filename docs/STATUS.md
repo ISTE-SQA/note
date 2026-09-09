@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-09, win-x64 1.0.1 published — a version of its own, so it actually arrives.**
+
+1.0.0 was republished over itself twice today and both times reached only fresh installs, because
+electron-updater compares versions. 1.0.1 is the same main process as this evening's 1.0.0 build
+(`packages/desktop/src` unchanged between them) plus the panel fix in the bundled shell; the number
+is the only thing that makes any of it reach an app that is already installed.
+
+`Note Setup 1.0.1.exe`, 130,651,900 bytes, sha512 `SRJbgQ9S…`, `nativeContract` 3. Built on a cleared
+`dist/desktop` so the dry run's line meant something, verified inside the artefact before publishing
+(`blob: "model"`, the new `container_blob` read, `content-disposition`, `BlobCopy`, and — in
+`resources/shell`, not the asar — the reworded file-copy sentences), then the feed's sha512 against
+the bytes on disk and a byte-identical download through 4242. Token minted, used, revoked.
+
+**Nothing → Everything is covered now, and it was not.** Both halves of what somebody exercises when
+they toggle the setting: `LocalStore.clear()` drops every `meta` row, which is where both watermarks
+live, so the push restarts from `since: 0` and every listing is re-announced; and given those
+listings against a copy that no longer holds the bytes, `BlobCopy` asks for them again — it keeps no
+record of having asked, so `has()` reading an empty store is the whole of it. Left behind, those
+watermarks would have told the push its work was done: no listings, an empty queue, and nothing
+visibly happening to somebody who had just asked for everything.
+
 **2026-09-09, the file progress never reached the panel, and had not since ADR 0140.**
 
 Reported as "I did not see any progress for the blob download, and there was no progress bar at all".

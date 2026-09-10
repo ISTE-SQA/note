@@ -2,7 +2,83 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-10 (last): the five-minute restart is gone, and the retry with it.**
+**2026-09-10 (last): chrome is not text.**
+
+Reported as "lots of elements where I can select the text but it does not make sense (as these are UI
+elements)", and twice more while the work was running: the _placeholder_ of an empty field, and the
+description copy in Settings.
+
+The answer is one rule **by role**, in `@note/ui/base.css` — the sheet the shell imports and adopts
+into every plugin shadow root, so it lands in both trees at once. `button`, `select`, `label`,
+`summary`, `legend`, every control role (`button`, `tab`, `menuitem*`, `option`, `treeitem`, `switch`,
+`checkbox`, `radio`, `combobox`, `slider`, `toolbar`, `tablist`, `listbox`, `menu`, `separator`,
+`progressbar`, `tooltip`) and shadcn's chrome slots — `badge`, `tooltip-content`, and the
+`*-title` / `*-description` / `*-label` pairs — are `user-select: none`; `input`, `textarea` and
+`[contenteditable]` re-state `text` in the same block so a field inside a `label`, or inside a region
+that says none, still works.
+
+By role rather than per component, because the old arrangement was per component and that is why it
+was patchy: shadcn ships `select-none` on the four primitives it happens to ship it on, and this repo
+had added it by hand to the tab strip, the sidebar rows and the shared section — each time for the one
+element in front of somebody. The same `Button` was unselectable in a menu and selectable in a dialog,
+and every control written since started selectable.
+
+**Content is untouched, deliberately.** A list of roles rather than `#app { user-select: none }` with
+exceptions: a document, a chat message, a mail body, a wiki page, a table cell, a source's DOI and its
+BibTeX all still select. `kbd` is _not_ in the list although every keyboard hint in the product is
+one — it is in the markdown sanitisers' allowlists, so a key named in a page is content.
+
+Then the regions that are chrome without being controls, done with `select-none` on the wrapper: the
+settings dialog wholesale, the calendar's month and time grids (which were `select-none` only _while_
+a drag ran, and a drag paints its selection before it starts), the workflow side panel and its node
+cards, the command palette's and the quick pick's key hints, and every empty, loading and "nothing
+here" state across the shell and eleven plugins. Settings gets its values back one by one —
+`[data-slot="settings-dialog"] code { user-select: text }` in the shell's `index.css` for the ids,
+origins, invite links, scopes and the TOTP secret, and `select-text` on emails, IPs, plugin ids and
+origins, and every message a server wrote.
+
+**The placeholder is its own bug and was not caused by any of this.** A drag that begins outside a
+field and crosses it paints the placeholder in the selection colour, because the placeholder is a text
+node in the input's own UA shadow tree. Measured with `user-select` on the input at `auto`, at `text`
+and unset: all three highlight. `::placeholder { user-select: none }` — unlayered, at the bottom of
+`base.css` — stops it in Chromium; the alternative of `user-select: none` on the field itself works
+too and was rejected, because Gecko and WebKit are entitled to read that as "the value cannot be
+selected either".
+
+Measured in a real browser rather than by eye: a probe walks the light DOM _and_ every open shadow
+root, collecting every visible element that directly holds text whose computed `user-select` is not
+`none`. Before: the start page 8, a calendar 60, a workflow 55, Settings 35–2447 per section. After: 0
+on every surface apart from the deliberate `select-text` values, with a document's prose, a source's
+identifiers and a field's own selection all still working. One consequence to know about: a search hit
+row is `role="option"`, so **a result's snippet is no longer selectable** — the row is a control you
+press, and that is the thing to revisit if anybody reports they cannot copy a match.
+
+`npm test` is 2999 passed, 2 skipped, 0 failed, with build, lint, format and `deps:audit` green.
+
+**The browser e2e suite is red, and was red before this.** Twelve tests in `documents.spec.ts` — every
+one that builds a table with the `/table` command — fail, and so they do with this change stashed and
+the tree rebuilt: proved twice, once by running the same three failures on the stashed baseline and
+once by driving the flow by hand in both trees, which behaves identically. What the probe shows is
+that **the container is made and the embed cannot see it**: after the command a `table` child exists
+under the document, and the card in the page reads _"This is not shared with you"_ — the placeholder
+`EmbeddedContainer` draws when `findContainer(id)` answers nothing. No request 4xx'd; the document's
+own text is still empty at that moment, so the id the card is asking about is one only the local CRDT
+knows. It is the shell's container lookup racing the container it has just made, not an ACL. Anything
+that opens an existing table is fine — `shell.spec.ts`'s "finds the cell in a table" passes, and a
+table opened as a tab draws its grid.
+
+Two more, both load-dependent rather than deterministic: `containers.spec.ts` "shows the top level and
+expands the levels below it lazily" and `calendar.spec.ts` "changes one occurrence of a series" fail in
+a full run and pass in a smaller one — and both fail on the stashed baseline too.
+
+**The worker accounts had 500, 463 and 113 rows at their top level**, left by runs going back days:
+`globalSetup` empties `Tests` and nothing else, and every spec that makes a container at the top level
+adds one for ever. The sidebar is a virtual list, so past about thirty rows `Tests` itself is not in
+the DOM and every spec in that worker times out looking for it — which is what an hour of this
+session's runs were actually measuring. 1,146 stamped fixtures deleted; worth doing again before
+believing a red suite.
+
+**2026-09-10: the five-minute restart is gone, and the retry with it.**
 
 The DGX LiteLLM proxy was being restarted every five minutes at `:04` past, ~20s each time, ~7% of
 the clock — measured, reported, and now fixed on their side. Verified before touching anything: 1339

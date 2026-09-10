@@ -153,6 +153,20 @@ const coreView = computed(() => coreViewFor(container.value?.type, props.mode));
 const registration = computed(() => (coreView.value ? undefined : containerTypeFor(container.value?.type)));
 
 /**
+ * How many embedded documents one container will fetch ahead of drawing them.
+ *
+ * A count rather than the byte budget ADR 0142 asks for, and the reason is worth stating: the size of
+ * a snapshot is not known to this side until it has been fetched, and nothing on the wire reports it
+ * beforehand. A budget in bytes needs the server to say how big each document is — until it does,
+ * this bounds the damage by the only number available. A page showing more than this many embeds at
+ * once is not one where a prefetch decides how it feels.
+ */
+const prefetchLimit = 20;
+
+/** Leases held only to keep prefetched documents alive until whatever draws them takes its own. */
+let prefetched: { release: () => void }[] = [];
+
+/**
  * Says which plugin this pane is waiting for, so the registry loads that one first.
  *
  * The registry has no idea what is on screen — it loads what the server listed, in the order the
@@ -185,20 +199,6 @@ watch(
     },
     { immediate: true }
 );
-
-/**
- * How many embedded documents one container will fetch ahead of drawing them.
- *
- * A count rather than the byte budget ADR 0142 asks for, and the reason is worth stating: the size of
- * a snapshot is not known to this side until it has been fetched, and nothing on the wire reports it
- * beforehand. A budget in bytes needs the server to say how big each document is — until it does,
- * this bounds the damage by the only number available. A page showing more than this many embeds at
- * once is not one where a prefetch decides how it feels.
- */
-const prefetchLimit = 20;
-
-/** Leases held only to keep prefetched documents alive until whatever draws them takes its own. */
-let prefetched: { release: () => void }[] = [];
 
 /**
  * Fetches the documents this container embeds, when its type says it draws them straight away.

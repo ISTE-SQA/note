@@ -80,6 +80,96 @@ async function createDocument(page: Page, title: string): Promise<void> {
     await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
 }
 
+/**
+ * Holds back every container frame this window is sent **after** its copy has gone level.
+ *
+ * The race this makes deterministic is a real one and it is milliseconds wide: a container and the
+ * text that embeds it travel to another window by different roads — the text on the document's own
+ * sync, the row on the change feed, which the gateway answers in bursts. This is that ordering, held
+ * still long enough to assert on; the copy itself is untouched, so the window boots, signs in and
+ * opens a document exactly as it would.
+ *
+ * Written as a function of one argument and installed with `addInitScript(fn, delayMs)`, because an
+ * init script is **serialised**: a value closed over here does not exist in the page, and the first
+ * frame it holds throws a `ReferenceError` inside a listener nobody is watching. The symptom is a
+ * window that quietly stops applying container frames altogether, which looks exactly like the
+ * product bug this test is about.
+ */
+function holdContainerFrames(delayMs: number): void {
+    const Native = window.WebSocket;
+    let levelled = false;
+
+    class Held extends Native {
+        private handlers = new Set<(event: MessageEvent) => void>();
+        private handler: ((event: MessageEvent) => void) | null = null;
+
+        constructor(url: string | URL, protocols?: string | string[]) {
+            super(url, protocols);
+            super.addEventListener("message", (event: MessageEvent) => {
+                if (this.holds(event)) {
+                    setTimeout(() => this.deliver(event), delayMs);
+                } else {
+                    this.deliver(event);
+                }
+            });
+        }
+
+        private holds(event: MessageEvent): boolean {
+            if (typeof event.data !== "string") {
+                // A document's own update: binary, on the same socket, and deliberately let past.
+                return false;
+            }
+            let frame: { channel?: string; type?: string; complete?: boolean };
+            try {
+                frame = JSON.parse(event.data);
+            } catch {
+                return false;
+            }
+            if (frame.channel !== "sync" || frame.type !== "containers") {
+                return false;
+            }
+            if (levelled) {
+                return true;
+            }
+            levelled = frame.complete === true;
+            return false;
+        }
+
+        private deliver(event: MessageEvent): void {
+            this.handler?.call(this, event);
+            for (const listener of this.handlers) {
+                listener.call(this, event);
+            }
+        }
+
+        override addEventListener(type: string, listener: never, options?: never): void {
+            if (type === "message") {
+                this.handlers.add(listener as unknown as (event: MessageEvent) => void);
+                return;
+            }
+            super.addEventListener(type, listener, options);
+        }
+
+        override removeEventListener(type: string, listener: never, options?: never): void {
+            if (type === "message") {
+                this.handlers.delete(listener as unknown as (event: MessageEvent) => void);
+                return;
+            }
+            super.removeEventListener(type, listener, options);
+        }
+
+        get onmessage(): ((event: MessageEvent) => void) | null {
+            return this.handler;
+        }
+
+        set onmessage(listener: ((event: MessageEvent) => void) | null) {
+            this.handler = listener;
+        }
+    }
+
+    window.WebSocket = Held as unknown as typeof WebSocket;
+}
+
 /** Opens the fixture directory, so that a container made in another context can be clicked here. */
 async function openFixtures(page: Page, expected: string): Promise<void> {
     await expandRow(page, testsRoot);
@@ -1488,6 +1578,60 @@ test.describe("the document editor", () => {
         await expect(badge).toContainText(`Ref target ${stamp}`);
         // A badge, not an embedded container: nothing of the directory itself is mounted.
         await expect(shown(page).locator(".cm-note-embed-block")).toHaveCount(0);
+    });
+
+    /**
+     * **A refusal is an absence, and an absence is not final.**
+     *
+     * `/table` creates a container and writes the embed for it into the document in the same
+     * keystroke, and the two reach another window of the same account by different roads: the text on
+     * the document's sync, the row on the change feed. When the text wins, the card is drawn about a
+     * container this window's copy has not been told about — and since ADR 0141 a container that is
+     * not in the copy is reported as *not shared with you*, which is the right answer to the wrong
+     * question. It was asked once, on mount, so that placeholder stayed until the tab was reloaded.
+     *
+     * The ordering is made deterministic rather than waited for: this window holds every container
+     * frame that follows its copy for six seconds, which is the same race with the volume turned up.
+     */
+    test("draws an embed in a second window whose container is still on its way", async ({ browser }) => {
+        test.setTimeout(90_000);
+        const first = await browser.newContext();
+        const second = await browser.newContext();
+        const pageOne = await first.newPage();
+        const pageTwo = await second.newPage();
+
+        try {
+            const title = `Late embed ${Date.now()}`;
+            await signIn(pageOne);
+            await createDocument(pageOne, title);
+            await type(pageOne, "One writes here.\n");
+            // Not a second `type`: that clicks the first line to focus, which would put the caret in
+            // the middle of a sentence, and a slash command only opens at the start of an empty one.
+
+            await pageTwo.addInitScript(holdContainerFrames, 6_000);
+            await signIn(pageTwo);
+            await openFixtures(pageTwo, title);
+            (await shownRow(pageTwo, title)).click();
+            await expect(shown(pageTwo).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
+            await expect(content(pageTwo)).toContainText("One writes here.", { timeout: 15_000 });
+
+            await pageOne.keyboard.type("/table");
+            const command = pageOne.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+            await expect(command).toBeVisible({ timeout: 10_000 });
+            await command.click();
+            await expect(shown(pageOne).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
+
+            // The text has arrived and the row has not, which is the whole of the bug: this is what
+            // the reader saw, and went on seeing.
+            await expect(shown(pageTwo).getByTestId("embed-denied")).toBeVisible({ timeout: 15_000 });
+
+            // And then the row lands, and the card is a table — with no reload, and nothing re-asking.
+            await expect(shown(pageTwo).locator("td[data-cell]").first()).toBeVisible({ timeout: 30_000 });
+            await expect(shown(pageTwo).getByTestId("embed-denied")).toHaveCount(0);
+        } finally {
+            await first.close();
+            await second.close();
+        }
     });
 
     test("shows two people editing one document, with cursors", async ({ browser }) => {

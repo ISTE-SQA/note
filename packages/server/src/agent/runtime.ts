@@ -103,8 +103,73 @@ const pullBudget = 8;
  */
 const compactionBudget = 25_000;
 
+/**
+ * Waits, unless the turn is stopped first.
+ *
+ * A backoff that ignored the signal would hold a cancelled turn open for the length of it, which is
+ * the one thing "stop" must never mean. An already-aborted signal never fires its event, so it is
+ * read rather than waited on.
+ */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        const finish = (): void => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", finish);
+            resolve();
+        };
+        const timer = setTimeout(finish, ms);
+        signal.addEventListener("abort", finish, { once: true });
+    });
+}
+
 /** How many messages at the end are always kept verbatim: two exchanges and the prompt in hand. */
 const keepVerbatim = 5;
+
+/**
+ * How many times one round may be asked for before the turn gives up on it.
+ *
+ * A round is the unit because a round is what the transport lost. Everything the turn has done up to
+ * it — every tool call, every result — is in `state.messages` and stays there: this asks the same
+ * question again, it does not start the turn over. Nothing runs twice.
+ *
+ * Three, and the reason it is small is that the failure it exists for is small. Measured against the
+ * institute's gateway on 2026-09-10: a vLLM backend exits during generation, LiteLLM either answers
+ * `500 upstream command exited prematurely` or simply closes the socket, and the next request lands
+ * on a healthy replica. What this cannot fix is a gateway that is down — and a turn that spends
+ * twenty minutes discovering that is worse than one that says so in ten seconds, because the person
+ * watching it can then go and look.
+ */
+const streamAttempts = 3;
+
+/**
+ * ...and how many of those retries the whole turn may spend, across all of its rounds.
+ *
+ * Without this the bound above is per round and the turn's real bound is `streamAttempts × maxRounds`
+ * — 48 requests at a gateway that is failing every one of them, which is a retry storm dressed as a
+ * per-round limit. Four lets a couple of unlucky rounds recover, caps the waiting at about a minute,
+ * and stops a turn from grinding against something that is not coming back.
+ */
+const streamRetries = 4;
+
+/**
+ * How long to wait before asking again, by attempt — **measured, not guessed**.
+ *
+ * The institute's gateway was polled once a second through one of these failures on 2026-09-10. It
+ * stopped accepting connections at 17:52:04 and answered again at 17:52:35: **31 seconds down**, and
+ * the whole proxy, not just the model group. The `curl` that was streaming through it did not report
+ * the cut until 17:52:14 — ten seconds of it had already elapsed by the time this side could know
+ * anything was wrong.
+ *
+ * So the first retry is quick, for the case this is a route failing over and the second request lands
+ * on a healthy replica; the second is long enough that ten seconds of obliviousness plus three plus
+ * twenty-five clears a thirty-one second restart with room to spare. A backoff of one and three
+ * seconds — which is what this was before it was measured — retried twice into a proxy that was still
+ * down both times, which is the same as not retrying while looking as though it does something.
+ */
+const streamBackoff = [3000, 25000];
 
 export interface TurnRequest {
     userId: string;
@@ -182,6 +247,14 @@ export interface RuntimeDeps extends OperationDeps {
     search: SearchService;
     provider: LlmProvider;
     log: Logger;
+    /**
+     * What to wait between attempts at a broken round, in milliseconds. Defaults to {@link streamBackoff}.
+     *
+     * Here so that the tests which prove the bound do not have to spend the real twenty-eight seconds
+     * proving it. Nothing in the product passes it, and a deployment that wants different numbers
+     * should change the constant rather than plumb a setting nobody will ever look at.
+     */
+    backoff?: readonly number[];
 }
 
 export class AgentRuntime {
@@ -316,6 +389,16 @@ export class AgentRuntime {
             await save(state);
         };
 
+        /**
+         * Retries spent on broken streams, across every round of this call.
+         *
+         * Deliberately not on {@link TurnState} and so deliberately not persisted: a turn that parked
+         * on a question and is resumed an hour later meets a different gateway, and starting it with
+         * an exhausted budget would fail it for a fault that has long since cleared. What this bounds
+         * is one uninterrupted stretch of work, which is the stretch that can storm.
+         */
+        let retriesSpent = 0;
+
         for (; state.round <= maxRounds; state.round += 1) {
             if (control.signal.aborted) {
                 return { state: "aborted" };
@@ -351,47 +434,80 @@ export class AgentRuntime {
             }
 
             const round0 = Date.now();
-            let thinking = "";
-            let text = "";
-            let calls: LlmToolCall[] = [];
+            // Declared out here because the round is read below it and set inside the attempt loop,
+            // which clears them: an initialiser here would be written and never read.
+            let thinking: string;
+            let text: string;
+            let calls: LlmToolCall[];
 
-            try {
-                for await (const event of this.deps.provider.stream({
-                    model: state.model,
-                    messages: state.messages,
-                    tools: finishing ? [] : specs,
-                    signal: control.signal
-                })) {
+            /*
+             * The round, and up to {@link streamAttempts} goes at it.
+             *
+             * Each attempt starts from nothing, because a broken stream leaves a *fragment* of an
+             * answer — half a reasoning block, a tool call whose arguments stopped mid-JSON — and
+             * there is no way to ask a model to carry on from the middle of one. The three buffers
+             * are the whole of what an attempt produced, so clearing them is the whole of undoing it,
+             * and `state` is untouched until an attempt finishes.
+             *
+             * The client is told, because it has already been *shown* the fragment: the reasoning
+             * streams token by token, and a round said twice with nothing in between reads as the
+             * model stuttering.
+             */
+            for (let attempt = 1; ; attempt += 1) {
+                thinking = "";
+                text = "";
+                calls = [];
+                try {
+                    for await (const event of this.deps.provider.stream({
+                        model: state.model,
+                        messages: state.messages,
+                        tools: finishing ? [] : specs,
+                        signal: control.signal
+                    })) {
+                        if (control.signal.aborted) {
+                            break;
+                        }
+                        switch (event.type) {
+                            case "reasoning":
+                                thinking += event.delta;
+                                emit({ kind: "thinking", delta: event.delta });
+                                break;
+                            case "text":
+                                text += event.delta;
+                                emit({ kind: "delta", text: event.delta });
+                                break;
+                            case "toolCalls":
+                                calls = event.calls;
+                                break;
+                        }
+                    }
+                    break;
+                } catch (error) {
+                    // Stopping mid-stream aborts the underlying fetch, and an aborted fetch throws.
+                    // That is the *expected* end of a stopped turn, not a failure: what was streamed
+                    // so far is kept and the turn settles as `aborted`. Checked before anything else,
+                    // so that a turn somebody just cancelled is never asked for again.
                     if (control.signal.aborted) {
-                        break;
+                        if (thinking.trim()) {
+                            state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+                        }
+                        state.answer += text;
+                        await remember();
+                        return { state: "aborted" };
                     }
-                    switch (event.type) {
-                        case "reasoning":
-                            thinking += event.delta;
-                            emit({ kind: "thinking", delta: event.delta });
-                            break;
-                        case "text":
-                            text += event.delta;
-                            emit({ kind: "delta", text: event.delta });
-                            break;
-                        case "toolCalls":
-                            calls = event.calls;
-                            break;
+                    const transient = error instanceof ProviderError && error.retryable;
+                    if (!transient || attempt >= streamAttempts || retriesSpent >= streamRetries) {
+                        throw error;
                     }
+                    retriesSpent += 1;
+                    this.deps.log.warn(
+                        { err: error, chatId: state.chatId, round: state.round, attempt, retriesSpent },
+                        "the model stream broke; asking for the same round again"
+                    );
+                    emit({ kind: "retrying", attempt: attempt + 1 });
+                    const waits = this.deps.backoff ?? streamBackoff;
+                    await pause(waits[attempt - 1] ?? waits[waits.length - 1]!, control.signal);
                 }
-            } catch (error) {
-                // Stopping mid-stream aborts the underlying fetch, and an aborted fetch throws. That
-                // is the *expected* end of a stopped turn, not a failure: what was streamed so far is
-                // kept and the turn settles as `aborted` a few lines below.
-                if (!control.signal.aborted) {
-                    throw error;
-                }
-                if (thinking.trim()) {
-                    state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
-                }
-                state.answer += text;
-                await remember();
-                return { state: "aborted" };
             }
 
             if (thinking.trim()) {

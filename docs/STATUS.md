@@ -2,7 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-10 (last): an app _launched_ with no server still never dialled.**
+**2026-09-10 (last): a round the gateway cut is asked for again, three times at most.**
+
+The institute's DGX proxy closes the HTTP response mid-generation when a vLLM backend behind it
+exits, and a bare `curl` gets the same treatment — `curl: (18) transfer closed with outstanding read
+data remaining` at 265s, cut mid-`reasoning_content`. `qwen-35-122B` names the cause in an error
+document: `500 upstream command exited prematurely`. `ollama_chat/gpt-oss:20b` is not a vLLM
+deployment and finished the same prompt every time.
+
+The turn used to die with it, and the expensive part was not the failure. One user's turn lost eight
+completed tool calls and 112 seconds of thinking to a single FIN, with the tool results still sitting
+in `state.messages`, un-lost — the loop had no way to say "ask that again". It says so now: ADR 0149,
+three attempts at any one round and four retries across a turn, `ProviderError.retryable` deciding
+which failures are worth it, and a `retrying` event so the client drops the half-streamed reasoning
+before it is said a second time.
+
+**The backoff is 3s then 25s because it was measured.** Polled once a second through one of these:
+the proxy stopped accepting connections at 17:52:04 and answered at 17:52:35 — 31 seconds, the whole
+proxy — and the streaming client did not notice until 17:52:14. The first numbers (1s, 3s) retried
+twice into a dead proxy both times. Verified live afterwards: a turn that would have died at round 5
+waited, landed its third attempt on a recovered gateway, wrote its workflow and answered.
+
+What it does not fix is a gateway that is down, deliberately — 28 seconds is too short to ride out an
+outage measured in minutes, and a turn that takes twenty minutes to discover a dead proxy is worse
+than one that says so.
+
+**2026-09-10: an app _launched_ with no server still never dialled.**
 
 The announcement added earlier that day was necessary and not sufficient — there was no change to
 announce. An app that starts offline signs the window in itself, and that placeholder is what a

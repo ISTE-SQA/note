@@ -464,6 +464,20 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
      * than reconstructing what it missed.
      */
     z.object({ kind: z.literal("resumed"), node: chatNodeSchema }),
+    /**
+     * The model's connection broke mid-round and the same round is being asked for again.
+     *
+     * Sent because the client has been *shown* the half of the round that arrived — the reasoning
+     * streams token by token — and that half is about to be said again from the beginning. A reader
+     * who is not told watches the thinking restart mid-sentence and keeps both copies.
+     *
+     * It carries no node on purpose. Every completed round is already closed into steps on the
+     * client, and the only thing that is wrong there is the fragment of the round in flight; saying
+     * "drop that fragment" is smaller and more obviously correct than re-sending the whole node.
+     * Rounds that already ran are not run again — this is a broken HTTP response being asked for a
+     * second time, not the turn starting over.
+     */
+    z.object({ kind: z.literal("retrying"), attempt: z.number().int().positive() }),
     /** The turn settled. `node` is authoritative — a client that missed deltas can adopt it wholesale. */
     z.object({ kind: z.literal("done"), node: chatNodeSchema }),
     /** The turn failed. The node is stored with `status: "error"` and carries whatever was produced. */

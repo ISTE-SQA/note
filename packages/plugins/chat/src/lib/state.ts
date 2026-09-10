@@ -692,6 +692,18 @@ function createChatSession(chatId: string): ChatSession {
                 };
                 break;
             }
+            case "retrying":
+                /*
+                 * The model's connection broke and the server is asking for the same round again, so
+                 * the fragment of it on screen is about to be said a second time from the beginning.
+                 * Only the round in flight is thrown away: `steps` holds the rounds that finished,
+                 * every one of them closed by the `tool` event that ended it, and none of those are
+                 * being run again.
+                 */
+                if (live.value) {
+                    live.value = { ...live.value, thinking: "", answer: "" };
+                }
+                break;
             case "summarised":
                 // The conversation was compacted before this turn ran (ADR 0050). The chat carries the
                 // summary, so the timeline can say what the answers are standing on.

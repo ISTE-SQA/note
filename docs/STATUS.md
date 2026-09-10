@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10 (later): two more offline faults, found behind the first one.**
+
+Both were reported while checking the blob fix below, and neither is related to it.
+
+**The app relaunched with no server and never dialled again.** From the log: not one
+`dialling the server` line after a relaunch, while the copy caught up from the change feed three
+minutes later — HTTP perfect, the socket never attempted. The desktop gateway holds no credential of
+its own and signs in upstream with whatever a window last said `hello` with; a window that starts
+offline says hello with an **offline token**, which it is right to refuse to dial with, and
+`serverAnswered` returns early for the same reason. The window then refreshes over HTTP the moment
+the server answers and had no way to say so: `reauth` was only ever sent in answer to
+`reauthRequired`, which comes from the server this gateway is not connected to. The window's socket
+ends in that process and stays open, so it never says hello twice either. A deadlock that ends only
+by restarting the app while the server happens to be up — and `gateway.ts` already named the accident
+that used to hide it, the shell rebuilding its socket every six seconds. The shell announces a changed
+credential now; the gateway's `reauth` handler was already written for it and nothing there changed.
+
+**A copy emptied and refilled leaves the shell without its own bootstrap.** Five routes are `copy`
+and unwalked, because their URL never varies and an online launch stores the identical key — true
+while the copy is only added to, false the moment `LocalStore.clear()` runs, which is what setting
+the offline copy to Nothing does. Relaunch before the window has been online again and there are no
+container types, no instance settings, no layout and no notifications. The walk warms them beside
+the plugin registry, which had been doing exactly this alone; the notification page size moved to
+`@note/protocol`, because a URL-keyed copy needs both sides to name the same number.
+
+Green: typecheck, lint, format, and 835 tests across `packages/desktop/test`, `packages/client/test`
+and `packages/protocol`. Both fixes are `packages/desktop` and `packages/client`, so the socket half
+reaches installed apps at their next launch and the walk half needs a release.
+
 **2026-09-10: a PDF that would not open offline, and one blob in two roles.**
 
 Reported against the desktop app on a machine holding the whole instance: click `sample.pdf` with no

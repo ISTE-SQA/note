@@ -2,7 +2,43 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-10 (last): chrome is not text.**
+**2026-09-11 (last): a refusal is an absence, and an absence is not final.**
+
+The half of yesterday's bug that was left open. Everything that draws a container asked once, on
+mount, and kept the answer — right while a read was a request, because a 404 is a refusal and asking
+again is refused again, and wrong now that it is a lookup in a copy that keeps filling (ADR 0141).
+
+Two windows of one account is where it shows. `/table` creates a container and writes the embed for
+it in the same keystroke, and the two reach the other window by different roads: the text on the
+document's own sync, the row on the change feed, which answers in bursts. When the text wins, the
+card asks about a container that window has not been told about, is told there is no such container,
+and _"This is not shared with you"_ is then the last thing it ever says about it. Reloading fixed it,
+which is the tell.
+
+`containerPresence(id)` in `state/containers.ts` is `findContainer`'s answer with the map's
+reactivity left switched on — loading until the copy is level, present the moment the row lands,
+absent again if the container is deleted while on screen. `ContainerHost` and `EmbeddedContainer`
+read it instead of keeping a ref; `ensureLoaded` and the watcher that re-ran it are gone.
+
+**`SectionView` and `CodeView` had the same bug by construction** and are fixed with it. They walk
+ancestors rather than look one row up, so each remembers the container its walk stopped at and walks
+again when that one arrives — and a section's row is the platform's own projection of a heading
+(ADR 0011), written _after_ the text it came from, so that walk races by design rather than by
+accident.
+
+Proved in a real browser, both ways. The new `documents.spec.ts` test holds back the second window's
+container frames for six seconds — the real ordering, amplified — so the card is drawn about a
+container that window has not heard of: it shows the placeholder, and then the table, with no reload.
+With the fix reverted it stays denied and the test fails. `npm run check` is green: 3004 unit tests,
+**150 e2e**.
+
+One thing worth carrying: the amplifier was silently broken first. `addInitScript` **serialises** the
+function, so the delay it closed over did not exist in the page, and the `ReferenceError` thrown
+inside a message listener made that window stop applying container frames _entirely_ — which looks
+exactly like the product bug it was meant to expose. An init script takes its arguments through
+`addInitScript(fn, arg)` or not at all.
+
+**2026-09-10: chrome is not text.**
 
 Reported as "lots of elements where I can select the text but it does not make sense (as these are UI
 elements)", and twice more while the work was running: the _placeholder_ of an empty field, and the

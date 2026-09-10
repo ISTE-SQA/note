@@ -325,3 +325,20 @@
 .app-no-drag {
     -webkit-app-region: no-drag;
 }
+
+/**
+ * **A value in Settings can still be copied**, although the dialog around it cannot.
+ *
+ * `SettingsDialog` carries `select-none` because everything it draws is the app describing itself —
+ * section names, the sentence under each one, the label beside a switch. The exceptions are the values
+ * it *reports*: an instance's version, a plugin's id and origin, an invite link, a token's scope, the
+ * TOTP secret. Every one of those is set in a `<code>`, which is what makes this rule the whole of the
+ * exception rather than a list of components to keep in step. Anything else worth copying — an
+ * address, an id, an error — says so with `select-text` at the element.
+ *
+ * Here rather than in `@note/ui/base.css`: the settings dialog is the shell's, no plugin draws one,
+ * and a rule that reaches every shadow root should be about something both trees have.
+ */
+[data-slot="settings-dialog"] code {
+    user-select: text;
+}

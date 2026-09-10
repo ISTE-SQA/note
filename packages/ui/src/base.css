@@ -370,6 +370,125 @@
 }
 
 /**
+ * **Chrome is not text**, in the shell *and* in every plugin.
+ *
+ * A button's label, a tab's name, a menu item, the word above a group of settings, the count beside a
+ * sidebar section: none of those are anything a person copies, and all of them were draggable. The
+ * cost is not the highlight itself — it is that a drag that starts a pixel inside a control and ends
+ * outside it paints half the chrome blue, which is the state the report that started this described
+ * ("I can select the text and it does not make sense"). It is worst on the surfaces that are pressed
+ * most: double-clicking a tab, a rail tile or a tree row to open it leaves its label selected
+ * underneath.
+ *
+ * **The rule is by role, not by component.** shadcn ships `select-none` on the components it happens
+ * to ship it on — the menu items, `Label`, `CommandItem`, `SelectItem` — and this repo had added it by
+ * hand to the tab strip, the sidebar rows and the shared section, each time for the one element in
+ * front of somebody. So the same `Button` was unselectable in a menu and selectable in a dialog, and
+ * every control written since started selectable and stayed that way until it was noticed. Anything
+ * carrying a control's role carries the behaviour instead: a plugin's button, and one written
+ * tomorrow, need nothing.
+ *
+ * **What is deliberately *not* here is content.** A document, a chat message, a wiki page, a mail
+ * body, a table cell, a search result's own text, an address or a token reported in Settings —
+ * anything a person might reasonably want on their clipboard — is left alone, which is why this is a
+ * list of roles rather than `#app { user-select: none }` with exceptions.
+ *
+ * A dialog's and a card's **description** is in the list beside their titles, although a sentence is
+ * exactly the shape of thing a rule about controls would otherwise leave alone. It is there because it
+ * is always the app's own sentence about the box it is in — "Everything inside this is shared too",
+ * "Accounts are created by invitation" — and never anything the reader put there. Where such a box
+ * does report something worth copying, that is a value rather than the description: a token, an
+ * origin, an address, a server's error, each of which says `select-text` for itself.
+ *
+ * `input`, `textarea` and `contenteditable` re-state `text` because they are routinely inside a
+ * `label` — and, since the settings dialog carries `select-none` wholesale, inside a region that says
+ * none. A field whose own text cannot be selected is a broken field. They are listed after the
+ * controls, at equal specificity, so the later rule wins.
+ *
+ * In `@layer base`, so a `select-*` utility on an element still wins. That is the seam either way:
+ * `select-none` on a region that is chrome without being a control — a pane header, a column of
+ * weekday names, an empty state — and `select-text` on a value inside one that is worth copying.
+ */
+@layer base {
+    button,
+    select,
+    option,
+    optgroup,
+    label,
+    summary,
+    legend,
+    [role="button"],
+    [role="checkbox"],
+    [role="combobox"],
+    [role="listbox"],
+    [role="menu"],
+    [role="menubar"],
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"],
+    [role="progressbar"],
+    [role="radio"],
+    [role="radiogroup"],
+    [role="scrollbar"],
+    [role="separator"],
+    [role="slider"],
+    [role="switch"],
+    [role="tab"],
+    [role="tablist"],
+    [role="toolbar"],
+    [role="tooltip"],
+    [role="treeitem"],
+    [data-slot="badge"],
+    [data-slot="tooltip-content"],
+    [data-slot="alert-dialog-title"],
+    [data-slot="alert-dialog-description"],
+    [data-slot="card-title"],
+    [data-slot="card-description"],
+    [data-slot="command-group-heading"],
+    [data-slot="dialog-title"],
+    [data-slot="dialog-description"],
+    [data-slot="field-label"],
+    [data-slot="field-description"],
+    [data-slot="field-legend"],
+    [data-slot="select-label"] {
+        user-select: none;
+    }
+
+    input,
+    textarea,
+    [contenteditable="true"],
+    [contenteditable=""],
+    [contenteditable="plaintext-only"] {
+        user-select: text;
+    }
+}
+
+/**
+ * **A placeholder is not text either**, and it is the one piece of chrome no rule above can reach.
+ *
+ * A drag that begins outside a field and crosses it paints the *placeholder* in the selection colour —
+ * "Search everything you can read" on the start page, every empty box in a dialog — although there is
+ * nothing there to copy and the string is the app's, not the reader's. It happens because the
+ * placeholder is a text node in the field's own UA shadow tree, and a selection that crosses the field
+ * takes it in on the way past. Measured on 2026-09-10 with `user-select` on the input at `auto`, at
+ * `text`, and unset: all three behave the same, so this is the browser's behaviour rather than
+ * anything the rules above introduced.
+ *
+ * `user-select` is outside the property set `::placeholder` officially honours, and Chromium applies it
+ * anyway — which is the whole of the trade. A browser that ignores the declaration is left exactly
+ * where it is today; a browser that honours it stops highlighting a string nobody can use. The
+ * alternative, `user-select: none` on the field itself, works in Chromium too and was rejected: it
+ * asks a form control not to be selectable, which Gecko and WebKit are entitled to read as "the value
+ * cannot be selected either", and losing that would be much worse than the highlight it fixes.
+ *
+ * Outside `@layer base` on purpose: nothing should be overriding this, and there is no utility for it.
+ */
+::placeholder {
+    user-select: none;
+}
+
+/**
  * **A border with no colour on it is `--border`**, in the shell *and* in every plugin.
  *
  * Tailwind 4 changed the default border colour from a grey to `currentColor`, so a bare `border-t`

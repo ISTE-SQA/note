@@ -2,6 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10 (last): an app _launched_ with no server still never dialled.**
+
+The announcement added earlier that day was necessary and not sufficient — there was no change to
+announce. An app that starts offline signs the window in itself, and that placeholder is what a
+window says `hello` with; the gateway is right to refuse to dial with it, and nothing replaced it,
+because an access token is swapped when something refuses it and offline nothing refuses. The
+reporter's log says it exactly: reachable at 11:32, still not dialled at 11:37, no
+`dialling the server` line in between, while the copy walked the instance happily over HTTP.
+
+`state/probe.ts` does it now. It already learns the moment the server is reachable and already spends
+that proof on the socket — `reconnectNow`, which is the browser's half and does nothing here, because
+the desktop window's socket ends in the main process and never went anywhere. The app's socket is the
+one that is down, and the window is the only party that can obtain a credential. `ApiClient` grew
+`sessionIsOffline` (read from `x-note-offline` on the answer that carried the session) so the trade
+happens once and only when there is a placeholder to trade.
+
+**The settle is the test**, and it is why the first attempt looked fixed and was not: a page still
+holding failed work retries it the instant the network returns, gets a 401 on the placeholder and
+refreshes by accident. The regression test in `e2e-offline` leaves the window alone for twenty
+seconds first. A/B with an explicit rebuild each way: thirty seconds holding no credential with the
+fix out, three seconds with it in.
+
+`connectUpstream` also says when it is not dialling and why. It returned in silence, and in a log
+full of detail the only evidence was the _absence_ of a line — which you have to already suspect to
+notice.
+
+Green: lint, typecheck, 457 unit tests across client and `sync.test.ts`, and the new spec. **The dev
+stack died at 13:49** during the release build and was restarted; a `test:offline` failure that looked
+like the fix was the stack being down, which is worth checking first.
+
 **2026-09-10 (later still): win-x64 1.0.5 is published.**
 
 Carries the three main-process fixes of the day: the projection's blob dedupe and its row-by-row

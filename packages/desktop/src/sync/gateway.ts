@@ -234,6 +234,8 @@ export class SyncGateway {
     private readonly held: string[] = [];
     private retry: ReturnType<typeof setTimeout> | undefined;
     private attempt = 0;
+    /** Whether the "no token" state has already been logged. See {@link SyncGateway.connectUpstream}. */
+    private saidItHasNoToken = false;
     /** What this process is subscribed to upstream, so a reconnect can re-establish exactly that. */
     private readonly upstreamSubscriptions = new Set<string>();
 
@@ -569,8 +571,27 @@ export class SyncGateway {
         }
         const token = this.token;
         if (!token) {
+            /*
+             * **Said out loud, once per reason it changes.**
+             *
+             * This returned in silence, and the silence was the whole cost of a bug: an app that
+             * started with no server never dialled again, and the only evidence in a log full of
+             * detail was the *absence* of `dialling the server`. Nothing says "waiting", so the
+             * reading is left to whoever notices which line is not there.
+             *
+             * Rate-limited to a change of state rather than a rung, because every window hello and
+             * every `serverAnswered` comes through here and a line per probe would bury it.
+             */
+            if (!this.saidItHasNoToken) {
+                this.saidItHasNoToken = true;
+                this.options.log.info(
+                    { windows: this.windows.size },
+                    "not dialling: no window has offered a token a server would accept"
+                );
+            }
             return;
         }
+        this.saidItHasNoToken = false;
 
         this.lastAttemptAt = Date.now();
         this.options.log.info({ attempt: this.attempt }, "dialling the server");

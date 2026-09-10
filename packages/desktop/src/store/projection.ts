@@ -186,9 +186,26 @@ export class Projection {
         }
         if (route === "containerBlobs" && Array.isArray(parsed)) {
             const rows: { id: string; body: string }[] = [];
+            /*
+             * **A blob id once per container, whatever the listing says.**
+             *
+             * `container_blob` is keyed `(container_id, blob_id)` and a drain writes a batch of it as
+             * one `insert … on conflict`, which Postgres refuses outright — `21000`, "cannot affect
+             * row a second time" — if that key appears twice in the statement. The server has served
+             * such a listing: `blob_reference` is unique per *role*, so a container holding the same
+             * bytes as `content` and as `outbound` was two rows of an answer that names no roles.
+             *
+             * The blast radius is why this is deduplicated here rather than left to the server alone.
+             * The drain deletes every listed container's rows before it inserts any of them, so one
+             * repeated id emptied `container_blob` for **the whole batch** and threw before the search
+             * bodies below — a copy that reported itself complete, with no files in it and a single
+             * warning to say so. A listing is somebody else's answer; the key is ours.
+             */
+            const seen = new Set<string>();
             for (const row of parsed) {
                 const blob = blobSchema.safeParse(row);
-                if (blob.success) {
+                if (blob.success && !seen.has(blob.data.id)) {
+                    seen.add(blob.data.id);
                     rows.push({ id: blob.data.id, body: JSON.stringify(row) });
                 }
             }
@@ -329,6 +346,26 @@ export class Projection {
                 [batch]
             );
         }
+    }
+
+    /** One statement's worth of "this container references this blob, at this position". */
+    private async attach(rows: readonly { id: string; position: number; blob: { id: string; body: string } }[]) {
+        if (rows.length === 0) {
+            return;
+        }
+        const params: unknown[] = [];
+        const tuples = rows.map((row) => {
+            const at = params.length;
+            params.push(row.id, row.blob.id, row.position, row.blob.body);
+            return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
+        });
+        await this.db.write(
+            `insert into container_blob (container_id, blob_id, position, body)
+             values ${tuples.join(", ")}
+             on conflict (container_id, blob_id) do update set
+                position = excluded.position, body = excluded.body`,
+            params
+        );
     }
 
     async markListed(containerId: string): Promise<void> {
@@ -479,19 +516,31 @@ export class Projection {
                     listing.map((row, position) => ({ id, position, blob: row }))
                 );
                 for (const batch of inBatches(rows)) {
-                    const params: unknown[] = [];
-                    const tuples = batch.map((row) => {
-                        const at = params.length;
-                        params.push(row.id, row.blob.id, row.position, row.blob.body);
-                        return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
-                    });
-                    await this.db.write(
-                        `insert into container_blob (container_id, blob_id, position, body)
-                         values ${tuples.join(", ")}
-                         on conflict (container_id, blob_id) do update set
-                            position = excluded.position, body = excluded.body`,
-                        params
-                    );
+                    try {
+                        await this.attach(batch);
+                    } catch (error) {
+                        /*
+                         * **The batch is the optimisation; the row is the behaviour** — the rule the
+                         * container rows above already follow, and the one this write was missing.
+                         *
+                         * The deletes have all run by now, so anything this statement will not take is
+                         * a container whose files have just been removed from the copy and not put
+                         * back. Batched, one row Postgres refused cost the *whole* batch and then
+                         * threw past the search bodies below: a finished copy with no attachments in
+                         * it and one warning to say so. Row by row, it costs itself.
+                         */
+                        this.log.debug({ err: error, rows: batch.length }, "a batch of blobs went in one at a time");
+                        for (const row of batch) {
+                            try {
+                                await this.attach([row]);
+                            } catch (rowError) {
+                                this.log.warn(
+                                    { err: rowError, containerId: row.id, blobId: row.blob.id },
+                                    "could not keep which blob a container references"
+                                );
+                            }
+                        }
+                    }
                 }
             }
 

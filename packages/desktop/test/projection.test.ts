@@ -199,6 +199,100 @@ describe("the projection", () => {
     });
 
     /**
+     * **A listing that names one blob twice, which the platform has served** (2026-09-10).
+     *
+     * `blob_reference` is unique per *role*, so a container holding the same bytes as `content` and as
+     * `outbound` — a mirrored chat channel, a file with an export — was two entries in an answer with
+     * no role in it. `container_blob` is keyed `(container_id, blob_id)` and a drain writes a batch of
+     * it in one `insert … on conflict`, which Postgres refuses outright when the key repeats.
+     *
+     * The assertion is about the *other* container, not the offender. The drain deletes every listed
+     * container's rows before inserting any, so the throw left the whole batch empty and skipped the
+     * search bodies after it: a copy that reported itself complete with no files in it. Reported as
+     * a PDF that would not open on a machine that had just finished copying it.
+     */
+    it("keeps a blob once when the listing names it twice, and the rest of the batch with it", async () => {
+        const other = "01a00000-0000-7000-8000-00000000bbbb";
+        const blob = (id: string) => ({
+            id,
+            sha256: "a".repeat(64),
+            size: 12,
+            contentType: "application/pdf",
+            status: "ready",
+            safety: "safe",
+            extractionStatus: "unsupported",
+            createdAt: "2026-08-18T10:00:00.000Z"
+        });
+        const twice = "01a00000-0000-7000-8000-0000000b0003";
+        const once = "01a00000-0000-7000-8000-0000000b0004";
+        projection.absorb("application/json", json([blob(twice), blob(twice)]), `/api/containers/${note}/blobs`);
+        projection.absorb("application/json", json([blob(once)]), `/api/containers/${other}/blobs`);
+        await projection.flush();
+
+        expect(
+            await database.query<{ container_id: string; blob_id: string }>(
+                "select container_id, blob_id from container_blob order by container_id, position"
+            )
+        ).toEqual([
+            { container_id: note, blob_id: twice },
+            { container_id: other, blob_id: once }
+        ]);
+    });
+
+    /**
+     * **A row the database will not take costs itself, and not the drain** (2026-09-10).
+     *
+     * The deletes for every listed container run before any insert, so a statement that throws leaves
+     * the whole batch's attachments removed and not put back — and the search bodies after it unwritten.
+     * That is what turned one duplicated blob id into a copy with no files in it at all. The offender
+     * here is a blob id the column will not hold; what is asserted is that everything around it landed.
+     */
+    it("keeps the rest of a batch when one blob row will not go in", async () => {
+        const other = "01a00000-0000-7000-8000-00000000cccc";
+        const blob = (id: string) => ({
+            id,
+            sha256: "a".repeat(64),
+            size: 12,
+            contentType: "application/pdf",
+            status: "ready",
+            safety: "safe",
+            extractionStatus: "unsupported",
+            createdAt: "2026-08-18T10:00:00.000Z"
+        });
+        const poison = "01a00000-0000-7000-8000-0000000b0005";
+        const good = "01a00000-0000-7000-8000-0000000b0006";
+
+        /*
+         * The refusal is staged rather than provoked, because what a *listing* can carry is already
+         * narrowed by `blobSchema` — anything the database would reject on its face never reaches it.
+         * The case this guards is the other one: a statement the database will not take for a reason
+         * belonging to the statement, which is what a repeated conflict key was. So one write fails,
+         * and only while it carries the offending row alongside another.
+         */
+        const failing = Object.create(database) as LocalDatabase;
+        failing.write = async (text: string, params: unknown[] = []) => {
+            if (text.includes("container_blob") && params.includes(poison) && params.includes(good)) {
+                throw new Error("cannot affect row a second time");
+            }
+            await database.write(text, params);
+        };
+        const guarded = new Projection(failing, store, documents, log);
+        guarded.absorb("application/json", json([blob(poison)]), `/api/containers/${note}/blobs`);
+        guarded.absorb("application/json", json([blob(good)]), `/api/containers/${other}/blobs`);
+        await guarded.flush();
+
+        // Both, one at a time: the batch was the optimisation, and neither row was the problem.
+        expect(
+            await database.query<{ container_id: string; blob_id: string }>(
+                "select container_id, blob_id from container_blob order by container_id"
+            )
+        ).toEqual([
+            { container_id: note, blob_id: poison },
+            { container_id: other, blob_id: good }
+        ]);
+    });
+
+    /**
      * **A whole first copy's worth of levels, in batches** (2026-09-09).
      *
      * `Backfill.copyEverything` calls this once with every id in the copy, and it used to be a round

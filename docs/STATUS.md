@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10 (later still): win-x64 1.0.5 is published.**
+
+Carries the three main-process fixes of the day: the projection's blob dedupe and its row-by-row
+retry, and the walk warming the five answers the shell asks for on every launch. `Note Setup
+1.0.5.exe`, **130,665,055** bytes, sha512 `307np6WW…`, `nativeContract` 3, build about two minutes.
+
+Verified before the token was minted rather than after: `grep -aF` on the asar for `launchRoutes`,
+`a batch of blobs went in one at a time` and `could not keep which blob a container references`, and
+for the notification URL carrying the shared page size — `url("notifications", { limit:
+String(NOTIFICATION_PAGE_SIZE) })`, which is the one that would silently warm a row nothing reads if
+the two sides disagreed. The 1.0.4 artefact's digest was recorded before `rm -rf dist/desktop`, so
+the new one differing is evidence rather than an assumption. Feed sha512 matched the bytes, and a
+download **through 4242** came back byte-identical. Token revoked; no live tokens remain.
+
+The gate before it: 1753 unit tests across server, ui, plugins and container-model, 835 across
+desktop, client and protocol, and `npm run test:offline` at **24 of 24**. The browser e2e suite was
+not run — it owns the stack and deletes fixtures, and a desktop app was attached to this one.
+
 **2026-09-10 (later): two more offline faults, found behind the first one.**
 
 Both were reported while checking the blob fix below, and neither is related to it.

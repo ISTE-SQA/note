@@ -4,10 +4,10 @@ import { vTooltip } from "@/state/tooltip";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { openContainer } from "@/components/search/navigate";
 import { describeType } from "@/state/container-types";
-import { containersById, findContainer, homeContainer, loadAncestors } from "@/state/containers";
+import { containerPresence, containersById, homeContainer, loadAncestors } from "@/state/containers";
 import type { Container, RenderMode } from "@note/protocol";
 import { Lock } from "@lucide/vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 /**
  * What `UiApi.embed` mounts: one embedded container, inside its own shadow root inside the embedding
@@ -53,7 +53,20 @@ const props = defineProps<{
     viewKey?: string;
 }>();
 
-const state = ref<"loading" | "ready" | "denied">("loading");
+/**
+ * Whether this embed may be drawn — live, not decided once on mount.
+ *
+ * `findContainer` used to be asked here in `onMounted` and its answer kept, which made a refusal
+ * permanent for the life of the component. It is not: a second window of the same account receives
+ * the text of an embed on the document's own sync and the container behind it on the change feed, and
+ * the text can win — so the card asked about a container the copy had not been told about yet, said
+ * *"This is not shared with you"*, and went on saying it until the tab was reloaded.
+ * {@link containerPresence} is the same answer with the copy's reactivity left switched on.
+ */
+const presence = containerPresence(() => props.containerId);
+const state = computed(() =>
+    presence.value === "present" ? "ready" : presence.value === "absent" ? "denied" : "loading"
+);
 const path = ref<Container[]>([]);
 
 const container = computed(() => containersById.get(props.containerId));
@@ -93,28 +106,38 @@ const captioned = computed(
  */
 const isReference = computed(() => props.mode === "reference");
 
-onMounted(async () => {
-    // `findContainer` rather than `ensureContainer`: an embed pointing at something the reader was
-    // not shared is an ordinary state of a page, and asking through the door that answers 404 put a
-    // red line in the console for every one of them. Deleted and forbidden are the same placeholder
-    // on purpose — telling them apart tells the reader whether a container they cannot see exists.
-    if (!(await findContainer(props.containerId))) {
-        state.value = "denied";
-        return;
-    }
-    state.value = "ready";
-
-    if (isReference.value) {
-        ensureIcons();
-    }
-    if (props.chrome !== "none" && props.caption !== false) {
-        ensureIcons();
+/**
+ * What there is to do once there is a container: the icon set the badge or the caption draws from,
+ * and the path the caption names.
+ *
+ * Keyed on the container rather than run on mount, so it happens whenever an embed *becomes*
+ * drawable — the late arrival above, or a host that points the same card at something else.
+ */
+watch(
+    () => (state.value === "ready" ? props.containerId : undefined),
+    (id) => {
+        path.value = [];
+        if (!id) {
+            return;
+        }
+        const captions = props.chrome !== "none" && props.caption !== false;
+        if (isReference.value || captions) {
+            ensureIcons();
+        }
+        if (!captions) {
+            return;
+        }
         // Deliberately not awaited before the body is shown. The path is a caption; making the
-        // embedded container wait for a chain of fetches to render would trade the thing the reader
-        // came for against the label on it.
-        path.value = await loadAncestors(props.containerId);
-    }
-});
+        // embedded container wait for a walk to render would trade the thing the reader came for
+        // against the label on it.
+        void loadAncestors(id).then((ancestors) => {
+            if (props.containerId === id) {
+                path.value = ancestors;
+            }
+        });
+    },
+    { immediate: true }
+);
 </script>
 
 <template>

@@ -75,9 +75,11 @@ const fenced = computed(() => (block.value ? `\`\`\`${block.value.language}\n${b
 async function findDocument(): Promise<string | "denied" | undefined> {
     // Typed explicitly: `parent` below is derived from it and it from `parent`, which without an
     // annotation is a circular inference rather than a type.
+    stoppedAt.value = undefined;
     let current: Container | undefined =
         containersById.get(props.containerId) ?? (await findContainer(props.containerId));
     if (!current) {
+        stoppedAt.value = props.containerId;
         return "denied";
     }
     // Bounded rather than trusting the data: a cycle here would be a tree the server refuses to
@@ -86,6 +88,7 @@ async function findDocument(): Promise<string | "denied" | undefined> {
         const parent: Container | undefined =
             containersById.get(current.parentId) ?? (await findContainer(current.parentId));
         if (!parent) {
+            stoppedAt.value = current.parentId;
             return "denied";
         }
         if (parent.type !== "document.section" && parent.type !== "document.code") {
@@ -96,6 +99,24 @@ async function findDocument(): Promise<string | "denied" | undefined> {
     return undefined;
 }
 
+/**
+ * The container the walk stopped at, kept so that its arrival can be the reason to walk again.
+ *
+ * A code block's row is the platform's own projection of the document above it (ADR 0011), written
+ * after the fence was typed and delivered on the change feed — so the walk can run against a copy
+ * that has not been told about it yet. Without this the answer taken in that moment was kept, and the
+ * block said the document was not shared until the tab was reloaded. See `SectionView.vue`.
+ */
+const stoppedAt = ref<string>();
+watch(
+    () => (stoppedAt.value ? containersById.get(stoppedAt.value) : undefined),
+    (arrived) => {
+        if (arrived) {
+            void open();
+        }
+    }
+);
+
 function close(): void {
     stopUpdates?.();
     stopUpdates = undefined;
@@ -103,39 +124,37 @@ function close(): void {
     lease.value = undefined;
 }
 
-watch(
-    () => props.containerId,
-    async () => {
-        close();
-        failure.value = undefined;
-        denied.value = false;
-        source.value = "";
-        try {
-            const owner = await findDocument();
-            if (owner === "denied") {
-                denied.value = true;
-                return;
-            }
-            if (!owner) {
-                failure.value = "This code block's document could not be found.";
-                return;
-            }
-            documentId.value = owner;
-            const opened = documents.open(owner);
-            lease.value = opened;
-            await opened.handle.ready;
-            const content = documentText(opened.handle.doc);
-            source.value = content.toString();
-            stopUpdates = opened.handle.onRemoteUpdate(() => {
-                source.value = content.toString();
-            });
-        } catch (error) {
-            failure.value = "This code block could not be opened.";
-            logger.warn("failed to open the document behind a code block", props.containerId, error);
+async function open(): Promise<void> {
+    close();
+    failure.value = undefined;
+    denied.value = false;
+    source.value = "";
+    try {
+        const owner = await findDocument();
+        if (owner === "denied") {
+            denied.value = true;
+            return;
         }
-    },
-    { immediate: true }
-);
+        if (!owner) {
+            failure.value = "This code block's document could not be found.";
+            return;
+        }
+        documentId.value = owner;
+        const opened = documents.open(owner);
+        lease.value = opened;
+        await opened.handle.ready;
+        const content = documentText(opened.handle.doc);
+        source.value = content.toString();
+        stopUpdates = opened.handle.onRemoteUpdate(() => {
+            source.value = content.toString();
+        });
+    } catch (error) {
+        failure.value = "This code block could not be opened.";
+        logger.warn("failed to open the document behind a code block", props.containerId, error);
+    }
+}
+
+watch(() => props.containerId, open, { immediate: true });
 
 onBeforeUnmount(close);
 </script>

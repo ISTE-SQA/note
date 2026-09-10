@@ -8,7 +8,7 @@ import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
-import { containersById, embedsOf, findContainer } from "@/state/containers";
+import { containerPresence, containersById, embedsOf } from "@/state/containers";
 import { documents } from "@/lib/document";
 import { registerContainerInstance } from "@/state/container-instances";
 import {
@@ -108,38 +108,23 @@ const typeLabel = computed(() => describeType(container.value?.type)?.label.toLo
 const noView = ref(false);
 
 /**
- * Containers this host has asked the platform for, and how that went.
+ * Whether the platform has this container for this reader, and whether it has decided yet.
  *
- * **The store is not the world.** `containersById` holds what the tree has listed and what somebody
- * has opened; an embed can name anything — a chat message embedding an event that lives in a calendar
- * this tab has never been near. Reading the store and finding nothing used to fall all the way
- * through to "no installed plugin provides the container type ``", with an empty type in the message,
- * which blames the plugin registry for a container the shell simply had not fetched.
+ * **The store is not the world.** `containersById` holds what the copy has delivered; an embed can
+ * name anything — a chat message embedding an event that lives in a calendar this tab has never been
+ * near. Reading the store and finding nothing used to fall all the way through to "no installed
+ * plugin provides the container type ``", with an empty type in the message, which blames the plugin
+ * registry for a container the shell simply had not been told about.
  *
- * So: fetch it. `findContainer` is the platform's own reader asked through the batch route, so a
- * container that is gone and one that is not ours arrive here the same way — as `missing`, which is a
- * sentence about the container rather than about plugins, and which costs no error status on the way.
+ * `containerPresence`, not a fetch kept in a ref: a container that is gone and one that is not ours
+ * arrive here the same way — as `missing`, a sentence about the container rather than about plugins —
+ * and one that has not arrived *yet* stops being missing the moment it does. That last part is the
+ * bug this replaced: the answer was taken once, so a pane opened on a container a fraction of a
+ * second before its row landed said "That container is not here" until the tab was reloaded.
  */
-const missing = ref(false);
-const fetching = ref(false);
-
-async function ensureLoaded(): Promise<void> {
-    const id = containerId.value;
-    if (containersById.get(id)) {
-        missing.value = false;
-        return;
-    }
-    fetching.value = true;
-    try {
-        // `findContainer`, not `ensureContainer`: opening a tab on something that was not shared with
-        // this reader is an ordinary state of a product with sharing in it, and the platform answers
-        // it with a 404 by design — so asking that way put a red line in the console under a
-        // perfectly good placeholder. The batch route says the same thing without an error status.
-        missing.value = (await findContainer(id)) === undefined;
-    } finally {
-        fetching.value = false;
-    }
-}
+const presence = containerPresence(containerId);
+const missing = computed(() => presence.value === "absent");
+const fetching = computed(() => presence.value === "loading");
 
 /**
  * A type the platform renders itself — the agent's chat, and so far nothing else (see `core-views`).
@@ -472,7 +457,6 @@ function applyTheme(element: HTMLElement): void {
 }
 
 onMounted(() => {
-    void ensureLoaded();
     mountInstance();
 });
 onBeforeUnmount(() => {
@@ -485,22 +469,10 @@ watch(containerId, () => {
     // A pane showing something else has no use for the last container's head start, and holding it
     // would keep a document subscribed for a page nobody is looking at.
     releasePrefetched();
-    void ensureLoaded();
 });
 
 watch([containerId, () => props.mode, registration, epoch], () => {
     mountInstance();
-});
-
-/**
- * A container that goes away while it is on screen: the embed in a message whose event was deleted.
- * Without this the last-known copy stays drawn, which is a page telling somebody an appointment still
- * exists.
- */
-watch(container, (value) => {
-    if (!value && !fetching.value) {
-        void ensureLoaded();
-    }
 });
 
 watch(theme, () => {

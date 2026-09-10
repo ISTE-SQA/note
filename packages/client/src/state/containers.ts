@@ -6,7 +6,7 @@ import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
 import type { ChildrenSort, Container, ContainerPage, LabelColor, SortDirection, SyncContainers } from "@note/protocol";
-import { computed, reactive, ref, watch, type ComputedRef } from "vue";
+import { computed, reactive, ref, toValue, watch, type ComputedRef, type MaybeRefOrGetter, type Ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
@@ -837,6 +837,76 @@ export async function findContainer(id: string): Promise<Container | undefined> 
         logger.debug("could not look up a container", id, error);
         return undefined;
     }
+}
+
+/** Whether a container is one this reader has: still being decided, yes, or no. */
+export type ContainerPresence = "loading" | "present" | "absent";
+
+/**
+ * {@link findContainer}'s answer, kept live for as long as something is drawing it.
+ *
+ * **Absence is an answer, and it is not a permanent one.** Everything that asks about a container
+ * asked once, on mount, and rendered whatever came back for ever — which was right while a read was a
+ * request, because a request that 404s has been refused and asking again would be refused again. It
+ * is wrong now that the answer comes from the copy: a row that is not in it *yet* is indistinguishable
+ * from one that never will be, and the shell tells the two apart only by waiting for
+ * {@link copyComplete} — which does nothing for a container created after the copy went level.
+ *
+ * Two windows of the same account are where that shows. One of them runs `/table`: the container is
+ * created, its embed is written into the document in the same keystroke, and the two travel to the
+ * other window by different roads — the text on the document's own sync, the row on the change feed,
+ * which answers in bursts. The text arrives first often enough to matter, the card asks about a
+ * container the copy has not been told about, and *"This is not shared with you"* is the last thing
+ * that window ever says about it. Reloading fixed it, which is the tell.
+ *
+ * So this is a lookup with the map's reactivity left switched on: present the moment the row lands,
+ * absent when the copy is level without it, and back to absent if it is deleted while on screen.
+ * There is no polling and nothing re-asks — the frame that carries the row is the same frame the
+ * sidebar draws from.
+ *
+ * **Call it in `setup()`**, like any composable: the watcher belongs to the calling component's scope
+ * and is stopped when that unmounts.
+ */
+export function containerPresence(id: MaybeRefOrGetter<string>): Readonly<Ref<ContainerPresence>> {
+    const presence = ref<ContainerPresence>("loading");
+    /** The id an export shell's one fetch was made for; see below. */
+    let asked: string | undefined;
+
+    watch(
+        [() => toValue(id), () => containersById.get(toValue(id)), copyComplete, connection.state],
+        ([target, row, complete, socket]) => {
+            if (row) {
+                presence.value = "present";
+                return;
+            }
+            if (connection.scope.value !== undefined) {
+                // The export shell holds one container and no copy (ADR 0006), so the map cannot
+                // answer for it and there is no feed to change its mind: ask once per id, and let
+                // that answer stand. A hit caches the row, which comes back through this watcher.
+                if (asked !== target) {
+                    asked = target;
+                    presence.value = "loading";
+                    void findContainer(target).then((found) => {
+                        if (asked === target && !found) {
+                            presence.value = "absent";
+                        }
+                    });
+                }
+                return;
+            }
+            if (!copyWanted) {
+                // Nobody in this window has asked for the copy yet. An embed can be the first read
+                // there is — the same reason `awaitContainer` starts one, and the id is named so the
+                // server sends that row ahead of the scan.
+                wanted.add(target);
+                requestCopy();
+            }
+            presence.value = complete || socket === "closed" ? "absent" : "loading";
+        },
+        { immediate: true }
+    );
+
+    return presence;
 }
 
 /**

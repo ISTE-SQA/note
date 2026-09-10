@@ -1,5 +1,6 @@
 import {
     childrenOf,
+    containerPresence,
     ensureContainer,
     findContainer,
     embedsOf,
@@ -9,6 +10,7 @@ import {
     roots
 } from "@/state/containers";
 import type { ClientMessage, Container } from "@note/protocol";
+import { effectScope, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -185,6 +187,119 @@ describe("a tree read out of the copy", () => {
 
         await expect(ensureContainer("the-one")).resolves.toMatchObject({ id: "the-one" });
         expect(getContainer).toHaveBeenCalledWith("the-one");
+    });
+
+    /**
+     * The half of "absence is an answer" that a component holds: the answer has to stay live, because
+     * a container can arrive after it was given. Everything that draws one asked once on mount and
+     * kept what came back, which was right while a read was a request — a 404 is a refusal, and asking
+     * again is refused again — and is wrong now that it is a lookup in a copy that keeps filling.
+     */
+    describe("presence, which is an answer that can change its mind", () => {
+        /** A component's scope, which is where a composable's watcher lives and dies. */
+        const scopes: ReturnType<typeof effectScope>[] = [];
+        afterEach(() => {
+            while (scopes.length > 0) {
+                scopes.pop()!.stop();
+            }
+        });
+
+        function watchPresence(id: string) {
+            const owner = effectScope();
+            scopes.push(owner);
+            return owner.run(() => containerPresence(id))!;
+        }
+
+        it("says nothing until the copy is level, and asks for the copy itself", async () => {
+            const presence = watchPresence("still-coming");
+            expect(presence.value).toBe("loading");
+
+            // Named to the server, the same way a read waiting on one is: an embed can be the first
+            // thing in a window that wants a container at all.
+            await Promise.resolve();
+            expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 0, want: ["still-coming"] }]);
+
+            push([container("still-coming", "root")], false);
+            await nextTick();
+            expect(presence.value).toBe("present");
+        });
+
+        it("stops saying not-yours the moment the row lands", async () => {
+            const waiting = loadRoots();
+            push([container("root", null)]);
+            await waiting;
+
+            // The copy is level and this container is not in it, which is the whole of the answer the
+            // card renders as "This is not shared with you".
+            const presence = watchPresence("made-in-another-window");
+            await nextTick();
+            expect(presence.value).toBe("absent");
+
+            /*
+             * And then it arrives. This is `/table` in a second window of the same account: the embed's
+             * text travels on the document's own sync and the container on the change feed, so the card
+             * can be drawn before the row it names exists here. It used to say the container was not
+             * shared with the reader who had just made it, until the tab was reloaded.
+             */
+            push([container("made-in-another-window", "root")]);
+            await nextTick();
+            expect(presence.value).toBe("present");
+        });
+
+        it("goes back to absent when the container is deleted while it is on screen", async () => {
+            const waiting = loadRoots();
+            push([container("root", null), container("event", "root")]);
+            await waiting;
+
+            const presence = watchPresence("event");
+            await nextTick();
+            expect(presence.value).toBe("present");
+
+            for (const listener of listeners) {
+                listener({
+                    channel: "sync",
+                    type: "containers",
+                    rows: [],
+                    removed: ["event"],
+                    documents: [],
+                    references: [],
+                    watermark: 2,
+                    complete: true
+                });
+            }
+            await nextTick();
+            expect(presence.value).toBe("absent");
+        });
+
+        it("follows the id it is given", async () => {
+            const waiting = loadRoots();
+            push([container("root", null), container("here", "root")]);
+            await waiting;
+
+            const id = ref("here");
+            const owner = effectScope();
+            scopes.push(owner);
+            const presence = owner.run(() => containerPresence(id))!;
+            await nextTick();
+            expect(presence.value).toBe("present");
+
+            id.value = "elsewhere";
+            await nextTick();
+            expect(presence.value).toBe("absent");
+        });
+
+        it("asks once, over HTTP, when the socket is scoped to one container", async () => {
+            scope.value = "the-one";
+            getContainer.mockResolvedValue(container("the-one", null));
+
+            const presence = watchPresence("the-one");
+            await nextTick();
+            await Promise.resolve();
+            expect(presence.value).toBe("present");
+            expect(getContainer).toHaveBeenCalledTimes(1);
+            // No copy was asked for: `containersSince` is refused for a render token (ADR 0006).
+            expect(sent).toEqual([]);
+        });
     });
 
     /**

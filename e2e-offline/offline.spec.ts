@@ -1426,3 +1426,48 @@ test("pages and reorders a level with no server, in shapes nothing ever asked fo
         await removeFixture(fixture.id, fixture.token);
     }
 });
+
+/**
+ * **The window that was *launched* with no server, and a settled one at that** (2026-09-10).
+ *
+ * Every other spec here signs in online first, so the app is holding a credential a server issued
+ * before anything else happens. An app launched with no server is not: it continues the session
+ * itself, and what a window then says `hello` with is a placeholder no server has ever seen — right
+ * to refuse to dial with, and nothing replaced it. An access token is swapped when something refuses
+ * it, and offline nothing refuses.
+ *
+ * **The settle is the test.** Without it this passes for the wrong reason: a page that still has
+ * failed work retries it the instant the network returns, gets a 401 on the placeholder and refreshes
+ * by accident — which is exactly why the first version of this recovered in a second while the
+ * reporter's app sat there. A window somebody has left alone asks for nothing at all, and the log
+ * from that machine shows it: the server was reachable at 11:32 and had still not been dialled at
+ * 11:37, with no `dialling the server` line in between.
+ *
+ * Asserted on the gateway's own credential rather than on the dot, because that is the thing that was
+ * missing; the dot is downstream of it.
+ */
+test("comes online after starting with no server, with nobody touching the window", async ({ page }) => {
+    test.setTimeout(240_000);
+    await signIn(page);
+    const dot = page.getByTestId("rail-connection-dot");
+    await expect(dot).toHaveAttribute("data-state", "online", { timeout: 20_000 });
+
+    await harness.goOffline();
+    await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
+    // The launch: this window has never had a session a server issued.
+    await page.reload();
+    await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
+    await expect(dot).toHaveAttribute("data-state", "offline", { timeout: 40_000 });
+    expect(harness.gateway.token, "a placeholder is not a credential to dial with").toBeUndefined();
+
+    // Long enough that everything the page wanted has either arrived or given up.
+    await page.waitForTimeout(20_000);
+
+    try {
+        await harness.goOnline();
+        await expect(dot).toHaveAttribute("data-state", "online", { timeout: 60_000 });
+        expect(harness.gateway.token, "the window hands over what it got").toBeDefined();
+    } finally {
+        await harness.goOnline();
+    }
+});

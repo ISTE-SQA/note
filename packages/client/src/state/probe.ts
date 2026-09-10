@@ -1,6 +1,7 @@
 import { answeringOffline } from "@/lib/api";
 import { api } from "@/state/auth";
 import { connection } from "@/lib/connection";
+import { desktopServerSocket } from "@/lib/desktop-server";
 import { logger } from "@/lib/logger";
 import { reachability } from "@/state/reachability";
 import { runningInDesktop } from "@/lib/window-controls";
@@ -101,6 +102,29 @@ async function ask(): Promise<void> {
         // is what keeps this from becoming a retry every four seconds.
         if (!answeringOffline.value) {
             connection.reconnectNow("this machine has just had an answer from the server");
+            /*
+             * **And the credential the app is waiting for, which nothing else would ever hand over.**
+             *
+             * `reconnectNow` is the browser's half and does nothing here: the desktop window's socket
+             * ends in the main process and is open throughout, so there is no reconnection to make.
+             * The app's socket is the one that is down, and it cannot dial because it holds no real
+             * token — an app that started with no server signs the window in itself, and that
+             * placeholder is what a window says hello with (`sessionIsOffline`).
+             *
+             * Nothing replaced it on its own. An access token is swapped when something refuses it,
+             * and a settled window makes no request to be refused: the app was reachable at 11:32 and
+             * had still not dialled at 11:37, with no `dialling the server` line in between. The
+             * window is the only party that can obtain a credential, so proving the server is there
+             * is exactly the moment to go and get one.
+             *
+             * Self-limiting: the answer replaces the placeholder, `onTokenChanged` announces it, the
+             * app dials, and the condition below is false from then on.
+             */
+            if (desktopServerSocket.value === false && api.sessionIsOffline) {
+                void api.refresh().catch((error: unknown) => {
+                    logger.debug("could not trade the offline session for a real one", error);
+                });
+            }
         }
     } catch (error) {
         // Expected, and not worth a warning: offline this is a 503 the desktop app wrote itself, and

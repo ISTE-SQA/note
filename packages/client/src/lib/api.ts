@@ -222,6 +222,8 @@ export class ApiClient {
     private expiresAt = 0;
     /** Told when {@link ApiClient.setSession} adopts a different token. See `onTokenChanged`. */
     private readonly tokenListeners = new Set<(token: string) => void>();
+    /** Whether the session in hand came from an offline answer. See {@link ApiClient.sessionIsOffline}. */
+    private offlineSession = false;
     /** In-flight refresh, shared by every caller that needs one — never two refreshes at once. */
     private refreshInFlight: Promise<AuthResult | undefined> | undefined;
 
@@ -258,9 +260,26 @@ export class ApiClient {
         return () => this.tokenListeners.delete(listener);
     }
 
+    /**
+     * Whether the session in hand was minted by the desktop app rather than issued by a server.
+     *
+     * An app with no server continues the session itself (`answerRefreshOffline`), which is what lets
+     * a window open and read the copy — but the token is a placeholder no server has ever seen, and
+     * the app will not dial with it. Nothing replaces it on its own: an access token is swapped when a
+     * request is refused, and offline nothing refuses. So this is the flag that says the credential is
+     * a stand-in, and `state/probe.ts` is what acts on it the moment there is a server to ask.
+     *
+     * Read from the answer that carried the session, which is `x-note-offline` on the response the
+     * app wrote — the same header everything else here reads offlineness from.
+     */
+    get sessionIsOffline(): boolean {
+        return this.offlineSession;
+    }
+
     setSession(result: AuthResult): void {
         const changed = result.accessToken !== this.accessToken;
         this.accessToken = result.accessToken;
+        this.offlineSession = answeringOffline.value;
         // Refresh a little early, so a request never races the expiry it was checked against.
         this.expiresAt = Date.now() + result.expiresIn * 1000 * 0.8;
         if (!changed) {

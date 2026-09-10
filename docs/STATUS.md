@@ -2,6 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10: an unread badge that would not go away, and the ordering behind it (ADR 0148).**
+
+Reported as a chat bug — open a room with unread messages and the number stays on it until the page
+is reloaded — and it was not in the chat plugin. The plugin does the right thing: opening a room calls
+its service, which tells RocketChat and then zeroes `config.unread`, and the rail redraws when the
+container change arrives. What arrived first was the wrong frame.
+
+`containerChanged` and the row that carries the new state were sent **side by side**, two
+fire-and-forget tasks started in the same tick. The nudge costs one ACL resolve and the push costs a
+row read per user, so the nudge won — measured over a real socket against the development instance,
+by 2–4ms, every time. That was harmless while a nudge meant "go and ask the server". ADR 0141 is what
+made it a bug: the shell answers a plugin's `containers.children` out of the copy those rows fill, so
+a plugin doing exactly what a nudge tells it to do re-read the state the change had just replaced.
+The row landed two milliseconds later with nobody left to look at it.
+
+So the fix is one line of ordering in two places — `http/app.ts` for a local change,
+`ws/sync.ts` for one off the bus — and the rest is saying why. One socket carries both frames and the
+shell applies a row synchronously, so ordering the sends orders the effects. `onChanged` now documents
+the guarantee it always should have had.
+
+**Every plugin that refreshes on a nudge had this**, not only chat; the rail is where a human noticed.
+Verified the way ADR 0137 was: a real unread message posted into the development RocketChat, driven
+with Playwright, badge on screen before and gone on the click after — and identified in the first
+place by a second, content-free `PATCH` to the same room clearing a badge that the room's own zeroing
+had not, which is what distinguishes an early read from a lost update.
+
+Server 699, client and shared 488, plugins 858, the rest 947 — all green, with the ordering regression
+test checked by putting the bug back. The browser e2e suite was not run: the user's dev stack is up
+and `test:e2e` attaches to it and deletes its fixtures.
+
 **2026-09-10, win-x64 1.0.4: the copy is 3,900 containers a second (ADR 0146, 0147).**
 
 Asked for more, and there was more — measured with a V8 CPU profile and route-by-route attribution

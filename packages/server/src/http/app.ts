@@ -585,16 +585,30 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // Structural changes flow from the service to every open socket. Wired here rather than by
     // constructor injection so the service stays usable in tests without a WebSocket in sight.
     const stopAnnouncing = containerService.onChange((event) => {
-        void sync.announceContainerChange(event).catch((error: unknown) => {
-            server.log.error({ err: error, event }, "failed to announce a container change");
-        });
-        // And the row itself, to everyone who may see it (ADR 0137). Beside the nudge rather than
-        // instead of it: the nudge is the plugin API's published contract, and it carries the word
-        // for *what* changed — created, moved, restored — which a row does not. The shell stopped
-        // listening for it when the push landed; plugins did not. See `client/src/state/plugins.ts`.
-        void containerPush.announce(event).catch((error: unknown) => {
-            server.log.error({ err: error, event }, "failed to push a container row");
-        });
+        // **The row, and then the nudge** (ADR 0148).
+        //
+        // Both, for the reason ADR 0137 gives: the nudge is the plugin API's published contract and
+        // carries the word for *what* changed — created, moved, restored — which a row does not. But
+        // in this order, and never concurrently. A plugin answers `onChanged` by re-reading the
+        // window's copy (ADR 0141), so a nudge that overtakes the row it is about hands every plugin
+        // the state from before the change. It did overtake it: sent side by side these two race one
+        // ACL resolve against a row read, the nudge won by two to four milliseconds every time, and
+        // the chat rail went on showing an unread badge for a room the reader had just opened until
+        // the page was reloaded.
+        void (async () => {
+            try {
+                await containerPush.announce(event);
+            } catch (error) {
+                server.log.error({ err: error, event }, "failed to push a container row");
+            }
+            // Sent even when the push above failed. A receiver that re-reads and finds nothing new is
+            // where this was before the row existed; one that is never told is worse.
+            try {
+                await sync.announceContainerChange(event);
+            } catch (error) {
+                server.log.error({ err: error, event }, "failed to announce a container change");
+            }
+        })();
         // The platform's own workflow triggers (`container.created`, `container.changed`) are raised
         // from the same event every other structural consumer already sees.
         void workflows!.onContainerChanged(event).catch((error: unknown) => {
@@ -613,11 +627,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // The row push, for a change made on another instance. The local half is wired to
     // `containerService.onChange` below; the bus never delivers to its own publisher, so these two
     // are exactly the two halves and neither doubles the other.
-    sync.onContainerChanged = (event) => {
-        void containerPush.announce(event).catch((error: unknown) => {
-            server.log.error({ err: error, event }, "failed to push a container row from the bus");
-        });
-    };
+    // The promise is handed back rather than dropped: the hub awaits it and sends its nudge behind
+    // the row (ADR 0148), and it owns the failure.
+    sync.onContainerChanged = (event) => containerPush.announce(event);
 
     server.get(
         "/api/health",

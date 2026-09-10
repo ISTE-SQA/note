@@ -687,8 +687,13 @@ const containerApi: ContainerApi = {
      * against, and the word is the part the push does not carry: a row says what a container is now,
      * not whether it was created, moved or restored to get there.
      *
-     * The server sends both, so nothing here is stale. When a plugin API version comes along that can
-     * carry the row, this is where it changes.
+     * The server sends both, so nothing here is stale — and it sends them **in that order**, the row
+     * first (ADR 0148). That matters here and nowhere else in the shell: the listener below is the
+     * one consumer of the nudge that is left, and what it wakes is a plugin that answers by reading
+     * the copy `state/containers.ts` fills from those very rows. `applyPushed` is synchronous and
+     * this listener is on the same `connection.on` fan-out, so a row that arrived first has been
+     * applied by the time this runs. When a plugin API version comes along that can carry the row,
+     * this is where it changes.
      */
     onChanged(listener) {
         return connection.on((message) => {

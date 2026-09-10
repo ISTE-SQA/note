@@ -171,7 +171,18 @@ export interface ContainerApi {
      * the right thing to fall back to when this answers false.
      */
     canEmbed(containerId: string, targetId: string): Promise<boolean>;
-    /** Fires for any container the user can see, not only this plugin's types. */
+    /**
+     * Fires for any container the user can see, not only this plugin's types.
+     *
+     * **The change is already in this window when the listener runs** (ADR 0148). A nudge says only
+     * that *something* about a container changed, so the only thing to do with one is to look — and
+     * looking means {@link ContainerApi.get}, {@link ContainerApi.children} or `ctx.container`, all
+     * of which read the copy the server pushes. So the row lands first and this fires behind it, and
+     * a plugin that re-reads on a nudge reads the state the change produced rather than the one it
+     * replaced. It did not always: the two were sent side by side, the nudge won by a couple of
+     * milliseconds, and the chat rail went on showing an unread badge for a room the reader had just
+     * opened until the page was reloaded.
+     */
     onChanged(listener: (event: { containerId: string; parentId: string | null; change: string }) => void): () => void;
 }
 

@@ -108,7 +108,7 @@ export class SyncHub {
      * backfill pass hours later. Set by the app, for the same reason `onPluginChanged` is: the hub
      * knows what a change means and owns no way to answer with a container.
      */
-    onContainerChanged: ((event: ContainerChangeEvent) => void) | undefined;
+    onContainerChanged: ((event: ContainerChangeEvent) => Promise<void> | void) | undefined;
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -167,19 +167,39 @@ export class SyncHub {
                     const parentId = header.parentId;
                     const subject =
                         header.change === "created" && typeof parentId === "string" ? parentId : containerId;
-                    void this.sendToPermitted(subject, header);
-                    void this.sendToServices(containerId, header);
-                    // And the row itself, on the same terms the instance that made the change sends
-                    // it locally. `change` is narrowed rather than cast: it arrives as JSON from
-                    // another process, and an unrecognised one is a message from a newer instance
-                    // that this one should ignore rather than push a row for.
-                    if (isChangeKind(header.change)) {
-                        this.onContainerChanged?.({
-                            containerId,
-                            parentId: typeof parentId === "string" ? parentId : null,
-                            change: header.change
-                        });
-                    }
+                    // The row itself, on the same terms — and in the same order — as the instance
+                    // that made the change sends it locally: the row first, the nudge behind it
+                    // (ADR 0148). A plugin re-reads its copy when it is nudged, so a nudge that
+                    // arrives first is a plugin reading the state the change replaced.
+                    //
+                    // Started here rather than inside the fan-out below, so the event still reaches
+                    // the push synchronously — `sync-hub.test.ts` says so, and a hop would put the
+                    // row behind whatever else the microtask queue is holding.
+                    //
+                    // `change` is narrowed rather than cast: it arrives as JSON from another process,
+                    // and an unrecognised one is a message from a newer instance that this one should
+                    // ignore rather than push a row for. There is then no row to wait for, and the
+                    // nudge goes out on its own.
+                    const row = isChangeKind(header.change)
+                        ? this.onContainerChanged?.({
+                              containerId,
+                              parentId: typeof parentId === "string" ? parentId : null,
+                              change: header.change
+                          })
+                        : undefined;
+                    void (async () => {
+                        try {
+                            await row;
+                        } catch (error) {
+                            // A push that failed still leaves the nudge worth sending — the same
+                            // reasoning as the local half in `http/app.ts`.
+                            this.log.error({ err: error, containerId }, "failed to push a container row from the bus");
+                        }
+                        await this.sendToPermitted(subject, header);
+                        await this.sendToServices(containerId, header);
+                    })().catch((error: unknown) => {
+                        this.log.error({ err: error, containerId }, "failed to relay a container change");
+                    });
                     // And the same revocation. A grant revoked on one instance has to close the
                     // subscriptions held by every other one, or the guard is only as good as which
                     // process the revoked reader's socket happens to be attached to.

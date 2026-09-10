@@ -107,6 +107,11 @@ interface Client {
     answers: { replyTo: string; status: number }[];
     /** Containers this socket was told it is subscribed to. */
     subscribed: string[];
+    /**
+     * Every `containers` row and every `containerChanged` nudge, in the order the socket read them
+     * (ADR 0148). One list rather than two, because the claim is about their **interleaving**.
+     */
+    arrivals: { kind: "row" | "nudge"; containerId: string }[];
     /** Binary `blob` frames, decoded, in the order they arrived. */
     pieces: { header: { blobId: string; containerId: string; contentType: string; last: boolean }; bytes: Buffer }[];
     rows: () => Container[];
@@ -127,6 +132,7 @@ async function connect(token: string): Promise<Client> {
     const answers: Client["answers"] = [];
     const subscribed: string[] = [];
     const pieces: Client["pieces"] = [];
+    const arrivals: Client["arrivals"] = [];
 
     await new Promise<void>((resolve, reject) => {
         socket.addEventListener("error", () => reject(new Error("socket error")));
@@ -155,6 +161,15 @@ async function connect(token: string): Promise<Client> {
             }
             if (frame.type === "containers") {
                 batches.push(frame as SyncContainers);
+                for (const row of (frame as SyncContainers).rows) {
+                    arrivals.push({ kind: "row", containerId: row.id });
+                }
+            }
+            if (frame.type === "containerChanged") {
+                arrivals.push({
+                    kind: "nudge",
+                    containerId: (frame as unknown as { containerId: string }).containerId
+                });
             }
             if (frame.type === "blobs") {
                 listings.push(...(frame as SyncBlobs).items);
@@ -193,6 +208,7 @@ async function connect(token: string): Promise<Client> {
         answers,
         subscribed,
         pieces,
+        arrivals,
         rows: () => batches.flatMap((batch) => batch.rows),
         send: (frame) => socket.send(JSON.stringify(frame)),
         waitFor: async (predicate, label) => until(() => predicate(batches), label),
@@ -339,6 +355,58 @@ describe("containers pushed over the socket", () => {
             );
             expect(client.rows().length).toBeGreaterThan(before);
             expect(client.rows().find((row) => row.id === late.id)?.title).toBe("arrived by itself");
+        } finally {
+            client.close();
+        }
+    });
+
+    it("sends the row before the nudge about it", async () => {
+        /*
+         * **The nudge must not overtake the row it is about** (ADR 0148).
+         *
+         * The nudge is the plugin API's published contract and says only that *something* changed, so
+         * a plugin answers one by re-reading — and since ADR 0141 what it re-reads is the copy these
+         * rows fill. Sent side by side, the two raced one ACL resolve against a row read and the
+         * nudge won by two to four milliseconds every time, so every plugin that refreshed on a
+         * change read the state that change had just replaced. It reached a user as a chat room whose
+         * unread badge would not go away when they opened it: the count was zeroed, the rail was
+         * nudged, it re-read, and the row with the zero in it arrived immediately afterwards with
+         * nobody left to look at it. A reload was the only thing that cleared it.
+         *
+         * Ordering is enough because the two frames go down one socket and the shell applies a row
+         * synchronously when it reads one.
+         */
+        const client = await connect(owner.token);
+        try {
+            await copied(client);
+
+            const subject = await containers.create(owner.id, {
+                type: "directory",
+                parentId: rootId,
+                title: "before",
+                icon: null,
+                config: null
+            });
+            await client.until(
+                () => client.arrivals.some((seen) => seen.kind === "nudge" && seen.containerId === subject.id),
+                "the creation to be announced"
+            );
+            client.arrivals.length = 0;
+
+            await containers.update(owner.id, subject.id, { title: "after" });
+            await client.until(
+                () => client.arrivals.some((seen) => seen.kind === "nudge" && seen.containerId === subject.id),
+                "the nudge for the change"
+            );
+            // A moment more, in case the row is the one that is late: the failure this guards against
+            // is an ordering one, and a list that stops at the nudge could not show it.
+            await new Promise((resolve) => setTimeout(resolve, 200));
+
+            const mine = client.arrivals.filter((seen) => seen.containerId === subject.id);
+            expect(mine.map((seen) => seen.kind)).toEqual(["row", "nudge"]);
+            // And the row that arrived first is the one carrying the change, not a repeat of the old.
+            const rows = client.rows().filter((row) => row.id === subject.id);
+            expect(rows[rows.length - 1]?.title).toBe("after");
         } finally {
             client.close();
         }

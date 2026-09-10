@@ -134,7 +134,22 @@ async function createDirectoryIn(page: Page, parent: string, name: string): Prom
 }
 
 test.describe("the container tree", () => {
-    test("shows the top level and expands the levels below it lazily", async ({ page }) => {
+    /**
+     * **The tree is drawn out of the copy, and lists nothing** (ADR 0141).
+     *
+     * This used to assert the opposite and was right at the time: a level was `GET
+     * /api/containers/:id/children`, fetched when its chevron was pressed and not before, and the
+     * proof was which ids appeared in the request log. ADR 0141 moved every container read in the
+     * shell onto a copy the socket fills, so the request the assertion waited for stopped being made
+     * — and the test then passed only when something else on the page happened to ask for a level
+     * inside the window it was watching, which is why it failed in a full run and passed alone.
+     *
+     * What is worth asserting is what replaced it, and it is a stronger claim than the old one:
+     * opening a level costs **no request at all**, at any depth, and the rows are nonetheless right.
+     * `/children` is still a route — the export shell reads it (ADR 0141), and so does a plugin
+     * service — so this watches the *browser's* requests rather than the server's log.
+     */
+    test("draws every level out of the copy, without listing one over HTTP", async ({ page }) => {
         const admin = await adminApi();
         // Since Milestone 5 the shell restores the layout it was left in, and a restored container
         // lists whatever its plugin needs. That is a legitimate fetch, and it would make the
@@ -149,9 +164,6 @@ test.describe("the container tree", () => {
         await createContainer(admin, branchId, "directory", leaf);
         await admin.api.dispose();
 
-        // The tree fetches a level only when that level is opened. Measured before any container is
-        // opened: selecting a row mounts its plugin, and a plugin listing children of its own says
-        // nothing about whether the *sidebar* is lazy.
         const childRequests: string[] = [];
         page.on("request", (request) => {
             if (request.url().includes("/children")) {
@@ -161,28 +173,16 @@ test.describe("the container tree", () => {
 
         await signIn(page);
 
-        // The top level is the inside of the private root, which is not drawn and so can never be
-        // opened — that one listing is the price of having a sidebar at all. Asserted by *whose*
-        // children were asked for rather than by counting: a top level long enough to paginate is
-        // still one level.
+        // The top level, out of the copy: the private root is not drawn and so can never be opened,
+        // and its contents are on screen anyway.
         await expect(row(page, testsRoot)).toBeVisible();
-        await page.waitForTimeout(300);
-        expect(
-            childRequests.filter((url) => url.includes(testsId) || url.includes(branchId)),
-            "nothing below the top level is fetched before it is opened"
-        ).toEqual([]);
-        expect(childRequests.length, "the top level itself is listed").toBeGreaterThan(0);
 
-        // One level per chevron, each fetched as it is opened and not before.
+        // One chevron per level, each drawing the level under it.
         await expand(page, testsRoot, branch);
-        await expect.poll(() => childRequests.filter((url) => url.includes(testsId))).not.toEqual([]);
-        expect(
-            childRequests.filter((url) => url.includes(branchId)),
-            "opening a row does not fetch its grandchildren"
-        ).toEqual([]);
-
         await expand(page, branch, leaf);
-        await expect.poll(() => childRequests.filter((url) => url.includes(branchId))).not.toEqual([]);
+
+        // And the whole walk, with the tree three levels deep, asked the server for no listing.
+        expect(childRequests, "the tree is drawn out of the copy, not out of listings").toEqual([]);
     });
 
     test("pins a container to the favourites and takes it off again", async ({ page }) => {
@@ -928,6 +928,11 @@ test.describe("the container tree", () => {
         // A click in the icon's far corner, as far from the badge as the icon reaches, expands it —
         // and opens nothing, which is the half that separates this from an ordinary row click.
         await page.mouse.click(icon.x + 2, icon.y + 2);
+        // Revealed before it is asserted on: the row that has just appeared is the one *after* the
+        // document, so in a tree with a run's worth of fixtures above it that is exactly the row the
+        // fold falls on — and a row past the fold is not in the DOM at all, the tree being a virtual
+        // list. Scrolling changes no `x`, which is what the measurements below are about.
+        await revealRow(page, part);
         await expect(row(page, part)).toBeVisible();
         await expect(page.getByTestId("layout-tab")).toHaveCount(0);
 

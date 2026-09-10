@@ -122,35 +122,45 @@ async function ensureAccount(seed: Admin, index: number, kind: "worker" | "partn
 
 async function clearFixtures(admin: Admin): Promise<void> {
     const home = await privateRootId(admin);
-    const listed = await admin.api.get(`/api/containers/${home}/children`, {
-        headers: { authorization: `Bearer ${admin.token}` }
-    });
-    const items = ((await listed.json()) as { items: { id: string; title: string }[] }).items;
     /*
-     * **Everything, not the three titles this used to name.**
+     * **Everything at the top level, and every page of it.**
      *
      * `Tests` is where every spec puts what it makes, `Chats` is where the agent puts a conversation
      * started with no directory in mind, and `Memory` is what it writes when told to remember
-     * something (ADR 0050) — so those three were deleted and the top level was declared clean. It was
-     * not. A spec that renames a row leaves it under the new name; a drag test that files something at
-     * the top level leaves it there; a failed drop leaves it wherever the mouse came up. None of those
-     * match a title in a list, so they had been accumulating since the suite was written — a top level
-     * of `E2E … renamed`, `Filed …` and `Probe …` rows that pushes `Tests` and everything the specs
-     * make inside it further down the tree on every run.
+     * something (ADR 0050) — so those three were deleted by name once, and the top level was declared
+     * clean. It was not: a spec that renames a row leaves it under the new name, a drag test that
+     * files something at the top level leaves it there, a failed drop leaves it wherever the mouse
+     * came up. Deleting the whole level answered that — and then only ever deleted its *first page*,
+     * because `/children` answers 200 rows unless asked otherwise and this asked for neither a limit
+     * nor a second page. A run that made more than it could delete never caught up, and on 2026-09-10
+     * three of the worker accounts held 500, 463 and 113 rows going back days.
      *
-     * That is not cosmetic, because the sidebar draws only the rows it can show: a fixture pushed past
-     * the fold is not in the DOM to be found, and a fixture pushed *just* past it answers
-     * `boundingBox()` with a rectangle nobody can click. Both read as a flaky tree spec, and which
-     * spec it is depends on how much clutter had built up — which is why it moved around.
+     * What that costs is not tidiness. The sidebar is a **virtual list**: it mounts the rows that fit
+     * plus a dozen, so past about thirty rows `Tests` itself is not in the DOM — and `Tests` is the
+     * row nearly every spec clicks to reach its own fixtures. The failure is a 30-second timeout on
+     * `getByRole("treeitem", { name: "Tests" })` in whichever spec drew the short straw, which reads
+     * as a broken tree rather than as an account nobody emptied. Which spec it lands on moves with the
+     * clutter, which is exactly what made it look like flakiness.
      *
      * The account is the suite's own (`e2e-w<n>@note.local`), created by {@link ensureAccount} and
-     * used for nothing else, so its top level *is* the previous run's fixtures. Deleting it whole is
-     * the honest version of what the three titles were reaching for.
+     * used for nothing else, so its top level *is* the previous runs' fixtures.
+     *
+     * Bounded rather than `while (true)`: a delete that silently fails would otherwise hang
+     * `globalSetup`, which is the worst place in the suite to hang.
      */
-    for (const item of items) {
-        await admin.api.delete(`/api/containers/${item.id}`, {
+    for (let page = 0; page < 20; page += 1) {
+        const listed = await admin.api.get(`/api/containers/${home}/children?limit=500`, {
             headers: { authorization: `Bearer ${admin.token}` }
         });
+        const batch = ((await listed.json()) as { items: { id: string }[] }).items;
+        if (batch.length === 0) {
+            break;
+        }
+        for (const item of batch) {
+            await admin.api.delete(`/api/containers/${item.id}`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+        }
     }
     /*
      * And the pointer that says where a chat goes, because deleting the folder does not clear it.

@@ -351,45 +351,65 @@ test.describe("sharing something of mine", () => {
 
 test.describe("the sidebar's sections", () => {
     test("pins a container by dragging it into the favourites, and opens it there alone", async ({ page }) => {
-        // Something inside `Tests`, because a row with nothing in it draws no chevron (§6.2) and this
-        // test is about the chevron. Run alone, the folder is empty — `globalSetup` had just made it.
+        /*
+         * **A folder of this test's own, with exactly one thing in it**, rather than `Tests` itself.
+         *
+         * It used to pin `Tests`, which is fine when `Tests` holds the one child this makes — and
+         * `Tests` is where every fixture in the run goes, so by the time a full suite reaches this
+         * file it holds dozens. Expanding a favourite draws its children *inside the section*, so the
+         * pinned row underneath was pushed past the bottom of it, and the favourites are a virtual
+         * list like the tree: the row was not below the fold, it was absent. Two assertions here were
+         * really assertions about how many fixtures had happened to be made before them.
+         *
+         * A row with nothing in it draws no chevron (§6.2), and this test is about the chevron, so the
+         * folder gets one child and no more.
+         */
+        const parentTitle = `${prefix} pinned parent`;
         const inside = `${prefix} pinned child`;
-        await createContainer(worker, await testsRootId(worker), "directory", inside);
+        const parentId = await createContainer(worker, await testsRootId(worker), "directory", parentTitle);
+        await createContainer(worker, parentId, "directory", inside);
         await resetLayout(worker);
         await signIn(page);
 
-        await revealRow(page, "Tests");
+        await expandRow(page, testsRoot);
+        await revealRow(page, parentTitle);
         const tree = page.getByTestId("container-tree");
-        const treeRow = tree.getByRole("treeitem", { name: "Tests", exact: true }).first();
+        const treeRow = tree.getByRole("treeitem", { name: parentTitle, exact: true }).first();
         await expect(treeRow).toHaveAttribute("aria-expanded", "false");
 
         // **The first one comes off the menu, because the section is not drawn until there is one.**
         // That is the bargain the "no empty sections" rule makes: the drop target for pinning exists
-        // once there is something pinned. So this pins `Tests` from the row, and then drags a second
-        // container in — which is the gesture under test, and the one that needs a section to land on.
-        await header(tree, "Tests").click({ button: "right" });
+        // once there is something pinned. So this pins the folder from its row, and then drags a
+        // second container in — which is the gesture under test, and the one that needs a section to
+        // land on.
+        await header(tree, parentTitle).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Add to favourites" }).click();
 
         const favourites = page.getByTestId("favourites");
-        const pinned = favourites.getByRole("treeitem", { name: "Tests", exact: true }).first();
+        const pinned = favourites.getByRole("treeitem", { name: parentTitle, exact: true }).first();
         await expect(pinned).toBeVisible();
 
-        await header(tree, "Tests").getByRole("button").first().click();
+        // Revealed again before every reach into the tree: pinning puts a section above it, which
+        // takes height off it, and a row that no longer fits is not in the DOM at all.
+        await revealRow(page, parentTitle);
+        await header(tree, parentTitle).getByRole("button").first().click();
         // Onto the **bottom quarter** of the row already pinned, which is where "put it after this
         // one" lives (§6.4): a favourite's order is a per-person setting, so the boundary between two
         // of them is the one place in the sidebar where a drop moves nothing in any tree. The middle
-        // of the row would be an ordinary move into `Tests`, which is where this already is.
-        await header(tree, inside).dragTo(header(favourites, "Tests"), { targetPosition: { x: 40, y: 29 } });
+        // of the row would be an ordinary move into the folder, which is where this already is.
+        await revealRow(page, inside);
+        await header(tree, inside).dragTo(header(favourites, parentTitle), { targetPosition: { x: 40, y: 29 } });
         await expect(favourites.getByRole("treeitem", { name: inside, exact: true }).first()).toBeVisible();
         // Expanding the folder in the tree to reach the row is not what this test is about, so it is
         // put back before the assertion that matters.
-        await header(tree, "Tests").getByRole("button").first().click();
+        await revealRow(page, parentTitle);
+        await header(tree, parentTitle).getByRole("button").first().click();
         await expect(treeRow).toHaveAttribute("aria-expanded", "false");
 
         // A favourite is a tree row now: it opens, and what is inside it arrives. And it opens *only
         // here* — being open belongs to the row, so the same folder in the files tree below is left
         // exactly as it was, which is the whole reason the expansion set is keyed by row.
-        await header(favourites, "Tests").getByRole("button").first().click();
+        await header(favourites, parentTitle).getByRole("button").first().click();
         await expect(pinned).toHaveAttribute("aria-expanded", "true");
         await expect(favourites.getByRole("treeitem", { name: inside, exact: true }).first()).toBeVisible();
         await expect(treeRow).toHaveAttribute("aria-expanded", "false");

@@ -2008,6 +2008,14 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("container-tree")).toBeVisible();
         const live = page.locator("[data-testid=layout-instance][data-visible]");
         await expect(live).toBeVisible();
+        /*
+         * **The plugin instance, not just the pane.** Upstream hits come from the mounted view's own
+         * `searchUpstream` (`state/container-search.ts`), so a search that runs before the instance is
+         * registered asks nobody and quietly answers with the index alone — and nothing re-asks when
+         * the instance turns up a moment later. The pane's element exists long before that, so waiting
+         * on it is waiting for the wrong thing: this is the first frame the *probe's* own view draws.
+         */
+        await expect(live.getByTestId("probe-nest-heading")).toBeVisible({ timeout: 15_000 });
         await page.keyboard.press("Control+f");
         const panel = live.getByTestId("container-search");
         await expect(panel.getByTestId("container-search-input")).toBeVisible();

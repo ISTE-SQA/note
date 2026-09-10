@@ -331,7 +331,20 @@ export async function revealRow(page: Page, title: string): Promise<void> {
         .first()
         .waitFor({ state: "attached", timeout: 15_000 })
         .catch(() => undefined);
-    const item = page.getByRole("treeitem", { name: title, exact: true });
+    /*
+     * **Scoped to the tree this scrolls.** It used to look for the row anywhere on the page, which is
+     * the same name in three places: the favourites and the shared section draw `treeitem` rows too
+     * (§6.2). So the moment a test pinned a folder, revealing that folder "succeeded" against the
+     * pinned copy — which is always on screen, being in a section of its own above the tree — and the
+     * files tree was never scrolled at all. The caller then waited thirty seconds for a row that was
+     * below the fold and therefore not in the DOM: `sharing.spec.ts`'s pinning test, whose whole
+     * subject is having the same row in two sections, and only in a run long enough for the tree to
+     * overflow.
+     *
+     * Every caller wants the tree's copy — each one goes on to `header(page.getByTestId("container-
+     * tree"), …)` or to `expandRow` — so this is the row they mean, not merely the one this can reach.
+     */
+    const item = page.getByTestId("container-tree").getByRole("treeitem", { name: title, exact: true });
     if ((await item.count()) > 0) {
         return;
     }

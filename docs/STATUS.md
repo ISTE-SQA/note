@@ -2,6 +2,40 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-10: a PDF that would not open offline, and one blob in two roles.**
+
+Reported against the desktop app on a machine holding the whole instance: click `sample.pdf` with no
+server and get "There is no server, and this has not been copied to this machine yet", after
+switching the offline copy to Nothing and back to Everything and watching it finish. It was neither
+the copy nor the app. `blob_reference` is unique on `(blob, container, role)`, so a container
+legitimately references the same bytes twice — a mirrored RocketChat channel holds each avatar as
+`content` and as `avatar:<name>`, a file holds one as `content` and `export` — and the listing names
+no roles, so it served the blob once per role. 43 rows and 26 blobs for one channel here.
+
+The reader that could not survive it is the copy. `Projection` writes a listing into `container_blob`
+keyed `(container_id, blob_id)` as one `insert … on conflict`, and Postgres refuses a conflict key
+that appears twice in a statement (`21000`). The drain deletes every listed container's rows before
+inserting any of them, so **one repeated id emptied the attachments of its whole batch** and threw
+past the search bodies after it. The copy then reported `state: "done"` over 10,120 containers with
+no files in it, and `GET /api/blobs/:id` — which `FileView` reads for the safety flag before it will
+fetch a byte — answered "not copied yet" for every file on the disk. One `warn` line in
+`desktop.log` was the entire evidence, and the settings panel said the copy was complete.
+
+Fixed at both ends, and each was verified by putting the bug back. The listing is distinct now, in
+the single and the batched shape. And the copy deduplicates by its own key rather than trusting the
+answer, because it is the side that has the constraint — plus the write now follows the rule the
+container rows in the same method already followed: a batch the database refuses is retried a row at
+a time, so a row it truly refuses costs itself and not the twelve thousand around it. That second
+change is the one worth keeping: it is the difference between the bug and the outage it caused.
+
+The server half alone rescues an already-installed 1.0.4 — verified by copying the offending channel
+and the file together through the real `LocalOrigin` with the desktop fix backed out. No release is
+needed for it; the desktop half ships with the next one.
+
+Green: typecheck, lint, format, and 1042 unit tests across `packages/server/test` and
+`packages/desktop/test`. The browser e2e suite was not run — it owns the stack and deletes fixtures,
+and a desktop app was attached to this one at the time.
+
 **2026-09-10: an unread badge that would not go away, and the ordering behind it (ADR 0148).**
 
 Reported as a chat bug — open a room with unread messages and the number stays on it until the page

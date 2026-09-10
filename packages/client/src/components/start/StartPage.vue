@@ -323,7 +323,7 @@ function pathOf(containerId: string): string {
 
                 <p
                     v-if="status === 'ready' && hits.length === 0"
-                    class="py-6 text-center text-sm text-muted-foreground"
+                    class="py-6 text-center text-sm text-muted-foreground select-none"
                     data-testid="search-empty"
                 >
                     Nothing matches. Quoted phrases, <code>or</code> and a leading <code>-</code> to exclude all work
@@ -332,7 +332,9 @@ function pathOf(containerId: string): string {
 
                 <!-- Nothing asked for yet: what this browser keeps opening. -->
                 <template v-else-if="idle && suggestions.length > 0">
-                    <p class="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Jump back in</p>
+                    <p class="select-none px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                        Jump back in
+                    </p>
                     <ul class="flex flex-col gap-1" data-testid="start-suggestions">
                         <li v-for="container in suggestions" :key="container.id">
                             <button

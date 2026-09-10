@@ -167,6 +167,6 @@ async function forget(): Promise<void> {
             {{ status }}
         </p>
 
-        <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>
+        <p v-if="failure" class="select-text text-sm text-destructive">{{ failure }}</p>
     </div>
 </template>

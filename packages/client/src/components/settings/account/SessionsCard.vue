@@ -141,7 +141,7 @@ async function revokeOthers(): Promise<void> {
                 <Monitor class="size-4 shrink-0 text-muted-foreground" />
                 <span class="font-medium" :title="session.userAgent ?? undefined">{{ describe(session) }}</span>
                 <span v-if="session.current" class="rounded bg-muted px-1.5 py-0.5 text-xs">this device</span>
-                <span v-if="session.ip" class="text-xs text-muted-foreground">{{ session.ip }}</span>
+                <span v-if="session.ip" class="select-text text-xs text-muted-foreground">{{ session.ip }}</span>
 
                 <span class="ml-auto text-xs text-muted-foreground">
                     <template v-if="session.lastUsedAt"

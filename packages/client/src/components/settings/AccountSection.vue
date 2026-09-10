@@ -75,10 +75,10 @@ async function signOut(): Promise<void> {
              signup path, which an invite-only instance does not have yet. -->
         <section class="grid gap-4 sm:grid-cols-[8rem_1fr] sm:items-center">
             <Label>Name</Label>
-            <p class="text-sm" data-testid="shell-user">{{ currentUser.displayName }}</p>
+            <p class="select-text text-sm" data-testid="shell-user">{{ currentUser.displayName }}</p>
 
             <Label>Email</Label>
-            <p class="text-sm">{{ currentUser.email }}</p>
+            <p class="select-text text-sm">{{ currentUser.email }}</p>
 
             <Label>Role</Label>
             <p class="text-sm capitalize">{{ currentUser.role }}</p>

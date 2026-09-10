@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
 
                 <div
                     v-else-if="status === 'failed'"
-                    class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+                    class="flex select-none flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
                     data-testid="container-list-error"
                 >
                     <p class="text-sm text-muted-foreground">This container's contents could not be loaded.</p>
@@ -390,7 +390,7 @@ onBeforeUnmount(() => {
                 <!-- Two different nothings, and saying which is most of the value of saying anything. -->
                 <div
                     v-else-if="items.length === 0 && query !== ''"
-                    class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+                    class="flex select-none flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
                     data-testid="container-list-no-matches"
                 >
                     <p class="font-semibold">Nothing here matches “{{ query }}”</p>
@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
 
                 <div
                     v-else-if="items.length === 0"
-                    class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+                    class="flex select-none flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
                     data-testid="container-list-empty"
                 >
                     <p class="font-semibold">{{ emptyTitle }}</p>

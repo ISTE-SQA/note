@@ -110,7 +110,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                 (`ContainerTree`), so "no favourites" is not a state this has to describe. It is here
                 so that the gap is a line of text rather than a section that flickers.
             -->
-            <p v-if="favourites.length === 0" class="px-2 py-1.5 text-xs text-muted-foreground">Loading…</p>
+            <p v-if="favourites.length === 0" class="select-none px-2 py-1.5 text-xs text-muted-foreground">Loading…</p>
         </div>
     </ScrollArea>
 </template>

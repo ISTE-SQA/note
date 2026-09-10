@@ -257,7 +257,7 @@ async function openFullSearch(): Promise<void> {
                         <p v-if="error" class="px-3 py-6 text-center text-sm text-destructive">{{ error }}</p>
                         <p
                             v-else-if="status === 'ready' && hits.length === 0"
-                            class="px-3 py-6 text-center text-sm text-muted-foreground"
+                            class="px-3 py-6 text-center text-sm text-muted-foreground select-none"
                             data-testid="search-empty"
                         >
                             Nothing matches. Quoted phrases, <code>or</code> and a leading <code>-</code> to exclude all
@@ -265,7 +265,7 @@ async function openFullSearch(): Promise<void> {
                         </p>
                         <p
                             v-else-if="status === 'idle' && matchingCommands.length === 0"
-                            class="px-3 py-6 text-center text-sm text-muted-foreground"
+                            class="px-3 py-6 text-center text-sm text-muted-foreground select-none"
                         >
                             Type to search every container you can read.
                         </p>
@@ -273,7 +273,7 @@ async function openFullSearch(): Promise<void> {
                 </ScrollArea>
 
                 <div
-                    class="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground"
+                    class="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground select-none"
                     aria-hidden="true"
                 >
                     <span class="flex items-center gap-1"><CornerDownLeft class="size-3" /> open</span>

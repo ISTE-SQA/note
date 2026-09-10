@@ -168,7 +168,9 @@ onBeforeUnmount(close);
             A section whose path no longer resolves is one whose heading has just been edited: the row
             is a settle behind the text. Saying so beats an empty page, and it corrects itself.
         -->
-        <p v-else-if="!slice" class="p-4 text-sm text-muted-foreground">This section is no longer in its document.</p>
+        <p v-else-if="!slice" class="select-none p-4 text-sm text-muted-foreground">
+            This section is no longer in its document.
+        </p>
         <template v-else>
             <button
                 v-if="mode === 'full' && documentId"

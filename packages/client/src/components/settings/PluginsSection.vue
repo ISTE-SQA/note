@@ -158,7 +158,7 @@ function remove(id: string): void {
         </section>
 
         <section class="flex flex-col gap-3">
-            <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
+            <p v-if="error" class="select-text text-sm text-destructive">{{ error }}</p>
 
             <template v-if="loading && plugins.length === 0">
                 <Skeleton class="h-24 w-full" />

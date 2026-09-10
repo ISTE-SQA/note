@@ -920,7 +920,7 @@ const options = [
             </div>
         </div>
 
-        <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>
+        <p v-if="failure" class="select-text text-sm text-destructive">{{ failure }}</p>
 
         <!--
             The outbox (ADR 0043). Shown here rather than hidden behind a badge because the promise
@@ -946,7 +946,7 @@ const options = [
                          The panel used to read a field the main process has never sent, so every row
                          began with nothing. -->
                     <p class="truncate text-sm">{{ item.label }} · written {{ when(item.queuedAt) }}</p>
-                    <p v-if="item.failure" class="truncate text-xs text-destructive">
+                    <p v-if="item.failure" class="select-text truncate text-xs text-destructive">
                         {{ item.failure }}
                     </p>
                     <p v-else class="text-xs text-muted-foreground">
@@ -955,7 +955,7 @@ const options = [
                         <template v-else>Waiting — tried {{ item.attempts }}×</template>
                         <!-- The call it will make. A queue of requests says what it will do by naming
                              them, and this is the line somebody reads when the label is not enough. -->
-                        · <span class="font-mono">{{ item.method }} {{ item.path }}</span>
+                        · <span class="select-text font-mono">{{ item.method }} {{ item.path }}</span>
                     </p>
                 </div>
                 <div class="flex shrink-0 gap-1">

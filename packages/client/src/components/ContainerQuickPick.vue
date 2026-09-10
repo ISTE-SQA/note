@@ -697,7 +697,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
                 </li>
                 <li
                     v-else-if="empty"
-                    class="px-2 py-6 text-center text-sm text-muted-foreground"
+                    class="px-2 py-6 text-center text-sm text-muted-foreground select-none"
                     data-testid="picker-empty"
                 >
                     {{ searching ? "Nothing matches." : "Nothing in here." }}
@@ -706,7 +706,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
         </ScrollArea>
 
         <div
-            class="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-[0.6875rem] text-muted-foreground"
+            class="flex shrink-0 select-none items-center gap-3 border-t px-3 py-1.5 text-[0.6875rem] text-muted-foreground"
             aria-hidden="true"
         >
             <span class="flex items-center gap-1"><CornerDownLeft class="size-3" /> choose</span>

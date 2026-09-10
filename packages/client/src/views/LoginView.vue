@@ -101,7 +101,7 @@ async function submit(): Promise<void> {
         <div class="flex w-full max-w-sm flex-col items-center gap-6">
             <!-- The mark, at the one size it is ever seen large. Everywhere else in the shell it is
                  twenty-eight pixels in the rail; this is the screen that gets to say the name. -->
-            <div class="flex flex-col items-center gap-3">
+            <div class="flex select-none flex-col items-center gap-3">
                 <BrandMark class="size-12" />
                 <h1 class="text-2xl font-semibold tracking-tight">Note</h1>
             </div>

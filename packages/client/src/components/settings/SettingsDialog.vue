@@ -73,8 +73,16 @@ function show(key: SettingsSection): void {
 
 <template>
     <Dialog v-model:open="settingsOpen">
+        <!--
+            **Chrome, from edge to edge.** Everything this dialog draws is the app talking about itself
+            — section names, the sentence under each one, the label beside a switch — and none of it is
+            anything a person copies, so a drag across a settings page used to paint half a paragraph
+            blue for nothing. What *is* worth copying is the handful of values in here: an address, an
+            id, a token, an origin, a version. Those carry `select-text` at the element, which beats
+            this by being the child's own declaration rather than an inherited one.
+        -->
         <DialogContent
-            class="flex h-[46rem] max-h-[92vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
+            class="flex h-[46rem] max-h-[92vh] w-full select-none flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
             data-slot="settings-dialog"
         >
             <DialogHeader class="border-b px-5 py-3">

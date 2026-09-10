@@ -53,7 +53,7 @@ async function submit(): Promise<void> {
 <template>
     <main class="flex h-full items-center justify-center bg-background p-6">
         <div class="flex w-full max-w-sm flex-col items-center gap-6">
-            <div class="flex flex-col items-center gap-3">
+            <div class="flex select-none flex-col items-center gap-3">
                 <BrandMark class="size-12" />
                 <h1 class="text-2xl font-semibold tracking-tight">Note</h1>
             </div>

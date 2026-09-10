@@ -196,6 +196,6 @@ onMounted(async () => {
             </p>
             <p class="mt-1">Whoever wrote this page can share it, and it will appear here.</p>
         </div>
-        <p v-else class="note-embedded-message">Loading…</p>
+        <p v-else class="note-embedded-message select-none">Loading…</p>
     </div>
 </template>

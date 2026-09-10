@@ -146,7 +146,7 @@ onMounted(load);
             </p>
         </div>
 
-        <p v-if="problem" class="text-sm text-destructive">{{ problem }}</p>
+        <p v-if="problem" class="select-text text-sm text-destructive">{{ problem }}</p>
 
         <div v-if="loading" class="flex flex-col gap-2">
             <Skeleton v-for="n in 3" :key="n" class="h-14 w-full" />

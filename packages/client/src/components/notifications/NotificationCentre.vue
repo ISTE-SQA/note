@@ -107,7 +107,7 @@ function close(): void {
     <div class="flex min-h-0 flex-col" data-testid="notification-panel">
         <!-- `h-10` is not decoration: the list's bound below is the popover's available height less
              this row, and a header of a stated height is what makes that subtraction checkable. -->
-        <header class="flex h-10 shrink-0 items-center gap-2 border-b px-3">
+        <header class="flex h-10 shrink-0 items-center gap-2 border-b px-3 select-none">
             <h2 class="text-sm font-semibold">Notifications</h2>
             <!--
                 Unread is brand-coloured wherever it is counted — here and on the bell — so the number
@@ -185,7 +185,7 @@ function close(): void {
 
                 <li
                     v-else-if="notifications.length === 0"
-                    class="flex flex-col items-center gap-2 px-6 py-12 text-center"
+                    class="flex select-none flex-col items-center gap-2 px-6 py-12 text-center"
                     data-testid="notification-empty"
                 >
                     <BellOff class="size-6 text-muted-foreground" />

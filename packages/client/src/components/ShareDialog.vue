@@ -297,7 +297,7 @@ async function leave(): Promise<void> {
                         <span v-if="addressOf(sharing.owner)" class="min-w-0 truncate text-xs text-muted-foreground">
                             {{ addressOf(sharing.owner) }}
                         </span>
-                        <span class="ml-auto shrink-0 text-xs text-muted-foreground">Owner</span>
+                        <span class="ml-auto shrink-0 select-none text-xs text-muted-foreground">Owner</span>
                     </div>
 
                     <div
@@ -349,7 +349,7 @@ async function leave(): Promise<void> {
                         </div>
                     </div>
 
-                    <p v-if="draft.length === 0" class="px-1 py-2 text-sm text-muted-foreground">
+                    <p v-if="draft.length === 0" class="px-1 py-2 text-sm text-muted-foreground select-none">
                         Nobody else, so far.
                     </p>
                 </div>
@@ -357,7 +357,7 @@ async function leave(): Promise<void> {
                 <!-- What reaches this from further up. Never editable here: the grant belongs to that
                      folder, and the row says which one so it can be found. -->
                 <div v-if="sharing.inherited.length > 0" class="flex min-w-0 flex-col gap-1 border-t pt-3">
-                    <p class="px-1 text-xs font-medium text-muted-foreground">Through a folder above</p>
+                    <p class="select-none px-1 text-xs font-medium text-muted-foreground">Through a folder above</p>
                     <div
                         v-for="entry in sharing.inherited"
                         :key="`${entry.containerId}:${entry.user.id}`"

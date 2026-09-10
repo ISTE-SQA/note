@@ -94,7 +94,7 @@ async function toggle(source: string, kind: string, muted: boolean): Promise<voi
             >
                 <div class="min-w-0 flex-1">
                     <p class="text-sm">{{ source.name }}</p>
-                    <p class="truncate font-mono text-xs text-muted-foreground">{{ source.id }}</p>
+                    <p class="select-text truncate font-mono text-xs text-muted-foreground">{{ source.id }}</p>
                 </div>
                 <Switch
                     :model-value="isMuted(source.id)"
@@ -122,7 +122,9 @@ async function toggle(source: string, kind: string, muted: boolean): Promise<voi
                 class="flex items-center gap-3 rounded-lg border px-4 py-2"
                 data-testid="notification-mute-kind"
             >
-                <span class="min-w-0 flex-1 truncate font-mono text-xs">{{ mute.source }} · {{ mute.kind }}</span>
+                <span class="min-w-0 flex-1 select-text truncate font-mono text-xs"
+                    >{{ mute.source }} · {{ mute.kind }}</span
+                >
                 <Button
                     size="icon-xs"
                     variant="ghost"

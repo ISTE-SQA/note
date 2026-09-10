@@ -212,7 +212,7 @@ onMounted(load);
                     Create token
                 </Button>
             </div>
-            <p v-if="problem" class="text-xs text-destructive" data-testid="token-error">{{ problem }}</p>
+            <p v-if="problem" class="select-text text-xs text-destructive" data-testid="token-error">{{ problem }}</p>
         </form>
 
         <div class="flex flex-col gap-2">

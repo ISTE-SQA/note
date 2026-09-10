@@ -563,7 +563,9 @@ watch(theme, () => {
         <ContainerListing v-else-if="noView && structural" :container-id="containerId" />
 
         <div v-else-if="noView" class="flex h-full items-center justify-center p-10">
-            <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+            <p
+                class="flex max-w-prose select-none flex-col items-center gap-2 text-center text-sm text-muted-foreground"
+            >
                 <FolderTree class="size-5" />
                 <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
                 This {{ typeLabel }} has nothing to show here.
@@ -575,7 +577,9 @@ watch(theme, () => {
              this used to do, with an empty type in the sentence — sends somebody looking in the
              settings for a plugin that is installed and fine. -->
         <div v-else-if="missing" class="flex h-full items-center justify-center p-6">
-            <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+            <p
+                class="flex max-w-prose select-none flex-col items-center gap-2 text-center text-sm text-muted-foreground"
+            >
                 <Ghost class="size-5" />
                 <span class="text-base font-medium text-foreground">That container is not here</span>
                 It has been deleted, or it is not shared with you.
@@ -583,7 +587,9 @@ watch(theme, () => {
         </div>
 
         <div v-else-if="!registration" class="flex h-full items-center justify-center p-10">
-            <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+            <p
+                class="flex max-w-prose select-none flex-col items-center gap-2 text-center text-sm text-muted-foreground"
+            >
                 <Puzzle class="size-5" />
                 <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
                 No installed plugin provides the container type

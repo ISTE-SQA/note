@@ -86,8 +86,8 @@ function uninstall(): void {
                 <p v-if="plugin.manifest.description" class="mt-1 text-xs text-muted-foreground">
                     {{ plugin.manifest.description }}
                 </p>
-                <p class="mt-1 break-all font-mono text-xs text-muted-foreground">{{ plugin.id }}</p>
-                <p class="break-all font-mono text-xs text-muted-foreground">{{ plugin.url }}</p>
+                <p class="mt-1 select-text break-all font-mono text-xs text-muted-foreground">{{ plugin.id }}</p>
+                <p class="select-text break-all font-mono text-xs text-muted-foreground">{{ plugin.url }}</p>
             </div>
 
             <Switch
@@ -103,7 +103,7 @@ function uninstall(): void {
             class="flex items-start gap-2 rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive"
         >
             <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
-            <span>{{ failure.message }}</span>
+            <span class="select-text">{{ failure.message }}</span>
         </p>
 
         <div class="flex flex-wrap gap-2">

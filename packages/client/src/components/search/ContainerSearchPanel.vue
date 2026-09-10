@@ -520,7 +520,7 @@ function onKeydown(event: KeyboardEvent): void {
 
                 <p
                     v-if="status === 'ready' && hits.length === 0"
-                    class="px-2 py-6 text-center text-sm text-muted-foreground"
+                    class="px-2 py-6 text-center text-sm text-muted-foreground select-none"
                     data-testid="container-search-empty"
                 >
                     {{ emptyMessage }}

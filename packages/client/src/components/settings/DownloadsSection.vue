@@ -237,7 +237,7 @@ onUnmounted(() => stop?.());
         <div class="flex flex-col gap-2">
             <h3 class="text-sm font-medium">Downloads</h3>
             <p v-if="loading" class="text-xs text-muted-foreground">Loading…</p>
-            <p v-else-if="problem" class="text-xs text-destructive">{{ problem }}</p>
+            <p v-else-if="problem" class="select-text text-xs text-destructive">{{ problem }}</p>
             <p v-else-if="releases.length === 0" class="text-xs text-muted-foreground" data-testid="downloads-empty">
                 This instance has no desktop releases yet. An administrator publishes them with
                 <code class="font-mono">npm run desktop:publish</code>.

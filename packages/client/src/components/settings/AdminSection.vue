@@ -207,7 +207,7 @@ function status(invite: Invite): string {
 
         <section class="flex flex-col gap-2">
             <h3 class="text-sm font-medium">Invites</h3>
-            <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
+            <p v-if="error" class="select-text text-sm text-destructive">{{ error }}</p>
 
             <Skeleton v-if="loading && invites.length === 0" class="h-16 w-full" />
 
@@ -219,7 +219,7 @@ function status(invite: Invite): string {
                     :key="invite.id"
                     class="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm"
                 >
-                    <span class="font-medium">{{ invite.email }}</span>
+                    <span class="select-text font-medium">{{ invite.email }}</span>
                     <span class="text-xs text-muted-foreground">{{ invite.role }}</span>
                     <span class="text-xs text-muted-foreground">{{ status(invite) }}</span>
                     <span class="ml-auto text-xs text-muted-foreground">
@@ -252,8 +252,8 @@ function status(invite: Invite): string {
                     class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm"
                     :class="account.disabledAt && 'opacity-60'"
                 >
-                    <span class="font-medium">{{ account.displayName }}</span>
-                    <span class="text-xs text-muted-foreground">{{ account.email }}</span>
+                    <span class="select-text font-medium">{{ account.displayName }}</span>
+                    <span class="select-text text-xs text-muted-foreground">{{ account.email }}</span>
                     <span v-if="account.disabledAt" class="text-xs text-destructive">disabled</span>
 
                     <!-- An administrator is not offered controls over their own account: it is the one

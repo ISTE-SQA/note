@@ -156,7 +156,7 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
 
 <template>
     <div
-        class="border-border bg-card text-card-foreground w-60 rounded-lg border shadow-sm transition-shadow"
+        class="border-border bg-card text-card-foreground w-60 rounded-lg border shadow-sm transition-shadow select-none"
         :class="[outcomeRing, selected ? 'ring-ring ring-2' : '']"
         :data-testid="`workflow-node-${id}`"
         :data-node-kind="data.kind"

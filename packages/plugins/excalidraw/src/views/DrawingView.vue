@@ -474,14 +474,14 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
  * size and the right colour, and paint underneath the thing it exists to hide.
  */
 const curtain =
-    "absolute inset-0 z-10 flex flex-col items-center justify-center gap-[0.35rem] bg-background text-[0.9rem] text-muted-foreground";
+    "absolute inset-0 z-10 flex select-none flex-col items-center justify-center gap-[0.35rem] bg-background text-[0.9rem] text-muted-foreground";
 </script>
 
 <template>
     <div class="relative size-full bg-background" @dragover.capture="onDragOver" @drop.capture="onDrop">
         <div v-if="failure" :class="curtain" data-slot="drawing-curtain">
             <p>This drawing could not be opened.</p>
-            <p class="max-w-[32rem] text-center text-[0.8rem]">{{ failure }}</p>
+            <p class="max-w-[32rem] select-text text-center text-[0.8rem]">{{ failure }}</p>
         </div>
         <div v-else-if="loading" :class="curtain" data-slot="drawing-curtain">Opening the canvas…</div>
         <!-- The frames between "mounted" and "painted": the editor is *not shown*, rather than covered

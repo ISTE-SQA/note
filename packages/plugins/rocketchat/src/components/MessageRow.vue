@@ -418,7 +418,7 @@ const GLYPH = "size-[15px]";
                 }}</span>
                 <span
                     v-if="info.editedAt"
-                    class="text-[0.75rem] text-muted-foreground italic"
+                    class="select-none text-[0.75rem] text-muted-foreground italic"
                     data-tip="Edited on the server"
                     >edited</span
                 >

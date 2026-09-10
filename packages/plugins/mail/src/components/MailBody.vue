@@ -265,7 +265,7 @@ watch(
             image URLs, the first of those two drew them from *this page*, where the platform's CSP
             refused them one console error at a time.
         -->
-        <p v-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+        <p v-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
         <MailHtmlView
             v-else-if="html"
             ref="htmlEl"
@@ -274,7 +274,9 @@ watch(
             :container-id="container.id"
             :attachments="children"
         />
-        <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+        <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground select-none">
+            Loading…
+        </p>
         <MarkdownView v-else :source="body" :embed="embed" />
 
         <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
@@ -317,7 +319,7 @@ watch(
                 <p class="text-[0.875rem] font-medium">{{ detected.title }}</p>
                 <p class="text-[0.8125rem] text-muted-foreground">
                     {{ detected.label }}
-                    <span v-if="detected.source === 'text'" class="italic">— found in the message</span>
+                    <span v-if="detected.source === 'text'" class="select-none italic">— found in the message</span>
                 </p>
             </div>
             <Button v-if="!added" variant="outline" size="sm" type="button" :disabled="adding" @click="onAddToCalendar">

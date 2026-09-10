@@ -68,7 +68,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         @dragover="overDrop"
         @drop="onDrop"
     >
-        <p class="mt-[0.4rem] px-4 text-muted-foreground">Not sent yet.</p>
+        <p class="mt-[0.4rem] px-4 text-muted-foreground select-none">Not sent yet.</p>
         <Composer
             v-if="roomId"
             ref="composer"
@@ -77,6 +77,6 @@ async function onDrop(event: DragEvent): Promise<void> {
             :thread-id="fields.threadId || undefined"
             placeholder="Write a message…"
         />
-        <p v-else class="mt-[0.4rem] px-4 text-destructive">This draft is not in a room.</p>
+        <p v-else class="mt-[0.4rem] px-4 text-destructive select-none">This draft is not in a room.</p>
     </div>
 </template>

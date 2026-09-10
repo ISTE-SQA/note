@@ -1107,7 +1107,10 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         </div>
 
         <!-- The side panel: what can be added, what is selected, and what has happened. -->
-        <aside v-if="!quoted" class="border-border flex w-80 shrink-0 flex-col border-l">
+        <!-- The panel is chrome: tabs, a catalogue of steps to drag out, and the app's own sentences
+             about the one that is selected. What a person types into it is a field, and a field says
+             `user-select: text` for itself (`@note/ui/base.css`). -->
+        <aside v-if="!quoted" class="border-border flex w-80 shrink-0 select-none flex-col border-l">
             <!--
                 The shell's tabs, not three buttons wearing an underline. They were hand-rolled here
                 and nowhere else in the product, so they were the one tab strip with no roving focus,

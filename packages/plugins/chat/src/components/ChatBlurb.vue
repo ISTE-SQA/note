@@ -11,7 +11,7 @@ import { Sparkles } from "@lucide/vue";
 </script>
 
 <template>
-    <div class="flex flex-col items-center gap-2 text-center">
+    <div class="flex select-none flex-col items-center gap-2 text-center">
         <div class="flex size-11 items-center justify-center rounded-xl bg-brand/10 text-brand">
             <Sparkles class="size-5" />
         </div>

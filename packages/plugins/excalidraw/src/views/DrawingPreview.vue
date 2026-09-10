@@ -162,8 +162,12 @@ onBeforeUnmount(() => {
 
 <template>
     <div class="flex w-full justify-center" :data-export-ready="ready ? 'true' : 'false'" data-testid="drawing-preview">
-        <p v-if="failure" class="py-4 text-[0.9rem] text-muted-foreground">This drawing could not be shown.</p>
-        <p v-else-if="empty" class="py-4 text-[0.9rem] text-muted-foreground">Nothing has been drawn here yet.</p>
+        <p v-if="failure" class="select-none py-4 text-[0.9rem] text-muted-foreground">
+            This drawing could not be shown.
+        </p>
+        <p v-else-if="empty" class="select-none py-4 text-[0.9rem] text-muted-foreground">
+            Nothing has been drawn here yet.
+        </p>
         <!-- `data-drawn` while there is nothing in it yet: the stylesheet gives the reserved box a
              quiet fill, so what shows during the second it takes to render is an empty frame of the
              right shape rather than a collapsed card. -->

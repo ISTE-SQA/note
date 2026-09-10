@@ -304,8 +304,8 @@ async function onDrop(event: DragEvent): Promise<void> {
                 </h1>
 
                 <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
-                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
-                <p v-else-if="entries.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
+                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
+                <p v-else-if="entries.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
                     This thread has no messages yet.
                 </p>
 

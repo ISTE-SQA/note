@@ -251,7 +251,7 @@ watch(
 
                 <span
                     v-if="contextCount > 0"
-                    class="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+                    class="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground select-none"
                     data-testid="agent-context"
                     :data-tip="`The agent can see the ${contextCount} container${contextCount === 1 ? '' : 's'} open in this view group.`"
                 >

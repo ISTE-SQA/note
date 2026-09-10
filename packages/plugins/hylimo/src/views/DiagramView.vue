@@ -495,7 +495,9 @@ const exportRefusal = computed(() =>
                     ordinary edit, undoable, and the same one a person could have typed.
                 -->
                 <div v-if="starting" class="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-                    <div class="pointer-events-auto max-w-md rounded-lg border bg-card p-4 text-card-foreground">
+                    <div
+                        class="pointer-events-auto max-w-md rounded-lg border bg-card p-4 text-card-foreground select-none"
+                    >
                         <p class="text-sm font-medium">Start this diagram</p>
                         <p class="mt-1 text-[0.8rem] text-muted-foreground">
                             A diagram is a program. Pick a shape to start from — or start empty, and write your own.

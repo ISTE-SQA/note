@@ -183,6 +183,6 @@ onBeforeUnmount(() => {
             />
             <MarkdownView v-else :source="source" :embed="embed" />
         </template>
-        <p v-else class="py-4 text-[0.9rem] text-muted-foreground">Loading…</p>
+        <p v-else class="py-4 text-[0.9rem] text-muted-foreground select-none">Loading…</p>
     </div>
 </template>

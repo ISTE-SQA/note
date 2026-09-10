@@ -354,7 +354,7 @@ const action =
                 :failure="uploadFailure"
                 @pick="upload"
             />
-            <p v-else class="text-[0.875rem] text-muted-foreground" data-testid="file-empty">
+            <p v-else class="text-[0.875rem] text-muted-foreground select-none" data-testid="file-empty">
                 No file has been uploaded yet.
             </p>
         </template>
@@ -407,7 +407,7 @@ const action =
             -->
             <div
                 v-else-if="!previewable"
-                class="flex flex-col gap-2 rounded-lg border border-destructive px-5 py-4"
+                class="flex select-none flex-col gap-2 rounded-lg border border-destructive px-5 py-4"
                 data-testid="file-unsafe-warning"
             >
                 <p class="font-semibold text-destructive">This file has not been marked safe</p>
@@ -524,7 +524,7 @@ const action =
                     :preview="ctx.mode !== 'full'"
                     @failed="failure = $event"
                 />
-                <p v-else-if="kind === 'pdf'" class="text-[0.875rem] text-muted-foreground">Loading…</p>
+                <p v-else-if="kind === 'pdf'" class="text-[0.875rem] text-muted-foreground select-none">Loading…</p>
                 <div
                     v-else
                     class="flex flex-col items-start gap-2 rounded-lg border border-border p-5"

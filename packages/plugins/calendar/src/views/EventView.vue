@@ -555,7 +555,7 @@ function openSeries(): void {
 
             <!-- Somebody else's meeting: the question is whether you are coming (ADR 0071). -->
             <div v-if="invited && !cancelled" class="flex flex-wrap items-center gap-2">
-                <span class="text-[0.8125rem] text-muted-foreground">
+                <span class="text-[0.8125rem] text-muted-foreground select-none">
                     <template v-if="organizerName">Invited by {{ organizerName }}.</template>
                     <template v-else>You were invited.</template>
                 </span>
@@ -703,7 +703,10 @@ function openSeries(): void {
                 </Button>
             </p>
 
-            <p v-if="fields.source" class="m-0 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+            <p
+                v-if="fields.source"
+                class="m-0 flex select-none items-center gap-1.5 text-[0.8125rem] text-muted-foreground"
+            >
                 From
                 <Button variant="outline" size="sm" type="button" @click="ctx.ui.open(fields.source!)">
                     the message it came from

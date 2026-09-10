@@ -360,7 +360,9 @@ onMounted(() => {
 </script>
 
 <template>
-    <div class="flex min-h-0 flex-1 flex-col" :class="(drag || bandDrag) && 'select-none'">
+    <!-- Chrome, not text, for the reason `MonthGrid` states: the whole grid is a pointer surface, and
+         the selection a drag paints starts before the drag does. -->
+    <div class="flex min-h-0 flex-1 flex-col select-none">
         <div class="grid" :class="track">
             <div class="px-2 py-1 text-right text-[0.6875rem] text-muted-foreground"></div>
             <!-- The weekday quietly over the number, and today's number in the same filled disc the

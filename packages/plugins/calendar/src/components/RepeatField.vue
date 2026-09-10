@@ -137,7 +137,7 @@ function chooseUntil(value: string): void {
             </Select>
 
             <template v-if="rule && simple">
-                <span class="text-[0.75rem] text-muted-foreground">every</span>
+                <span class="text-[0.75rem] text-muted-foreground select-none">every</span>
                 <NumberInput
                     class="w-[5.5rem]"
                     :min="1"
@@ -151,7 +151,7 @@ function chooseUntil(value: string): void {
         </div>
 
         <div v-if="rule && simple" class="flex w-[19rem] items-center gap-2">
-            <span class="text-[0.75rem] text-muted-foreground">until</span>
+            <span class="text-[0.75rem] text-muted-foreground select-none">until</span>
             <DateField
                 :model-value="until"
                 :today="today"

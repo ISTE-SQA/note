@@ -333,7 +333,7 @@ const chip =
                         placeholder="Search this library"
                         aria-label="Search this library"
                     />
-                    <span class="flex-none whitespace-nowrap text-muted-foreground tabular-nums">
+                    <span class="flex-none whitespace-nowrap text-muted-foreground tabular-nums select-none">
                         {{ shown.length }}<template v-if="shown.length !== rows.length"> of {{ rows.length }}</template>
                     </span>
                     <Button
@@ -389,7 +389,7 @@ const chip =
             -->
                 <div class="flex flex-none flex-col gap-1.5">
                     <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Sort by">
-                        <span class="mr-0.5 text-muted-foreground">Sort</span>
+                        <span class="mr-0.5 text-muted-foreground select-none">Sort</span>
                         <button
                             v-for="option in sorts"
                             :key="option.key"
@@ -433,8 +433,8 @@ const chip =
                 </div>
 
                 <p v-if="failure" class="mx-[0.6rem] my-2 text-destructive">{{ failure }}</p>
-                <p v-else-if="loading" class="mx-[0.6rem] my-2 text-muted-foreground">Loading…</p>
-                <p v-else-if="rows.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
+                <p v-else-if="loading" class="mx-[0.6rem] my-2 text-muted-foreground select-none">Loading…</p>
+                <p v-else-if="rows.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground select-none">
                     Nothing on this shelf yet.
                     <template v-if="canEdit">
                         <button

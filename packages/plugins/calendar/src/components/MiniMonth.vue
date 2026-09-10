@@ -40,7 +40,7 @@ function isOtherMonth(day: Date): boolean {
 </script>
 
 <template>
-    <div>
+    <div class="select-none">
         <div class="grid grid-cols-7 gap-px">
             <span
                 v-for="(name, index) in weekdayNames"

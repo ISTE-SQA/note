@@ -167,11 +167,11 @@ const compact = computed(() => props.ctx.mode === "embed" || props.ctx.mode === 
 
         <dl v-if="person.email || person.roles.length > 0" class="flex flex-col gap-1.5">
             <div v-if="person.email" class="flex gap-2">
-                <dt class="w-16 shrink-0 text-muted-foreground">Mail</dt>
+                <dt class="w-16 shrink-0 select-none text-muted-foreground">Mail</dt>
                 <dd class="min-w-0 truncate">{{ person.email }}</dd>
             </div>
             <div v-if="person.roles.length > 0" class="flex gap-2">
-                <dt class="w-16 shrink-0 text-muted-foreground">Roles</dt>
+                <dt class="w-16 shrink-0 select-none text-muted-foreground">Roles</dt>
                 <dd class="flex min-w-0 flex-wrap gap-1">
                     <span
                         v-for="role in person.roles"

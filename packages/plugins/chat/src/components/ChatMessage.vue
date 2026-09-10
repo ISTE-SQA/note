@@ -377,7 +377,7 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
             <CircleAlert class="size-3.5 shrink-0" />
             {{ node.error || "The agent could not finish this turn." }}
         </p>
-        <p v-else-if="node.status === 'aborted'" class="text-xs text-muted-foreground italic">Stopped.</p>
+        <p v-else-if="node.status === 'aborted'" class="select-none text-xs text-muted-foreground italic">Stopped.</p>
         <!-- Parked on a question this window has not got hold of yet (ADR 0049): the request is
              fetched over its own route and pushed over the socket, and neither has necessarily
              arrived by the time the node says it is waiting. With the question on screen the row

@@ -353,7 +353,7 @@ async function applyBibtex(): Promise<void> {
                 >
 
                 <section class="[&_ul]:m-0 [&_ul]:flex [&_ul]:list-none [&_ul]:flex-wrap [&_ul]:gap-1.5 [&_ul]:p-0">
-                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Files</h2>
+                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">Files</h2>
                     <ul v-if="files.length > 0">
                         <li v-for="file in files" :key="file.id">
                             <button
@@ -375,9 +375,13 @@ async function applyBibtex(): Promise<void> {
                                 @change="attach(($event.target as HTMLInputElement).files)"
                             />
                         </Button>
-                        <span class="text-[0.75rem] text-muted-foreground">or drop them anywhere on this page</span>
+                        <span class="text-[0.75rem] text-muted-foreground select-none"
+                            >or drop them anywhere on this page</span
+                        >
                     </p>
-                    <p v-else-if="files.length === 0" class="text-[0.75rem] text-muted-foreground">No files.</p>
+                    <p v-else-if="files.length === 0" class="text-[0.75rem] text-muted-foreground select-none">
+                        No files.
+                    </p>
                 </section>
 
                 <details
@@ -453,7 +457,7 @@ async function applyBibtex(): Promise<void> {
                 <!-- What you actually came here to write: the reading notes, the argument with the paper,
              the figure worth stealing. A page of its own (ADR 0024), so it can hold an embed. -->
                 <section class="flex max-w-[52rem] flex-col">
-                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Comment</h2>
+                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground select-none">Comment</h2>
                     <ProseField
                         :ctx="ctx"
                         title="Comment"

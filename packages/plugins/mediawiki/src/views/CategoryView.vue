@@ -288,7 +288,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 -->
                 <div class="mt-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-t border-border pt-4">
                     <div class="min-w-0">
-                        <h2 class="text-sm/[1.4] font-semibold">In this category</h2>
+                        <h2 class="text-sm/[1.4] font-semibold select-none">In this category</h2>
                         <p class="mt-0.5 text-xs/[1.65] tabular-nums text-muted-foreground">{{ held }}</p>
                     </div>
                     <!--

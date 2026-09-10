@@ -1653,7 +1653,7 @@ defineExpose({
                          which does not change when an embed inside it finishes mounting. -->
                     <div ref="reel" class="px-4 pt-3 pb-4">
                         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                        <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
+                        <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">Loading…</p>
                         <!-- Said plainly, and before the empty state rather than instead of it: a room
                              being read for the first time has nothing on screen for as long as
                              RocketChat takes, and "nothing has been said in here" is a claim about the
@@ -1673,13 +1673,13 @@ defineExpose({
                             v-else-if="paging"
                             class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
                         >
-                            <span>Loading earlier messages…</span>
+                            <span class="select-none">Loading earlier messages…</span>
                         </p>
                         <p
                             v-else-if="!hasOlder"
                             class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
                         >
-                            <span>The beginning of the conversation</span>
+                            <span class="select-none">The beginning of the conversation</span>
                         </p>
 
                         <template v-for="entry in transcript" :key="entry.container.id">

@@ -178,7 +178,7 @@ onMounted(() => {
 });
 
 /** The four one-line states the page can be in instead of a page. */
-const note = "px-6 py-5 text-muted-foreground";
+const note = "px-6 py-5 text-muted-foreground select-none";
 /**
  * The "checking now" spin, which is three utilities where it used to be a rule and a `@keyframes`.
  *
@@ -239,7 +239,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             </Button>
         </header>
 
-        <p v-if="failure" :class="[note, 'text-destructive']">{{ failure }}</p>
+        <p v-if="failure" :class="[note, 'text-destructive select-text']">{{ failure }}</p>
         <p v-else-if="loading" :class="note">Loading…</p>
         <!-- Said plainly, because it is the truth and it only happens once per page: the tree lists
              the wiki, and reading a page is what fetches it. -->

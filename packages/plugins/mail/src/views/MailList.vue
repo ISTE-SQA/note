@@ -974,11 +974,11 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 </header>
 
                 <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
-                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
-                <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
+                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
+                <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
                     Nothing mirrored here yet. The server checks every minute; the button checks now.
                 </p>
-                <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
+                <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
                     No thread matches “{{ filter }}”{{ filling ? ", so far — the folder is still loading" : "" }}.
                 </p>
 
@@ -1024,7 +1024,11 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     that finished are the same picture — which is exactly how two hundred conversations
                     passed for a whole mailbox.
                 -->
-                <p v-if="filling" class="px-[0.1rem] py-2 text-muted-foreground" data-testid="mail-list-filling">
+                <p
+                    v-if="filling"
+                    class="px-[0.1rem] py-2 text-muted-foreground select-none"
+                    data-testid="mail-list-filling"
+                >
                     Still loading this folder…
                 </p>
             </div>

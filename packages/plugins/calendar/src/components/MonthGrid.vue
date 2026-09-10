@@ -347,7 +347,11 @@ function openDayMenu(day: Date, event: MouseEvent): void {
 </script>
 
 <template>
-    <div class="flex min-h-0 flex-1 flex-col">
+    <!-- The grid is chrome, not text: every cell is a pointer target — a click to make an event, a
+         drag to span days — so a drag that misses a bar used to paint the weekday names and every
+         day number blue. `select-none` here rather than only while a drag is running, which is what
+         it used to be, because the selection begins on the gesture that starts the drag. -->
+    <div class="flex min-h-0 flex-1 flex-col select-none">
         <div class="grid grid-cols-7">
             <div
                 v-for="name in weekdayNames"
@@ -364,7 +368,6 @@ function openDayMenu(day: Date, event: MouseEvent): void {
             <div
                 ref="grid"
                 class="grid min-h-0 flex-1 grid-rows-[repeat(6,minmax(4.5rem,1fr))]"
-                :class="drag && 'select-none'"
                 :data-dragging="drag ? '' : undefined"
                 @wheel="onWheel"
             >

@@ -293,7 +293,7 @@ const WRITE_TILE =
         <!-- The rail is narrow and a permanent bar took a third of a tile's width off it and never
              went away, which is the clearest case in this plugin for an overlay that fades. -->
         <ScrollArea class="flex-none border-r border-border [inline-size:3.5rem]">
-            <nav class="flex flex-col items-center gap-1 py-1.5" aria-label="Folders">
+            <nav class="flex flex-col items-center gap-1 py-1.5 select-none" aria-label="Folders">
                 <!--
                 The one control here that is not navigation, and first because writing a mail is what
                 you came to do that the tree cannot do for you. It wears the brand outright rather than
@@ -382,7 +382,10 @@ const WRITE_TILE =
             reading in it.
         -->
         <MailList v-if="showing" :key="showing" :ctx="ctx" :folder-id="showing" class="min-w-0 flex-1" />
-        <p v-else-if="canSplit && !loading" class="flex flex-1 items-center justify-center p-8 text-muted-foreground">
+        <p
+            v-else-if="canSplit && !loading"
+            class="flex flex-1 select-none items-center justify-center p-8 text-muted-foreground"
+        >
             Pick a folder on the left.
         </p>
     </div>

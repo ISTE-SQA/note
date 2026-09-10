@@ -738,7 +738,7 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
 </script>
 
 <template>
-    <div v-if="!grid" class="p-3 text-[0.9rem] text-muted-foreground">Opening…</div>
+    <div v-if="!grid" class="select-none p-3 text-[0.9rem] text-muted-foreground">Opening…</div>
 
     <div
         v-else

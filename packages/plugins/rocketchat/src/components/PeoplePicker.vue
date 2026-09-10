@@ -115,7 +115,7 @@ onMounted(async () => {
             placeholder="Search people"
             aria-label="Search people"
         />
-        <p v-if="loading" class="px-1 text-[0.8125rem] text-muted-foreground">Loading…</p>
+        <p v-if="loading" class="px-1 text-[0.8125rem] text-muted-foreground select-none">Loading…</p>
         <p v-else-if="people.length === 0" class="px-1 text-[0.8125rem] text-muted-foreground">
             Nobody has been mirrored from this server yet. The room can be made without anybody in it.
         </p>

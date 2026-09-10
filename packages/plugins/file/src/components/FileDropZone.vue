@@ -52,7 +52,7 @@ function onDrop(event: DragEvent): void {
 
 <template>
     <div
-        class="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center data-[busy=true]:opacity-70 data-[hovering=true]:border-primary data-[hovering=true]:bg-accent"
+        class="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center select-none data-[busy=true]:opacity-70 data-[hovering=true]:border-primary data-[hovering=true]:bg-accent"
         :data-hovering="hovering"
         :data-busy="busy"
         data-testid="file-dropzone"

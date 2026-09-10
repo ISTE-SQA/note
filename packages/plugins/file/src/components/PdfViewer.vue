@@ -546,7 +546,7 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
         <!-- Both axes: a page zoomed past the pane's width is why the horizontal bar is here, and
              `w-max min-w-full` on the column below is what makes it appear only then. -->
         <ScrollArea v-else class="note-file-pdf-frame min-h-0 flex-1" @scroll.capture="onScroll">
-            <p v-if="loading" class="text-[0.875rem] text-muted-foreground">Loading…</p>
+            <p v-if="loading" class="text-[0.875rem] text-muted-foreground select-none">Loading…</p>
             <div v-else-if="doc" class="note-file-pdf-pages flex w-max min-w-full flex-col items-center gap-3 pb-3">
                 <PdfPage
                     v-for="n in preview ? 1 : pageCount"

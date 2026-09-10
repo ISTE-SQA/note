@@ -463,11 +463,11 @@ async function onDrop(event: DragEvent): Promise<void> {
                 </header>
 
                 <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
-                <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground">
+                <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">Loading…</p>
+                <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
                     Nothing mirrored yet. “Check now” asks the server for the rooms this account is in.
                 </p>
-                <p v-else-if="sections.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
+                <p v-else-if="sections.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
                     No room matches “{{ filter }}”.
                 </p>
 
@@ -593,7 +593,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             class="min-w-0 flex-1"
             @open-room="selectRoom"
         />
-        <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground">
+        <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground select-none">
             Pick a room on the left.
         </p>
 

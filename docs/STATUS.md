@@ -55,28 +55,40 @@ press, and that is the thing to revisit if anybody reports they cannot copy a ma
 
 `npm test` is 2999 passed, 2 skipped, 0 failed, with build, lint, format and `deps:audit` green.
 
-**The browser e2e suite is red, and was red before this.** Twelve tests in `documents.spec.ts` — every
-one that builds a table with the `/table` command — fail, and so they do with this change stashed and
-the tree rebuilt: proved twice, once by running the same three failures on the stashed baseline and
-once by driving the flow by hand in both trees, which behaves identically. What the probe shows is
-that **the container is made and the embed cannot see it**: after the command a `table` child exists
-under the document, and the card in the page reads _"This is not shared with you"_ — the placeholder
-`EmbeddedContainer` draws when `findContainer(id)` answers nothing. No request 4xx'd; the document's
-own text is still empty at that moment, so the id the card is asking about is one only the local CRDT
-knows. It is the shell's container lookup racing the container it has just made, not an ACL. Anything
-that opens an existing table is fine — `shell.spec.ts`'s "finds the cell in a table" passes, and a
-table opened as a tab draws its grid.
+**The browser e2e suite was red before this and is green now: 149 of 149**, twice in a row and again
+inside `npm run check`. Four causes, and only the first is a bug in the product.
 
-Two more, both load-dependent rather than deterministic: `containers.spec.ts` "shows the top level and
-expands the levels below it lazily" and `calendar.spec.ts` "changes one occurrence of a series" fail in
-a full run and pass in a smaller one — and both fail on the stashed baseline too.
+**A plugin's write never reached the shell's copy.** The container API handed to every plugin posted
+and returned the row; the shell's own writes have always _placed_ what they were answered with
+(`state/containers.ts`). That was a gap of milliseconds until ADR 0141 made absence an **answer** —
+`findContainer` reads the copy and, once it is level, says _no such container_ rather than asking. So
+a plugin that made a container and drew it in the same breath was told it was not one it may read.
+`/table` in a document is that: it creates a `table` child and writes the embed for it into the same
+keystroke, and the card said _"This is not shared with you"_ about a container the reader had made a
+frame earlier. Twelve `documents.spec.ts` tests were that one gap. All four writes now go through
+`placeWritten`, which is the same placement, and the frame that follows is the upsert it always was.
 
-**The worker accounts had 500, 463 and 113 rows at their top level**, left by runs going back days:
-`globalSetup` empties `Tests` and nothing else, and every spec that makes a container at the top level
-adds one for ever. The sidebar is a virtual list, so past about thirty rows `Tests` itself is not in
-the DOM and every spec in that worker times out looking for it — which is what an hour of this
-session's runs were actually measuring. 1,146 stamped fixtures deleted; worth doing again before
-believing a red suite.
+**The worker accounts were never emptied.** `clearFixtures` deletes the top level, and `/children`
+answers 200 rows unless asked otherwise — so it deleted a _page_ per run while the run added more, and
+three accounts had reached 500, 463 and 113 rows. The sidebar is a virtual list, so past about thirty
+rows `Tests` is not in the DOM, and `Tests` is the row nearly every spec clicks: the failure is a
+30-second timeout in whichever spec drew the short straw, moving between runs as the clutter grew. It
+now pages until the level is empty.
+
+**Two specs were asserting a shell that ADR 0141 replaced.** `containers.spec.ts` proved the tree was
+lazy by watching for a `GET /children` per level — a request that is not made any more, so it passed
+only when something else on the page happened to fetch a level inside its window. It now asserts the
+stronger claim that replaced it: three levels deep, **no listing request at all**. And
+`sharing.spec.ts`'s pinning test pinned `Tests` itself, which holds every fixture the run has made, so
+expanding the favourite flooded the section and pushed the row it then looked for out of it; it makes
+its own folder with one child now. `revealRow` was part of that: it looked for the row _anywhere_ on
+the page while only ever scrolling the tree, so the moment a test pinned a folder it "found" the
+pinned copy and left the tree where it was.
+
+**One missing wait.** `shell.spec.ts`'s upstream-policy test pressed `Ctrl+F` after a reload as soon as
+the pane existed, and upstream hits come from the mounted view's own `searchUpstream` — before the
+instance registers there is nobody to ask, and nothing re-asks. It waits for the probe's own heading
+now.
 
 **2026-09-10: the five-minute restart is gone, and the retry with it.**
 

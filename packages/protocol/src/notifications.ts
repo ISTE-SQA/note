@@ -90,9 +90,18 @@ const queryBoolean = z
     .union([z.boolean(), z.enum(["true", "false", "1", "0", ""])])
     .transform((value) => value === true || value === "true" || value === "1");
 
+/**
+ * The page the notification centre asks for, named here because two sides have to agree on it.
+ *
+ * The desktop copy is keyed by `pathname + search` (ADR 0041), so warming this route means fetching
+ * the URL the shell will ask with — `?limit=30` and not `?limit=25`. A number the client kept to
+ * itself would be a row the copy holds and nothing ever reads.
+ */
+export const NOTIFICATION_PAGE_SIZE = 30;
+
 export const notificationListQuerySchema = z.object({
     unreadOnly: queryBoolean.default(false),
-    limit: z.coerce.number().int().min(1).max(100).default(30),
+    limit: z.coerce.number().int().min(1).max(100).default(NOTIFICATION_PAGE_SIZE),
     /** Keyset cursor: the `createdAt` of the last item of the previous page. */
     before: z.iso.datetime().optional()
 });

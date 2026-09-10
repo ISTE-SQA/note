@@ -1,4 +1,4 @@
-import { CONTENTS_LIMIT, url, type Changes, type FirstCopy } from "@note/protocol";
+import { CONTENTS_LIMIT, NOTIFICATION_PAGE_SIZE, url, type Changes, type FirstCopy } from "@note/protocol";
 import type { Logger } from "../logger.js";
 import type { WarmedResponse as WarmedAnswer } from "../origin.js";
 
@@ -581,6 +581,46 @@ export class Backfill {
      * over the instance. On a platform whose premise is that most containers are written once and kept
      * indefinitely, that assumption was the entire cost.
      */
+    /**
+     * The handful of answers the shell asks for on **every** launch, warmed under the URL it asks with.
+     *
+     * These are classified `copy` and nothing walks them, on the reasoning that their URL never varies
+     * — so an ordinary online launch stores the identical key and the walk would only be fetching what
+     * the window just fetched. That holds while the copy is only ever added to. It stops holding the
+     * moment it is emptied: turning the offline setting to Nothing runs `LocalStore.clear()`, and a
+     * pass then refills containers and nothing else. Relaunch before the window has been online again
+     * and the shell has no container types, no instance settings, no layout and no notifications —
+     * five 503s, of which the notification centre's is the one somebody sees, because it is the only
+     * one with a toast.
+     *
+     * Reported the day after "Nothing, then Everything" was the advice for something else, which is
+     * exactly the sequence that produces it.
+     *
+     * `authMe` is **not** here although the table calls it `copy`, and cannot be: `storeFor` refuses
+     * to keep anything under `/api/auth/`, because a session is the one thing a copy must not outlive.
+     * Nothing offline asks for it either — `GET /api/auth/me` has one caller, the export view — so it
+     * is a classification with no consequence rather than a gap to fill.
+     *
+     * Cheap, and self-limiting: {@link fetch} skips what the copy already holds and is still fresh, so
+     * on an ordinary pass this is five conditional requests and usually none. `notifications` carries
+     * the page size the centre asks with, which is why that number lives in `@note/protocol` — a limit
+     * the client kept to itself would be a row nothing ever reads.
+     */
+    private async launchRoutes(): Promise<void> {
+        for (const path of [
+            url("containerTypes"),
+            url("instanceSettings"),
+            url("viewGroups"),
+            url("notifications", { limit: String(NOTIFICATION_PAGE_SIZE) }),
+            url("notificationMutes")
+        ]) {
+            if (this.cancelled) {
+                return;
+            }
+            await this.fetch(path);
+        }
+    }
+
     private async pass(): Promise<void> {
         // The registry first: it is one request, it is what the shell asks for on every launch, and
         // the outbox reads `deferrable` out of it when there is no server to ask.
@@ -592,6 +632,7 @@ export class Backfill {
         // warms the row the shell will read rather than a second one beside it.
         this.report({ ...this.progressState, phase: "registry" });
         await this.fetch(url("pluginRuntime"));
+        await this.launchRoutes();
 
         if (this.standing() > 0) {
             this.report({ ...this.progressState, phase: "changes" });

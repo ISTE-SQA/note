@@ -1,3 +1,4 @@
+import { NOTIFICATION_PAGE_SIZE } from "@note/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
     Backfill,
@@ -421,6 +422,41 @@ describe("the local copy's walk", () => {
      * would not be copying this instance onto the machine, it would be pulling somebody's whole wiki
      * into Note because of a checkbox about disk space.
      */
+    /**
+     * **What the shell asks for on every launch, warmed under the URL it asks with** (2026-09-10).
+     *
+     * These are `copy` and were left to ordinary online traffic, on the reasoning that their URL never
+     * varies so a launch stores the identical key. True while the copy is only added to; false the
+     * moment it is emptied. Turning the offline setting to Nothing runs `LocalStore.clear()`, a pass
+     * then refills containers and nothing else, and a relaunch before the window has been online again
+     * has no container types, no instance settings, no layout and no notifications. The one somebody
+     * sees is the notification centre, because it is the only one of them with a toast — and it was
+     * reported the day after "Nothing, then Everything" had been the advice for an unrelated fault.
+     *
+     * The `limit` is the assertion that matters. The copy is keyed by `pathname + search`, so warming
+     * `/api/notifications` bare, or with a number of this file's own choosing, is a row the centre
+     * will never read.
+     */
+    it("warms the answers the shell asks for on every launch", async () => {
+        const it_ = harness();
+        const backfill = it_.make();
+        backfill.start();
+        await settle(backfill);
+
+        expect(it_.asked).toEqual(
+            expect.arrayContaining([
+                "/api/container-types",
+                "/api/instance/settings",
+                "/api/view-groups",
+                `/api/notifications?limit=${NOTIFICATION_PAGE_SIZE}`,
+                "/api/notifications/mutes"
+            ])
+        );
+        // Never `/api/auth/*`: `LocalOrigin.storeFor` refuses to keep one, so asking would be a
+        // request per pass for a row that cannot exist.
+        expect(it_.asked.filter((path) => path.startsWith("/api/auth/"))).toEqual([]);
+    });
+
     it("never asks for anything that would pull from an upstream system", async () => {
         const it_ = harness();
         const backfill = it_.make();
@@ -879,10 +915,24 @@ describe("the local copy's clock", () => {
         backfill.start();
         await settle(backfill);
 
-        // Three requests on a quiet day: the registry, the feed, and the one question no feed can
-        // answer — what is shared with me now, against what was shared last time (ADR 0125).
+        /*
+         * A quiet day: the registry, the five answers the shell asks for on every launch, the feed,
+         * and the one question no feed can answer — what is shared with me now, against what was
+         * shared last time (ADR 0125).
+         *
+         * The five are conditional and this store is empty, which is the state that matters: a
+         * relaunch after the copy was emptied takes *this* path, not the first-copy one, so a walk
+         * that warmed them only on a full pass would leave the shell without them exactly when it has
+         * none. Once they are held and fresh, `fetch` skips them and the quiet day is three requests
+         * again.
+         */
         expect(it_.asked).toEqual([
             "/api/plugins/runtime",
+            "/api/container-types",
+            "/api/instance/settings",
+            "/api/view-groups",
+            `/api/notifications?limit=${NOTIFICATION_PAGE_SIZE}`,
+            "/api/notifications/mutes",
             "/api/containers/changes?limit=500&since=900",
             "/api/containers/shares"
         ]);

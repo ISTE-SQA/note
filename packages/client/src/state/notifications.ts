@@ -8,6 +8,7 @@ import type {
     NotificationMute,
     ServerMessage
 } from "@note/protocol";
+import { NOTIFICATION_PAGE_SIZE } from "@note/protocol";
 import { computed, ref, watch, type ComputedRef, type Ref } from "vue";
 import { toast } from "vue-sonner";
 
@@ -90,7 +91,7 @@ function byNewest(a: Notification, b: Notification): number {
 
 export function createNotificationStore(options: NotificationStoreOptions): NotificationStore {
     const transport = options.transport;
-    const pageSize = options.pageSize ?? 30;
+    const pageSize = options.pageSize ?? NOTIFICATION_PAGE_SIZE;
     const enabled = options.enabled ?? (() => true);
     const notice: NotificationNotice =
         options.notice ??

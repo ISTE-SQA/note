@@ -304,11 +304,22 @@ export class BlobService {
         return null;
     }
 
-    /** Everything a container references, for a viewer that was given the container and not the blob. */
+    /**
+     * Everything a container references, for a viewer that was given the container and not the blob.
+     *
+     * **Each blob once**, however many references reach it. `blob_reference` is unique on
+     * `(blob, container, role)`, so one container legitimately holds the same bytes under two roles —
+     * a chat channel's `content` and `outbound`, a file's `content` and `export` — and the join
+     * returned the blob once per role. The role is not in the DTO, so those rows are indistinguishable
+     * duplicates: an attachment drawn twice, and, for a reader keyed by blob id, a listing that
+     * contradicts itself. The desktop copy is the one that could not survive it — it writes this
+     * listing into a table keyed `(container, blob)` in one statement, and Postgres refuses a conflict
+     * key that appears twice, which cost every blob row in the same batch.
+     */
     async listForContainer(actor: Actor, containerId: string): Promise<Blob[]> {
         await this.acl.requireActor(actor, containerId, "view");
         const rows = await this.db
-            .select({ blob: blobs })
+            .selectDistinct({ blob: blobs })
             .from(blobReferences)
             .innerJoin(blobs, eq(blobs.id, blobReferences.blobId))
             .where(
@@ -377,8 +388,10 @@ export class BlobService {
                 listings.set(containerId, []);
             }
         }
+        // Distinct for the reason {@link listForContainer} is: two roles reaching one blob are one
+        // entry in a listing that does not name roles.
         const rows = await this.db
-            .select({ containerId: blobReferences.containerId, blob: blobs })
+            .selectDistinct({ containerId: blobReferences.containerId, blob: blobs })
             .from(blobReferences)
             .innerJoin(blobs, eq(blobs.id, blobReferences.blobId))
             .where(
@@ -656,7 +669,7 @@ export class BlobService {
     ): Promise<BlobRow> {
         await this.acl.requireActor(actor, containerId, level);
         const [row] = await this.db
-            .select({ blob: blobs })
+            .selectDistinct({ blob: blobs })
             .from(blobs)
             .innerJoin(blobReferences, eq(blobReferences.blobId, blobs.id))
             .where(

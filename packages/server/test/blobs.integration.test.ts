@@ -295,6 +295,56 @@ describe("the two steps of an upload", () => {
         expect((listed.json() as Blob[]).map((blob) => blob.id)).toContain(first.id);
     });
 
+    /**
+     * **One blob, two roles, one entry** (2026-09-10).
+     *
+     * `blob_reference` is unique on `(blob, container, role)`, so a container holding the same bytes
+     * as `content` and as `export` is two rows — and the listing, which names no roles, served the
+     * blob twice. The reader that could not survive it is the desktop copy: it writes a listing into
+     * a table keyed `(container, blob)` in one statement, Postgres refuses a conflict key that
+     * appears twice, and the drain had already deleted the rows for every container in that batch.
+     * A finished copy with no files in it, and a PDF that would not open on the machine holding it.
+     *
+     * Both shapes, because the copy walks the batched one and the shell asks the single one.
+     */
+    it("names a blob once in a listing, however many roles reach it", async () => {
+        const bytes = tinyPdf(`Two roles ${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "application/pdf");
+        /*
+         * The second role, written the way the instance holds it rather than through a second upload:
+         * `receiveUpload` verifies the role `claimOf` happens to return, so driving this through the
+         * API twice verifies one row and leaves the other a claim — which is not the state on the dev
+         * instance, where a RocketChat mirror's channels hold one blob as `content` and again as
+         * `outbound`, both verified. The listing is what is under test, so it starts from that state.
+         */
+        await db.insert(blobReferences).values({
+            id: uuidv7(),
+            blobId: blob.id,
+            containerId: folderA,
+            role: "export",
+            verified: true
+        });
+
+        const listed = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${folderA}/blobs`,
+            headers: auth(owner.token)
+        });
+        expect(listed.statusCode).toBe(200);
+        const ids = (listed.json() as Blob[]).map((row) => row.id);
+        expect(ids.filter((id) => id === blob.id)).toEqual([blob.id]);
+
+        const batched = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/blobs?ids=${folderA}`,
+            headers: auth(owner.token)
+        });
+        expect(batched.statusCode).toBe(200);
+        const items = (batched.json() as { items: { id: string; blobs: Blob[] }[] }).items;
+        const batchedIds = (items.find((item) => item.id === folderA)?.blobs ?? []).map((row) => row.id);
+        expect(batchedIds.filter((id) => id === blob.id)).toEqual([blob.id]);
+    });
+
     it("refuses bytes that are not the file the digest already names", async () => {
         const bytes = tinyPdf(`Collision ${prefix}`);
         const first = await upload(owner.token, folderA, bytes, "application/pdf");

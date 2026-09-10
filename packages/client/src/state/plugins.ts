@@ -33,7 +33,15 @@ import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
-import { containersById, ensureContainer, findContainer, findContainers, listChildrenPage } from "@/state/containers";
+import {
+    containersById,
+    dropContainer,
+    ensureContainer,
+    findContainer,
+    findContainers,
+    listChildrenPage,
+    placeWritten
+} from "@/state/containers";
 import { requestIcon } from "@/state/icon-picker";
 import { previewImages } from "@/state/lightbox";
 import { reachability } from "@/state/reachability";
@@ -636,10 +644,38 @@ const containerApi: ContainerApi = {
     // Soft-deleted rows never reach here: `cache` refuses to store one, so the copy holds only
     // containers somebody may be handed — the same rule `ensureContainer` keeps, applied to the set.
     many: (ids) => findContainers(ids),
-    create: (request) => api.createContainer(request),
-    update: (id, patch) => api.updateContainer(id, patch),
-    move: (id, request) => api.moveContainer(id, request),
-    remove: (id) => api.deleteContainer(id),
+    /**
+     * **The four writes put their answer into the copy**, rather than leaving it to the socket.
+     *
+     * Each of these answers with the authoritative row, and the shell's own equivalents have always
+     * placed it (`state/containers.ts`, `placeWritten`). This object did not — which was a gap of a few
+     * milliseconds until ADR 0141 made absence an *answer*, and then it was a plugin being told that
+     * the container it had just made is not one it may read. `/table` in a document is the case that
+     * found it: the embed it writes in the same keystroke asked before the frame landed.
+     *
+     * `remove` is the same bargain from the other side: the row is gone for this window the moment
+     * the platform says so, exactly as the shell's own delete does it.
+     */
+    async create(request) {
+        const created = await api.createContainer(request);
+        placeWritten(created);
+        return created;
+    },
+    async update(id, patch) {
+        const updated = await api.updateContainer(id, patch);
+        placeWritten(updated);
+        return updated;
+    },
+    async move(id, request) {
+        const previousParentId = containersById.get(id)?.parentId ?? null;
+        const moved = await api.moveContainer(id, request);
+        placeWritten(moved, previousParentId);
+        return moved;
+    },
+    async remove(id) {
+        await api.deleteContainer(id);
+        dropContainer(id);
+    },
     /**
      * Fails **closed**. A network error, a container the platform cannot find, a plugin asking about
      * something it may not read: none of those are permission to mount a possible loop. The caller

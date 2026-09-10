@@ -1112,6 +1112,29 @@ function place(row: Container, previousParentId: string | null = null): void {
     }
 }
 
+/**
+ * The same placement, for a write a **plugin** made (ADR 0135).
+ *
+ * Every write the shell makes for itself already does this — `create`, `move`, `rename`, `restore`
+ * above — and the object handed to plugins did not: it posted, returned the row to the caller, and
+ * left the copy to hear about it over the socket. That was invisible for as long as absence merely
+ * meant "not fetched yet", and it stopped being invisible with ADR 0141, which made **absence an
+ * answer**: `findContainer` now reads the copy and, once the copy is level, says *no such container*
+ * rather than asking. So a plugin that created a container and immediately drew it was told the
+ * container was not theirs.
+ *
+ * That is not a hypothetical. `/table` in a document creates a `table` child and writes an embed for
+ * it into the same keystroke's text; the card mounted, asked, and rendered the placeholder an embed
+ * shows for a container the reader may not see — "This is not shared with you", about a container the
+ * reader had made a frame earlier. Twelve tests in `documents.spec.ts` are that one gap.
+ *
+ * The frame still arrives a moment later and is still applied: both are upserts keyed by id, which is
+ * the property the comment above depends on too.
+ */
+export function placeWritten(row: Container, previousParentId: string | null = null): void {
+    place(row, previousParentId);
+}
+
 connection.on((message) => {
     if (message.channel === "sync" && message.type === "containers") {
         applyPushed(message);

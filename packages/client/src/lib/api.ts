@@ -64,6 +64,7 @@ import type {
     ViewGroupUpdateRequest
 } from "@note/protocol";
 import { CONTENTS_LIMIT, DEFAULT_EXPORT_MIME_TYPE, url } from "@note/protocol";
+import { logger } from "@/lib/logger";
 import { ref, type Ref } from "vue";
 
 /**
@@ -219,6 +220,8 @@ export const answeringOffline: Ref<boolean> = ref(false);
 export class ApiClient {
     private accessToken: string | undefined;
     private expiresAt = 0;
+    /** Told when {@link ApiClient.setSession} adopts a different token. See `onTokenChanged`. */
+    private readonly tokenListeners = new Set<(token: string) => void>();
     /** In-flight refresh, shared by every caller that needs one — never two refreshes at once. */
     private refreshInFlight: Promise<AuthResult | undefined> | undefined;
 
@@ -240,10 +243,36 @@ export class ApiClient {
         return this.accessToken;
     }
 
+    /**
+     * Told when this client starts holding a **different** access token.
+     *
+     * The socket needs it, and cannot ask. In a browser that is invisible — a refresh happens on the
+     * same origin as the socket and the server prompts with `reauthRequired` when it wants a fresh
+     * one. In the desktop app the socket ends in the main process, which has no credential of its own
+     * and takes whatever a window last said hello with: so a token this client refreshes in the
+     * ordinary course of an HTTP request is one the app is still not holding, and the only thing that
+     * ever told it was a prompt from a server it is trying to reach. See `connection.ts`.
+     */
+    onTokenChanged(listener: (token: string) => void): () => void {
+        this.tokenListeners.add(listener);
+        return () => this.tokenListeners.delete(listener);
+    }
+
     setSession(result: AuthResult): void {
+        const changed = result.accessToken !== this.accessToken;
         this.accessToken = result.accessToken;
         // Refresh a little early, so a request never races the expiry it was checked against.
         this.expiresAt = Date.now() + result.expiresIn * 1000 * 0.8;
+        if (!changed) {
+            return;
+        }
+        for (const listener of this.tokenListeners) {
+            try {
+                listener(result.accessToken);
+            } catch (error) {
+                logger.warn("a token listener threw", error);
+            }
+        }
     }
 
     clearSession(): void {

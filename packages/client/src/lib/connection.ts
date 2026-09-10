@@ -180,6 +180,36 @@ export class Connection {
         { resolve: (answer: SocketAnswer) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
     >();
 
+    /**
+     * **A fresh credential is announced, not only surrendered on request** (2026-09-10).
+     *
+     * `reauthRequired` used to be the only thing that ever sent one, which is sound against a server:
+     * it is the party that knows when a token has stopped working, and it can ask. It is not sound
+     * against the **desktop app**, whose socket ends in the main process and which holds no credential
+     * of its own — the one it dials the server with is whatever a window last said `hello` with.
+     *
+     * So an app relaunched with no server is a deadlock. The window signs in from the local session,
+     * says hello with an offline token, and the gateway will not dial without a real one. The window
+     * then refreshes over HTTP the moment the server is reachable — the copy is walking it happily by
+     * this point — and the only channel that could hand that token to the gateway is a prompt from
+     * the server the gateway is not connected to. It stays "reconnecting" until the app is restarted
+     * at a moment the server happens to be up; ADR 0142's own comment names the accident that used to
+     * hide this, which was the shell dropping and rebuilding its socket every six seconds.
+     *
+     * Unsolicited is safe: the server's `reauth` handler verifies the token and that it belongs to
+     * the same account, which is exactly what it does for one it asked for.
+     */
+    constructor() {
+        // Never released: this object is the page's one connection and outlives every socket it
+        // builds. `close()` is "stop for now" rather than a disposal, so unsubscribing there would
+        // lose the announcement for the socket that comes after it.
+        api.onTokenChanged((token) => {
+            if (this.ready) {
+                this.sendNow({ channel: "system", type: "reauth", accessToken: token });
+            }
+        });
+    }
+
     on(listener: Listener): () => void {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);

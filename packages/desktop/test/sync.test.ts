@@ -9,7 +9,7 @@ import { clientMessageSchema, decodeBinaryFrame, encodeBinaryFrame, encodeVersio
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
-import { Session } from "../src/session.js";
+import { offlineTokenPrefix, Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
@@ -172,7 +172,7 @@ async function reservePort(): Promise<number> {
 }
 
 /** What the shell does: connect, say hello, and wait to be welcomed. */
-async function openWindow(): Promise<WebSocket> {
+async function openWindow(token = "token"): Promise<WebSocket> {
     const socket = new WebSocket(`ws://127.0.0.1:${running.port}/api/ws`, {
         headers: { [launchHeader]: running.secret }
     });
@@ -182,7 +182,7 @@ async function openWindow(): Promise<WebSocket> {
         socket.once("error", reject);
     });
     const welcomed = nextJson(socket, (message) => message.type === "welcome");
-    socket.send(JSON.stringify({ channel: "system", type: "hello", accessToken: "token", clientId: "window-1" }));
+    socket.send(JSON.stringify({ channel: "system", type: "hello", accessToken: token, clientId: "window-1" }));
     await welcomed;
     return socket;
 }
@@ -430,6 +430,50 @@ describe("talking to the server", () => {
 
             await until(() => gateway.online, "the app to be welcomed with the new token");
             expect(server.tokensSeen.at(-1)).toBe("fresh-token");
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    /**
+     * **The app relaunched with no server, and never dialled again** (2026-09-10).
+     *
+     * Reported as "it noticed the server is there but does not transition to online", and the log
+     * says it exactly: after a relaunch at 10:35:55 with the server away there is not one
+     * `dialling the server` line, while the copy itself catches up from the change feed three
+     * minutes later — HTTP working perfectly, the socket never attempted.
+     *
+     * A window that starts with no server signs in from the local session and says hello with an
+     * **offline token**, which this process is right to refuse to dial with. What was missing is any
+     * way for the window to say so later: it refreshes over HTTP the moment the server answers, and
+     * the only frame that ever carried a fresh token was the shell's answer to `reauthRequired` —
+     * which comes from the server this gateway is not connected to. `serverAnswered` cannot help
+     * either; with no token it returns. The window's socket ends here and stays open, so it never
+     * says hello a second time, and the deadlock ends only when somebody restarts the app at a
+     * moment the server happens to be up.
+     *
+     * The shell announces a changed credential now (`lib/connection.ts`), and this is that arriving.
+     */
+    it("dials when a window that started offline says it has a real token", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.accepts = "fresh-token";
+        await server.start();
+
+        try {
+            const socket = await openWindow(`${offlineTokenPrefix}local`);
+            // Nothing is dialled with a token this process invented, which is the half that was right.
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(server.tokensSeen).toEqual([]);
+            expect(gateway.online).toBe(false);
+
+            // Unprompted: there is no server to have asked, and that is the whole point.
+            socket.send(JSON.stringify({ channel: "system", type: "reauth", accessToken: "fresh-token" }));
+
+            await until(() => gateway.online, "the app to dial once the window has a real token");
+            expect(server.tokensSeen).toEqual(["fresh-token"]);
             socket.close();
         } finally {
             await server.stop();

@@ -11,7 +11,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * holding a promise for a write nobody will ever answer.
  */
 
-vi.mock("@/state/auth", () => ({ api: { validToken: async () => "a-token" } }));
+/**
+ * `onTokenChanged` too: `Connection` subscribes in its constructor, so a stand-in without it is a
+ * stand-in the class cannot be built against at all. Kept callable rather than inert, because the
+ * announcement it carries is what the last test in this file is about.
+ */
+const auth = vi.hoisted(() => ({ listeners: new Set<(token: string) => void>() }));
+vi.mock("@/state/auth", () => ({
+    api: {
+        validToken: async () => "a-token",
+        onTokenChanged: (listener: (token: string) => void) => {
+            auth.listeners.add(listener);
+            return () => auth.listeners.delete(listener);
+        }
+    }
+}));
 
 class FakeSocket {
     static readonly OPEN = 1;
@@ -190,6 +204,43 @@ describe("the request channel", () => {
         // `busy` is refused before anything is dispatched, so this one may go over `fetch` instead.
         expect((failure as SocketUnavailable).retryable).toBe(true);
 
+        connection.close();
+    });
+});
+
+/**
+ * **A refreshed credential is announced** (2026-09-10).
+ *
+ * Against a server this is invisible — it asks with `reauthRequired` when it wants a fresh token, and
+ * the shell answers. The desktop app cannot ask: its socket ends in the main process, which holds no
+ * credential of its own and signs in upstream with whatever a window last said `hello` with. A window
+ * that started with no server said hello with an offline token, refreshed over HTTP the moment the
+ * server answered, and had no way to say so — so the app never dialled, and stayed "reconnecting"
+ * until it was restarted at a moment the server happened to be up. See `desktop/test/sync.test.ts`.
+ */
+describe("a token that changes under an open socket", () => {
+    it("tells the other end, without being asked", async () => {
+        const connection = await welcomed();
+        const before = socket.frames().length;
+
+        for (const listener of auth.listeners) {
+            listener("a-fresher-token");
+        }
+
+        expect(socket.frames().slice(before)).toEqual([
+            { channel: "system", type: "reauth", accessToken: "a-fresher-token" }
+        ]);
+        connection.close();
+    });
+
+    it("says nothing when there is no socket to say it on", () => {
+        const connection = new Connection();
+        for (const listener of auth.listeners) {
+            listener("a-fresher-token");
+        }
+        // Never queued either: the token would be stale by the time a socket came back, and the hello
+        // that opens the next one carries a fresh one anyway.
+        expect(socket.frames()).toEqual([]);
         connection.close();
     });
 });

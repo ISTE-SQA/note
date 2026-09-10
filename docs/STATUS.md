@@ -2,7 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-10 (last): a round the gateway cut is asked for again, three times at most.**
+**2026-09-10 (last): the five-minute restart is gone, and the retry with it.**
+
+The DGX LiteLLM proxy was being restarted every five minutes at `:04` past, ~20s each time, ~7% of
+the clock — measured, reported, and now fixed on their side. Verified before touching anything: 1339
+TCP probes over 16 minutes across four `:x2:04` boundaries, zero failures on all three targets, and a
+238-second streaming agent turn that completed without a single retry firing. Ollama's one-second
+stall at `:04` is gone too, which is the tell that the periodic job itself went rather than the proxy
+merely surviving it.
+
+So ADR 0149's retry is removed whole (ADR 0150): `ProviderError.retryable`, the status
+classification, the `open`/`read` split, the attempt loop, its three constants, the test seam and the
+`retrying` wire event. Every one of those numbers was cut to fit that cron — 25 seconds is the length
+of one restart, not a general backoff — and the wire event was a permanent obligation on every client
+for a fault measured once. ADR 0149 keeps the measurements if it ever comes back.
+
+**What to watch for:** `TypeError: terminated` / `SocketError: other side closed`, or `500 upstream
+command exited prematurely`, in the server log. Either means the fault returned, and the response is
+to re-measure it rather than reinstate the old constants.
+
+**2026-09-10: a round the gateway cut is asked for again, three times at most.** Removed the same day — see the entry above.
 
 The institute's DGX proxy closes the HTTP response mid-generation when a vLLM backend behind it
 exits, and a bare `curl` gets the same treatment — `curl: (18) transfer closed with outstanding read

@@ -87,20 +87,7 @@ export interface LlmProvider {
 export class ProviderError extends Error {
     constructor(
         message: string,
-        readonly status?: number,
-        /**
-         * Whether asking for the same round again could plausibly answer differently.
-         *
-         * The distinction is about *where* the failure is, not how bad it is. A gateway that dropped
-         * the connection, a backend that exited mid-generation, a 503 from a proxy whose upstream is
-         * restarting — none of those say anything about the request, so the same request may well
-         * succeed a second later. A 400 for a malformed tool schema or a 401 for a dead key says
-         * everything about the request, and asking again is a slower way to fail.
-         *
-         * Defaults to false: a provider that has not thought about which of its errors are transient
-         * should not have the turn loop guessing on its behalf.
-         */
-        readonly retryable = false
+        readonly status?: number
     ) {
         super(message);
         this.name = "ProviderError";

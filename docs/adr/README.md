@@ -188,4 +188,5 @@ Nothing outstanding.
 | [0146](0146-a-batched-read-batches-its-lookups.md)                         | A batched read batches its lookups                                                                       | accepted   |
 | [0147](0147-a-cached-write-costs-a-commit.md)                              | A cached write costs a commit                                                                            | accepted   |
 | [0148](0148-the-row-arrives-before-the-nudge.md)                           | The row arrives before the nudge                                                                         | accepted   |
-| [0149](0149-a-broken-round-is-asked-for-again.md)                          | A broken round is asked for again                                                                        | accepted   |
+| [0149](0149-a-broken-round-is-asked-for-again.md)                          | A broken round is asked for again                                                                        | superseded |
+| [0150](0150-the-gateway-was-fixed-so-the-retry-goes.md)                    | The gateway was fixed, so the retry goes                                                                 | accepted   |

@@ -1,6 +1,6 @@
 # 0149 — A broken round is asked for again
 
-- **Status:** accepted
+- **Status:** superseded by [ADR 0150](0150-the-gateway-was-fixed-so-the-retry-goes.md) (2026-09-10)
 - **Date:** 2026-09-10
 - **Follows:** [ADR 0049](0049-a-turn-is-a-job-with-a-durable-spine.md), [ADR 0095](0095-a-turn-says-things-before-it-answers.md)
 

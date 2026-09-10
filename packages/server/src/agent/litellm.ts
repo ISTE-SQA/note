@@ -20,45 +20,6 @@ import { ProviderError, type LlmProvider, type LlmRequest, type LlmToolCall, typ
  *    neither simply produces no thinking block.
  */
 
-/**
- * The statuses worth asking again about.
- *
- * Everything here is the gateway saying something about *itself* — busy, restarting, an upstream that
- * is not answering it either. A 400 or a 401 is the gateway saying something about the request, and
- * the same request will earn the same answer however many times it is sent.
- *
- * 429 is in the list, which is a judgement rather than an obvious call: the backoff is a second or
- * two, so a rate limit measured in minutes still fails, just after two more requests. Leaving it out
- * would make a burst of concurrent turns fail permanently on a limit that clears immediately.
- */
-const askAgainStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
-
-/**
- * A broken connection, in the vocabulary the turn loop can act on.
- *
- * Measured against the institute's gateway on 2026-09-10: a vLLM backend that exits during
- * generation closes the socket without ending the chunked response, which reaches this side as
- * undici's `TypeError: terminated` with a `SocketError: other side closed` cause — a bare `curl`
- * gets the same treatment, so there is nothing on our side of the wire to fix. It arrives as a plain
- * `TypeError`, indistinguishable by type from a programming mistake, so the classification has to
- * happen here where the fetch is rather than in the loop that catches it.
- *
- * **An abort is returned unchanged.** Stopping a turn aborts the fetch on purpose, and the loop above
- * reads that as the expected end of a stopped turn; dressing it up as a transport failure would have
- * the turn retry the round a person just cancelled.
- */
-function asProviderFailure(error: unknown, signal: AbortSignal): unknown {
-    if (signal.aborted || (error instanceof Error && error.name === "AbortError")) {
-        return error;
-    }
-    if (error instanceof ProviderError) {
-        return error;
-    }
-    const detail = error instanceof Error ? error.message : String(error);
-    const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
-    return new ProviderError(`the model connection failed (${detail}${cause})`, undefined, true);
-}
-
 /** Where the request goes. LiteLLM answers on both `/chat/completions` and `/v1/chat/completions`. */
 function endpoint(baseUrl: string, path: string): string {
     const base = baseUrl.replace(/\/+$/, "");
@@ -118,92 +79,73 @@ export class LiteLlmProvider implements LlmProvider {
     }
 
     async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
-        const response = await this.open(request);
+        const response = await fetch(endpoint(this.config.LLM_BASE_URL, "/chat/completions"), {
+            method: "POST",
+            headers: { ...this.headers(), "content-type": "application/json" },
+            signal: request.signal,
+            body: JSON.stringify({
+                model: request.model,
+                stream: true,
+                messages: request.messages.map((message) => ({
+                    role: message.role,
+                    content: message.content,
+                    ...(message.toolCalls
+                        ? {
+                              tool_calls: message.toolCalls.map((call) => ({
+                                  id: call.id,
+                                  type: "function",
+                                  function: { name: call.name, arguments: call.arguments }
+                              }))
+                          }
+                        : {}),
+                    ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {})
+                })),
+                ...(request.tools.length > 0
+                    ? {
+                          tools: request.tools.map((tool) => ({
+                              type: "function",
+                              function: {
+                                  name: tool.name,
+                                  description: tool.description,
+                                  parameters: tool.parameters
+                              }
+                          })),
+                          tool_choice: "auto"
+                      }
+                    : {}),
+                /*
+                 * `strict: true` is what turns "please answer in this shape" into a decoding
+                 * constraint. A gateway or a model that does not support it answers 400 rather than
+                 * quietly producing prose, which is the failure worth having: `analyze` parses what
+                 * comes back and a graph branches on it, so a silently unconstrained answer would be
+                 * a wrong path taken rather than an error reported.
+                 */
+                ...(request.responseFormat
+                    ? {
+                          response_format: {
+                              type: "json_schema",
+                              json_schema: {
+                                  name: request.responseFormat.name,
+                                  schema: request.responseFormat.schema,
+                                  strict: true
+                              }
+                          }
+                      }
+                    : {})
+            })
+        });
+
         if (!response.ok || !response.body) {
             const detail = await response.text().catch(() => "");
             throw new ProviderError(
                 `LiteLLM answered ${response.status}${detail ? `: ${detail.slice(0, 500)}` : ""}`,
-                response.status,
-                askAgainStatuses.has(response.status)
+                response.status
             );
         }
-        try {
-            yield* this.read(response.body);
-        } catch (error) {
-            // The stream broke after the headers arrived, which is the shape the gateway's own
-            // failures take: the round is lost, and asking for it again is the caller's decision.
-            throw asProviderFailure(error, request.signal);
-        }
-    }
 
-    /** The request itself, with a connection failure said in the same vocabulary as a broken stream. */
-    private async open(request: LlmRequest): Promise<Response> {
-        try {
-            return await fetch(endpoint(this.config.LLM_BASE_URL, "/chat/completions"), {
-                method: "POST",
-                headers: { ...this.headers(), "content-type": "application/json" },
-                signal: request.signal,
-                body: JSON.stringify({
-                    model: request.model,
-                    stream: true,
-                    messages: request.messages.map((message) => ({
-                        role: message.role,
-                        content: message.content,
-                        ...(message.toolCalls
-                            ? {
-                                  tool_calls: message.toolCalls.map((call) => ({
-                                      id: call.id,
-                                      type: "function",
-                                      function: { name: call.name, arguments: call.arguments }
-                                  }))
-                              }
-                            : {}),
-                        ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {})
-                    })),
-                    ...(request.tools.length > 0
-                        ? {
-                              tools: request.tools.map((tool) => ({
-                                  type: "function",
-                                  function: {
-                                      name: tool.name,
-                                      description: tool.description,
-                                      parameters: tool.parameters
-                                  }
-                              })),
-                              tool_choice: "auto"
-                          }
-                        : {}),
-                    /*
-                     * `strict: true` is what turns "please answer in this shape" into a decoding
-                     * constraint. A gateway or a model that does not support it answers 400 rather than
-                     * quietly producing prose, which is the failure worth having: `analyze` parses what
-                     * comes back and a graph branches on it, so a silently unconstrained answer would be
-                     * a wrong path taken rather than an error reported.
-                     */
-                    ...(request.responseFormat
-                        ? {
-                              response_format: {
-                                  type: "json_schema",
-                                  json_schema: {
-                                      name: request.responseFormat.name,
-                                      schema: request.responseFormat.schema,
-                                      strict: true
-                                  }
-                              }
-                          }
-                        : {})
-                })
-            });
-        } catch (error) {
-            throw asProviderFailure(error, request.signal);
-        }
-    }
-
-    /** One response, as provider events. Separate from {@link stream} so the failure can be caught. */
-    private async *read(body: ReadableStream<Uint8Array>): AsyncIterable<ProviderEvent> {
         /** Accumulated tool calls, keyed by the `index` the deltas carry. */
         const calls = new Map<number, LlmToolCall>();
-        for await (const data of sse(body)) {
+        for await (const data of sse(response.body)) {
             if (data === "[DONE]") {
                 break;
             }

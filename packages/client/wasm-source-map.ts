@@ -63,7 +63,11 @@ export function wasmSourceMap(): Plugin {
         },
         generateBundle(_options, bundle) {
             for (const output of Object.values(bundle)) {
-                if (output.type === "asset" && output.fileName.endsWith(".wasm") && output.source instanceof Uint8Array) {
+                if (
+                    output.type === "asset" &&
+                    output.fileName.endsWith(".wasm") &&
+                    output.source instanceof Uint8Array
+                ) {
                     output.source = withoutSourceMappingSection(output.source);
                 }
             }
@@ -84,7 +88,7 @@ function withoutSourceMappingSection(module: Uint8Array): Uint8Array {
     if (module.length < 8 || !header.every((byte, index) => module[index] === byte)) {
         return module;
     }
-    for (let offset = 8; offset < module.length; ) {
+    for (let offset = 8; offset < module.length;) {
         const id = module[offset];
         const { value: length, next: payload } = leb128(module, offset + 1);
         const end = payload + length;

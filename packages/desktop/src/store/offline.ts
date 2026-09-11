@@ -370,11 +370,39 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     tokenDelete: needsServer,
 
     // --- the shell's layout -------------------------------------------------------------------
-    // Which tabs are open is read from the copy, so the window comes back looking like itself; the
-    // writes are a server-owned document (ADR 0008) and wait.
+    // Which tabs are open is read from the copy, so the window comes back looking like itself.
     viewGroups: "copy",
+    /**
+     * **A patch of a workspace the copy is already holding**, and the one write here that waits.
+     *
+     * `server` for its whole life, and the comment beside it said "and wait" the whole time — which
+     * `server` does not do; it refuses. The shell disagreed with the classification too, and had to:
+     * `state/layout.ts` opens, closes, renames and refiles a workspace **locally first** and sends
+     * afterwards, because a rail that waits for a round trip before it redraws is a rail that lags
+     * the click. So with no server, opening a saved workspace worked, the rail moved, and a toast
+     * said "This needs the server" on top of it.
+     *
+     * The toast was the visible half. The invisible half was that the patch went nowhere: a relaunch
+     * still offline drew the listing out of the copy and found the workspace that had been closed
+     * open again, because nothing had written the change down. `LocalOrigin.layoutOffline` patches
+     * the held listing and queues the request, which is what `outbox` has meant since ADR 0046 —
+     * this is the same arrangement the four structural container edits have.
+     */
+    viewGroupUpdate: "outbox",
+    /*
+     * The other three stay, and it is a decision rather than work left undone.
+     *
+     * A **create** and a **reorder** are the server deciding something rather than a patch of a row
+     * this machine holds: a saved workspace is a document that does not exist anywhere yet, and a
+     * reorder is a fractional index computed between two neighbours. A **delete** of a saved layout
+     * is not a thing to replay from a queue a week later.
+     *
+     * None of them is in anybody's way, because the workspace somebody opens on a plane is not one of
+     * these: an unpinned group never touches the server at all (`lib/local-view-groups.ts`), so `+`,
+     * its tabs and its panes are local by construction. Saving one *as* a workspace is the gesture
+     * that needs the server, and it is a gesture, with a dialog, that can be made again on landing.
+     */
     viewGroupsCreate: needsServer,
-    viewGroupUpdate: needsServer,
     viewGroupDelete: needsServer,
     viewGroupReorderCreate: needsServer,
 

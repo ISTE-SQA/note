@@ -2,7 +2,45 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-11 (last), a saved workspace that would not open quietly, and a wiki page whose pictures never came.**
+**2026-09-11 (last), several unsent messages, and the two plugins that each pretended there was one.**
+
+A draft is a container in both mail and chat, and containers do not come one at a time: two windows, a
+person and the agent, or somebody with a second thing to say before the first is finished. Both
+plugins had grown a view that assumed the singular, and they had failed differently.
+
+**Mail drew every draft and made them unusable; chat drew one and hid the rest.** A thread with three
+replies open stacked three sets of To, Cc, Subject and a writing box into the bottom seventy per cent
+of the pane. The chat composer bound to the first draft it found and nothing on screen mentioned the
+others — so two tree rows with different titles opened the same text, and a person reviewing what the
+agent wrote before sending it was reading one message and sending another (§8 is a human reviewing the
+draft; this is the review).
+
+Mail now answers the mail you are reading: Reply, reply-all and forward are under **every** open
+message (`MailEntry`'s new slot) rather than once at the foot of the thread aimed at the last one, and
+they are never hidden — a reply in progress is no reason to refuse a forward of something else. The
+drafts stack at the floor of the pane with one of them open and the rest as a line each
+(`MailDraftRow`), with Edit to swap which. The rows cost one `contents` call between them and open no
+document.
+
+Chat steps: `‹ 2/3 ›` above the box, **+** for one more, both borrowed from the way a chat client
+pages through versions of an answer, because a line-high composer has nowhere to put a list.
+`DraftView` now tells the composer **which** draft it is, so the tree row and the box agree. Stepping
+away from a draft with nothing in it deletes it — on the way out only, never under the caret of
+somebody clearing the box to start again.
+
+**And the listing that could not see past its own first page.** `findDraft` took one page of 200
+children of a room whose children are its entire mirrored transcript, drafts appended after it. Past
+200 messages the box could not find its own draft: it came up inert, the agent's draft was never
+offered, and every click on the placeholder made one more that the next listing could not see either.
+`listDrafts` pages to the end (`everyChild`), which is the cost `Conversation` already pays to draw
+the transcript. `packages/plugins/rocketchat/test/drafts.test.ts` asserts the long-transcript case,
+because nothing on screen ever said so.
+
+Neither change was driven in a browser: the dev stack was not running and neither a RocketChat server
+nor an IMAP account was to hand. Typecheck, lint, format, both plugins' unit suites and both builds
+are green.
+
+**2026-09-11, a saved workspace that would not open quietly, and a wiki page whose pictures never came.**
 
 Two reports, unrelated, and both are the same shape underneath: something the product could already
 do, that nothing ever asked it to do.

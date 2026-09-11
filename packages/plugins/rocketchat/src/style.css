@@ -60,6 +60,28 @@
 }
 
 /*
+ * The room the controls in the corner of the message box need, when they need any.
+ *
+ * `--chat-draft-reserve` is written by the composer and is nearly always `0`: the arrows and the **+**
+ * float over the empty end of a short last line, where padding for them would move the text somebody
+ * is writing for the sake of a button they are not looking at. It becomes the strip's height in the
+ * two cases where floating would hide something — a last line that has grown along far enough to run
+ * underneath them, and a box that has started to scroll, where the strip stands still and the text
+ * passes beneath it.
+ *
+ * On `.cm-content` rather than on the scroller, because in the scrolling case the point is that the
+ * **last line can be scrolled clear of the strip**: padding on the box would move the viewport and
+ * leave the last line underneath it exactly as before. `0.45rem` is the editor's own bottom padding
+ * (`editor-document/style.css`), restated because this replaces the whole declaration — and the rule
+ * is here rather than there for the reason every rule of this kind is: `.cm-content` is CodeMirror's
+ * element, not one this plugin writes, and this composer is the only box in the product with anything
+ * in that corner.
+ */
+[data-slot="chat-composer"] .cm-note-host.note-composer .cm-content {
+    padding-block-end: calc(0.45rem + var(--chat-draft-reserve, 0px));
+}
+
+/*
  * **The rail draws no edge of its own.** It used to: with a conversation open it wore a
  * `border-right`, and the splitter stands in exactly that position and is itself a hairline in the
  * same `--border`. The two conditions are the same one — `canSplit` gates the splitter's `v-if` and

@@ -138,9 +138,15 @@ const box = useTemplateRef<HTMLElement>("box");
 const host = useTemplateRef<HTMLElement>("host");
 let release: (() => void) | undefined;
 let stopChanges: (() => void) | undefined;
+/** The box changing shape — a drag on the grip, a pane resized, a line wrapping — is a remeasure. */
+let watchBox: ResizeObserver | undefined;
 onMounted(() => {
     if (box.value) {
         release = props.ctx.ui.reserve(box.value);
+    }
+    if (host.value) {
+        watchBox = new ResizeObserver(() => remeasure());
+        watchBox.observe(host.value);
     }
     stopChanges = props.ctx.containers.onChanged((event) => {
         if (event.containerId === draft.value?.id) {
@@ -414,6 +420,105 @@ const canSend = computed(() => {
     return text().trim().length > 0 && !sending.value;
 });
 
+/** Whether anything has been written. Same reading of the CRDT, without the send's own guard. */
+const hasText = computed(() => {
+    void revision.value;
+    return text().trim().length > 0;
+});
+
+/* --- the controls in the corner, and the room they need ----------------------------------------- */
+
+/**
+ * The strip sits **inside** the box, in the bottom right corner, over the text rather than above it.
+ *
+ * A row of chrome above the box is a row the box pays for always: an empty composer in a room nobody
+ * has typed in became two lines tall to carry a counter about drafts that mostly do not exist. In the
+ * corner it costs nothing until it is in the way — which is the whole of the arrangement below.
+ */
+const strip = useTemplateRef<HTMLElement>("strip");
+
+/** The air kept between the last thing written and the controls, in pixels. */
+const CONTROL_GAP = 6;
+
+/**
+ * How much of the bottom of the box is being kept clear for the controls, in pixels.
+ *
+ * Zero nearly always: the controls float over the empty end of a short last line, and adding padding
+ * for them there would move the text somebody is writing for the sake of a button they are not
+ * looking at. It becomes the strip's height in the two cases where floating would hide something —
+ * the last line has grown along far enough to run underneath them, or the box has started to scroll,
+ * where the strip stands still while the text passes beneath it.
+ */
+const reserve = ref(0);
+
+/** The lowest block in the editor: the last line, or the card of an embed at the end of the message. */
+function bottomMost(content: HTMLElement): HTMLElement | undefined {
+    let found: HTMLElement | undefined;
+    let lowest = Number.NEGATIVE_INFINITY;
+    for (const child of content.children) {
+        const rect = child.getBoundingClientRect();
+        if (rect.bottom > lowest) {
+            lowest = rect.bottom;
+            found = child as HTMLElement;
+        }
+    }
+    return found;
+}
+
+/**
+ * Where the writing in that block actually ends — a `Range` over its contents rather than the
+ * element's own box, which is the full width of the editor whatever is in it and would read as "in
+ * the way" for every line ever typed. The *last* client rect, because a wrapped line has one per
+ * visual row and only the bottom one can reach the corner. A line with nothing in it has none, and an
+ * embed's card has one the width of the box, which is the right answer for both.
+ */
+function writtenTo(block: HTMLElement): number {
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    const rects = range.getClientRects();
+    const last = rects.item(rects.length - 1);
+    return last ? last.right : block.getBoundingClientRect().left;
+}
+
+function measure(): void {
+    const scroller = host.value?.querySelector<HTMLElement>(".cm-scroller");
+    const content = host.value?.querySelector<HTMLElement>(".cm-content");
+    const controls = strip.value;
+    if (!scroller || !content || !controls) {
+        reserve.value = 0;
+        return;
+    }
+    const held = reserve.value;
+    // Scrollable *without* what is already being kept clear, or the reservation is its own reason to
+    // go on reserving and the box never comes back down.
+    const scrolls = scroller.scrollHeight - held > scroller.clientHeight + 1;
+    const block = bottomMost(content);
+    // Horizontal only. The strip's left edge does not move when the padding below it changes, so the
+    // question "would this line run into the controls" has the same answer before and after the
+    // answer is acted on — which is what stops the two from oscillating a frame apart.
+    const reaches = block ? writtenTo(block) > controls.getBoundingClientRect().left - CONTROL_GAP : false;
+    reserve.value = scrolls || reaches ? Math.round(controls.getBoundingClientRect().height) + CONTROL_GAP : 0;
+}
+
+/**
+ * Measured on the next frame and once per frame, because everything that changes the answer changes
+ * it in bursts: a keystroke rewraps a line, the grip drags the box through a hundred heights, and the
+ * padding this writes is itself a resize that comes back through the observer.
+ */
+let scheduled: number | undefined;
+
+function remeasure(): void {
+    if (scheduled !== undefined) {
+        return;
+    }
+    scheduled = requestAnimationFrame(() => {
+        scheduled = undefined;
+        measure();
+    });
+}
+
+watch([revision, hasText, () => drafts.value.length, () => handle.value, editorKey], remeasure);
+
 /** Opens a draft's document and starts watching it, so the Send button follows what is typed. */
 async function attach(container: Container): Promise<void> {
     draft.value = container;
@@ -615,6 +720,10 @@ async function releaseDraft(): Promise<void> {
 onBeforeUnmount(() => {
     release?.();
     clearTimeout(pendingLoad);
+    if (scheduled !== undefined) {
+        cancelAnimationFrame(scheduled);
+    }
+    watchBox?.disconnect();
     stopChanges?.();
     void releaseDraft();
 });
@@ -784,7 +893,7 @@ const outbound = computed(() => ({
     <section
         class="relative px-4 pt-[0.6rem] pb-3"
         data-slot="chat-composer"
-        :style="resize.style.value"
+        :style="{ ...resize.style.value, '--chat-draft-reserve': `${reserve}px` }"
         @keydown.escape.capture="cancelCorrection"
     >
         <!-- The divider itself, made grabbable: it *is* the border between the transcript and this
@@ -816,89 +925,6 @@ const outbound = computed(() => ({
                  that Enter will rewrite rather than post is that you remember pressing ↑. The
                  message it will rewrite is lit up in the transcript at the same time, which is the
                  half of this that says *which* one — so the words here can be few. -->
-            <!-- Which of this room's unsent messages is in the box, and how to reach the others.
-
-                 A row of arrows rather than a list, because there is no room for a list in a line-high
-                 composer and because `2/3` is the question people actually have — the same shape a chat
-                 client uses to step through versions of an answer. It is drawn only once a draft is
-                 attached: an inert box has nothing to count, and the placeholder in it is already the
-                 invitation to start one.
-
-                 The arrows appear with the second draft. The **+** does not wait for them: making a
-                 second message beside the first is exactly what you cannot otherwise do once the box is
-                 full, and one draft is when that first becomes true. Hidden while a correction is open,
-                 which is the one time this box is not aimed at a draft at all — and the line that says
-                 so takes this row. -->
-            <div
-                v-if="draft && !correcting"
-                class="mb-[0.3rem] flex items-center justify-end gap-[0.1rem] text-[0.75rem] text-muted-foreground"
-                data-slot="composer-drafts"
-            >
-                <template v-if="drafts.length > 1">
-                    <button
-                        class="flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
-                        type="button"
-                        :disabled="position <= 0"
-                        aria-label="The draft before this one"
-                        data-testid="draft-previous"
-                        @click="step(-1)"
-                    >
-                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                            <path
-                                d="m15 5-7 7 7 7"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
-                    </button>
-                    <span class="px-[0.15rem] tabular-nums" data-testid="draft-position"
-                        >{{ position + 1 }}/{{ drafts.length }}</span
-                    >
-                    <button
-                        class="flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
-                        type="button"
-                        :disabled="position < 0 || position >= drafts.length - 1"
-                        aria-label="The draft after this one"
-                        data-testid="draft-next"
-                        @click="step(1)"
-                    >
-                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                            <path
-                                d="m9 5 7 7-7 7"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
-                    </button>
-                </template>
-                <button
-                    v-if="ctx.permission.value !== 'view'"
-                    class="ml-[0.2rem] flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
-                    type="button"
-                    :disabled="starting || sending"
-                    aria-label="Start another draft"
-                    data-tip="Start another draft"
-                    data-testid="draft-new"
-                    @click="another()"
-                >
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                        <path
-                            d="M12 5v14M5 12h14"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
-                </button>
-            </div>
-
             <p
                 v-if="correcting"
                 class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
@@ -920,7 +946,7 @@ const outbound = computed(() => ({
             <div class="flex items-end gap-2">
                 <div
                     ref="host"
-                    class="note-focus-ring min-w-0 flex-1 rounded-lg border border-border bg-background [min-block-size:var(--chat-line)]"
+                    class="note-focus-ring relative min-w-0 flex-1 rounded-lg border border-border bg-background [min-block-size:var(--chat-line)]"
                 >
                     <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->
@@ -961,6 +987,96 @@ const outbound = computed(() => ({
                     >
                         {{ placeholder ?? "Write a message…" }}
                     </button>
+
+                    <!-- Which of this room's unsent messages is in the box, and how to reach the others.
+
+                         **In the corner of the box, over the text.** Above it, this was a row the
+                         composer paid for whether or not it had anything to say: an empty box in a room
+                         nobody had typed in stood two lines tall to carry a counter about drafts that
+                         did not exist. Here it costs nothing until it is in the way, and `reserve`
+                         above is the whole of "in the way" — the last line grown along far enough to
+                         run under it, or a box that has started to scroll, where this stands still and
+                         the text passes beneath it.
+
+                         Arrows and a count when there is more than one draft. **+** only once
+                         something has been written: a blank box is already the empty draft that button
+                         would make, and offering it there is offering to do nothing twice. Hidden
+                         while a correction is open, which is the one time this box is not aimed at a
+                         draft at all.
+
+                         `pointer-events` is off for the strip and on for its buttons, so the empty
+                         space around them is still the text underneath — clicking to the right of the
+                         last word must put the caret at the end of it, not on a piece of chrome. -->
+                    <div
+                        v-if="draft && !correcting"
+                        ref="strip"
+                        class="pointer-events-none absolute right-[0.45rem] bottom-[0.3rem] flex items-center gap-[0.1rem] rounded-md bg-background text-[0.75rem] text-muted-foreground"
+                        data-slot="composer-drafts"
+                    >
+                        <template v-if="drafts.length > 1">
+                            <button
+                                class="pointer-events-auto flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+                                type="button"
+                                :disabled="position <= 0"
+                                aria-label="The draft before this one"
+                                data-testid="draft-previous"
+                                @click="step(-1)"
+                            >
+                                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                                    <path
+                                        d="m15 5-7 7 7 7"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                    />
+                                </svg>
+                            </button>
+                            <span class="px-[0.15rem] tabular-nums" data-testid="draft-position"
+                                >{{ position + 1 }}/{{ drafts.length }}</span
+                            >
+                            <button
+                                class="pointer-events-auto flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+                                type="button"
+                                :disabled="position < 0 || position >= drafts.length - 1"
+                                aria-label="The draft after this one"
+                                data-testid="draft-next"
+                                @click="step(1)"
+                            >
+                                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                                    <path
+                                        d="m9 5 7 7-7 7"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                    />
+                                </svg>
+                            </button>
+                        </template>
+                        <button
+                            v-if="hasText && ctx.permission.value !== 'view'"
+                            class="pointer-events-auto ml-[0.2rem] flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+                            type="button"
+                            :disabled="starting || sending"
+                            aria-label="Start another draft"
+                            data-tip="Start another draft"
+                            data-testid="draft-new"
+                            @click="another()"
+                        >
+                            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                                <path
+                                    d="M12 5v14M5 12h14"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
                 <!-- `send()` rather than `send`: the handler takes the text the *keystroke* carried, and
                  a click would hand it a MouseEvent instead. Reading the document is right here — the

@@ -4,7 +4,7 @@ import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
-import { childrenQuerySchema, match, type RouteName } from "@note/protocol";
+import { childrenQuerySchema, idSchema, match, type RouteName } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
@@ -933,7 +933,14 @@ export class LocalOrigin {
             return false;
         }
         await this.options.projection?.flush();
-        const id = url.pathname.split("/")[3];
+        // The model binds these to `uuid` columns, and PGlite throws on a string that is not one. That
+        // throw left this method outside the `try` that guards the store fallback and reached the
+        // server's catch-all: a 502 with no offline header, which reads to the shell as the *server*
+        // having answered. A malformed id is nothing the model holds, so it is no id at all here and
+        // the branch that wanted one falls through like a miss. (`roots` and `batch` put a word in
+        // that segment; neither reads `id`.)
+        const segment = url.pathname.split("/")[3];
+        const id = segment && idSchema.safeParse(segment).success ? segment : undefined;
 
         if (route === "containerRoots") {
             /*
@@ -959,6 +966,9 @@ export class LocalOrigin {
         }
         if (route === "containerBatch") {
             const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+            if (!ids.every((each) => idSchema.safeParse(each).success)) {
+                return false;
+            }
             const items = await model.many(ids);
             // Nothing at all is not an answer — see {@link answerBatched}, which says why at length.
             return items.length > 0 && this.answeredJson(response, route, { items });

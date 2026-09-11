@@ -53,12 +53,18 @@ cpSync(clientDist, shell, { recursive: true });
  */
 const serverUrl = (process.env.NOTE_SERVER_URL ?? "").trim();
 if (serverUrl) {
+    let parsed;
     try {
         // Parsed here, where the failure is a build that stops, rather than in an installed app where
         // it is a field prefilled with something that cannot be connected to.
-        new URL(serverUrl);
+        parsed = new URL(serverUrl);
     } catch {
         console.error(`NOTE_SERVER_URL is not a URL: ${serverUrl}`);
+        process.exit(1);
+    }
+    // And held to the rule the app applies at `note:configure`: https, or loopback.
+    if (parsed.protocol !== "https:" && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsed.hostname)) {
+        console.error(`NOTE_SERVER_URL has to be https, or on this machine: ${serverUrl}`);
         process.exit(1);
     }
 }

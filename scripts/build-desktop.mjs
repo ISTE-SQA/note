@@ -34,11 +34,23 @@ function flag(name) {
 const server = (flag("--server") ?? process.env.PUBLIC_ORIGIN ?? "").trim();
 const vpn = args.includes("--vpn");
 if (server) {
+    let parsed;
     try {
-        new URL(server);
+        parsed = new URL(server);
     } catch {
         console.error(`--server is not a URL: ${server}`);
         process.exit(1);
+    }
+    // The rule `note:configure` applies in the app, applied where the failure is a build that stops:
+    // a plaintext address off this machine is one anything on the path can rewrite, and the app,
+    // the plugins and every update come from it. An installer that opens on such an address opens on
+    // one the app then refuses.
+    if (parsed.protocol !== "https:" && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsed.hostname)) {
+        console.error(`--server has to be https, or on this machine: ${server}`);
+        process.exit(1);
+    }
+    if (flag("--server") === undefined) {
+        console.log(`--server not given; baking in PUBLIC_ORIGIN from the environment: ${server}`);
     }
 }
 

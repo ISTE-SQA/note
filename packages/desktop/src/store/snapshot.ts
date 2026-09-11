@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { url } from "@note/protocol";
+import { dirname, join, resolve, sep } from "node:path";
+import { idSchema, url } from "@note/protocol";
 import type { ContainerModel } from "./model.js";
 import type { Logger } from "../logger.js";
 import type { LocalStore } from "./store.js";
@@ -175,7 +175,11 @@ export class Snapshots {
                 continue;
             }
             for (const row of rows) {
-                const id = typeof row.id === "string" ? row.id : undefined;
+                // An id that is not one, and the row names a file path: `blobs/${id}` is written
+                // relative to the snapshot directory below. A listing is the server's answer, but the
+                // rule is the same one `read` applies, so a snapshot cannot carry a name it would
+                // then refuse.
+                const id = typeof row.id === "string" && idSchema.safeParse(row.id).success ? row.id : undefined;
                 const sha256 = typeof row.sha256 === "string" ? row.sha256 : undefined;
                 if (!id || !sha256) {
                     continue;
@@ -370,9 +374,12 @@ export class Snapshots {
         const damaged: string[] = [];
         for (const [relative, digest] of Object.entries(manifest.files)) {
             try {
-                const actual = createHash("sha256")
-                    .update(readFileSync(join(directory, relative)))
-                    .digest("hex");
+                const file = inside(directory, relative);
+                if (!file) {
+                    damaged.push(relative);
+                    continue;
+                }
+                const actual = createHash("sha256").update(readFileSync(file)).digest("hex");
                 if (actual !== digest) {
                     damaged.push(relative);
                 }
@@ -382,6 +389,8 @@ export class Snapshots {
         }
         const containers = JSON.parse(readFileSync(join(directory, "containers.json"), "utf8")) as StoredContainer[];
         const blobs = (JSON.parse(readFileSync(join(directory, "blobs.json"), "utf8")) as StoredBlob[])
+            // A row whose id is not one names a file that is not under `blobs/` — see {@link inside}.
+            .filter((row) => idSchema.safeParse(row.id).success)
             .map((row) => ({ ...row, file: join(directory, "blobs", row.id) }))
             // A row whose bytes are damaged or missing is not offered to the restore: uploading them
             // would fail the platform's digest check anyway, and the manifest has already said which
@@ -390,4 +399,20 @@ export class Snapshots {
 
         return { containers, blobs, damaged, account: manifest.account };
     }
+}
+
+/**
+ * The file a manifest entry names, or nothing when it is not inside the snapshot.
+ *
+ * A snapshot is a directory the person chose, and nothing says this app wrote it. `read` hands the
+ * restore a path per manifest entry and per `blobs.json` row, and the restore reads that file and
+ * uploads its bytes to the signed-in server with the row's container id — so a manifest entry of
+ * `../../.ssh/id_rsa`, joined onto the directory, was a way for a snapshot somebody sent you to read
+ * a file of yours and send it away, gated only by the digest the same snapshot declared. A name that
+ * resolves outside the directory is reported as damaged, which is what a file nobody here wrote is.
+ */
+function inside(directory: string, relative: string): string | undefined {
+    const base = resolve(directory);
+    const file = resolve(base, relative);
+    return file.startsWith(base + sep) ? file : undefined;
 }

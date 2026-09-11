@@ -8,9 +8,15 @@ import { computed, ref, useTemplateRef, watchEffect } from "vue";
 /**
  * An unsent message opened on its own — from the tree, or from search after the agent left one.
  *
- * The composer is the same component the room draws, and it finds this draft the way it finds any
- * other: by looking in the room for one with this thread key. So opening the draft and opening the
- * room put you in front of the same box, which is the point — a draft is not a second kind of thing.
+ * The composer is the same component the room draws, pointed at the same room and told **which** of
+ * its drafts this one is. So opening the draft and opening the room put you in front of the same box,
+ * which is the point — a draft is not a second kind of thing — and the arrows in it still reach the
+ * others.
+ *
+ * The `draftId` is what was missing. The box used to find a draft by room and thread key alone, so a
+ * room holding two of them drew the first for both tree rows: two different titles, one body, and a
+ * person reviewing what the agent wrote before sending it was reading one message and sending
+ * another. The container this view *is* is the least ambiguous thing on the screen.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -75,6 +81,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             :ctx="ctx"
             :room-id="roomId"
             :thread-id="fields.threadId || undefined"
+            :draft-id="ctx.containerId"
             placeholder="Write a message…"
         />
         <p v-else class="mt-[0.4rem] px-4 text-destructive select-none">This draft is not in a room.</p>

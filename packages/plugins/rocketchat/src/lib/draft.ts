@@ -1,3 +1,4 @@
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
@@ -16,6 +17,12 @@ import type { Container } from "@note/protocol";
  *
  * A thread's draft is a separate container from the room's, keyed by `threadId`: a reply in a thread
  * and a line in the channel are two different unsent messages that are routinely on screen at once.
+ *
+ * **One key, several drafts.** Nothing here is unique — two windows, a person and the agent, or one
+ * person with a second thing to say — and for a long time the box pretended otherwise: it bound to
+ * the first match and the rest were invisible, so a tree full of drafts all opened the same one and
+ * the agent's second attempt was unreachable. The composer now lists them ({@link listDrafts}) and
+ * steps between them, which is why nothing in here tries to enforce a count.
  */
 
 export interface DraftFields {
@@ -37,19 +44,26 @@ export function draftConfig(fields: DraftFields): Record<string, unknown> {
 }
 
 /**
- * The draft for one composer: this room's, or this thread's.
+ * Every unsent message for one composer: this room's, or this thread's, in the order they were
+ * started.
  *
- * The **oldest** match rather than the newest, so that a draft the agent left yesterday is the one
- * offered rather than being buried under one made by a stray click. More than one is possible — two
- * tabs, a person and the agent — and the rest stay in the tree until they are opened.
+ * **All of them, because more than one is ordinary.** Two windows, a person and the agent, or one
+ * person who started a second thing to say before finishing the first — the composer draws the row of
+ * arrows over this list and binds to whichever of them is chosen, so a listing that answered with one
+ * would be the box deciding that the others do not exist. The first is what a box with nothing else
+ * to go on offers, which keeps the old behaviour for the only case there used to be: a draft the
+ * agent left yesterday is picked up rather than buried under one made by a stray click.
+ *
+ * **Paged to the end** (`everyChild`), and that is not tidiness. A room's children are its whole
+ * mirrored transcript, drafts included and appended after it, so the single page of 200 this used to
+ * take stopped short of the draft in any room with a longer history than that: the box came up inert,
+ * the agent's draft was never offered, and every click on the placeholder made one more draft that
+ * the next listing could not see either. The cost is the cost `Conversation` already pays to draw the
+ * transcript, in pages of 500 rather than 200.
  */
-export async function findDraft(
-    ctx: ContainerContext,
-    roomId: string,
-    threadId: string
-): Promise<Container | undefined> {
-    const page = await ctx.containers.children(roomId, { limit: 200 });
-    return page.items.find((child) => child.type === "rocketchat-draft" && readDraft(child).threadId === threadId);
+export async function listDrafts(ctx: ContainerContext, roomId: string, threadId: string): Promise<Container[]> {
+    const children = await everyChild(ctx.containers, roomId);
+    return children.filter((child) => child.type === "rocketchat-draft" && readDraft(child).threadId === threadId);
 }
 
 /** A new one, titled so that the tree row says what it is about rather than "Untitled". */
@@ -65,10 +79,14 @@ export async function createDraft(ctx: ContainerContext, roomId: string, threadI
 /**
  * Removes a draft nobody wrote in, and answers whether it went.
  *
- * The composer makes one the moment somebody engages with it and calls this when the room is closed,
- * so a room that was opened, looked at and left behind gains nothing. A draft with **children** stays
- * whatever its text says: a container embedded in a message is rendered into a file underneath it,
- * and "no text" is not "nothing in it".
+ * The composer makes one the moment somebody engages with it and calls this whenever it lets one go:
+ * when the room is closed, and — since the box can hold several — when the arrows move to another
+ * draft or the + button starts one more. So a room that was opened, looked at and left behind gains
+ * nothing, and neither does a box that was stepped through. **Only on the way out**, which is the
+ * whole of why it is not a watcher on the document: a draft being emptied by the person typing in it
+ * is somebody clearing the box to start again, and deleting it under their caret would take the
+ * editor away mid-sentence. A draft with **children** stays whatever its text says: a container
+ * embedded in a message is rendered into a file underneath it, and "no text" is not "nothing in it".
  */
 export async function dropEmptyDraft(ctx: ContainerContext, draft: Container, text: string): Promise<boolean> {
     if (text.trim()) {

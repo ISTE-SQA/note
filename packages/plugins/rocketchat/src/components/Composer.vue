@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { convert } from "../lib/outbound";
 import { embeddedIds, quoteLink, unembedQuotes } from "../lib/quote";
-import { createDraft, dropEmptyDraft, findDraft } from "../lib/draft";
+import { createDraft, dropEmptyDraft, listDrafts } from "../lib/draft";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
 import {
     CONTENT,
@@ -34,6 +34,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * removed again when the room is closed. After a message goes, a fresh draft is made straight away and
  * focused, so Enter-then-keep-typing is what it always was.
  *
+ * **One box, several drafts.** A room can hold more than one unsent message and always could — two
+ * windows, a person and the agent, a second thing to say before the first is finished — and this box
+ * used to bind to the first of them and pretend the rest were not there: they were invisible here,
+ * they all opened as this one from the tree, and the one the agent had just written could sit behind
+ * another for days. So the box lists them (`listDrafts`), says which it is holding (`2/3`), steps
+ * between them with the arrows and starts one more with **+**. Stepping away from a draft nobody
+ * wrote in throws it away, so the count is the number of messages somebody is actually in the middle
+ * of rather than the number of times a box was clicked.
+ *
  * **What a chat message cannot carry is exported rather than dropped.** RocketChat's markdown is a
  * subset of ours, and a container embedded in a message is not text at all. So on the way out:
  *
@@ -53,6 +62,16 @@ const props = defineProps<{
     roomId: string;
     /** RocketChat's id for the message being replied to, when this composer is inside a thread. */
     threadId?: string;
+    /**
+     * Which of the room's drafts to open with, when the host knows: `DraftView` passes the container
+     * it *is*.
+     *
+     * Without it a draft opened from the tree showed whichever draft this box would have picked
+     * anyway — the first — so two rows with different titles opened the same text, and the one thing a
+     * person does to review what the agent wrote (open it, read it, send it) sent something else.
+     * Only the opening choice: the arrows move from here like anywhere else.
+     */
+    draftId?: string;
     placeholder?: string;
     /**
      * The last thing this account said that the server would still accept a correction to, asked at
@@ -95,6 +114,17 @@ const emit = defineEmits<{
 }>();
 
 const draft = shallowRef<Container>();
+/**
+ * Every draft this box could be holding, in the order they were started — what the arrows step
+ * through and what `2/3` counts.
+ *
+ * Kept beside {@link draft} rather than derived from it because it is a listing and the attached one
+ * is a document: the row of arrows has to be right the moment the room is drawn, and it must go on
+ * being right while somebody types, which is a different clock from the one the editor runs on.
+ */
+const drafts = shallowRef<Container[]>([]);
+/** Where the box is in that row. `-1` for the moment between letting one go and attaching the next. */
+const position = computed(() => drafts.value.findIndex((candidate) => candidate.id === draft.value?.id));
 const handle = shallowRef<DocumentHandle>();
 const starting = ref(false);
 const sending = ref(false);
@@ -117,12 +147,18 @@ onMounted(() => {
             // Gone, or filed somewhere else: either way this box is no longer the way into it.
             if (event.change === "deleted" || event.change === "moved") {
                 detach();
-                draftMayHaveAppeared();
+                draftsMayHaveChanged();
             }
             return;
         }
-        if (event.parentId === props.roomId && (event.change === "created" || event.change === "restored")) {
-            draftMayHaveAppeared();
+        // A sibling appearing or going: the one that is attached is unaffected, but the row of arrows
+        // above it counts them, so `2/3` would go on saying 3 after somebody in another window sent
+        // one of the three.
+        if (
+            event.parentId === props.roomId &&
+            (event.change === "created" || event.change === "restored" || event.change === "deleted")
+        ) {
+            draftsMayHaveChanged();
         }
     });
 });
@@ -400,17 +436,37 @@ function detach(): void {
     revision.value += 1;
 }
 
-/** What is already here — the agent's draft, one from before this tab was closed, or another window's. */
+/**
+ * What is already here — the agent's drafts, the ones from before this tab was closed, another
+ * window's.
+ *
+ * **A refresh as well as an opening.** It is called on mount, on a room change, and every time
+ * something under the room appears or goes, so it has to leave a box that is being typed into exactly
+ * as it found it: the listing updates the arrows, and only a box holding *nothing* is given a draft
+ * to hold. The one exception is an attached draft that is no longer in the listing — sent or thrown
+ * away from another window — which is let go here rather than left bound to a row the server has
+ * taken away.
+ */
 async function load(): Promise<void> {
-    if (draft.value || starting.value) {
+    if (starting.value) {
         return;
     }
     try {
-        const found = await findDraft(props.ctx, props.roomId, props.threadId ?? "");
-        // `begin` may have made one while the listing was in flight; the box has a draft either way,
-        // and attaching a second would leave the editor bound to a document nobody is writing into.
-        if (found && !draft.value) {
-            await attach(found);
+        const found = await listDrafts(props.ctx, props.roomId, props.threadId ?? "");
+        drafts.value = found;
+        const attached = draft.value;
+        if (attached && !found.some((candidate) => candidate.id === attached.id)) {
+            detach();
+        }
+        // `begin`, or a switch, may have made or taken one while the listing was in flight; the box
+        // has a draft either way, and attaching a second would leave the editor bound to a document
+        // nobody is writing into.
+        if (draft.value || starting.value) {
+            return;
+        }
+        const wanted = found.find((candidate) => candidate.id === props.draftId) ?? found[0];
+        if (wanted) {
+            await attach(wanted);
         }
     } catch (error) {
         props.ctx.log.debug("could not look for a draft", { error: String(error) });
@@ -437,10 +493,10 @@ async function load(): Promise<void> {
  */
 let pendingLoad: ReturnType<typeof setTimeout> | undefined;
 
-function draftMayHaveAppeared(): void {
+function draftsMayHaveChanged(): void {
     clearTimeout(pendingLoad);
     pendingLoad = setTimeout(() => {
-        if (!draft.value && !starting.value) {
+        if (!starting.value) {
             void load();
         }
     }, 200);
@@ -453,13 +509,63 @@ async function begin(): Promise<void> {
     }
     starting.value = true;
     try {
-        await attach(await createDraft(props.ctx, props.roomId, props.threadId ?? ""));
+        const created = await createDraft(props.ctx, props.roomId, props.threadId ?? "");
+        // Appended here rather than waited for: a new draft is the last child of the room, the arrows
+        // are on screen the instant the box becomes an editor, and the listing that the creation event
+        // triggers a moment later agrees with this or corrects it.
+        drafts.value = [...drafts.value, created];
+        await attach(created);
         focusWhenReady();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         starting.value = false;
     }
+}
+
+/**
+ * ‹ and › — the box holds one of several, and this is how the others are reached.
+ *
+ * Borrowed from the way a chat client steps through versions of an answer, because it is the same
+ * question ("which of these am I looking at?") and because there is nowhere in a one-line composer to
+ * put a list. What the reader gets is `2/3` between two arrows: a count they did not have, and an
+ * answer to "where did the message I was writing go".
+ */
+function step(delta: number): void {
+    void switchTo(drafts.value[position.value + delta]);
+}
+
+/**
+ * Putting down one draft and picking up another.
+ *
+ * `releaseDraft` first, which is what makes an emptied draft disappear: clearing the box and stepping
+ * away is how somebody says they are not writing that after all, and the alternative — a tree slowly
+ * filling with blank rows nobody can tell apart — is what the old single-draft box avoided by only
+ * ever having one. Nothing is dropped while the caret is still in it (`dropEmptyDraft`).
+ */
+async function switchTo(target: Container | undefined): Promise<void> {
+    if (!target || starting.value || sending.value || target.id === draft.value?.id) {
+        return;
+    }
+    await releaseDraft();
+    await attach(target);
+    focusWhenReady();
+}
+
+/**
+ * **+** — another message beside the one already being written.
+ *
+ * A person with something to say to two different people in the same room used to have to send the
+ * first one to get an empty box back. The agent has always been able to leave a second draft here;
+ * this is the same thing from the keyboard, and it is the only way to make one when the box in front
+ * of you is full.
+ */
+async function another(): Promise<void> {
+    if (starting.value || sending.value || props.ctx.permission.value === "view") {
+        return;
+    }
+    await releaseDraft();
+    await begin();
 }
 
 /**
@@ -501,8 +607,8 @@ async function releaseDraft(): Promise<void> {
     // next Enter at a message in the one just left — and the message that was being written before it
     // belongs to that room too, so it goes out with the draft rather than into the next one.
     detach();
-    if (current) {
-        await dropEmptyDraft(props.ctx, current, body);
+    if (current && (await dropEmptyDraft(props.ctx, current, body))) {
+        drafts.value = drafts.value.filter((candidate) => candidate.id !== current.id);
     }
 }
 
@@ -565,9 +671,11 @@ async function send(typed?: string): Promise<void> {
         });
 
         // The message is the record now; the draft was scaffolding. A fresh one takes its place at
-        // once so that Enter-and-keep-typing works the way it always did.
+        // once so that Enter-and-keep-typing works the way it always did — and the others, if there
+        // are others, are still behind the arrows where they were left.
         detach();
         if (current) {
+            drafts.value = drafts.value.filter((candidate) => candidate.id !== current.id);
             await props.ctx.containers.remove(current.id).catch(() => undefined);
         }
         emit("sent");
@@ -708,6 +816,89 @@ const outbound = computed(() => ({
                  that Enter will rewrite rather than post is that you remember pressing ↑. The
                  message it will rewrite is lit up in the transcript at the same time, which is the
                  half of this that says *which* one — so the words here can be few. -->
+            <!-- Which of this room's unsent messages is in the box, and how to reach the others.
+
+                 A row of arrows rather than a list, because there is no room for a list in a line-high
+                 composer and because `2/3` is the question people actually have — the same shape a chat
+                 client uses to step through versions of an answer. It is drawn only once a draft is
+                 attached: an inert box has nothing to count, and the placeholder in it is already the
+                 invitation to start one.
+
+                 The arrows appear with the second draft. The **+** does not wait for them: making a
+                 second message beside the first is exactly what you cannot otherwise do once the box is
+                 full, and one draft is when that first becomes true. Hidden while a correction is open,
+                 which is the one time this box is not aimed at a draft at all — and the line that says
+                 so takes this row. -->
+            <div
+                v-if="draft && !correcting"
+                class="mb-[0.3rem] flex items-center justify-end gap-[0.1rem] text-[0.75rem] text-muted-foreground"
+                data-slot="composer-drafts"
+            >
+                <template v-if="drafts.length > 1">
+                    <button
+                        class="flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+                        type="button"
+                        :disabled="position <= 0"
+                        aria-label="The draft before this one"
+                        data-testid="draft-previous"
+                        @click="step(-1)"
+                    >
+                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                            <path
+                                d="m15 5-7 7 7 7"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                    </button>
+                    <span class="px-[0.15rem] tabular-nums" data-testid="draft-position"
+                        >{{ position + 1 }}/{{ drafts.length }}</span
+                    >
+                    <button
+                        class="flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+                        type="button"
+                        :disabled="position < 0 || position >= drafts.length - 1"
+                        aria-label="The draft after this one"
+                        data-testid="draft-next"
+                        @click="step(1)"
+                    >
+                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                            <path
+                                d="m9 5 7 7-7 7"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                    </button>
+                </template>
+                <button
+                    v-if="ctx.permission.value !== 'view'"
+                    class="ml-[0.2rem] flex cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] p-[0.15rem] hover:bg-accent hover:text-accent-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+                    type="button"
+                    :disabled="starting || sending"
+                    aria-label="Start another draft"
+                    data-tip="Start another draft"
+                    data-testid="draft-new"
+                    @click="another()"
+                >
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <path
+                            d="M12 5v14M5 12h14"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                </button>
+            </div>
+
             <p
                 v-if="correcting"
                 class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"

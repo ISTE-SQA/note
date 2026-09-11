@@ -199,6 +199,94 @@ describe("a share travels down the tree", () => {
 
         await acl.replaceGrants(folder.id, owner.id, []);
     });
+
+    /**
+     * A mirrored wiki shared whole, which is the shape somebody actually shares one in.
+     *
+     * It is here because the arrangement is unusual enough to be worth a test of its own: a file on a
+     * wiki is **not** under the page that shows it. It lives in the `File:` namespace with a page of
+     * its own and any number of articles embed the same upload, so the mirror keeps one container per
+     * file under the *site's* `Media` and pages embed it by id (ADR 0023). Every other mirror in the
+     * product puts its files under the thing that shows them — a mail attachment, a chat upload, a
+     * paper's PDF — so this is the one place where "can the reader see the picture" is not answered
+     * by the same grant that let them see the text.
+     *
+     * Shared at the **site**, it is: one grant at the top of the wiki covers the pages, the `Media`
+     * drawer and every file in it. Two halves worth pinning down, because both would break silently
+     * and look like a wiki whose pictures do not load:
+     *
+     * - the drawer and the files are reached through the site rather than through the page, so this
+     *   is inheritance doing its job across a *sibling* subtree of whatever is being read;
+     * - and they are usually created **after** the share. `Media` is made lazily, the first time
+     *   anything asks for a file, which on a wiki shared before anybody opened a page with a picture
+     *   in it is well after the grant was written. Inheritance is resolved when the row is read, so a
+     *   container that did not exist at share time is covered; a change that materialised grants
+     *   instead would pass every other test in this file and fail this one.
+     *
+     * A share on a single **page** does not reach any of it, and that is the model working as
+     * designed rather than a gap this test is asserting around: the pictures are the wiki's, not the
+     * page's, so what carries them is a share of the wiki.
+     */
+    it("carries a wiki's files, which live beside its pages rather than inside them", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const site = await service.create(owner.id, {
+            type: "mediawiki-site",
+            parentId: root.id,
+            title: "Olive's wiki",
+            icon: null,
+            config: { url: "https://wiki.example.test/api.php" },
+            linkTo: null
+        });
+        const page = await service.create(owner.id, {
+            type: "mediawiki-page",
+            parentId: site.id,
+            title: "Export pipeline",
+            icon: null,
+            config: { pageId: 1, revisionId: 7, latestRevisionId: 7, wikiTitle: "Export pipeline" },
+            linkTo: null
+        });
+
+        expect(await share(owner.token, site.id, friend.id, "view")).toBe(204);
+
+        // What the mediawiki service does the first time anybody opens a page with a picture in it —
+        // after the share, as the service principal, into the owner's tree.
+        const media = await service.create(owner.id, {
+            type: "mediawiki-media",
+            parentId: site.id,
+            title: "Media",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const file = await service.create(owner.id, {
+            type: "file",
+            parentId: media.id,
+            title: "Diagram.png",
+            icon: null,
+            config: { filename: "Diagram.png", contentType: "image/png" },
+            linkTo: null
+        });
+
+        for (const id of [site.id, page.id, media.id, file.id]) {
+            const read = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${id}`,
+                headers: auth(friend.token)
+            });
+            expect(read.statusCode).toBe(200);
+        }
+        // The row the file viewer reads before it will fetch a byte, which is the door the picture
+        // actually arrives through.
+        const blobs = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${file.id}/blobs`,
+            headers: auth(friend.token)
+        });
+        expect(blobs.statusCode).toBe(200);
+        expect(await acl.resolve(stranger.id, file.id)).toBeUndefined();
+
+        await acl.replaceGrants(site.id, owner.id, []);
+    });
 });
 
 describe("what the sidebar is told", () => {

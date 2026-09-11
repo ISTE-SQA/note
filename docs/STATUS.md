@@ -29,42 +29,42 @@ wiki at all. `WikiMirror.loadPage` refuses only when the text _and_ the files ar
 service would have downloaded them the moment anybody asked. Nobody asked. Both marks are read on
 the browser side now, and the page on screen is not taken away while the pictures arrive.
 
-### Still open: a shared wiki page draws a lock where each picture should be
+### Sharing a wiki: the whole site carries its pictures, a single page does not
 
-Found while investigating the second report, **not fixed**, because fixing it is a decision about the
-sharing model rather than a bug in it. Confirmed against a real database: share a `mediawiki-page`
-with somebody at `view` and they read the page `200` and every picture in it `404`.
+Both halves confirmed against a real database, and the first is the one that matters.
 
-A file on a wiki lives in the `File:` namespace with a page of its own and any number of articles
-embed the same upload, so the mirror keeps one container per file under the **site's** `Media` and
-pages embed it by id — deliberately, and written down in three places (ADR 0023, the
-`mediawiki-media` manifest comment, `WikiFiles`). A grant on a page covers that page's subtree. The
-pictures are in a sibling subtree, so the share does not reach them, and ADR 0142 filters the embed
-edges against the reader's own readable set exactly as designed. What the recipient sees is the
-platform's correct §3.3 placeholder: "This is not shared with you / Whoever wrote this page can share
-it, and it will appear here" — true, and incomplete, because what the owner has to share is the
-wiki's `Media` folder and there is nothing on screen that says so.
+**A wiki shared at the site is complete.** One `view` grant on the `mediawiki-site` reaches the
+pages, the `Media` drawer and every file in it — including the ones the mirror creates _after_ the
+share, which is the ordinary case, because `Media` is made lazily the first time anything asks for a
+file. Inheritance is resolved when a row is read, so a container that did not exist at share time is
+covered. Pinned down in `sharing.integration.test.ts` › _carries a wiki's files, which live beside
+its pages rather than inside them_, because both halves of that would break silently and look like a
+wiki whose pictures do not load.
 
-This is the only mirror with the problem. A mail attachment, a chat upload and a paper's PDF are all
-`file` containers _under_ the thing that shows them, so a share carries them.
+So for a shared wiki the on-demand download above **was** the whole bug.
 
-Three ways out, none of them small:
+**A share on a single page is not, and will not be.** The recipient reads the page `200` and every
+picture in it `404`. A file on a wiki lives in the `File:` namespace with a page of its own and any
+number of articles embed the same upload, so the mirror keeps one container per file under the
+_site's_ `Media` and pages embed it by id — deliberately, and written down in three places (ADR 0023,
+the `mediawiki-media` manifest comment, `WikiFiles`). A grant on a page covers that page's subtree;
+the pictures are in a sibling subtree. ADR 0142 filters the embed edges against the reader's own
+readable set exactly as designed, and the recipient gets the platform's correct §3.3 placeholder.
 
-1. **Say so.** The share dialog (or the placeholder) tells somebody sharing a wiki page that its
-   pictures belong to the wiki, and offers the site. Cheapest, changes no model, leaves the sharer
-   doing the work.
-2. **The owner's share follows the embed graph**, granting the same level on embedded containers the
-   sharer also owns. Defensible under ADR 0116 — a share is the owner's to give, and they own both
-   ends — but it needs provenance on `acl_grant` so that revoking one share does not strand or
-   over-revoke a file ten other pages embed.
-3. **A platform rule that an embed is read with the embedder's eyes.** Do not: it is ADR 0117's link
-   hole in embed form, and it would let an `edit` grantee read anything by embedding it.
+This is the only mirror where that can happen: a mail attachment, a chat upload and a paper's PDF are
+all `file` containers _under_ the thing that shows them.
 
-Option 2 is the honest one and wants an ADR. Option 1 is worth doing whichever way 2 goes.
+Worth doing if page-level sharing ever matters: **say so**, in the share dialog or in the placeholder
+— "the pictures on a wiki page belong to the wiki; share the wiki to carry them". Cheapest, changes
+no model. The tempting alternative — a platform rule that an embed is read with the embedder's eyes —
+is ADR 0117's link hole in embed form and would let an `edit` grantee read anything by embedding it;
+the defensible version of it (an owner's share follows the embed graph, for containers the sharer
+also owns) needs provenance on `acl_grant` so revoking one share does not strand or over-revoke a
+file ten pages embed, and wants an ADR. Neither is worth starting on this evidence.
 
-**Neither fix reaches an installed desktop app until an installer is built and published**, and
-`packages/desktop/package.json` is still 1.0.2. The workspace fix is entirely main-process; the wiki
-fix is plugin code and reaches every app on its next launch.
+**The workspace fix reaches no installed desktop app until an installer is built and published**, and
+`packages/desktop/package.json` is still 1.0.2. The wiki fix is plugin code and reaches every app on
+its next launch.
 
 **2026-09-11: a refusal is an absence, and an absence is not final.**
 

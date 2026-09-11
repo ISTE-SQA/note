@@ -2,7 +2,34 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-11 (last), several unsent messages, and the two plugins that each pretended there was one.**
+**2026-09-11 (last), lint, a security review of the four days since the audit, and seven fixes.**
+
+`npm run lint:check` and `format:check` were red on one file, the Vite plugin that strips
+`loro-crdt`'s source-map section; prettier settled it. Then a review of the 132 commits between the
+7 September audit's last fix and the top of the tree, split three ways — server and protocol, the
+desktop app and its packaging, the shell and every plugin — with each finding traced through its
+code path. `docs/security-review-2026-09-11.md` is the report.
+
+**No high. One medium, fixed:** every socket budget was per connection and nothing bounded the
+connections, so one token could open two hundred sockets and multiply the write window, the
+catch-up and the fetch queue by two hundred. An account now holds thirty-two; the next hello is
+refused with `4004`, and both clients already back off on any close. **Eight lows, five fixed:**
+the batch text route answered a service with a 500; a snapshot directory could name a file outside
+itself and a restore would read it and upload it; the dev server's WASM middleware served any
+`.wasm` on the disk; a malformed id on the offline routes reached the `502` catch-all with no
+offline header; and a desktop build accepted a plaintext origin the app then refuses. **Three left
+open** with the reason in the report: embed edges filtered against the five-minute cached set, a
+share toggle evicting every in-flight copy's set, and a revoked subtree staying in the browser's
+copy until reload — that last is the one a person could meet, and the fix is the server's to make.
+`js-yaml` under `electron-updater` had a high advisory with a fix past the cooldown; taken.
+
+Everything the review touched is covered: the socket cap, the service batch, the snapshot rule and
+the offline id each have a test, and the first draft of the id rule short-circuited the two routes
+that put a word in the id's segment — `offline-model.test.ts` said so. Typecheck, lint and format
+are green; the server and desktop suites the fixes live in are green. The browser e2e suite was not
+run.
+
+**2026-09-11, several unsent messages, and the two plugins that each pretended there was one.**
 
 A draft is a container in both mail and chat, and containers do not come one at a time: two windows, a
 person and the agent, or somebody with a second thing to say before the first is finished. Both

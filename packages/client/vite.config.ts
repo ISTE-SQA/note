@@ -1,5 +1,6 @@
 import { contentSecurityPolicy } from "./csp.ts";
 import { nativeContract } from "./native-contract.ts";
+import { wasmSourceMap } from "./wasm-source-map.ts";
 import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
 import { readFileSync } from "node:fs";
@@ -22,7 +23,7 @@ const apiProxy = {
 };
 
 export default defineConfig({
-    plugins: [vue(), tailwindcss(), contentSecurityPolicy(), nativeContract()],
+    plugins: [vue(), tailwindcss(), contentSecurityPolicy(), wasmSourceMap(), nativeContract()],
     define: {
         // Published to plugins on `globalThis.__noteRuntime.version` (ADR 0004) and reported as
         // `PlatformInfo.version`. Read from package.json so the two cannot drift.

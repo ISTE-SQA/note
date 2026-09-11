@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Plugin } from "vite";
+import { readFileSync, statSync } from "node:fs";
+import { resolve, sep } from "node:path";
+import { isFileServingAllowed, type Plugin } from "vite";
 
 /** The one custom section this removes. Everything else in the module is left exactly as published. */
 const sectionName = "sourceMappingURL";
@@ -43,6 +43,12 @@ export function wasmSourceMap(): Plugin {
              * the project root, which is where a hoisted `node_modules` lands, and root-relative for
              * anything inside it — and falls through whenever that does not name a file, so a URL
              * shaped in some third way is served by Vite exactly as before.
+             *
+             * And it asks the same question that handler asks before reading: `server.fs` is Vite's
+             * allow-list, strict by default, and sitting ahead of the handler that consults it is not
+             * a licence to skip it. Without the check `/@fs/` was any `.wasm` on the disk and a
+             * root-relative URL could `..` out of the project — dev only, loopback only, `.wasm` only,
+             * and still a hole the static handler does not have.
              */
             server.middlewares.use((request, response, next) => {
                 const url = request.url?.split(/[?#]/)[0];
@@ -50,8 +56,19 @@ export function wasmSourceMap(): Plugin {
                     next();
                     return;
                 }
-                const path = url.startsWith("/@fs/") ? url.slice("/@fs".length) : join(root, url);
-                if (!existsSync(path)) {
+                const path = url.startsWith("/@fs/") ? url.slice("/@fs".length) : resolve(root, `.${url}`);
+                const inRoot = path.startsWith(resolve(root) + sep);
+                if (!(url.startsWith("/@fs/") || inRoot) || !isFileServingAllowed(path, server)) {
+                    next();
+                    return;
+                }
+                let isFile: boolean;
+                try {
+                    isFile = statSync(path).isFile();
+                } catch {
+                    isFile = false;
+                }
+                if (!isFile) {
                     next();
                     return;
                 }

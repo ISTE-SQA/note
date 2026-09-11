@@ -3,9 +3,11 @@ import MailActions from "../components/MailActions.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { revealIn } from "@note/ui/lib/reveal";
 import MailDraft from "../components/MailDraft.vue";
+import MailDraftRow from "../components/MailDraftRow.vue";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "../components/MailEntry.vue";
 import { readMessage, type MessageInfo } from "../lib/config";
+import { previewOf } from "../lib/preview";
 import { markRead } from "../lib/read";
 import { registerThread, takeRevealed } from "../lib/navigators";
 import { everyChild } from "@note/plugin-api";
@@ -23,8 +25,9 @@ import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "
  * what `MailMessage.vue` draws, which was always the intention — one mail and a conversation are the
  * same thing on screen, differing only in how many of them there are.
  *
- * The last message is the state of the conversation, which is what the composer answers and what the
- * view opens expanded.
+ * The last message is what the view opens expanded, because a thread is read from the bottom. What is
+ * *answered* is whichever message the reader opened: the three buttons are under every one of them
+ * (`MailEntry`'s slot), and each press starts another draft in the stack at the foot of the pane.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -42,8 +45,34 @@ const entries = shallowRef<Entry[]>([]);
  * sent or discarded. More than one is allowed on purpose: a forward and a reply are two different
  * unsent mails about the same conversation, and refusing the second would be this view deciding what
  * somebody is allowed to be in the middle of.
+ *
+ * All of them are drawn. One is the composer ({@link edited}) and the rest are rows with an Edit
+ * button, which is the only part of this that is a layout decision rather than a fact about the
+ * containers: every one of them is a whole mail with its own recipients, its own document and its own
+ * Send button, and opening a row is switching boxes rather than loading anything.
  */
 const drafts = shallowRef<Container[]>([]);
+/**
+ * Which draft is the composer. The others are rows with an Edit button (`MailDraftRow`).
+ *
+ * In the view rather than in this component, for the reason {@link opened} is: splitting a pane
+ * rebuilds the instance, and a conversation that silently moved the caret to a different unsent mail
+ * because a window was rearranged would be one nobody could write in.
+ *
+ * The **last** one when this names nothing — a draft that has been thrown away, or a conversation
+ * opened fresh. That is the one most recently started, which is what pressing Reply just made and what
+ * a mail client puts at the bottom of the thread.
+ */
+const editing = props.ctx.view.ref<string>("editing", "");
+/**
+ * The opening words of each draft, for the rows that are not the composer.
+ *
+ * Read for all of them at once (`contents`) rather than by mounting something over each document: a
+ * row is a line of text, and a composer is a live CRDT handle and a subscription. Re-read whenever the
+ * open one changes, so the draft that has just been collapsed shows what was typed into it and not
+ * what it held when the conversation was drawn.
+ */
+const previews = shallowRef(new Map<string, string>());
 const loading = ref(true);
 const failure = ref("");
 
@@ -56,7 +85,30 @@ const failure = ref("");
  */
 const opened = props.ctx.view.ref<string[]>("opened", []);
 
-const last = computed(() => entries.value.at(-1));
+/** The draft the composer is over: the one chosen, or the newest. */
+const edited = computed(
+    () => drafts.value.find((draft) => draft.id === editing.value) ?? drafts.value.at(-1) ?? undefined
+);
+
+/** Opening one of the rows: it becomes the composer, and whatever was open becomes a row. */
+function edit(draft: Container): void {
+    editing.value = draft.id;
+    void readPreviews();
+}
+
+async function readPreviews(): Promise<void> {
+    const ids = drafts.value.map((draft) => draft.id);
+    if (ids.length === 0) {
+        previews.value = new Map();
+        return;
+    }
+    const texts = await props.ctx.containers.contents(ids).catch(() => new Map<string, string>());
+    const next = new Map<string, string>();
+    for (const [id, markdown] of texts) {
+        next.set(id, previewOf(markdown, 120));
+    }
+    previews.value = next;
+}
 
 const paneEl = ref<HTMLElement>();
 
@@ -148,6 +200,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
             .map((container) => ({ container, info: readMessage(container), open: false }));
         rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
         drafts.value = children.filter((container) => container.type === "mail-draft");
+        void readPreviews();
         if (opened.value.length > 0) {
             // Reading already under way: put back exactly what was open.
             for (const row of rows) {
@@ -190,6 +243,19 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     } finally {
         loading.value = false;
     }
+}
+
+/**
+ * Reply, Reply all or Forward was pressed on one of the messages, and the draft it made is the one to
+ * write in: it is what the person just asked for, and `fresh` then puts the caret in it.
+ *
+ * Named here rather than left to the default — the newest draft — because the two are only the same
+ * while nothing has been reordered, and a button that put the caret in somebody else's half-written
+ * forward would be worse than one that did nothing.
+ */
+function started(draft: Container): void {
+    editing.value = draft.id;
+    void load({ quiet: true });
 }
 
 /**
@@ -237,7 +303,10 @@ onMounted(() => {
     });
 });
 
-/** The boxes drawing the unsent replies; the first is the one the thread offers a drop to. */
+/**
+ * The composer, as an array of one: `ref` inside a `v-for` is a list however few of its branches
+ * mount, and exactly one draft is ever drawn as a box (the rest are rows).
+ */
 interface DraftBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
 }
@@ -270,9 +339,9 @@ async function onDrop(event: DragEvent): Promise<void> {
         return;
     }
     event.preventDefault();
-    // Written into the draft's own document rather than handed down to the box drawing it: a reply is
-    // a container and its text is a CRDT, so the editor mounted on it shows the embed arrive. The
-    // first draft, which is the one the thread shows the reader as *the* reply being written.
+    // To the box that is open, which is the reply being written — the rows beside it are drafts
+    // nobody has the caret in, and dropping a diagram on a conversation cannot sensibly mean "into
+    // that one".
     // Handed to the box drawing the reply rather than written into the draft's document from here.
     // Both end in the same CRDT, and only one of them shows up: the composer holds the handle its
     // editor is mounted on, and a second handle opened on the same container is a different object
@@ -327,48 +396,57 @@ async function onDrop(event: DragEvent): Promise<void> {
                     :collapsible="entries.length > 1"
                     detailed
                     @toggle="toggle(entry)"
-                />
+                >
+                    <!--
+                        Under **every** message that is open, answering that one.
 
-                <!--
-                Answering the *last* message, because that is the state of the conversation: a reply to
-                the first mail of a thread that has moved on answers something everybody stopped talking
-                about, and threads it under the wrong parent at the far end.
-
-                Under the conversation and scrolling with it, not pinned to the floor of the pane: three
-                buttons standing on the bottom edge of a window with a hand's width of nothing above
-                them belong to the window rather than to the mail, and read as chrome. And not at all
-                once a reply is open below — the answer to "reply to this" is already on screen.
-            -->
-                <MailActions
-                    v-if="last && drafts.length === 0"
-                    :ctx="ctx"
-                    :container="last.container"
-                    :info="last.info"
-                    :subject="ctx.container.value.title"
-                    @started="load({ quiet: true })"
-                />
+                        It used to be one set of buttons under the whole conversation, aimed at the last
+                        message, and hidden the moment a reply existed. Both halves were wrong. A reader
+                        scrolled up to the mail that asked the question answers *it*, and a thread that
+                        has moved on threads a reply to its last message under the wrong parent at the
+                        far end — and "you are already writing one" is not a reason to refuse a forward
+                        of something else in the same conversation. Every press makes a draft; the stack
+                        below is where they go.
+                    -->
+                    <MailActions
+                        :ctx="ctx"
+                        :container="entry.container"
+                        :info="entry.info"
+                        :subject="ctx.container.value.title"
+                        @started="started"
+                    />
+                </MailEntry>
             </div>
         </ScrollArea>
 
         <!--
-            Every unsent reply, inside the conversation it belongs to. It is a container, so it is still
-            here tomorrow and in the tree meanwhile.
+            Every unsent reply, inside the conversation it belongs to. One of them is the composer and
+            the rest are rows: three sets of To, Cc, Subject and a writing box stacked in the bottom
+            seventy per cent of a pane is not a way to write any of them, and nothing on screen said
+            which one the caret was in. The open one is the newest unless a row was opened, which is
+            the one just started by Reply and the one a conversation is usually carrying.
 
             The pane's floor rather than the last block of the scroller: a composer is where you write,
             and a short conversation left it floating halfway up an empty pane with the reader's eye
             nowhere near it. This is where every mail client and every chat window puts the box.
         -->
         <ScrollArea v-if="drafts.length > 0" class="max-h-[70%] flex-none">
-            <MailDraft
-                v-for="draft in drafts"
-                ref="replies"
-                :key="draft.id"
-                :ctx="ctx"
-                :draft="draft"
-                :autofocus="fresh(draft)"
-                @sent="load({ quiet: true })"
-                @discarded="discarded"
-            />
+            <template v-for="draft in drafts" :key="draft.id">
+                <MailDraft
+                    v-if="draft.id === edited?.id"
+                    ref="replies"
+                    :ctx="ctx"
+                    :draft="draft"
+                    :autofocus="fresh(draft)"
+                    @sent="load({ quiet: true })"
+                    @discarded="discarded"
+                />
+                <!-- Indented to the composer's own gutter (`px-5`), so the rows and the box under them
+                     are one stack rather than two panels. -->
+                <div v-else class="px-[0.85rem] py-[0.15rem]">
+                    <MailDraftRow :ctx="ctx" :draft="draft" :preview="previews.get(draft.id)" @edit="edit(draft)" />
+                </div>
+            </template>
         </ScrollArea>
     </div>
 </template>

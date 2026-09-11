@@ -15,10 +15,16 @@ import { computed, ref } from "vue";
  * inside the conversation the mail is in, which since ADR 0090 is every mail. Nothing is created or
  * moved to make room for it (`draft.ts`), and so nothing navigates — the reader is already looking at
  * the conversation the composer has just appeared in.
+ *
+ * **Under every message, and every press makes one.** A conversation draws these beneath each mail it
+ * has open rather than once at the bottom aimed at the last one, because the mail you are reading is
+ * the one you answer — and a draft already being written is no reason to refuse a forward of
+ * something else in the same thread. There is deliberately no "you already have a reply open" guard
+ * here: what a person is in the middle of is theirs to decide, and the thread stacks the results.
  */
 const props = defineProps<{
     ctx: ContainerContext;
-    /** The message being answered: the last of the conversation, which is its state. */
+    /** The message being answered — the one these buttons are drawn under. */
     container: Container;
     info: MessageInfo;
     /** The conversation's subject, which is the thread's title and not necessarily this message's. */

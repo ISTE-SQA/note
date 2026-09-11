@@ -24,6 +24,10 @@ import { onBeforeUnmount, useTemplateRef } from "vue";
  * `collapsible` is the only thing a thread adds. An unopened message is a single line — who, the first
  * words, when — because a conversation you have to scroll to the end of before you can read it is one
  * nobody reads.
+ *
+ * The default slot is what may be *done* with the mail, drawn under the body while it is open. A
+ * conversation puts `MailActions` there for every message it shows, which is the shape a reader
+ * expects: you answer the mail you are reading, not the one at the bottom of the thread.
  */
 const props = defineProps<{
     ctx: ContainerContext;
@@ -141,5 +145,13 @@ onBeforeUnmount(
         </div>
 
         <MailBody v-if="open" ref="bodyEl" :ctx="ctx" :container="container" :info="info" />
+
+        <!-- What can be done about this mail — Reply, Reply all, Forward — passed in by whoever is
+             drawing the conversation, because what those buttons make is a draft filed somewhere and
+             this component knows nothing about drafts. Inside the article and under the body, so the
+             three buttons belong to the message above them rather than floating between two of them;
+             only while it is open, because a collapsed row is one line and a line with three buttons
+             on it is a toolbar. -->
+        <div v-if="open" class="empty:hidden"><slot /></div>
     </article>
 </template>

@@ -2,7 +2,71 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-11 (last): a refusal is an absence, and an absence is not final.**
+**2026-09-11 (last), a saved workspace that would not open quietly, and a wiki page whose pictures never came.**
+
+Two reports, unrelated, and both are the same shape underneath: something the product could already
+do, that nothing ever asked it to do.
+
+**Opening or closing a saved workspace offline said "This needs the server" over a thing that had
+just happened.** `state/layout.ts` applies every change to a workspace locally and _then_ sends —
+a rail that waits for a round trip before it redraws is a rail that lags the click — and
+`viewGroupUpdate` was classified `server`, so the workspace opened, the window redrew, and a toast
+landed on top of it. The toast is the half somebody reports. The half nobody sees is that the patch
+went nowhere: nothing wrote it down, so a relaunch still offline read the listing out of the copy and
+found the workspace that had been closed open again. `LocalOrigin.layoutOffline` patches the held
+listing and queues the request; the route is `outbox`, which is what its own comment in
+`store/offline.ts` has said ("and wait") since it was written. Create, delete and reorder stay
+`server` on purpose — each is the platform deciding something rather than a patch of a row this
+machine holds, and none is in anybody's way, because an unpinned workspace never touches the server.
+
+**Opening a mirrored wiki page fetched its text and never its pictures.** `PageView.fetchIfMissing`
+is the only thing in the product that ever asks the wiki for a page (ADR 0023) and it asked
+`isMirrored`, which compared revision ids. The mirror keeps _two_ marks — `revisionId` for the text
+and `filesAt` for the files — and the browser side had never heard of the second, so a page whose
+text was current read as finished with none of its files here. "Fetch every page's text" puts a whole
+site in that state, and ADR 0023 says an instance runs it once per site so the agent can read the
+wiki at all. `WikiMirror.loadPage` refuses only when the text _and_ the files are current: the
+service would have downloaded them the moment anybody asked. Nobody asked. Both marks are read on
+the browser side now, and the page on screen is not taken away while the pictures arrive.
+
+### Still open: a shared wiki page draws a lock where each picture should be
+
+Found while investigating the second report, **not fixed**, because fixing it is a decision about the
+sharing model rather than a bug in it. Confirmed against a real database: share a `mediawiki-page`
+with somebody at `view` and they read the page `200` and every picture in it `404`.
+
+A file on a wiki lives in the `File:` namespace with a page of its own and any number of articles
+embed the same upload, so the mirror keeps one container per file under the **site's** `Media` and
+pages embed it by id — deliberately, and written down in three places (ADR 0023, the
+`mediawiki-media` manifest comment, `WikiFiles`). A grant on a page covers that page's subtree. The
+pictures are in a sibling subtree, so the share does not reach them, and ADR 0142 filters the embed
+edges against the reader's own readable set exactly as designed. What the recipient sees is the
+platform's correct §3.3 placeholder: "This is not shared with you / Whoever wrote this page can share
+it, and it will appear here" — true, and incomplete, because what the owner has to share is the
+wiki's `Media` folder and there is nothing on screen that says so.
+
+This is the only mirror with the problem. A mail attachment, a chat upload and a paper's PDF are all
+`file` containers _under_ the thing that shows them, so a share carries them.
+
+Three ways out, none of them small:
+
+1. **Say so.** The share dialog (or the placeholder) tells somebody sharing a wiki page that its
+   pictures belong to the wiki, and offers the site. Cheapest, changes no model, leaves the sharer
+   doing the work.
+2. **The owner's share follows the embed graph**, granting the same level on embedded containers the
+   sharer also owns. Defensible under ADR 0116 — a share is the owner's to give, and they own both
+   ends — but it needs provenance on `acl_grant` so that revoking one share does not strand or
+   over-revoke a file ten other pages embed.
+3. **A platform rule that an embed is read with the embedder's eyes.** Do not: it is ADR 0117's link
+   hole in embed form, and it would let an `edit` grantee read anything by embedding it.
+
+Option 2 is the honest one and wants an ADR. Option 1 is worth doing whichever way 2 goes.
+
+**Neither fix reaches an installed desktop app until an installer is built and published**, and
+`packages/desktop/package.json` is still 1.0.2. The workspace fix is entirely main-process; the wiki
+fix is plugin code and reaches every app on its next launch.
+
+**2026-09-11: a refusal is an absence, and an absence is not final.**
 
 The half of yesterday's bug that was left open. Everything that draws a container asked once, on
 mount, and kept the answer — right while a read was a request, because a 404 is a refusal and asking

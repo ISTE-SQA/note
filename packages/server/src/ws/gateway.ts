@@ -22,6 +22,21 @@ import { SocketRequests } from "./requests.js";
 const handshakeTimeoutMs = 10_000;
 /** Server-side liveness probe. A socket that misses two consecutive pongs is dropped. */
 const heartbeatIntervalMs = 30_000;
+/**
+ * How many sockets one account may hold open at once.
+ *
+ * Every budget on this transport is per connection — the write window in `requests.ts`, the one
+ * catch-up in `containers.ts`, the fetch queue in `blobs.ts` — and a connection was free: the upgrade
+ * is a GET with no bearer, so it counted against an address's read budget and nothing else, and one
+ * access token could open as many sockets as it liked and multiply every per-connection budget by
+ * that number. This is the multiplier's bound. Per account rather than per address on purpose: the
+ * address is one forged `X-Forwarded-For` away from unlimited and one proxy away from shared
+ * (`config.ts`, `LOGIN_RATE_LIMIT`), and the account is the credential the socket actually presents.
+ * Scoped render tokens count under the account that issued them. Thirty-two is a browser's worth of
+ * tabs plus the desktop app's windows plus a queue of exports, with room; a person never reaches it,
+ * and a script that does is told to wait.
+ */
+const socketsPerAccount = 32;
 
 export interface Connection {
     readonly socket: WebSocket;
@@ -333,6 +348,11 @@ export async function registerWebSocketGateway(
                     const user = await app.authService.findUser(principal.userId);
                     if (!user) {
                         fail(wsCloseCodes.unauthorized, "Account is no longer active");
+                        return;
+                    }
+                    if (registry.forUser(principal.userId).length >= socketsPerAccount) {
+                        log.warn({ userId: principal.userId }, "socket refused: the account is at its connection cap");
+                        fail(wsCloseCodes.tooManyConnections, "Too many open connections for this account");
                         return;
                     }
 

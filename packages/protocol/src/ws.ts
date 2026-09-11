@@ -234,5 +234,7 @@ export const wsCloseCodes = {
     /** The token was rejected, or a `reauthRequired` went unanswered. */
     unauthorized: 4002,
     /** Server is shutting down; reconnect with backoff. */
-    goingAway: 4003
+    goingAway: 4003,
+    /** The account already holds as many sockets as one account may. Reconnect with backoff. */
+    tooManyConnections: 4004
 } as const;

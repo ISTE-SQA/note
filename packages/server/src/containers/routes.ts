@@ -57,7 +57,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import type { Actor } from "../auth/principal.js";
+import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import { badRequest, notFound } from "../http/errors.js";
 
 const paramsSchema = z.object({ id: idSchema });
@@ -758,7 +758,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         },
         async (request) => {
             const asked = askedFor(request.query.ids);
-            const found = await app.textProjection.projectMany(request.principal!.userId, asked);
+            const found = request.service
+                ? await projectOwn(request.service, asked)
+                : await app.textProjection.projectMany(request.principal!.userId, asked);
             // In the order asked, and short where a container was refused or could not be projected —
             // the same answer the per-container `catch` this replaced produced.
             const items: (ContainerText & { id: string })[] = [];
@@ -771,6 +773,32 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             return { items };
         }
     );
+
+    /**
+     * The batch for a **service**: its own containers only, one guard per id, the rule the single
+     * route applies (ADR 0010). Refused ids are left out rather than failing the batch, which is what
+     * the user form does with an id the user may not read.
+     *
+     * This route read `principal!.userId` for every caller, and a service has no principal — so a
+     * service asking the batch got a 500, where the single route it batches answers it. Nothing ran,
+     * so nothing was exposed; it was a door the catalogue said was open and was not.
+     */
+    async function projectOwn(
+        service: ServicePrincipal,
+        asked: readonly string[]
+    ): Promise<Map<string, ContainerText>> {
+        const found = new Map<string, ContainerText>();
+        for (const id of asked) {
+            const text = await acl
+                .requireService(service, id)
+                .then(() => app.textProjection.projectForOwnService(id))
+                .catch(() => undefined);
+            if (text) {
+                found.set(id, text);
+            }
+        }
+        return found;
+    }
 
     /**
      * A page of children for many parents at once.

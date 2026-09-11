@@ -359,7 +359,7 @@ describe("configuring an account", () => {
 
 describe("content written by a service", () => {
     it("fills a mirrored container, and the text projection reads it back", async () => {
-        const { accountId } = await makeAccount();
+        const { rootId, accountId } = await makeAccount();
         const token = await serviceToken();
 
         const message = await app.server.inject({
@@ -386,6 +386,21 @@ describe("content written by a service", () => {
             headers: auth(owner.token)
         });
         expect(text.json().text).toContain("one o'clock");
+
+        /*
+         * The batch, asked by the service itself: its own container answered, the user's root — which
+         * is not of a type it owns — left out, exactly as the single route refuses it. This route
+         * read a user principal for every caller and answered a service with a 500.
+         */
+        const batched = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/texts?ids=${messageId},${rootId}`,
+            headers: auth(token)
+        });
+        expect(batched.statusCode).toBe(200);
+        const items = batched.json().items as { id: string; text: string }[];
+        expect(items.map((item) => item.id)).toEqual([messageId]);
+        expect(items[0]?.text).toContain("one o'clock");
     });
 
     /**

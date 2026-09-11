@@ -373,3 +373,62 @@ describe("writes over the socket", () => {
         }
     });
 });
+
+describe("how many sockets one account may hold", () => {
+    /**
+     * Every budget on the socket is per connection, and the upgrade is a GET with no bearer, so
+     * without a cap one token multiplied every budget by however many sockets it opened. The
+     * thirty-third is refused at hello with its own close code; the account's other sockets are
+     * untouched, and closing one makes room for another.
+     */
+    it("refuses the socket past the cap, and only that one", async () => {
+        const held: Client[] = [];
+        try {
+            for (let at = 0; at < 32; at += 1) {
+                held.push(await connect(stranger.token));
+            }
+            const refused = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);
+            const closed = await new Promise<{ code: number; welcomed: boolean }>((resolve, reject) => {
+                let welcomed = false;
+                refused.addEventListener("open", () => {
+                    refused.send(
+                        JSON.stringify({
+                            channel: "system",
+                            type: "hello",
+                            accessToken: stranger.token,
+                            clientId: "test-one-too-many"
+                        })
+                    );
+                });
+                refused.addEventListener("message", (event: MessageEvent) => {
+                    if (typeof event.data === "string" && (JSON.parse(event.data) as Frame).type === "welcome") {
+                        welcomed = true;
+                    }
+                });
+                refused.addEventListener("close", (event: CloseEvent) => resolve({ code: event.code, welcomed }));
+                setTimeout(() => reject(new Error("the refusal never came")), 5000);
+            });
+            expect(closed).toEqual({ code: 4004, welcomed: false });
+
+            // The ones already open still work.
+            const first = held[0]!;
+            first.send({ channel: "system", type: "ping" });
+            const deadline = Date.now() + 5000;
+            while (!first.frames.some((frame) => frame.type === "pong")) {
+                if (Date.now() > deadline) {
+                    throw new Error("an open socket stopped answering");
+                }
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+
+            // And a closed one makes room.
+            held.pop()!.close();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            held.push(await connect(stranger.token));
+        } finally {
+            for (const client of held) {
+                client.close();
+            }
+        }
+    });
+});

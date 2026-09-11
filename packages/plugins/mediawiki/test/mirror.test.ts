@@ -9,6 +9,7 @@ import type {
     WikiSearchHit,
     WikiSource
 } from "../service/source.js";
+import { hasFiles, hasText, isMirrored, readPage } from "../src/lib/config";
 import { jsonbOrder } from "@note/plugin-sdk-server";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
@@ -797,6 +798,86 @@ describe("fetching a whole wiki", () => {
  * many categories file it, the folders cost one extra request when nothing changed, and a category
  * that reorganises upstream reorganises here rather than accumulating.
  */
+/**
+ * The reader's own question, asked of the container the mirror wrote (ADR 0023).
+ *
+ * These cross the wire on purpose. Everything above tests what the service does with a wiki; this
+ * tests what the **page view** makes of the result, because the two had drifted and the gap was
+ * invisible from either side alone. `WikiMirror` has always kept two marks — `revisionId` for the
+ * text and `filesAt` for the pictures — and `PageView.fetchIfMissing`, the only thing in the product
+ * that ever asks the wiki for a page, compared the first and had never heard of the second. So a
+ * page whose text was current read as finished with none of its files here, on every open, for ever.
+ *
+ * "Fetch every page's text" is that state for a whole site, and ADR 0023 says an instance runs it
+ * once per site so the agent can read the wiki at all. The service would have fetched the pictures
+ * the moment anybody asked; nobody asked.
+ */
+describe("whether a page still has something to fetch", () => {
+    const wikiPages: FakePage[] = [
+        { title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png|thumb|How it fits]]" },
+        { title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }
+    ];
+
+    it("says a text-only page is not done, which is what makes opening it fetch the pictures", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob() });
+
+        const page = readPage(pageNamed(platform, "Export pipeline"));
+        expect(hasText(page)).toBe(true);
+        // The half that was never read. Both together are what `fetchIfMissing` consults.
+        expect(hasFiles(page)).toBe(false);
+        expect(isMirrored(page)).toBe(false);
+    });
+
+    it("says a page with no pictures is done, so it is not re-read for ever looking for some", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob() });
+
+        // `Glossary` embeds nothing, so a text-only fetch already finished it — the mirror stamps
+        // `filesAt` for a page with no files whichever menu item asked.
+        expect(isMirrored(readPage(pageNamed(platform, "Glossary")))).toBe(true);
+    });
+
+    it("is what opening the page acts on: the picture arrives and the link becomes an embed", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob() });
+        const pageId = pageNamed(platform, "Export pipeline").id;
+        expect(platform.content.get(pageId)).toContain("http://wiki.test/index.php/File%3ADiagram.png");
+
+        // What the view does when the container says there is something missing.
+        await mirror.loadPage(pageId);
+
+        expect(wiki.downloaded).toEqual(["Diagram.png"]);
+        const file = [...platform.containers.values()].find((container) => container.type === "file")!;
+        expect(platform.content.get(pageId)).toContain(`!embed[${file.id}]{mode=embed}`);
+        expect(isMirrored(readPage(pageNamed(platform, "Export pipeline")))).toBe(true);
+    });
+
+    it("says a page nobody has opened is not done, which is the case that always worked", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+
+        const listed = readPage(pageNamed(platform, "Export pipeline"));
+        expect(hasText(listed)).toBe(false);
+        expect(isMirrored(listed)).toBe(false);
+    });
+});
+
 describe("the category folders", () => {
     const articles: FakePage[] = [
         { title: "Note (software)", pageId: 1, revisionId: 1, wikitext: "[[Category:Software]]" },

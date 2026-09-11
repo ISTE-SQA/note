@@ -130,6 +130,18 @@ async function refresh(): Promise<void> {
  * A page whose stored revision is behind the wiki takes the same path, because it is the same
  * request. What this deliberately does *not* do is ask the wiki whether the revision moved — that is
  * the listing pass's job, on its own timer, for the whole site at once.
+ *
+ * **"Read yet" means the pictures too**, and it did not, which is the fault this comment is now half
+ * about. `isMirrored` compared revision ids and nothing else, so a page whose text was current was
+ * "mirrored" with none of its files here — and this is the only thing that ever asks, so those pages
+ * never fetched them, on any open. The wiki's own "Fetch every page's text" is exactly that state
+ * for a whole site. The service was always ready to answer (`WikiMirror.loadPage` refuses only when
+ * the text *and* the files are current); the reader simply never asked. See `lib/config.ts`.
+ *
+ * The page on screen is **not** taken away while that happens. A text-only page is a page somebody
+ * can read, and replacing it with "Fetching this page from the wiki…" to go and get its pictures
+ * would be a regression dressed as a fix — so the note below is shown only when there is nothing to
+ * show, and so is a failure: pictures that could not be fetched leave the text exactly where it was.
  */
 async function fetchIfMissing(): Promise<void> {
     if (isMirrored(info.value)) {
@@ -140,7 +152,9 @@ async function fetchIfMissing(): Promise<void> {
         await props.ctx.rpc({ containerId: props.ctx.containerId, action: "page" });
         await load();
     } catch (error) {
-        failure.value = error instanceof Error ? error.message : String(error);
+        if (!source.value.trim()) {
+            failure.value = error instanceof Error ? error.message : String(error);
+        }
     } finally {
         fetching.value = false;
     }
@@ -219,8 +233,8 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 variant="ghost"
                 size="icon"
                 type="button"
-                :disabled="refreshing"
-                :data-busy="refreshing || undefined"
+                :disabled="refreshing || fetching"
+                :data-busy="refreshing || fetching || undefined"
                 aria-label="Check the wiki for changes now"
                 data-tip="Check the wiki for changes now — the server checks on its own every five minutes"
                 @click="refresh"
@@ -243,7 +257,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         <p v-else-if="loading" :class="note">Loading…</p>
         <!-- Said plainly, because it is the truth and it only happens once per page: the tree lists
              the wiki, and reading a page is what fetches it. -->
-        <p v-else-if="fetching" :class="note">Fetching this page from the wiki…</p>
+        <p v-else-if="fetching && !source.trim()" :class="note">Fetching this page from the wiki…</p>
         <p v-else-if="!source.trim()" :class="note">This page is empty on the wiki.</p>
         <ScrollArea v-else class="min-h-0 flex-1">
             <div ref="bodyEl" class="pb-12">

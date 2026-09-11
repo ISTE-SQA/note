@@ -11,6 +11,18 @@ export interface PageInfo {
     editedAt: string;
     /** `[[Category:X]]`, which the mirror keeps out of the text: it is filing, not prose. */
     categories: string[];
+    /**
+     * The revision whose **pictures** were mirrored, or 0 for a page whose files are not here.
+     *
+     * A second mark beside `revisionId` because they are two questions (ADR 0023): "fetch every
+     * page's text" writes the text and no files, so a page can be current in text and behind in
+     * pictures, and keeping the two in one field would mean re-reading the whole wiki to find out
+     * which pages had a picture at all.
+     *
+     * Read on this side because it is the *reader* who asks for what is missing, and until it was
+     * read here nobody ever did — see {@link isMirrored}.
+     */
+    filesAt: number;
 }
 
 /**
@@ -19,8 +31,43 @@ export interface PageInfo {
  * False for a row the listing made and nobody has opened, and for one the wiki has moved past. Both
  * are the same request — fetch this page — which is why they are the same question here.
  */
-export function isMirrored(info: PageInfo): boolean {
+export function hasText(info: PageInfo): boolean {
     return info.revisionId > 0 && info.revisionId === info.latestRevisionId;
+}
+
+/**
+ * Whether this page's **pictures** are here, at the revision whose text is stored.
+ *
+ * The service's `hasFiles`, on this side of the wire and for the same page. It has to be asked
+ * separately from {@link hasText} because the two marks move separately: `fetchAllPages` — the
+ * "Fetch every page's text" menu item ADR 0023 says an instance runs once per site so the agent can
+ * read the wiki — writes the text of every page and downloads nothing, leaving `filesAt` unset.
+ */
+export function hasFiles(info: PageInfo): boolean {
+    return info.revisionId > 0 && info.filesAt === info.revisionId;
+}
+
+/**
+ * Whether there is nothing left to fetch for this page: the text of the current revision, **and**
+ * the pictures that revision embeds.
+ *
+ * Both halves, and the missing half is the bug this is named for. This was `hasText` alone, so a page
+ * whose text was current answered "mirrored" however many of its pictures were absent — and since
+ * this is the *only* thing that decides whether opening a page asks the wiki for anything
+ * (`PageView.fetchIfMissing`), a text-only page never fetched its files, on any open, ever. The
+ * service has always been willing: `WikiMirror.loadPage` refuses only when `isCurrent(page) &&
+ * hasFiles(page)`, so it would have downloaded them the moment anybody asked. Nobody asked.
+ *
+ * What it looked like from outside was a wiki whose pictures were links to the wiki rather than
+ * pictures — which is exactly what `storePage` writes when it has no file ids to embed, and is
+ * honest, and never changed no matter how many times the page was opened.
+ *
+ * A page with no pictures at all is not a special case here: the mirror stamps `filesAt` for one
+ * whichever menu item asked, so that "fetch the files too" does not re-read every text-only page on
+ * the wiki to discover there was nothing to download.
+ */
+export function isMirrored(info: PageInfo): boolean {
+    return hasText(info) && hasFiles(info);
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -35,7 +82,10 @@ export function readPage(container: Container): PageInfo {
         latestRevisionId: typeof config.latestRevisionId === "number" ? config.latestRevisionId : 0,
         wikiTitle: typeof config.wikiTitle === "string" ? config.wikiTitle : container.title,
         editedAt: typeof config.editedAt === "string" ? config.editedAt : "",
-        categories: Array.isArray(config.categories) ? config.categories.filter((name) => typeof name === "string") : []
+        categories: Array.isArray(config.categories)
+            ? config.categories.filter((name) => typeof name === "string")
+            : [],
+        filesAt: typeof config.filesAt === "number" ? config.filesAt : 0
     };
 }
 

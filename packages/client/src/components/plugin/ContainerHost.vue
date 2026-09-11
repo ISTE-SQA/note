@@ -148,7 +148,14 @@ const registration = computed(() => (coreView.value ? undefined : containerTypeF
  */
 const prefetchLimit = 20;
 
-/** Leases held only to keep prefetched documents alive until whatever draws them takes its own. */
+/**
+ * Leases held only to keep prefetched documents alive until whatever draws them takes its own.
+ *
+ * Declared **above** the watcher that starts the prefetch, because that watcher is `immediate` and so
+ * runs during `setup` — below it, this is still in its temporal dead zone when the first call reads
+ * it, and every host on the page throws `Cannot access 'prefetched' before initialization` before it
+ * has drawn anything.
+ */
 let prefetched: { release: () => void }[] = [];
 
 /**

@@ -35,6 +35,18 @@ it again under that id, the centre-open case stayed silent, and a click on the t
 container in a tab at `/c/<id>`. What no test on this box covers is the platform _drawing_ one — it
 has no notification service and cannot start an Electron window at all.
 
+Two things asked for on the way past. **Clearing the centre asks nothing now** — the dialog argued
+that it deletes read rows and everything below the fold, which is true and is not the same as being
+worth a confirmation: what it throws away is a list of things that have already happened and have
+already been delivered. Checked in a browser, three rows to none in one click with no dialog and the
+server holding nothing after. And **a desktop test now removes the directory it made**: sixteen suites
+made one per test with `mkdtempSync` and removed none, which had reached 33,000 directories and 32 GB
+on this box. `test/harness/tmp.ts` registers the removal at import; a full run of the 367 desktop
+tests now leaves the temp count exactly where it found it, against about 1,300 added before. The disk
+went from 19 GB free to 30 GB — Docker's build cache (11.6 GB), the npm cache, the unpacked installer
+and 41 Claude transcripts over a fortnight old. The 32 GB of old test litter is still there: deleting
+it is a sweep of a shared scratch directory, which this session is not allowed to do.
+
 **Published 1.0.6 win-x64**: `Note Setup 1.0.6.exe`, 130,682,095 bytes, sha512 `eki9aJx0…`,
 `nativeContract` 4, build about a minute. Audited before the token was minted — the asar carries
 `note:notify`, `note:notification-activated`, `setAppUserModelId`, `org.note.desktop` and the

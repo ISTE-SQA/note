@@ -2,7 +2,47 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-11 (last), lint, a security review of the four days since the audit, and seven fixes.**
+**2026-09-12 (last), a notification reaches the operating system, and 1.0.6.**
+
+The centre had two surfaces and both needed the window in front of you — a list you open from the
+rail, and a number on the rail — so the one kind of notification this product has, the kind somebody
+drew a workflow to receive (ADR 0053), only ever arrived once they looked at the bell. It is now also
+said by the operating system in the desktop app (ADR 0151).
+
+The split is the bridge's usual one. **The window decides whether**: nothing in a browser, nothing
+for a row that arrives already read, and nothing when the window has focus _and_ the centre is open,
+which is somebody watching the list the row is landing in. Only the _pushed_ frame announces — a
+refetch after a reconnect would say an hour's notifications at once, all stamped with the moment the
+socket came back. **The app draws it**: toasts keyed by the row's id, so a re-raise replaces its own
+rather than stacking a second one; a click raises the window, which is the one thing a page cannot do,
+and hands the id back for the shell to open; and a ceiling of ten a minute, past which one collapsed
+toast stands for the burst and opens the centre. The rows are never rate-limited, only the toasts.
+
+**Native contract 4, and `shellNativeContract` deliberately stays at 3** — the first raise not matched
+on the client side. Asking for 4 would refuse this whole shell to every 1.0.x app installed today,
+which would then stop receiving every _other_ change from the server (ADR 0039), in exchange for a
+toast. So `notify` is feature-detected, and an app older than it falls back to the page's own
+`Notification`, which Electron draws with the same platform notification service — losing only the
+raise-on-click and the answer saying whether anything was drawn. The rule in `native-contract.ts`
+gains its companion: raise the floor when the shell cannot work without the new thing, feature-detect
+when it can.
+
+Verified where it could be. 57 new and changed unit tests across the two halves (the whole client and
+desktop groups: 837 green), each of the four main-process decisions put back as a bug first to check
+the test bit. Then the shell itself, against the running stack with `window.note` stubbed in a plain
+browser: a real emitted notification reached the bridge under the server's own id, a re-raise reached
+it again under that id, the centre-open case stayed silent, and a click on the toast opened the
+container in a tab at `/c/<id>`. What no test on this box covers is the platform _drawing_ one — it
+has no notification service and cannot start an Electron window at all.
+
+**Published 1.0.6 win-x64**: `Note Setup 1.0.6.exe`, 130,682,095 bytes, sha512 `eki9aJx0…`,
+`nativeContract` 4, build about a minute. Audited before the token was minted — the asar carries
+`note:notify`, `note:notification-activated`, `setAppUserModelId`, `org.note.desktop` and the
+collapsed toast's wording, `contract = 4` with no 3 left anywhere, and `@note/desktop` 1.0.6 — and
+verified after: the feed's sha512 matches the bytes on disk, and a download through 4242, the address
+the app is pointed at, matches both. Token revoked.
+
+**2026-09-11, lint, a security review of the four days since the audit, and seven fixes.**
 
 `npm run lint:check` and `format:check` were red on one file, the Vite plugin that strips
 `loro-crdt`'s source-map section; prettier settled it. Then a review of the 132 commits between the

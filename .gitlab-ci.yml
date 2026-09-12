@@ -111,6 +111,14 @@ variables:
   # How long a job waits for the scheduler to find it a node, against the runner's default of 180
   # seconds — see the `default: retry:` block above for what happens without it. Well inside the
   # one-hour job timeout, so a pipeline that cannot be scheduled at all still ends by itself.
+  #
+  # **Unproven, unlike the retry.** The release it was added for never queued behind a full cluster
+  # — GitLab held the twelfth job until a runner slot freed, and every pod it then asked for was
+  # scheduled on the first poll — so nothing here has yet waited longer than the default. Whether
+  # this runner honours the variable at all is a question its config.toml answers and this file
+  # cannot; `allowed_memory_overwrite` is not set there, and some of these are governed the same
+  # way. The measurement, when a pod does go Pending: the job that failed at 180 seconds waited
+  # 17:05:20 to 17:08:23, so a wait materially longer than that is the variable taking effect.
   KUBERNETES_POLL_TIMEOUT: "900"
 
   # Layer cache, shared by every build job in the pipeline. Without it each of the twelve jobs runs

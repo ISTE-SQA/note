@@ -73,14 +73,14 @@ stages:
 # The cluster is shared, and twelve pods at once is more than it always has room for.
 #
 # The `build` stage fans out to twelve jobs that start together, each asking for the runner's own
-# 2 CPUs. On the first green pipeline two of them never got a pod:
+# 2 CPUs. On the first pipeline that got as far as building anything, three of them never got a pod:
 #
 #     Unschedulable: "0/9 nodes are available: ... 5 Insufficient cpu"
 #     ERROR: Job failed (system failure): prepare environment: waiting for pod running: timed out
 #
-# Nothing was wrong with either build — `mail` and `mediawiki` were simply the two the scheduler had
-# no room for, and the runner gives a Pending pod 180 seconds by default before calling it a system
-# failure. A pod that is Pending costs the cluster nothing, so the fix is to let it wait for a slot
+# Nothing was wrong with any of those builds — `mail`, `mediawiki` and `table` were simply the three
+# the scheduler had no room for, and all three went green when they were retried by hand. The runner
+# gives a Pending pod 180 seconds by default before calling it a system failure. A pod that is Pending costs the cluster nothing, so the fix is to let it wait for a slot
 # that a sibling job frees a few minutes later, and to retry if it never comes.
 #
 # Both halves are here because they cover different things: the timeout covers a cluster that is

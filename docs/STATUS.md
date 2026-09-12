@@ -2,7 +2,55 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-12 (last), the release pipeline's first green run, and the two things that stopped it.**
+**2026-09-12 (last), production on cluster6, at `https://192.0.2.12`.**
+
+`v1.0.1`, by digest, in namespace `note`: 53 resources from `infra/tofu`, applied from the Windows
+workstation's checkout. The gateway holds **`192.0.2.12`** and the API server keeps
+**`192.0.2.13`**, which is the pair that was swapped once before. The plan now refuses an address
+any Service holds, and the kubeconfig's API host, and both refusals were proved on this cluster
+before the apply. No DNS name yet (the user will add one later); TLS is cert-manager's
+`internal-ca-issuer`, with an IP SAN.
+
+**The OpenTofu state and `terraform.tfvars` exist only in that checkout** (`infra/tofu`, gitignored).
+There is no remote backend, and neither file is backed up. Lose the directory and the next apply
+starts again from nothing against a live namespace. The tfvars holds every credential, the seed
+admin's password included. Moving state to a backend is the first open item.
+
+What was verified, not assumed:
+
+- `/api/health` returns 200 through the gateway. The WebSocket upgrade on `/api/ws` goes through, a
+  3 MB POST is not a 413, `/api/internal` is refused (500 on NGF), and HTTP answers 301 to HTTPS.
+- The Gateway, both listeners, all three routes and both NGF policies are Accepted/Programmed, and the
+  Certificate is Ready.
+- **Thirteen plugins installed, no `probe` and no `disposable`**, read off the sync Job's log.
+- From the server pod, LiteLLM answers with 28 models, `qwen-35-122B` among them. The wiki and chat
+  answer 200 from their plugin pods. `LLM_PROVIDER=litellm`, both allowlists set, and
+  `TRUSTED_PROXIES` is the kubespray pod CIDR `10.233.64.0/18`.
+- Desktop **win-x64 1.0.6** was built with `--server https://192.0.2.12` and published. The feed's
+  `sha512` and size equal the build, and the installer downloaded through the gateway is
+  byte-identical. The feed and the download both need a signed-in token, so an unauthenticated check
+  answers 401 and proves nothing. The `releases:write` token was minted for a day and revoked.
+
+What is not working, or not known:
+
+- **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
+  internal CA. That was a known cost of the choice; the fix is a public certificate or a renderer
+  that trusts this CA.
+- **Every browser and desktop app needs `cluster6-internal-ca` trusted** before the shell loads.
+- **No backups** (`enable_backups = false`, the user's call). The Barman Cloud plugin is not installed.
+- **Not tried by hand in a browser:** an upload, a chat with the agent, a mirror account.
+- **`rustfs/rustfs:latest` is unpinned.** It pulled `sha256:97171b3d…`, built the day before. A
+  reschedule onto a node without that copy may bring a different build.
+- **The registry pull credential is a `read_registry` personal token** of GitLab user 156, not a
+  deploy token, and it expires **2027-09-12**. Pulls stop then. Of the three tokens handed over, the
+  first was a fine-grained token with no registry permission and the second belonged to an account
+  (155) without project access; both authenticate fine and get `access: []`.
+- The admin email, `niklas.krieger@iste.uni-stuttgart.de`, was completed from a truncated answer.
+  Change it in the app if it is not the right address.
+- `npm run check` was not run for the infra commit: this box has no dev stack, and its npm (11.7.0)
+  predates `min-release-age`. `npm ci` from the lockfile is what ran.
+
+**2026-09-12, the release pipeline's first green run, and the two things that stopped it.**
 
 `.gitlab-ci.yml` had never once run to completion — the project on
 `git.example.org/niklas.krieger/note` was created the same day, and its first pipeline,

@@ -2,7 +2,45 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-12 (last), a notification reaches the operating system, and 1.0.6.**
+**2026-09-12 (last), the gate run whole before the first internal release, and the one bug in it.**
+
+Everything `npm run check` runs, plus the two suites it does not: build, lint, format, the dependency
+cooldown, **3057 unit tests**, the browser suite, `test:desktop`, `test:offline`. Two reds, one of
+them real.
+
+**A copy that is level said so about a few hundred levels and refused the rest.** The push sets
+`complete` on the last frame of the last page (`ws/containers.ts`), and `main.ts` marked _that
+frame's rows_ listed — while the comment beside it said, correctly, that every level the copy holds
+is known in full. So a first copy of any size left the model answering listings for the last frame's
+containers and 503-ing every other folder. It was invisible for as long as the shell read listings
+over HTTP, because each one it opened was marked on the way through; since ADR 0141 the shell answers
+them from its own rows, and what was left asking is **a plugin's `children` call with no server**,
+which got "not copied yet" for a folder the copy holds entirely. `Projection.markEveryLevelListed`
+makes the claim about the copy; `e2e-offline`'s paging spec — red since ADR 0141 landed and the only
+thing in the repo that asked — is green, and a unit test in `projection.test.ts` puts the bug back.
+**It is main-process code, so no installed app has the fix until an installer is published.**
+
+**And one e2e flake, made deterministic rather than re-run.** `workflows.spec.ts` › _takes a
+container dropped from the sidebar_ failed once in a whole-suite run at four workers on the wire's
+`toHaveCount(1)`, and passed alone and at `--repeat-each=6`. The gesture's "beat after the press" is
+a fixed 50 ms; under load the press can land while the canvas is still settling and no connection
+starts. `wire()` now waits for the rubber band vue-flow draws when it accepts a press, and presses
+once more if it did not — verified by aiming the press at empty canvas, which now fails in the helper
+naming the cause instead of ten seconds later as an edge that was never created.
+
+**What the run could not cover, and why.** `test:desktop` is six reds, all of them
+`electronApplication.firstWindow` — Electron segfaults under headless Ozone on this box, as the
+2026-09-06 entry below already records for both 38 and 44. Unchanged, environmental, and the reason
+the standing advice is to smoke-test an installer on a real desktop. The ten `agent.spec.ts` tests
+skip against a stack running the real provider, so they were run separately against a second stack
+(`PORT=8085 LLM_PROVIDER=mock QUEUE_PREFIX=note-mock`, a `vite preview` on 4243 pointed at it) with
+`PORT`/`CLIENT_URL` telling Playwright where to look: **10 passed**. Restarting the main dev stack
+with the mock provider was refused by the permission classifier, and the second stack is how to get
+this without touching it.
+
+Totals, all green after the two fixes: 3057 unit, 150 + 10 browser, 25 offline, 368 desktop unit.
+
+**2026-09-12, a notification reaches the operating system, and 1.0.6.**
 
 The centre had two surfaces and both needed the window in front of you — a list you open from the
 rail, and a number on the rail — so the one kind of notification this product has, the kind somebody

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import NotificationRow from "@/components/notifications/NotificationRow.vue";
-import { requestConfirmation } from "@/state/confirm";
 import {
     centreOpen,
     clearAll,
@@ -84,16 +83,16 @@ useIntersectionObserver(
 
 // --- clearing -----------------------------------------------------------------------------------
 
-/** Read as well as unread, and everything below the fold — so it is asked about first. */
-async function confirmClear(): Promise<void> {
-    const agreed = await requestConfirmation("Clear all notifications?", {
-        description: "Every notification is deleted, including the ones further down than you have scrolled.",
-        confirmLabel: "Clear all"
-    });
-    if (agreed) {
-        await clearAll();
-    }
-}
+/*
+ * **Clearing asks nothing.** It used to, on the argument that it deletes read notifications and
+ * everything below the fold as well as what is on screen — which is true, and is not the same as
+ * being worth a dialog. What it throws away is a list of things that have already happened and have
+ * already been delivered; the notification is the interruption, and the row is its receipt. Losing a
+ * receipt to a mis-click costs nothing that the container it points at does not still hold, and the
+ * button sits behind a popover that has to be opened first.
+ *
+ * The honest place for the warning is the label, which says "all" and means it.
+ */
 
 /** Nothing loaded and nothing further to load: there is nothing for either button to act on. */
 const empty = computed(() => notifications.value.length === 0 && !hasMore.value);
@@ -137,7 +136,7 @@ function close(): void {
                     variant="ghost"
                     :disabled="empty"
                     data-testid="notification-clear-all"
-                    @click="confirmClear()"
+                    @click="clearAll()"
                 >
                     Clear all
                 </Button>

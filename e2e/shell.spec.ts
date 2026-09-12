@@ -1185,9 +1185,10 @@ test.describe("the shell", () => {
         // Everything is loaded, so the sentinel goes with the cursor it was asking for.
         await expect(page.getByTestId("notification-more")).toHaveCount(0);
 
+        // No confirmation: it deletes read notifications and everything below the fold, and it is a
+        // list of receipts for things that have already been delivered.
         await page.getByTestId("notification-clear-all").click();
-        // A confirmation, because this deletes read notifications and everything below the fold too.
-        await page.getByRole("alertdialog").getByRole("button", { name: "Clear all" }).click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
         await expect(rows).toHaveCount(0);
         await expect(page.getByTestId("notification-empty")).toBeVisible();

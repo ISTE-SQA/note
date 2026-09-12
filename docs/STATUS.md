@@ -42,6 +42,12 @@ What was verified, not assumed:
 
 What is not working, or not known:
 
+- **The seed admin's sidebar is a skeleton for ever on `v1.0.1`** (reported 2026-09-13). An account made
+  by `seed:admin` or an invitation has no private root until something calls `ensureUserRoot`, and
+  since ADR 0141 the shell's only question is the socket copy, which did not. Fixed on `main` (the
+  copy now makes the root first, `server/src/ws/containers.ts`), and not on cluster6 until a `v1.0.2`
+  tag is built and applied. Until then, anything that still calls it makes the root for that account:
+  `GET /api/containers/roots` with the account's bearer, or one agent chat. Reload afterwards.
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
   instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
   that trusts this one.

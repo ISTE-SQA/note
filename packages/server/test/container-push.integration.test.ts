@@ -316,6 +316,36 @@ describe("containers pushed over the socket", () => {
         }
     });
 
+    it("gives an account with no root yet one, in the copy it asked for", async () => {
+        // How `seed:admin` and an accepted invitation leave an account: a user and an identity, and
+        // no container. The shell's first question is this copy, and nothing else makes the root.
+        const fresh = { id: uuidv7(), email: `${prefix}-fresh@example.test` };
+        await db.insert(users).values({
+            id: fresh.id,
+            email: fresh.email,
+            displayName: fresh.email,
+            role: "admin",
+            passwordHash: await hashPassword(password)
+        });
+        await db.insert(identities).values({ id: uuidv7(), userId: fresh.id, provider: "local", subject: fresh.id });
+        const login = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: fresh.email, password }
+        });
+
+        const client = await connect(login.json().accessToken as string);
+        try {
+            await copied(client);
+            // The sidebar draws nothing until a root owned by the reader has arrived.
+            expect(client.rows().filter((row) => row.parentId === null && row.ownerId === fresh.id)).toEqual([
+                expect.objectContaining({ type: "directory", title: "Home", permission: "admin" })
+            ]);
+        } finally {
+            client.close();
+        }
+    });
+
     it("does not send a stranger's containers", async () => {
         const mine = await containers.create(owner.id, {
             type: "directory",

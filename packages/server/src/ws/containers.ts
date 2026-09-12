@@ -140,6 +140,12 @@ export class ContainerPush {
         }
 
         try {
+            // The account's private root is made on first use, and the copy is now that use: the shell
+            // stopped asking `GET /api/containers/roots` (ADR 0141), which was the only other door a
+            // person walks through. An account made by `seed:admin` or an invitation has no root until
+            // then, and a tree with no root of its own stays a skeleton for ever. A new root's `rev`
+            // is above any watermark, so the scan below — first copy or catch-up — carries it.
+            await this.containers.ensureUserRoot(userId);
             // Before the scan, and never instead of it: these rows are in the copy anyway, and this
             // only decides that a client waiting to draw them does not wait for the rest first.
             await this.pushWanted(connection, userId, want, since);

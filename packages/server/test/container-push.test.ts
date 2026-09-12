@@ -19,6 +19,11 @@ const log = { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+type Containers = ConstructorParameters<typeof ContainerPush>[2];
+
+/** Every copy makes sure the reader has a root first; these tests are about what comes after it. */
+const rooted = { ensureUserRoot: async () => ({ id: "root" }) } as unknown as Containers;
+
 function connection(): Connection {
     return {
         principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
@@ -49,7 +54,7 @@ describe("a peer that asks to be caught up more than once", () => {
         const held = new Promise<void>((resolve) => {
             release = resolve;
         });
-        const push = new ContainerPush({} as never, feed(asked, held), {} as never, {} as never, log);
+        const push = new ContainerPush({} as never, feed(asked, held), rooted, {} as never, log);
         const peer = connection();
 
         const first = push.catchUp(peer, 0);
@@ -78,7 +83,7 @@ describe("a peer that asks to be caught up more than once", () => {
         // The bound must not be a latch: a copy that ends leaves the connection able to ask again,
         // which is what a desktop does when its offline setting changes mid-connection (ADR 0140).
         const asked: string[] = [];
-        const push = new ContainerPush({} as never, feed(asked, Promise.resolve()), {} as never, {} as never, log);
+        const push = new ContainerPush({} as never, feed(asked, Promise.resolve()), rooted, {} as never, log);
         const peer = connection();
 
         await push.catchUp(peer, 0);
@@ -154,12 +159,47 @@ describe("a first copy", () => {
             sendRaw: () => events.push("send")
         } as unknown as Connection;
 
-        await new ContainerPush({} as never, paging, {} as never, {} as never, log).catchUp(peer, 0);
+        await new ContainerPush({} as never, paging, rooted, {} as never, log).catchUp(peer, 0);
 
         // The second read is started before the first page's frame goes out. Sequentially it would
         // land after it, which is the ordering this replaced: every page waited for the socket, and
         // every send waited for the database.
         expect(events).toEqual(["read:first", "read:cursor-1", "send", "send"]);
+    });
+
+    it("makes the reader's private root before it reads anything", async () => {
+        /*
+         * The root is created on first use, and since ADR 0141 the copy is the only first use a
+         * person's shell makes. Without this a fresh account — the seed admin of a new instance —
+         * was sent a complete copy with no root in it, and its sidebar drew a skeleton for ever.
+         * Before the read rather than after, so the root is in the very copy that asked.
+         */
+        const events: string[] = [];
+        const reading = {
+            firstCopy: async () => {
+                events.push("read");
+                return { rows: [], nextCursor: null, now: 1 };
+            },
+            since: async () => {
+                events.push("read");
+                return { rows: [], removed: [], documents: [], watermark: 1, now: 1, complete: true };
+            }
+        } as unknown as ChangeFeed;
+        const containers = {
+            ensureUserRoot: async (userId: string) => {
+                events.push(`root:${userId}`);
+                return { id: "root" };
+            }
+        } as unknown as Containers;
+        const peer = connection();
+        const push = new ContainerPush({} as never, reading, containers, {} as never, log);
+
+        await push.catchUp(peer, 0);
+        // A catch-up too: a desktop copy that already holds a watermark reconnects with one.
+        await push.catchUp(peer, 4);
+
+        const root = "root:019f0000-0000-7000-8000-0000000000ff";
+        expect(events).toEqual([root, "read", root, "read"]);
     });
 });
 
@@ -174,6 +214,7 @@ describe("a copy that was asked for some containers first", () => {
             since: async () => ({ rows: [], removed: [], documents: [], watermark: 9, now: 9, complete: true })
         } as unknown as ChangeFeed;
         const containers = {
+            ensureUserRoot: async () => ({ id: "root" }),
             get: async (_userId: string, id: string) => {
                 const row = rows[id];
                 if (!row) {
@@ -181,7 +222,7 @@ describe("a copy that was asked for some containers first", () => {
                 }
                 return row;
             }
-        } as unknown as ConstructorParameters<typeof ContainerPush>[2];
+        } as unknown as Containers;
         return new ContainerPush({} as never, feed, containers, {} as never, log);
     }
 

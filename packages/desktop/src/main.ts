@@ -438,8 +438,12 @@ function openCopy(account: { id: string; email: string }): void {
                      * same claim `Backfill.copyEverything` makes and for the same reason (ADR 0135,
                      * 0136). It is true because the set is closed: the copy holds every container
                      * this account can read, so it holds every child of every one of them.
+                     *
+                     * **The whole copy, not this frame's rows** — `complete` rides the last frame of
+                     * the last page, so marking `batch.rows` marked the final few hundred and left
+                     * every level before them refusing offline.
                      */
-                    await projection?.markManyListed(batch.rows.map((row) => row.id));
+                    await projection?.markEveryLevelListed();
                 }
             },
             /*

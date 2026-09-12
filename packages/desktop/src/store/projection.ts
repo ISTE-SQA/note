@@ -348,6 +348,28 @@ export class Projection {
         }
     }
 
+    /**
+     * Every level this copy holds is known in full.
+     *
+     * The claim {@link markManyListed} makes about a list of ids, made about the copy — which is what
+     * the push's `complete` says (ADR 0137): the rows delivered since the watermark are every
+     * container this account can read, so every level in the copy is complete, including the ones
+     * whose rows arrived in an earlier frame.
+     *
+     * **That frame is the whole of it.** `complete` is set on the last frame of the last page and on
+     * no other, so marking *that frame's rows* — which is what this did — left a copy of a hundred
+     * thousand containers with a few hundred levels the model would answer for and every other one
+     * refusing. Nothing in the app could see it while the shell read listings over HTTP; since
+     * ADR 0141 the shell answers them from its own rows, so what was left asking was a plugin's
+     * `children` call, offline, getting a 503 for a folder the copy holds in full.
+     *
+     * `where not listed` because this runs again on every later "level with the server": after the
+     * first one it touches nothing.
+     */
+    async markEveryLevelListed(): Promise<void> {
+        await this.db.write("update container set listed = true where not listed");
+    }
+
     /** One statement's worth of "this container references this blob, at this position". */
     private async attach(rows: readonly { id: string; position: number; blob: { id: string; body: string } }[]) {
         if (rows.length === 0) {

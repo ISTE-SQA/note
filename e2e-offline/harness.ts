@@ -654,7 +654,8 @@ export async function startHarness(): Promise<Harness> {
                 }
                 rememberPush(store, batch.watermark);
                 if (batch.complete) {
-                    await projection.markManyListed(batch.rows.map((row) => row.id));
+                    // The whole copy, as `main.ts` does it — see `Projection.markEveryLevelListed`.
+                    await projection.markEveryLevelListed();
                 }
             },
             held: async () => realModel.all()

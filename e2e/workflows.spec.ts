@@ -68,6 +68,12 @@ function port(page: Page, nodeIndex: number, portId: string) {
  *  - **Re-aim before releasing.** A connection in progress **auto-pans** the canvas, so the target
  *    handle moves out from under a pointer aimed at where it was when the drag began. Measuring the
  *    target again at the end is what makes the release land on it.
+ *  - **Check that the press was taken.** The beat above is a number of milliseconds, and on a loaded
+ *    machine — the whole suite at four workers — it is sometimes not enough: the press lands while
+ *    the canvas is still settling, or is eaten by Chromium's drag interception (see the click in the
+ *    dropped-container test), and no connection starts. vue-flow draws the rubber band as soon as it
+ *    has accepted one, so that is the thing to wait for, and a press that was not taken is worth
+ *    making once more rather than reporting ten seconds later as an edge that does not exist.
  */
 async function wire(page: Page, from: ReturnType<typeof port>, to: ReturnType<typeof port>): Promise<void> {
     const source = await from.boundingBox();
@@ -75,10 +81,27 @@ async function wire(page: Page, from: ReturnType<typeof port>, to: ReturnType<ty
     expect(source, "the source handle has to be on screen").toBeTruthy();
     expect(target, "the target handle has to be on screen").toBeTruthy();
 
-    await page.mouse.move(source!.x + source!.width / 2, source!.y + source!.height / 2);
-    await page.mouse.down();
-    await page.waitForTimeout(50);
-    await page.mouse.move((source!.x + target!.x) / 2, (source!.y + target!.y) / 2, { steps: 10 });
+    const connectionLine = page.locator(".vue-flow__connectionline");
+    let started = false;
+    for (let attempt = 0; attempt < 2 && !started; attempt += 1) {
+        // Re-measured each time: a canvas that was still fitting its view when the first press landed
+        // has moved the handle since.
+        const handle = (await from.boundingBox()) ?? source;
+        await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(50);
+        await page.mouse.move((handle!.x + target!.x) / 2, (handle!.y + target!.y) / 2, { steps: 10 });
+        started = await connectionLine
+            .waitFor({ state: "attached", timeout: 1000 })
+            .then(() => true)
+            .catch(() => false);
+        if (!started) {
+            // Nothing is in flight, so this release lands on empty canvas and starts nothing.
+            await page.mouse.up();
+        }
+    }
+    expect(started, "the canvas never began a connection from this handle").toBe(true);
+
     await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height / 2, { steps: 10 });
 
     const settled = (await to.boundingBox()) ?? target;

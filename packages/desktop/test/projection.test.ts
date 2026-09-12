@@ -319,6 +319,29 @@ describe("the projection", () => {
         expect((await rowFor(ids[0]!))?.title).toBe("Tuesday meeting");
     });
 
+    /**
+     * **The push says `complete` once, on its last frame** (2026-09-12).
+     *
+     * So the copy's claim — every container this account can read is here, therefore every level in
+     * it is whole — has to be made about the copy rather than about the rows that happened to be in
+     * that frame. It was made about the frame, which left every level delivered earlier refusing a
+     * listing offline: `e2e-offline`'s paging spec caught it as a 503 from a folder the copy held in
+     * full.
+     */
+    it("marks every level the copy holds, not only the frame that said so", async () => {
+        const early = "01a00000-0000-7000-8000-00000000eee1";
+        const late = "01a00000-0000-7000-8000-00000000eee2";
+        projection.absorb("application/json", json({ items: [container({ id: early })] }));
+        await projection.flush();
+        projection.absorb("application/json", json({ items: [container({ id: late })] }));
+        await projection.flush();
+
+        await projection.markEveryLevelListed();
+
+        const listed = await database.query<{ id: string }>("select id from container where listed order by id");
+        expect(listed.map((row) => row.id)).toEqual(expect.arrayContaining([early, late]));
+    });
+
     it("still makes a mentioned container findable", async () => {
         const peer = new LoroDoc();
         peer.getText("content").insert(0, "the hardware migration");

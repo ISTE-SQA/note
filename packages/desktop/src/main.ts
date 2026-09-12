@@ -25,6 +25,7 @@ import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { Updater } from "./updater.js";
+import { appUserModelId, NativeNotifications, type NativeNotificationRequest } from "./notifications.js";
 import { forgetContainer as forgetOne } from "./store/forget.js";
 import { createWindow, preloadPath } from "./window.js";
 import { tunnelBinary } from "./vpn/binary.js";
@@ -78,6 +79,7 @@ let window: BrowserWindow | undefined;
 let store: LocalStore | undefined;
 let gateway: SyncGateway | undefined;
 let updater: Updater | undefined;
+let notifications: NativeNotifications | undefined;
 let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
@@ -165,6 +167,25 @@ async function start(): Promise<void> {
         onChange: (state) => window?.webContents.send("note:update-changed", state)
     });
     updater.start();
+
+    /*
+     * The identity the platform files a toast under. On Windows a notification belongs to an
+     * AppUserModelID and is shown under the name and icon of the Start Menu shortcut carrying the
+     * same one — so without this, an application whose toasts *work* shows them as coming from
+     * `electron.app.Electron`, or does not show them at all. It has to agree with `appId` in
+     * `electron-builder.yml`, which is what the installer writes onto the shortcut; a test asserts
+     * that it does. A no-op everywhere else, which is why it is unconditional.
+     */
+    app.setAppUserModelId(appUserModelId);
+    notifications = new NativeNotifications({
+        log,
+        reveal,
+        // The shell's own id, back where the row is. What "open it" means belongs to the window: it
+        // knows what the notification was about, and it is where every rule about *whether* a
+        // container can be opened already lives.
+        onActivate: (id) => window?.webContents.send("note:notification-activated", id)
+    });
+
     watchPower();
 
     // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
@@ -672,7 +693,29 @@ function open(): void {
     });
     window.on("closed", () => {
         window = undefined;
+        // Toasts outlive the window that asked for them, and a click on one of those would raise a
+        // window that no longer exists and address a shell that is not running.
+        notifications?.dismissAll();
     });
+}
+
+/**
+ * Brings the window to the front, from a place that is not a click in the window.
+ *
+ * The two callers are the operating system's: a second launch of an application that is already
+ * running, and a click on one of its notifications. Both mean "show me the thing", and a window that
+ * is minimised, behind another application, or on another workspace has to be dealt with in three
+ * steps rather than one — `focus` alone does nothing to a minimised window on any platform.
+ */
+function reveal(): void {
+    if (!window) {
+        return;
+    }
+    if (window.isMinimized()) {
+        window.restore();
+    }
+    window.show();
+    window.focus();
 }
 
 /**
@@ -1132,6 +1175,30 @@ function registerHandlers(): void {
         });
     });
 
+    /**
+     * Says something through the operating system, because the person is not looking at the window.
+     *
+     * The shell decides *whether* — it holds the row, it knows whether the centre is open in front of
+     * somebody, and ADR 0053 settles that the notification exists at all because a workflow the user
+     * drew says so. This decides nothing except how to draw it and what a click means.
+     *
+     * Answers what happened rather than nothing: a shell that cannot tell "shown" from "this machine
+     * has no notification service" has no way to fall back, and no way to say so in diagnostics.
+     */
+    ipcMain.handle("note:notify", (_event, value: unknown) => {
+        if (!notifications) {
+            return { shown: false, reason: "unsupported" };
+        }
+        const input = (value ?? {}) as Record<string, unknown>;
+        const request: NativeNotificationRequest = {
+            id: typeof input.id === "string" ? input.id : "",
+            title: typeof input.title === "string" ? input.title : "",
+            ...(typeof input.body === "string" && { body: input.body }),
+            ...(input.silent === true && { silent: true })
+        };
+        return notifications.show(request);
+    });
+
     ipcMain.handle("note:controls-rect", () => {
         if (process.platform === "darwin") {
             // Traffic lights, on the left, at the position `createWindow` puts them.
@@ -1142,12 +1209,7 @@ function registerHandlers(): void {
 }
 
 app.on("second-instance", () => {
-    if (window) {
-        if (window.isMinimized()) {
-            window.restore();
-        }
-        window.focus();
-    }
+    reveal();
 });
 
 /**

@@ -115,12 +115,15 @@ let connectionState: Ref<ConnectionState>;
 let opened: string[];
 let notices: string[];
 let openFails: boolean;
+/** What was handed to the announcer, with the centre state it was handed alongside. */
+let announced: { id: string; centreOpen: boolean }[];
 
 beforeEach(() => {
     api = new FakeApi();
     connectionState = ref<ConnectionState>("open");
     opened = [];
     notices = [];
+    announced = [];
     openFails = false;
     let listener: (message: ServerMessage) => void = () => {};
     push = (message) => listener(message);
@@ -139,7 +142,8 @@ beforeEach(() => {
             }
             opened.push(id);
         },
-        notice: (message) => notices.push(message)
+        notice: (message) => notices.push(message),
+        announce: (notification, context) => announced.push({ id: notification.id, centreOpen: context.centreOpen })
     });
 });
 
@@ -392,6 +396,122 @@ describe("acting on one", () => {
 
         expect(notices).toHaveLength(1);
         expect(opened).toEqual([]);
+    });
+});
+
+/**
+ * Saying it out loud (ADR 0151).
+ *
+ * The store's part is small and is the part that goes wrong: *which* arrivals are worth announcing.
+ * A pushed frame is news; a page fetched after a reconnect is a list, and announcing every row in it
+ * would say an hour's notifications at once, all of them stamped with the moment the socket came
+ * back.
+ */
+describe("announcing an arrival", () => {
+    it("announces a pushed notification, with the centre's state", async () => {
+        await store.ensureLoaded();
+
+        push(notification(1));
+
+        expect(announced).toEqual([{ id: first, centreOpen: false }]);
+    });
+
+    it("says whether the list was open in front of somebody", async () => {
+        await store.ensureLoaded();
+        store.centreOpen.value = true;
+
+        push(notification(1));
+
+        expect(announced).toEqual([{ id: first, centreOpen: true }]);
+    });
+
+    /** A re-raise *is* the same thing said again (§9), which is exactly what deserves saying again. */
+    it("announces a row the server re-raised", async () => {
+        api.pages = [page([note({ readAt: "2026-08-12T10:30:00.000Z" })], 0)];
+        await store.ensureLoaded();
+
+        push(notification(1, { count: 2, updatedAt: "2026-08-12T12:00:00.000Z" }));
+
+        expect(announced).toEqual([{ id: first, centreOpen: false }]);
+    });
+
+    it("stays quiet about one that arrives already read", async () => {
+        await store.ensureLoaded();
+
+        push(notification(0, { readAt: "2026-08-12T10:30:00.000Z" }));
+
+        // Read somewhere else before it got here: the server correcting the row, not news.
+        expect(announced).toEqual([]);
+        expect(store.notifications.value).toHaveLength(1);
+    });
+
+    it("stays quiet about the page it fetches when the socket comes back", async () => {
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+        expect(announced).toEqual([]);
+
+        api.pages = [page([note({ id: second, createdAt: "2026-08-12T12:00:00.000Z" })], 2)];
+        connectionState.value = "reconnecting";
+        await nextTick();
+        connectionState.value = "open";
+        await nextTick();
+        await nextTick();
+
+        expect(store.notifications.value.map((item) => item.id)).toEqual([second]);
+        expect(announced).toEqual([]);
+    });
+});
+
+/**
+ * Opening one from outside the list — a click on the desktop app's toast (ADR 0151).
+ *
+ * Three cases, and the two that are not the happy one are the ones worth having: an id this tab has
+ * never held (a reload since the toast was drawn) and no id at all (the app's collapsed "several
+ * arrived at once"). Both end in the centre, because that is the honest answer to "show me".
+ */
+describe("activating one by id", () => {
+    it("opens what a held row is about", async () => {
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+        store.centreOpen.value = true;
+
+        await store.activate(first);
+
+        expect(opened).toEqual([containerId]);
+        expect(api.readCalls).toEqual([{ ids: [first] }]);
+        expect(store.centreOpen.value).toBe(false);
+    });
+
+    it("fetches once for an id it does not hold, and opens it", async () => {
+        api.pages = [page([], 0), page([note()], 1)];
+        await store.ensureLoaded();
+
+        await store.activate(first);
+
+        expect(api.listCalls).toHaveLength(2);
+        expect(opened).toEqual([containerId]);
+    });
+
+    it("opens the centre when the row cannot be placed at all", async () => {
+        api.pages = [page([], 0)];
+        await store.ensureLoaded();
+
+        await store.activate(second);
+
+        expect(opened).toEqual([]);
+        expect(store.centreOpen.value).toBe(true);
+    });
+
+    /** The collapsed toast carries no id on purpose: it stands for several rows, not for one. */
+    it("opens the centre for the app's collapsed toast, without asking the server", async () => {
+        api.pages = [page([note()], 1)];
+        await store.ensureLoaded();
+
+        await store.activate("");
+
+        expect(api.listCalls).toHaveLength(1);
+        expect(opened).toEqual([]);
+        expect(store.centreOpen.value).toBe(true);
     });
 });
 

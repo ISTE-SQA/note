@@ -104,7 +104,7 @@ const box = {
 export const bridgeScript = `
     window.note = {
         desktop: true,
-        contract: 3,
+        contract: 4,
         platform: "linux",
         configure: async () => ({ ok: true }),
         offline: async () => ({
@@ -136,7 +136,12 @@ export const bridgeScript = `
         survival: async () => ({ ok: true }),
         vpn: async () => ({ ok: true }),
         onVpnChanged: () => () => {},
-        info: async () => ({ contract: 3, version: window.__noteAppVersion ?? "9.9.9" }),
+        info: async () => ({ contract: 4, version: window.__noteAppVersion ?? "9.9.9" }),
+        // The operating system's notifications (ADR 0151). There is no main process here to draw
+        // one, and "this machine cannot" is the answer the shell is built to accept — it logs a line
+        // and leaves the row in the centre, which is what this suite is about.
+        notify: async () => ({ shown: false, reason: "unsupported" }),
+        onNotificationActivated: () => () => {},
         // Wired to the real gateway through a function the spec exposes, because the shell's whole
         // question here is what the *app* says about its own socket. Polled rather than pushed: there
         // is no IPC in this harness, and what is under test is the shell's use of the answer.

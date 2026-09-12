@@ -190,3 +190,4 @@ Nothing outstanding.
 | [0148](0148-the-row-arrives-before-the-nudge.md)                           | The row arrives before the nudge                                                                         | accepted   |
 | [0149](0149-a-broken-round-is-asked-for-again.md)                          | A broken round is asked for again                                                                        | superseded |
 | [0150](0150-the-gateway-was-fixed-so-the-retry-goes.md)                    | The gateway was fixed, so the retry goes                                                                 | accepted   |
+| [0151](0151-a-notification-reaches-the-operating-system.md)                | A notification reaches the operating system                                                              | accepted   |

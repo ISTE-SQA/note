@@ -1,4 +1,5 @@
 import { connection, type ConnectionState } from "@/lib/connection";
+import { announceNotification } from "@/lib/desktop-notifications";
 import { logger } from "@/lib/logger";
 import { api, authStatus } from "@/state/auth";
 import type {
@@ -50,6 +51,19 @@ export interface NotificationStoreOptions {
     /** What "open what this is about" means. The shell passes `openContainer`. */
     open?: (containerId: string) => Promise<void>;
     notice?: NotificationNotice;
+    /**
+     * Told about every notification that *arrives* — a new row, or one the server re-raised — so that
+     * something outside the centre can say it out loud. The desktop app's native notifications are
+     * the one implementation (ADR 0151); the shell passes `announceNotification`.
+     *
+     * Only the pushed path calls it. A refetch after a reconnect replaces the list without coming
+     * through here, which is what keeps a socket that has been down for an hour from announcing every
+     * row it missed as though it had just happened.
+     *
+     * `centreOpen` is passed rather than read, because whether the list is in front of somebody is
+     * the store's own state and the decision about what to do with that belongs to the announcer.
+     */
+    announce?: (notification: Notification, context: { centreOpen: boolean }) => void;
     pageSize?: number;
     /**
      * Whether there is anybody to load notifications for. The centre lives beside the other global
@@ -76,6 +90,11 @@ export interface NotificationStore {
     clearAll(): Promise<void>;
     /** Opens what a notification is about, marks it read and closes the centre. */
     openNotification(notification: Notification): Promise<void>;
+    /**
+     * The same, by id, for something outside the shell that holds one — a click on the desktop app's
+     * native notification (ADR 0151). An id this tab cannot place opens the centre instead.
+     */
+    activate(id: string): Promise<void>;
     runAction(notification: Notification, action: NotificationAction): Promise<void>;
     ensureMutesLoaded(): Promise<void>;
     setMuted(source: string, kind: string, muted: boolean): Promise<void>;
@@ -185,6 +204,12 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
     function receive(notification: Notification, unreadCount: number): void {
         items.value = [...items.value.filter((item) => item.id !== notification.id), notification].sort(byNewest);
         unread.value = unreadCount;
+        if (notification.readAt === null) {
+            // A re-raise announces again, because that is what a re-raise *is* (§9): the same thing
+            // said a second time, marked unread again. One that arrives already read is a row the
+            // server is correcting, not news.
+            options.announce?.(notification, { centreOpen: centreOpen.value });
+        }
     }
 
     /** Applies a read to the rows we hold. The count always comes from the server, never from here. */
@@ -294,6 +319,32 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
             // the grant that made it readable withdrawn. Either way this is a message, not a crash.
             report("That container is no longer available", error);
         }
+    }
+
+    /**
+     * A notification clicked somewhere that is not this list — the desktop app's toast (ADR 0151).
+     *
+     * The row is almost always held: the toast exists because the frame that created it arrived here
+     * a moment earlier. Almost, and not always — a reload, or a reconnect that trimmed the list past
+     * it, and the app's collapsed "several arrived at once" toast, which carries no id on purpose. All
+     * three end in the centre being opened, which is the honest answer to "show me": the list is
+     * right there and the row is in it.
+     */
+    async function activate(id: string): Promise<void> {
+        const find = (): Notification | undefined => items.value.find((item) => item.id === id);
+        let held = find();
+        if (!held && id !== "" && enabled()) {
+            // Worth one fetch before giving up on it: this is a person asking to be taken somewhere,
+            // and the page they are asking about is the first one.
+            await refresh();
+            held = find();
+        }
+        if (held) {
+            await openNotification(held);
+            return;
+        }
+        centreOpen.value = true;
+        await ensureLoaded();
     }
 
     /**
@@ -427,6 +478,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         dismiss,
         clearAll,
         openNotification,
+        activate,
         runAction,
         ensureMutesLoaded,
         setMuted,
@@ -452,6 +504,7 @@ const store = createNotificationStore({
     subscribe: (listener) => connection.on(listener),
     connectionState: connection.state,
     enabled: () => authStatus.value === "authenticated",
+    announce: (notification, context) => announceNotification(notification, context),
     async open(containerId: string): Promise<void> {
         // Imported at the point of use rather than at the top of the file: `navigate` pulls in the
         // router, whose history object needs a `window` at module scope, and this module is unit
@@ -501,6 +554,17 @@ export function clearAll(): Promise<void> {
 
 export function openNotification(notification: Notification): Promise<void> {
     return store.openNotification(notification);
+}
+
+/**
+ * Opens the notification with this id, for the desktop app's native toast (ADR 0151).
+ *
+ * `watchNativeNotifications` in `ShellView` is the one caller. An id this tab cannot place — a
+ * reload, or the app's collapsed "several arrived at once" toast, which carries none — opens the
+ * centre instead.
+ */
+export function activateNotification(id: string): Promise<void> {
+    return store.activate(id);
 }
 
 export function runAction(notification: Notification, action: NotificationAction): Promise<void> {

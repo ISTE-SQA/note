@@ -13,6 +13,8 @@ import { ensurePluginsLoaded } from "@/state/plugins";
 import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
 import { watchReachability } from "@/state/probe";
 import { watchDesktopServer } from "@/lib/desktop-server";
+import { watchNativeNotifications } from "@/lib/desktop-notifications";
+import { activateNotification } from "@/state/notifications";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import {
     paneAreaWidth,
@@ -42,6 +44,8 @@ const router = useRouter();
 /** Stops the reachability probe when this view goes away. See `state/probe.ts`. */
 let stopProbing: (() => void) | undefined;
 let stopWatchingServer: (() => void) | undefined;
+/** Clicks on the desktop app's native notifications (ADR 0151). Nothing at all in a browser. */
+let stopWatchingNotifications: (() => void) | undefined;
 
 onMounted(() => {
     void connection.connect();
@@ -58,6 +62,7 @@ onMounted(() => {
     // nothing — the socket can be perfectly alive while the rest of the machine reaches nothing.
     stopProbing = watchReachability();
     stopWatchingServer = watchDesktopServer();
+    stopWatchingNotifications = watchNativeNotifications((id) => void activateNotification(id));
     void openDeepLink();
 });
 
@@ -65,6 +70,7 @@ onBeforeUnmount(() => {
     connection.close();
     stopProbing?.();
     stopWatchingServer?.();
+    stopWatchingNotifications?.();
 });
 
 /**

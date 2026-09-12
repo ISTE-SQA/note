@@ -24,6 +24,13 @@
  * is refused in favour of the build it shipped with, with a line in settings saying so. Lowering the
  * number instead would have done the opposite — the comparison is "needs more than I have".
  *
+ * **The app is on 4, and this is still 3, deliberately** (ADR 0151). 4 added the operating system's
+ * notifications to the bridge, and the shell reaches for them with `typeof note.notify === "function"`
+ * rather than by asking for the number. Raising it would refuse *this whole shell* to every 1.0.x app
+ * installed today — they would keep their bundled build and stop receiving every other change from
+ * the server — in exchange for a toast. So the rule at the top has a companion: raise it when the
+ * shell cannot work without the new thing, and feature-detect when it can.
+ *
  * It lives *here*, in `src/`, rather than beside the plugin that emits it, because the shell imports
  * it too — and the plugin's module is a build-time one that reads the output directory off the disk.
  * While the number lived there, importing it from a component pulled `node:crypto`, `node:fs` and

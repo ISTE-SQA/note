@@ -69,8 +69,12 @@ import type { Session } from "./session.js";
  * asks for 3, so an old app never loads it — it keeps its own build and says a new installer is
  * available, which is what makes it safe for the shell to have dropped the branches that carried
  * those apps' missing IPC fields.
+ *
+ * **4 is the operating system's notifications** (ADR 0151): `notify` and `onNotificationActivated`.
+ * The client's `shellNativeContract` stays at 3 and feature-detects them instead of asking for 4 —
+ * raising the floor would refuse this shell to every app installed today, to deliver a toast.
  */
-export const nativeContract = 3;
+export const nativeContract = 4;
 
 /** Bytes and the type they should be served as. */
 interface Answer {

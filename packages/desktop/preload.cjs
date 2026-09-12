@@ -21,8 +21,12 @@ const { contextBridge, ipcRenderer } = require("electron");
  *
  * 3 is the 1.0.0 floor (ADR 0130): every 0.x app declared 2 or less, so a 1.0.0 shell asking for 3
  * is refused by all of them and they keep running the build they shipped with.
+ *
+ * 4 adds `notify` and `onNotificationActivated`. The shell still asks for 3 and feature-detects
+ * these two, on purpose: raising the floor would refuse this shell to every 1.0.x app installed
+ * today, and what those apps lose by not having them is a toast, not a working product.
  */
-const contract = 3;
+const contract = 4;
 
 contextBridge.exposeInMainWorld("note", {
     /** Present only in the desktop app; a shell feature-detects on this and nothing else. */
@@ -79,6 +83,30 @@ contextBridge.exposeInMainWorld("note", {
         const wrapped = () => listener();
         ipcRenderer.on("note:vpn-changed", wrapped);
         return () => ipcRenderer.off("note:vpn-changed", wrapped);
+    },
+
+    /**
+     * Says something through the operating system's notifications (ADR 0151).
+     *
+     * The page decides whether anything should be said — it holds the row and knows whether somebody
+     * is already looking at the centre — and this is the hop it cannot make itself: a toast that
+     * survives the window being behind another application, and a click that raises it again.
+     *
+     * Resolves `{shown: true}` or `{shown: false, reason}`, where `unsupported` is a machine with no
+     * notification service rather than a failure.
+     */
+    notify: (notification) => ipcRenderer.invoke("note:notify", notification),
+
+    /**
+     * Runs `listener` with the id of a notification whose toast was clicked. Returns an unsubscribe.
+     *
+     * The window has already been raised by the time this arrives: a click on a toast is a request to
+     * look at something, and the shell cannot raise itself.
+     */
+    onNotificationActivated: (listener) => {
+        const wrapped = (_event, id) => listener(String(id ?? ""));
+        ipcRenderer.on("note:notification-activated", wrapped);
+        return () => ipcRenderer.off("note:notification-activated", wrapped);
     },
 
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */

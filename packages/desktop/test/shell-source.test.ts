@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { Session } from "../src/session.js";
 import { nativeContract, ShellSource } from "../src/shell-source.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Which shell the window gets: the server's, the cached one, or the one in the installer — and the
@@ -125,7 +125,7 @@ beforeEach(async () => {
     const address = upstream.address();
     upstreamUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 
-    dir = mkdtempSync(join(tmpdir(), "note-shell-"));
+    dir = tempDir("note-shell-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html><title>bundled shell</title>");
     session = new Session(join(dir, "session.json"), box, log);

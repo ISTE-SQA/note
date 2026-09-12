@@ -1,5 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Container } from "@note/protocol";
@@ -11,6 +9,7 @@ import { Projection } from "../src/store/projection.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { Session } from "../src/session.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Reading a listing out of rows, the way the server reads one out of its own (ADR 0061).
@@ -60,7 +59,7 @@ let projection: Projection;
 let model: ContainerModel;
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-model-"));
+    dir = tempDir("note-model-");
     const session = new Session(join(dir, "session.json"), box, log);
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);

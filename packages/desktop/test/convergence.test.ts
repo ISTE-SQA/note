@@ -1,5 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContainerTree } from "@note/container-model";
 import { LoroDoc } from "loro-crdt";
@@ -9,6 +7,7 @@ import { Session } from "../src/session.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Does the offline half **converge** (ADR 0042, 0046)?
@@ -36,7 +35,7 @@ let stores = 0;
 let opened: LocalStore[] = [];
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-convergence-"));
+    dir = tempDir("note-convergence-");
     port = await reservePort();
     stores = 0;
     opened = [];

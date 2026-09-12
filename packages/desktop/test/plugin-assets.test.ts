@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
@@ -11,6 +10,7 @@ import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { PluginAssets, type PluginCopyProgress } from "../src/store/plugin-assets.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The plugins' own code, copied before anything needs it (ADR 0105).
@@ -156,7 +156,7 @@ beforeEach(async () => {
     const address = upstream!.address();
     upstreamUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 
-    dir = mkdtempSync(join(tmpdir(), "note-plugin-assets-"));
+    dir = tempDir("note-plugin-assets-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html><title>bundled</title>");
 

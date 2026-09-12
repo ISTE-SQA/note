@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,6 +13,7 @@ import { Snapshots, snapshotVersion, UnreadableSnapshot, type StoredContainer } 
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { restore } from "../src/sync/restore.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The copy as something to survive on (ADR 0045, ADR 0120).
@@ -87,7 +87,7 @@ const asListed = (item: Record<string, unknown>): Record<string, unknown> => ({
 });
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-survival-"));
+    dir = tempDir("note-survival-");
     session = new Session(join(dir, "session.json"), box, log);
     session.setServerUrl("https://note.example.org");
     session.rememberUser({
@@ -320,7 +320,7 @@ describe("taking a snapshot's documents in", () => {
         await snapshots.write(out);
 
         // A machine with nothing on it: the snapshot directory and an empty copy.
-        const fresh = mkdtempSync(join(tmpdir(), "note-fresh-"));
+        const fresh = tempDir("note-fresh-");
         const other = new Session(join(fresh, "session.json"), box, log);
         const sealer = loadKey(box, other.storeKey(), (value) => other.rememberStoreKey(value))!;
         const store_ = new LocalStore(join(fresh, "store.sqlite"), sealer, log);

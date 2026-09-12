@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ContainerTree } from "@note/container-model";
 import { LoroDoc } from "loro-crdt";
@@ -18,6 +17,7 @@ import { Outbox } from "../src/store/outbox.js";
 import { LocalStore } from "../src/store/store.js";
 import { Courier } from "../src/sync/courier.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Making, renaming, moving and deleting a container with no server (ADR 0046).
@@ -76,7 +76,7 @@ async function reservePort(): Promise<number> {
 }
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-structure-"));
+    dir = tempDir("note-structure-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 

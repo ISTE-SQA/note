@@ -1,6 +1,5 @@
 import { createServer, type Server, type Socket } from "node:net";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
@@ -8,6 +7,7 @@ import { Session } from "../src/session.js";
 import { socksConnect } from "../src/vpn/socks.js";
 import { Tunnel, VpnRoute } from "../src/vpn/tunnel.js";
 import { buildTarget } from "../src/vpn/binary.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The app's half of the VPN (ADR 0048).
@@ -35,7 +35,7 @@ function box(available = true) {
     };
 }
 
-const fresh = (): string => join(mkdtempSync(join(tmpdir(), "note-vpn-")), "session.json");
+const fresh = (): string => join(tempDir("note-vpn-"), "session.json");
 
 const closing: (Server | Tunnel | VpnRoute)[] = [];
 afterEach(() => {
@@ -194,7 +194,7 @@ describe("the VPN password", () => {
 
 /** A stand-in for `note-tunnel`: a script that says whatever the test needs it to say. */
 function helper(lines: string[], { exit = 0, wait = false } = {}): string {
-    const path = join(mkdtempSync(join(tmpdir(), "note-helper-")), "helper.mjs");
+    const path = join(tempDir("note-helper-"), "helper.mjs");
     writeFileSync(
         path,
         `${lines.map((line) => `process.stdout.write(${JSON.stringify(`${line}\n`)});`).join("\n")}
@@ -385,7 +385,7 @@ describe("the helper itself", () => {
  * with a shell, the shortest thing that satisfies both is a one-line script.
  */
 function nodeWrapper(script: string): string {
-    const path = join(mkdtempSync(join(tmpdir(), "note-wrap-")), "wrapper.sh");
+    const path = join(tempDir("note-wrap-"), "wrapper.sh");
     writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
     return path;
 }

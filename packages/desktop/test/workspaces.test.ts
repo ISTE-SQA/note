@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ViewGroup } from "@note/protocol";
@@ -12,6 +11,7 @@ import { loadKey } from "../src/store/crypto.js";
 import { Outbox } from "../src/store/outbox.js";
 import { LocalStore } from "../src/store/store.js";
 import { Courier } from "../src/sync/courier.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Opening and closing a **saved workspace** with no server (ADR 0008, 0019, 0043).
@@ -105,7 +105,7 @@ async function startServer(): Promise<void> {
 }
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-workspaces-"));
+    dir = tempDir("note-workspaces-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 

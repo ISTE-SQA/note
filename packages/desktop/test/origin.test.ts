@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
@@ -8,6 +7,7 @@ import type { SetupDefaults } from "../src/setup-page.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The loopback origin, against a stub Note server.
@@ -95,7 +95,7 @@ beforeAll(async () => {
     const address = upstream.address();
     upstreamUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 
-    dir = mkdtempSync(join(tmpdir(), "note-desktop-"));
+    dir = tempDir("note-desktop-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html><title>bundled</title>");
 

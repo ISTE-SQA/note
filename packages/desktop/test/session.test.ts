@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { Session } from "../src/session.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The session store. The behaviour worth pinning is what it refuses to do: keep a token it cannot
@@ -26,7 +26,7 @@ function box(available = true) {
     };
 }
 
-const fresh = (): string => join(mkdtempSync(join(tmpdir(), "note-session-")), "session.json");
+const fresh = (): string => join(tempDir("note-session-"), "session.json");
 
 /** A whole user, because a whole user is what the server answers a sign-in with. */
 const user = {

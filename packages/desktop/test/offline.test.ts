@@ -1,7 +1,6 @@
 import { refreshCookieName } from "@note/protocol";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/logger.js";
@@ -10,6 +9,7 @@ import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { Sealer, loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Reading with no server (ADR 0041).
@@ -115,7 +115,7 @@ async function startUpstream(): Promise<void> {
 beforeEach(async () => {
     answering = true;
     await startUpstream();
-    dir = mkdtempSync(join(tmpdir(), "note-offline-"));
+    dir = tempDir("note-offline-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html><title>bundled</title>");
 

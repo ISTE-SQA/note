@@ -1,10 +1,8 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ContainerTree } from "@note/container-model";
 import { LoroDoc } from "loro-crdt";
 import { describe, expect, it } from "vitest";
 import { App, FakeServer, Win, delay, reservePort, until } from "./harness/peers.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The same question as `convergence.test.ts`, asked by something that does not know the answer.
@@ -68,7 +66,7 @@ async function walk(seed: number, steps: number): Promise<void> {
     const next = random(seed);
     const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!;
 
-    const dir = mkdtempSync(join(tmpdir(), `note-walk-${seed}-`));
+    const dir = tempDir(`note-walk-${seed}-`);
     const port = await reservePort();
     const world: World = {
         app: await App.launch(dir, `http://127.0.0.1:${port}`),
@@ -383,8 +381,8 @@ async function structuralWalk(seed: number, steps: number): Promise<void> {
     const tree = seedTree();
     server.doc(rootId, "tree").import(tree.export({ mode: "snapshot" }));
     const machines = [
-        await App.launch(mkdtempSync(join(tmpdir(), `note-tree-a-${seed}-`)), url, true),
-        await App.launch(mkdtempSync(join(tmpdir(), `note-tree-b-${seed}-`)), url, true)
+        await App.launch(tempDir(`note-tree-a-${seed}-`), url, true),
+        await App.launch(tempDir(`note-tree-b-${seed}-`), url, true)
     ];
     const windows: (Win | undefined)[] = [undefined, undefined];
     const created = new Set<string>();

@@ -1,7 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer, type Server as TcpServer, type Socket as TcpSocket } from "node:net";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { WebSocket, WebSocketServer } from "ws";
@@ -16,6 +15,7 @@ import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { SyncGateway } from "../src/sync/gateway.js";
 import type { Container } from "@note/protocol";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Editing with no server, and what happens when one comes back (ADR 0042).
@@ -238,7 +238,7 @@ async function until(condition: () => boolean, what: string, timeoutMs = 15_000)
 }
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-sync-"));
+    dir = tempDir("note-sync-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 

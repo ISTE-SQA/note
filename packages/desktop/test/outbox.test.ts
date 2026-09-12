@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
@@ -11,6 +10,7 @@ import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { Outbox } from "../src/store/outbox.js";
 import { Courier } from "../src/sync/courier.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The outbox (ADR 0043): pressing Send with no network.
@@ -82,7 +82,7 @@ async function reservePort(): Promise<number> {
 
 beforeEach(async () => {
     answer = 200;
-    dir = mkdtempSync(join(tmpdir(), "note-outbox-"));
+    dir = tempDir("note-outbox-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 

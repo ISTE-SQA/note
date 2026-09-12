@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,6 +13,7 @@ import { Projection } from "../src/store/projection.js";
 import { LocalSearch } from "../src/store/search.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Finding something with no server (ADR 0044, as amended by ADR 0061).
@@ -85,7 +85,7 @@ let running: RunningOrigin;
 let upstream: Server;
 
 beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-search-"));
+    dir = tempDir("note-search-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 
@@ -321,7 +321,7 @@ describe("searching with no server", () => {
  */
 describe("across a restart", () => {
     it("comes back from its checkpoint, with no harvest", async () => {
-        const restartDir = mkdtempSync(join(tmpdir(), "note-search-restart-"));
+        const restartDir = tempDir("note-search-restart-");
         const restartSession = new Session(join(restartDir, "session.json"), box, log);
         const sealer = loadKey(box, restartSession.storeKey(), (value) => restartSession.rememberStoreKey(value))!;
         const restartStore = new LocalStore(join(restartDir, "store.sqlite"), sealer, log);
@@ -357,7 +357,7 @@ describe("across a restart", () => {
      * during the boot queues rather than throwing.
      */
     it("answers a search that arrives while it is still opening", async () => {
-        const raceDir = mkdtempSync(join(tmpdir(), "note-search-race-"));
+        const raceDir = tempDir("note-search-race-");
         const raceSession = new Session(join(raceDir, "session.json"), box, log);
         const sealer = loadKey(box, raceSession.storeKey(), (value) => raceSession.rememberStoreKey(value))!;
         const database = new LocalDatabase(join(raceDir, "index.pglite"), sealer, log);
@@ -372,7 +372,7 @@ describe("across a restart", () => {
     });
 
     it("starts again rather than guessing when the checkpoint will not open", async () => {
-        const brokenDir = mkdtempSync(join(tmpdir(), "note-search-broken-"));
+        const brokenDir = tempDir("note-search-broken-");
         const brokenSession = new Session(join(brokenDir, "session.json"), box, log);
         const sealer = loadKey(box, brokenSession.storeKey(), (value) => brokenSession.rememberStoreKey(value))!;
         const file = join(brokenDir, "index.pglite");

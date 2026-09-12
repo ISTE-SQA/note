@@ -1,5 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +9,7 @@ import { Projection } from "../src/store/projection.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { Session } from "../src/session.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * What the projection keeps, and **how completely** (ADR 0061, as widened for the read path).
@@ -65,7 +64,7 @@ let documents: LocalDocuments;
 let projection: Projection;
 
 beforeEach(async () => {
-    dir = mkdtempSync(join(tmpdir(), "note-projection-"));
+    dir = tempDir("note-projection-");
     const session = new Session(join(dir, "session.json"), box, log);
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);

@@ -1,6 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Container } from "@note/protocol";
@@ -14,6 +13,7 @@ import { ContainerModel } from "../src/store/model.js";
 import { Projection } from "../src/store/projection.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * The questions the copy could never answer, asked of the copy (ADR 0061).
@@ -119,7 +119,7 @@ beforeEach(async () => {
     const address = upstream.address();
     const upstreamUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 
-    dir = mkdtempSync(join(tmpdir(), "note-offline-model-"));
+    dir = tempDir("note-offline-model-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
 

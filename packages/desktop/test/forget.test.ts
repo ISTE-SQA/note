@@ -1,11 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { forgetContainer } from "../src/store/forget.js";
+import { tempDir } from "./harness/tmp.js";
 
 /**
  * Dropping a container from the local copy, against a real store rather than a fake one.
@@ -40,7 +39,7 @@ let dir: string;
 const body = (text: string) => ({ status: 200, contentType: "application/json", body: Buffer.from(text) });
 
 beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "note-forget-"));
+    dir = tempDir("note-forget-");
     let held: string | undefined;
     const sealer = loadKey(box, undefined, (value) => (held = value))!;
     expect(held).toBeTruthy();

@@ -13,7 +13,10 @@
 # per image and a single token for all twelve is not a thing that exists.
 set -euo pipefail
 
-eval "$(jq -r '@sh "REGISTRY=\(.registry) REPO=\(.repo) TAG=\(.tag) IMAGES=\(.images) USERNAME=\(.username) TOKEN=\(.token)"')"
+# `tr -d '\r'` after every `jq -r`: a native `jq.exe` run from Git Bash ends its lines in CRLF, so the
+# eval below would hand every variable a trailing carriage return and the bearer token would carry
+# one into the Authorization header — a 401 that reads exactly like a credential without access.
+eval "$(jq -r '@sh "REGISTRY=\(.registry) REPO=\(.repo) TAG=\(.tag) IMAGES=\(.images) USERNAME=\(.username) TOKEN=\(.token)"' | tr -d '\r')"
 
 for tool in curl jq; do
     command -v "$tool" >/dev/null || {
@@ -57,7 +60,7 @@ for image in "${images[@]}"; do
         --get "$realm" \
         --data-urlencode "service=${service}" \
         --data-urlencode "scope=repository:${repository}:pull" |
-        jq -r '.token // .access_token // empty')"
+        jq -r '.token // .access_token // empty' | tr -d '\r')"
 
     if [ -z "$token" ]; then
         echo "${REGISTRY} refused a pull token for ${repository}." >&2

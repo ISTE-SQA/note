@@ -68,6 +68,16 @@ gateway_class_name = "traefik"
 # self-signed certificate is enough to avoid that. See the README.
 # tls_secret_name = "note-tls"
 
+# Have cert-manager issue that Secret rather than bringing your own. With `public_host` set to an
+# address, the certificate carries it as an IP SAN.
+# tls_cluster_issuer = "internal-ca-issuer"
+
+# A cluster whose load balancer is MetalLB: the address and pool the Gateway's Service asks for. The
+# plan refuses an address any other Service holds, and the address the kubeconfig reaches the API
+# server at — on a cluster that publishes its API server from the same pool, those are one digit apart.
+# gateway_load_balancer_ip = "192.0.2.10"
+# gateway_address_pool     = "external"
+
 # The Gateway's listener ports. 80/443 everywhere except k3s and k3d, whose bundled Traefik runs its
 # entryPoints on 8000/8443 and refuses a listener on any other port — the Gateway then never reaches
 # Accepted and the host does not answer. See the README.

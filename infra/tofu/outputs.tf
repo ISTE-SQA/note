@@ -30,6 +30,7 @@ output "gateway" {
     class      = var.gateway_class_name
     created    = var.create_gateway
     tls_secret = var.tls_secret_name
+    address    = var.gateway_load_balancer_ip
     listeners  = var.tls_secret_name != "" ? "http:${var.gateway_http_port}, https:${var.gateway_https_port}" : "http:${var.gateway_http_port}"
   }
 }

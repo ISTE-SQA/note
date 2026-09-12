@@ -9,6 +9,8 @@ packages/**/dist
 packages/client/dist
 .env
 .env.local
+# The LLM gateway key a deployment is handed, kept beside the checkout rather than in it.
+/key.txt
 *.log
 .vite
 coverage

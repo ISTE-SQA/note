@@ -322,6 +322,62 @@ at a Gateway that already exists; the routes attach by reference, and whether th
 Gateway owner's decision (`allowedRoutes`), which is the whole point of the split. The HTTP→HTTPS
 redirect is then theirs to make too, and this configuration does not add one.
 
+### NGINX Gateway Fabric behind MetalLB (a kubespray cluster)
+
+The production instance on cluster6 runs here, and none of the k3s advice above applies to it:
+`gateway_class_name = "nginx"`, the listeners stay on 80 and 443, and `pod_cidr` is the
+kubeadm `podSubnet` (`10.233.64.0/18` on kubespray, not `10.42.0.0/16`). NGF creates a data-plane
+Deployment and a `LoadBalancer` Service **per Gateway** (`note-nginx`), so there is nothing shared to
+collide with.
+
+**The address.** `gateway_load_balancer_ip` and `gateway_address_pool` go onto that Service through
+the Gateway's standard `infrastructure.annotations`, as `metallb.universe.tf/loadBalancerIPs` and
+`metallb.universe.tf/address-pool` — measured to reach the Service on NGF 2.6.6. The annotation and
+never `spec.loadBalancerIP` as well: MetalLB refuses a Service carrying both. A pool with
+`autoAssign: false` still hands out an address that is asked for by name, which is the only way this
+Service gets one from it.
+
+**The mistake the plan now refuses.** cluster6 publishes its API server as a LoadBalancer Service from
+the same two-address pool, so the Gateway's address and the control plane's are one digit apart, and
+MetalLB will announce one address for two Services. `gateway.tf` reads every Service in every
+namespace and fails the plan, naming the holder, if the address is held in any of the four places an
+address can be — plus, separately, if it is the host the kubeconfig reaches the API server at. Both
+checks were proved against the live cluster: `.213` fails twice (the kubeconfig, and
+`kube-system/kube-apiserver-svc`), and `10.0.106.1` fails as held by `ingress-nginx/ingress-nginx`.
+The first version of the scan passed that second case: `kubernetes_resources` with no namespace reads
+`default` only, so it saw one Service and waved everything through. It is one read per namespace now.
+
+**Two nginx defaults that would have broken the application, and one feature it lacks.**
+
+- `client_max_body_size` is **1 MB**. Every upload above that would be a 413 from the gateway while
+  `MAX_UPLOAD_BYTES` said 256 MiB, so a `ClientSettingsPolicy` on the route sets the body limit to
+  the server's own, rounded up.
+- `proxy_read_timeout` is 60 seconds. A `ProxySettingsPolicy` raises read and send to an hour.
+- NGF does not implement HTTPRoute `timeouts`, so the `request = "0s"` above is left off the route on
+  this class; the policy is what stands in for it. Both policies report `Accepted`, and the route
+  reports `ClientSettingsPolicyAffected` and `ProxySettingsPolicyAffected`.
+
+A rule with no backend (`/api/internal`) answers **500** on NGF — a refusal, like Traefik's 503.
+
+### Serving on an address, with an internal CA
+
+`public_host` may be an IPv4 address, for an instance with no DNS name yet. The Gateway API's
+`Hostname` type refuses an IP, so the listeners and routes then carry no hostname at all.
+`tls_cluster_issuer` has cert-manager issue `tls_secret_name`, with the address as an IP SAN.
+
+What an internal CA costs, all of it on the client side:
+
+- **Browsers and the desktop app** need the CA in the machine's trust store — on Windows,
+  `certutil -addstore -f Root cluster6-internal-ca.crt` (Electron uses the OS store there). Until then
+  the shell does not load.
+- **Windows `curl` fails even with `--cacert`**, as `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`: schannel
+  insists on a revocation check an internal CA has no CRL for. `--ssl-no-revoke` is the client-side
+  answer; the server is fine.
+- **Node** (`desktop:publish`) needs `NODE_EXTRA_CA_CERTS` pointing at the CA.
+- **Exports do not work.** The renderer's Chromium loads the shell through `public_origin` and does not
+  trust the CA (`net::ERR_CERT_AUTHORITY_INVALID`, above). A certificate from a public CA, or a
+  renderer image that trusts this one, is the fix; neither is in place.
+
 ### Why `/api/internal` is refused rather than allowlisted
 
 It used to be a Traefik `Middleware` with `ipAllowList: { sourceRange: [pod_cidr] }`, on the argument
@@ -437,6 +493,17 @@ its own, and the two drifted the moment a backend was added.
   projection for those types. Changing `namespace` now rebuilds nothing.
 - **rustfs answers 403 to an unauthenticated request**, so an httpGet probe reads a healthy server as
   a failure. Both probes ask whether the port answers at all.
+- **rustfs runs as uid 10001 and cannot write a root-owned volume.** k3s's local-path provisioner hands
+  out world-writable directories, so it never showed; on vSphere CSI the first pod died at start with
+  `[FATAL] Server runtime failed: Io error: Permission denied (os error 13)`, and the apply sat waiting
+  for its rollout. The pod's `fs_group = 10001` is what fixes it.
+- **Applying from Windows: a native `jq.exe` writes CRLF.** `image-digests.sh` took the carriage return
+  into every variable and into the bearer token, and the registry answered 401 — indistinguishable
+  from a credential without access. The script strips `\r` after every `jq -r` now.
+- **A registry token that authenticates can still have no access.** Decode the JWT from
+  `/jwt/auth?service=container_registry&scope=repository:<project>/server:pull`: `"access": []` means
+  the token's _account_ cannot read the project — Guest is not enough, Reporter is the minimum —
+  whatever username was sent. `docker login` succeeds with such a token, and the pull is `denied`.
 - **A `RUN rm` cannot shrink an image.** Deleting what an earlier `COPY` brought in writes a whiteout
   and leaves the bytes in the layer underneath — measured, the server did not lose a byte until the
   same `rm` moved up into the stage that builds the tree.

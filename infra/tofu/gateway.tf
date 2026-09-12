@@ -29,6 +29,18 @@ locals {
   gateway_namespace = var.gateway_namespace != "" ? var.gateway_namespace : local.namespace
   gateway_tls       = var.tls_secret_name != ""
 
+  # An instance with no DNS name yet is served on its address. The Gateway API's `Hostname` type
+  # refuses an IP outright, so for one the listeners and routes say nothing about the host at all and
+  # match whatever the request names — which, on a Gateway with an address of its own, is only ever
+  # that address.
+  public_host_is_ip = can(cidrhost("${var.public_host}/32", 0))
+  listener_hostname = local.public_host_is_ip ? {} : { hostname = var.public_host }
+  route_hostnames   = local.public_host_is_ip ? {} : { hostnames = [var.public_host] }
+
+  # NGINX Gateway Fabric's own policy objects, below. Keyed on the class name because they are its
+  # CRDs and exist on no other implementation.
+  nginx_gateway = var.gateway_class_name == "nginx"
+
   # Which listener the application's routes attach to.
   #
   # Naming it matters when both exist: an unqualified parentRef attaches to *every* listener whose
@@ -45,6 +57,102 @@ locals {
     },
     var.create_gateway ? { sectionName = local.gateway_tls ? "https" : "http" } : {}
   )
+
+  # Handed to whatever the implementation creates for this Gateway — the data plane's Service, on
+  # every implementation that makes one — through the standard `infrastructure.annotations`.
+  #
+  # The annotation and not `spec.loadBalancerIP`: MetalLB refuses a Service that carries both, and the
+  # field is deprecated.
+  gateway_infrastructure_annotations = merge(
+    var.gateway_load_balancer_ip != "" ? { "metallb.universe.tf/loadBalancerIPs" = var.gateway_load_balancer_ip } : {},
+    var.gateway_address_pool != "" ? { "metallb.universe.tf/address-pool" = var.gateway_address_pool } : {}
+  )
+}
+
+# ---------------------------------------------------------------------------------------------
+# The address, and the one mistake it must not repeat.
+#
+# On a cluster whose API server is published as a LoadBalancer Service out of the same two-address
+# pool the Gateway takes its address from, "the other address" is a single digit away from "the
+# control plane's address" — and MetalLB will happily announce one address from two Services, which
+# takes the API server off the network for everyone. So the plan reads every Service in the cluster
+# and refuses an address any of them already holds, in any of the four places an address can be held,
+# and separately refuses the host the kubeconfig itself talks to.
+#
+# This deployment's own namespace is left out, so that a second apply does not find its own Gateway.
+# ---------------------------------------------------------------------------------------------
+
+data "kubernetes_all_namespaces" "all" {
+  count = var.create_gateway && var.gateway_load_balancer_ip != "" ? 1 : 0
+}
+
+# One read per namespace, because `kubernetes_resources` with no namespace does not mean "all of
+# them" — it means `default`, and a scan written that way saw exactly one Service, `default/kubernetes`,
+# and waved through the address `ingress-nginx` was holding. Measured on cluster6 before this changed.
+data "kubernetes_resources" "services" {
+  for_each = toset(try(data.kubernetes_all_namespaces.all[0].namespaces, []))
+
+  api_version = "v1"
+  kind        = "Service"
+  namespace   = each.value
+}
+
+locals {
+  kubeconfig          = try(yamldecode(file(pathexpand(var.kubeconfig_path))), {})
+  kubeconfig_context  = var.kube_context != "" ? var.kube_context : try(local.kubeconfig["current-context"], "")
+  kubeconfig_cluster  = try([for c in local.kubeconfig.contexts : c.context.cluster if c.name == local.kubeconfig_context][0], "")
+  kubeconfig_server   = try([for c in local.kubeconfig.clusters : c.cluster.server if c.name == local.kubeconfig_cluster][0], "")
+  kubeconfig_api_host = try(regex("^https?://\\[?([^\\]/:]+)", local.kubeconfig_server)[0], "")
+
+  # Each test is wrapped whole in `try(…, false)`: a Service's fields are null rather than absent when
+  # unset (a ClusterIP Service has `status.loadBalancer.ingress = null`), and `try(x, [])` returns
+  # that null instead of the fallback, which then fails the iteration outside it.
+  gateway_ip_holders = var.gateway_load_balancer_ip == "" ? [] : [
+    for s in flatten([for ns, d in data.kubernetes_resources.services : d.objects]) :
+    "${s.metadata.namespace}/${s.metadata.name}"
+    if s.metadata.namespace != var.namespace && anytrue([
+      try(contains([for i in s.status.loadBalancer.ingress : i.ip], var.gateway_load_balancer_ip), false),
+      try(contains([for a in split(",", s.metadata.annotations["metallb.universe.tf/loadBalancerIPs"]) : trimspace(a)], var.gateway_load_balancer_ip), false),
+      try(contains([for a in split(",", s.metadata.annotations["metallb.io/loadBalancerIPs"]) : trimspace(a)], var.gateway_load_balancer_ip), false),
+      try(s.spec.loadBalancerIP == var.gateway_load_balancer_ip, false),
+      try(contains(s.spec.externalIPs, var.gateway_load_balancer_ip), false),
+    ])
+  ]
+}
+
+# ---------------------------------------------------------------------------------------------
+# The certificate, when cert-manager issues it.
+#
+# Optional: an operator who already has the Secret sets tls_secret_name alone. With an internal CA the
+# browser and the desktop app need that CA trusted on the machine they run on, and the export
+# renderer's Chromium does not trust it at all — see the README.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubectl_manifest" "tls_certificate" {
+  count = local.gateway_tls && var.tls_cluster_issuer != "" ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Certificate"
+    metadata = {
+      name      = var.tls_secret_name
+      namespace = local.gateway_namespace
+      labels    = local.labels
+    }
+    spec = merge(
+      {
+        secretName  = var.tls_secret_name
+        commonName  = var.public_host
+        duration    = "2160h"
+        renewBefore = "720h"
+        privateKey  = { algorithm = "ECDSA", size = 256, rotationPolicy = "Always" }
+        issuerRef   = { group = "cert-manager.io", kind = "ClusterIssuer", name = var.tls_cluster_issuer }
+      },
+      local.public_host_is_ip ? { ipAddresses = [var.public_host] } : { dnsNames = [var.public_host] }
+    )
+  })
+
+  wait = true
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -68,40 +176,62 @@ resource "kubectl_manifest" "gateway" {
       namespace = local.namespace
       labels    = local.labels
     }
-    spec = {
-      gatewayClassName = var.gateway_class_name
-      listeners = concat(
-        [
-          {
-            name     = "http"
-            protocol = "HTTP"
-            port     = var.gateway_http_port
-            hostname = var.public_host
-            # Same namespace only. Nothing outside this deployment has business publishing a path
-            # under Note's origin — a route attached here shares the origin the CSP trusts.
-            allowedRoutes = { namespaces = { from = "Same" } }
-          }
-        ],
-        local.gateway_tls ? [
-          {
-            name     = "https"
-            protocol = "HTTPS"
-            port     = var.gateway_https_port
-            hostname = var.public_host
-            tls = {
-              mode = "Terminate"
-              certificateRefs = [
-                { group = "", kind = "Secret", name = var.tls_secret_name }
-              ]
-            }
-            allowedRoutes = { namespaces = { from = "Same" } }
-          }
-        ] : []
-      )
-    }
+    spec = merge(
+      {
+        gatewayClassName = var.gateway_class_name
+        listeners = concat(
+          [
+            merge(
+              {
+                name     = "http"
+                protocol = "HTTP"
+                port     = var.gateway_http_port
+                # Same namespace only. Nothing outside this deployment has business publishing a
+                # path under Note's origin — a route attached here shares the origin the CSP trusts.
+                allowedRoutes = { namespaces = { from = "Same" } }
+              },
+              local.listener_hostname
+            )
+          ],
+          local.gateway_tls ? [
+            merge(
+              {
+                name     = "https"
+                protocol = "HTTPS"
+                port     = var.gateway_https_port
+                tls = {
+                  mode = "Terminate"
+                  certificateRefs = [
+                    { group = "", kind = "Secret", name = var.tls_secret_name }
+                  ]
+                }
+                allowedRoutes = { namespaces = { from = "Same" } }
+              },
+              local.listener_hostname
+            )
+          ] : []
+        )
+      },
+      length(local.gateway_infrastructure_annotations) > 0 ? {
+        infrastructure = { annotations = local.gateway_infrastructure_annotations }
+      } : {}
+    )
   })
 
   wait_for_rollout = false
+
+  lifecycle {
+    precondition {
+      condition     = var.gateway_load_balancer_ip == "" || var.gateway_load_balancer_ip != local.kubeconfig_api_host
+      error_message = "gateway_load_balancer_ip ${var.gateway_load_balancer_ip} is the address the kubeconfig reaches the API server at (${local.kubeconfig_server}). Giving it to the Gateway would take the control plane off the network."
+    }
+    precondition {
+      condition     = length(local.gateway_ip_holders) == 0
+      error_message = "gateway_load_balancer_ip ${var.gateway_load_balancer_ip} is already held by ${join(", ", local.gateway_ip_holders)}. Two Services announcing one address break both — pick a free one from the pool."
+    }
+  }
+
+  depends_on = [kubectl_manifest.tls_certificate]
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -121,39 +251,101 @@ resource "kubectl_manifest" "route" {
       namespace = local.namespace
       labels    = local.labels
     }
-    spec = {
-      parentRefs = [local.gateway_parent]
-      hostnames  = [var.public_host]
-      rules = [
-        {
-          matches = [{ path = { type = "PathPrefix", value = "/api" } }]
-
-          # `/api` carries both REST and the WebSocket upgrade, and the sync channel is held open for
-          # as long as the shell is on screen. `0s` is the spec's spelling of "no timeout"; this is
-          # what the two hour-long `proxy-*-timeout` annotations were for, and it is the whole of it.
-          timeouts = { request = "0s" }
-
-          backendRefs = [
+    spec = merge(
+      {
+        parentRefs = [local.gateway_parent]
+        rules = [
+          merge(
             {
-              name = kubernetes_service.server.metadata[0].name
-              port = 8080
-            }
-          ]
-        },
-        {
-          matches = [{ path = { type = "PathPrefix", value = "/" } }]
-          backendRefs = [
-            {
-              name = kubernetes_service.client.metadata[0].name
-              port = 80
-            }
-          ]
-        }
-      ]
-    }
+              matches = [{ path = { type = "PathPrefix", value = "/api" } }]
+
+              backendRefs = [
+                {
+                  name = kubernetes_service.server.metadata[0].name
+                  port = 8080
+                }
+              ]
+            },
+            # `/api` carries both REST and the WebSocket upgrade, and the sync channel is held open
+            # for as long as the shell is on screen. `0s` is the spec's spelling of "no timeout".
+            # NGINX Gateway Fabric does not implement HTTPRoute timeouts and marks a route that uses
+            # them as not accepted, so there the ProxySettingsPolicy below says the same thing.
+            local.nginx_gateway ? {} : { timeouts = { request = "0s" } }
+          ),
+          {
+            matches = [{ path = { type = "PathPrefix", value = "/" } }]
+            backendRefs = [
+              {
+                name = kubernetes_service.client.metadata[0].name
+                port = 80
+              }
+            ]
+          }
+        ]
+      },
+      local.route_hostnames
+    )
   })
 
   depends_on = [kubectl_manifest.gateway]
+}
+
+# ---------------------------------------------------------------------------------------------
+# NGINX Gateway Fabric: the request body, and how long a response may take.
+#
+# nginx's `client_max_body_size` defaults to 1 MB, so without this every upload over a megabyte is a
+# 413 from the gateway while `MAX_UPLOAD_BYTES` still says 256 MiB. The limit here is the server's
+# own, rounded up, so the server stays the one that decides and says why.
+#
+# `proxy_read_timeout` defaults to 60 seconds. The sync socket is kept warm by pings well inside
+# that, but a long request — an export being waited on, a large blob streaming out — is not, so an
+# hour stands in for the `0s` the route above cannot carry here.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubectl_manifest" "route_client_settings" {
+  count = local.nginx_gateway ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "gateway.nginx.org/v1alpha1"
+    kind       = "ClientSettingsPolicy"
+    metadata = {
+      name      = "note"
+      namespace = local.namespace
+      labels    = local.labels
+    }
+    spec = {
+      targetRef = { group = "gateway.networking.k8s.io", kind = "HTTPRoute", name = "note" }
+      body = {
+        maxSize = "${ceil(var.max_upload_bytes / 1048576)}m"
+        timeout = "300s"
+      }
+    }
+  })
+
+  depends_on = [kubectl_manifest.route]
+}
+
+resource "kubectl_manifest" "route_proxy_settings" {
+  count = local.nginx_gateway ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "gateway.nginx.org/v1alpha1"
+    kind       = "ProxySettingsPolicy"
+    metadata = {
+      name      = "note"
+      namespace = local.namespace
+      labels    = local.labels
+    }
+    spec = {
+      targetRefs = [{ group = "gateway.networking.k8s.io", kind = "HTTPRoute", name = "note" }]
+      timeout = {
+        read = "3600s"
+        send = "3600s"
+      }
+    }
+  })
+
+  depends_on = [kubectl_manifest.route]
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -177,23 +369,25 @@ resource "kubectl_manifest" "route_https_redirect" {
       namespace = local.namespace
       labels    = local.labels
     }
-    spec = {
-      parentRefs = [merge(local.gateway_parent, { sectionName = "http" })]
-      hostnames  = [var.public_host]
-      rules = [
-        {
-          filters = [
-            {
-              type = "RequestRedirect"
-              requestRedirect = {
-                scheme     = "https"
-                statusCode = 301
+    spec = merge(
+      {
+        parentRefs = [merge(local.gateway_parent, { sectionName = "http" })]
+        rules = [
+          {
+            filters = [
+              {
+                type = "RequestRedirect"
+                requestRedirect = {
+                  scheme     = "https"
+                  statusCode = 301
+                }
               }
-            }
-          ]
-        }
-      ]
-    }
+            ]
+          }
+        ]
+      },
+      local.route_hostnames
+    )
   })
 
   depends_on = [kubectl_manifest.gateway]
@@ -238,15 +432,17 @@ resource "kubectl_manifest" "route_internal" {
       namespace = local.namespace
       labels    = local.labels
     }
-    spec = {
-      parentRefs = [local.gateway_parent]
-      hostnames  = [var.public_host]
-      rules = [
-        {
-          matches = [{ path = { type = "PathPrefix", value = "/api/internal" } }]
-        }
-      ]
-    }
+    spec = merge(
+      {
+        parentRefs = [local.gateway_parent]
+        rules = [
+          {
+            matches = [{ path = { type = "PathPrefix", value = "/api/internal" } }]
+          }
+        ]
+      },
+      local.route_hostnames
+    )
   })
 
   depends_on = [kubectl_manifest.gateway]

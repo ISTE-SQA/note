@@ -286,6 +286,15 @@ resource "kubernetes_stateful_set" "rustfs" {
       }
 
       spec {
+        # The image runs as `rustfs`, uid/gid 10001 (read off `rustfs/rustfs@sha256:97171b3d…` with
+        # `id`), and a freshly provisioned volume is root-owned on any StorageClass that does not hand
+        # out world-writable directories. k3s's local-path does, which is why this never showed there;
+        # on vSphere CSI the pod died at start with `Io error: Permission denied (os error 13)` and
+        # every upload behind it would have been a 500.
+        security_context {
+          fs_group = 10001
+        }
+
         container {
           name  = "rustfs"
           image = var.rustfs_image

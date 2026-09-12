@@ -145,7 +145,14 @@ variable "pin_digests" {
 # ---------------------------------------------------------------------------------------------
 
 variable "public_host" {
-  description = "Hostname the shell and the API are served on. They share one origin: the client's CSP is connect-src 'self' (D4), so the API cannot live anywhere else."
+  description = <<-EOT
+    Hostname the shell and the API are served on. They share one origin: the client's CSP is
+    connect-src 'self' (D4), so the API cannot live anywhere else.
+
+    An IPv4 address is accepted, for an instance that has no DNS name yet. The Gateway API refuses an
+    address as a listener or route `hostname`, so for one the listeners and routes carry no hostname
+    and match any Host, and a certificate issued through `tls_cluster_issuer` names it as an IP SAN.
+  EOT
   type        = string
   default     = "note.localhost"
 }
@@ -198,6 +205,38 @@ variable "gateway_https_port" {
 
 variable "tls_secret_name" {
   description = "Existing TLS Secret for the host, in the Gateway's namespace. Empty serves plain HTTP, which is fine locally and not fine anywhere else — the refresh cookie is Secure-flagged over HTTPS. Setting it also adds a 308 from the HTTP listener."
+  type        = string
+  default     = ""
+}
+
+variable "tls_cluster_issuer" {
+  description = "A cert-manager ClusterIssuer to issue tls_secret_name from. Empty means the Secret already exists and is somebody else's to renew. Set, a Certificate is created for public_host — a DNS name, or an IP SAN when public_host is an address."
+  type        = string
+  default     = ""
+}
+
+variable "gateway_load_balancer_ip" {
+  description = <<-EOT
+    The address the Gateway's LoadBalancer Service asks MetalLB for. Empty lets the load balancer
+    choose, which on a pool with `autoAssign: false` means an address from some other pool.
+
+    **The plan refuses an address anything else already holds** — another Service's load balancer
+    address, a `loadBalancerIPs` annotation, `spec.loadBalancerIP` or `externalIPs` — and refuses the
+    host the kubeconfig reaches the API server at. On a cluster whose API server is itself published
+    as a LoadBalancer Service from the same small pool, the two are one typo apart, and the typo takes
+    the control plane off the network.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.gateway_load_balancer_ip == "" || can(cidrhost("${var.gateway_load_balancer_ip}/32", 0))
+    error_message = "gateway_load_balancer_ip must be a single IPv4 address, or empty."
+  }
+}
+
+variable "gateway_address_pool" {
+  description = "MetalLB IPAddressPool the Gateway's address comes from (`metallb.universe.tf/address-pool`). Empty leaves it to MetalLB."
   type        = string
   default     = ""
 }

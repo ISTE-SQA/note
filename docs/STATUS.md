@@ -2,7 +2,45 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-12 (last), the gate run whole before the first internal release, and the one bug in it.**
+**2026-09-12 (last), the release pipeline's first green run, and the two things that stopped it.**
+
+`.gitlab-ci.yml` had never once run to completion — the project on
+`git.example.org/niklas.krieger/note` was created the same day, and its first pipeline,
+on `v1.0.0`, died in `warm-cache`. **`v1.0.1` is the first release whose twelve images exist**; the
+`v1.0.0` tag is still there and nothing was ever published under it.
+
+**The build container gets 4 GiB and kaniko wanted more than that.** The job died on the line after
+`added 1175 packages` — `Taking snapshot of full filesystem...`, then
+`exit code: 137, reason: 'OOMKilled'`. `npm ci` writes 1.3 GB across 61,567 files into one layer, and
+kaniko's default is to hold the _compressed_ copy of a cached layer in memory while it pushes it to
+the cache repo. The cap is not movable from here: a job that sets `KUBERNETES_MEMORY_LIMIT=12Gi` gets
+the variable in its environment and a pod with the runner's own limit anyway, because overwriting it
+needs `allowed_memory_overwrite` in the runner's `config.toml`. `--compressed-caching=false` is the
+whole fix, and it was measured on both sides outside CI under `docker run --memory=4g`: OOMKilled at
+the same line by default, exit 0 with a 2.3 GiB peak with the flag. All twelve images were then built
+that way locally, at the same cap, before the tag was cut — none OOM-killed.
+
+**Then three of the twelve never got a pod.** `0/9 nodes are available: ... Insufficient cpu`. The
+`build` stage fans out to twelve jobs at once, each asking for the runner's 2 CPUs, on a cluster
+shared with the rest of the institute, and the runner gives a Pending pod 180 seconds before calling
+it a system failure. Nothing was wrong with `mail`, `mediawiki` or `table` — retried by hand, all
+three went green. `KUBERNETES_POLL_TIMEOUT: "900"` and a `default: retry:` on `runner_system_failure`
+and `scheduler_failure` are in the file so the next release does not need a person watching it.
+
+**What is still red, and it is not a defect.** `cleanup-registry` fails with its own error message:
+`REGISTRY_CLEANUP_TOKEN is not set`. The project has no CI/CD variables at all. Deleting a registry
+tag needs `api` scope and Maintainer, which the job token has not got (ADR 0129), so this wants a
+project access token in **Settings → CI/CD → Variables**, masked and _unprotected_ — there are no
+protected tag rules on the project, and a protected variable would not be exposed to a tag pipeline.
+Until it is there, **every release stays in the registry for ever**, at about 1.2 GB compressed per
+release, and `KEEP_RELEASES=2` means nothing.
+
+One thing not to re-chase: a locally built `client` image had 17 asset filenames in
+`/usr/share/nginx/html/assets` that could be listed but not stat'd. It is an artefact of a throwaway
+local cache repo holding two generations of the `build` stage, not a product bug — the image the
+pipeline built has 299 files, no dangling entries, and every asset `index.html` names resolves.
+
+**2026-09-12, the gate run whole before the first internal release, and the one bug in it.**
 
 Everything `npm run check` runs, plus the two suites it does not: build, lint, format, the dependency
 cooldown, **3057 unit tests**, the browser suite, `test:desktop`, `test:offline`. Two reds, one of

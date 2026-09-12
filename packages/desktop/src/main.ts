@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "./logger.js";
+import { trustSystemCertificates } from "./system-ca.js";
 import { buildDefaults } from "./build-defaults.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
 import { Session, sessionFile } from "./session.js";
@@ -70,6 +71,14 @@ const log = createLogger({
     file: join(app.getPath("userData"), "logs", "desktop.log"),
     console: development
 });
+
+// Before anything dials the server: a CA installed on this machine is one the browser already trusts,
+// and without this the main process alone refuses it.
+try {
+    log.info({ added: trustSystemCertificates() }, "trusting the system's certificate authorities");
+} catch (error) {
+    log.warn({ err: error }, "could not read the system's certificate store; only the bundled CAs are trusted");
+}
 
 let origin: LocalOrigin | undefined;
 let running: RunningOrigin | undefined;

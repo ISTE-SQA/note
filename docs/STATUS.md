@@ -8,8 +8,17 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 workstation's checkout. The gateway holds **`192.0.2.12`** and the API server keeps
 **`192.0.2.13`**, which is the pair that was swapped once before. The plan now refuses an address
 any Service holds, and the kubeconfig's API host, and both refusals were proved on this cluster
-before the apply. No DNS name yet (the user will add one later); TLS is cert-manager's
-`internal-ca-issuer`, with an IP SAN.
+before the apply. No DNS name yet (the user will add one later).
+
+**TLS comes from a CA of the instance's own, `Note CA (192.0.2.12)`**, not from the cluster's
+`internal-ca-issuer`. It carries a critical name constraint permitting only `IP:192.0.2.12` (and
+DNS under `invalid`), so trusting it on a laptop cannot make that laptop accept a certificate for any
+other site, whoever holds the key — the shared cluster CA could. Made by
+`infra/tofu/scripts/constrained-ca.sh`, stored as Secret `note/note-ca`, issued through a namespaced
+Issuer (`tls_ca_secret_name`). SHA-1 thumbprint `6965BA482C84B42266730D931310C3B6A8A1F71B`, valid to
+2036-09-09; the certificate was handed to the user as `Downloads\note-ca.crt`. **Adding the hostname
+means a new CA** (`--replace`), and everyone re-trusting. The README's "Serving on an address" section
+has the evidence that Windows and Chromium enforce the constraint.
 
 **The OpenTofu state and `terraform.tfvars` exist only in that checkout** (`infra/tofu`, gitignored).
 There is no remote backend, and neither file is backed up. Lose the directory and the next apply
@@ -34,9 +43,10 @@ What was verified, not assumed:
 What is not working, or not known:
 
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
-  internal CA. That was a known cost of the choice; the fix is a public certificate or a renderer
-  that trusts this CA.
-- **Every browser and desktop app needs `cluster6-internal-ca` trusted** before the shell loads.
+  instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
+  that trusts this one.
+- **Every browser and desktop app needs `note-ca.crt` trusted** before the shell loads — that CA, and
+  never `cluster6-internal-ca`.
 - **No backups** (`enable_backups = false`, the user's call). The Barman Cloud plugin is not installed.
 - **Not tried by hand in a browser:** an upload, a chat with the agent, a mirror account.
 - **`rustfs/rustfs:latest` is unpinned.** It pulled `sha256:97171b3d…`, built the day before. A

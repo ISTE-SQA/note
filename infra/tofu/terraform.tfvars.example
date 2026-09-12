@@ -124,7 +124,7 @@ gitlab_registry_token    = ""
 # The release to deploy: a tag a pipeline published. No default, on purpose — an apply builds
 # nothing, so this is the only statement of what is about to run. The registry keeps the two most
 # recent releases of each image, so the other one is the rollback.
-image_tag = "v1.0.1"
+image_tag = "v1.0.2"
 
 # An extra path segment between the project and the image name, for a project whose registry holds
 # more than this application. It has to match what was pushed; empty is what the pipeline does.

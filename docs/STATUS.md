@@ -2,7 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-12 (last), production on cluster6, at `https://192.0.2.12`.**
+**2026-09-13 (last), cluster6 is on `v1.0.2`.**
+
+`v1.0.2` is `7f7fbc8e` — read off the server image's `org.opencontainers.image.revision` label, since
+GitHub carries no tags and the GitLab tag is not readable with the pull token — and it is one server
+fix: a new account's private root is made before its first copy is sent, which is what left the first
+sign-in on `v1.0.1` drawing a skeleton sidebar. Deployed by digest: 12 Deployments rolled, the five
+bootstrap Jobs ran again as `*-v1-0-2` and completed, nothing destroyed. The plan was refused in
+advance if it touched the gateway, certificate, routes, namespace, StatefulSets or Postgres; it did
+not. `/api/health` answers 200 through the gateway against `note-ca.crt`, still on `192.0.2.12`.
+
+**No desktop release for it, deliberately.** Nothing an installer carries changed between the build
+behind the published win-x64 1.0.6 (`e4df6bbd`) and `7f7fbc8e` — desktop, client, plugins, ui, the
+editor packages, protocol, the desktop Dockerfile and the lockfile are identical — so a rebuild
+would be the same app under the same version, which electron-updater does not offer to anybody. A
+desktop change that has to reach installed apps is a `desktop: 1.0.7` bump first.
+
+**2026-09-12, production on cluster6, at `https://192.0.2.12`.**
 
 `v1.0.1`, by digest, in namespace `note`: 53 resources from `infra/tofu`, applied from the Windows
 workstation's checkout. The gateway holds **`192.0.2.12`** and the API server keeps

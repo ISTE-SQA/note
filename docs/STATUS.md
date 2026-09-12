@@ -60,6 +60,10 @@ What is not working, or not known:
   Checked inside Electron 44 against a CA shaped like cluster6's, one out-of-constraint CA refused.
   Reaches nobody until a desktop release: bump `packages/desktop/package.json`, build, publish.
   Chromium networking was considered and dropped: it cannot authenticate to the tunnel's SOCKS5 proxy.
+  **The verifier is a stopgap.** A proper hostname for the instance is expected within days. Measured in
+  Electron 44 with no verifier: a CA that permits one DNS name and excludes all IPs works, which is
+  what `constrained-ca.sh --replace <hostname>` makes. Once cluster6 serves that name, revert
+  `b748b72c8` (`src/tls/`), keep `system-ca.ts`, and have everyone re-trust the new CA.
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
   instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
   that trusts this one.

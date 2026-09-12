@@ -1,9 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { connect as connectTcp, type Socket } from "node:net";
-import { connect as connectTls } from "node:tls";
 import { setGlobalDispatcher, Agent } from "undici";
 import type { Logger } from "../logger.js";
+import { connectVerified, verifiedConnector } from "../tls/verify.js";
 import type { Session } from "../session.js";
 import { socksConnect, tunnelDispatcher, TunnelAgent, type ProxyEndpoint } from "./socks.js";
 import type { VpnSettings, VpnState } from "./settings.js";
@@ -242,15 +242,17 @@ export class VpnRoute {
      * A socket to `host:port`, through the tunnel if there is one and straight out if there is not.
      *
      * This is what the byte-for-byte WebSocket forward uses, which is the one place in the app that
-     * makes a connection by hand rather than through `fetch` or `ws`.
+     * makes a connection by hand rather than through `fetch` or `ws`. A secure socket comes back with
+     * its handshake finished and its certificate judged (tls/verify.ts), so nothing is written to a
+     * server that has not been checked.
      */
     async connect(host: string, port: number, secure: boolean): Promise<Socket> {
         const endpoint = this.tunnel?.endpoint();
         if (!endpoint) {
-            return secure ? connectTls({ host, port, servername: host }) : connectTcp({ host, port });
+            return secure ? connectVerified({ host, port, servername: host }) : connectTcp({ host, port });
         }
         const socket = await socksConnect(endpoint, host, port);
-        return secure ? connectTls({ socket, host, port, servername: host }) : socket;
+        return secure ? connectVerified({ socket, host, port, servername: host }) : socket;
     }
 
     status(): VpnState {
@@ -381,13 +383,13 @@ export class VpnRoute {
             this.reason = reason;
             this.address = undefined;
             this.since = undefined;
-            setGlobalDispatcher(new Agent());
+            setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
             this.announce("off");
         }
     }
 
     private ended(reason: string, fatal: boolean): void {
-        setGlobalDispatcher(new Agent());
+        setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
         this.address = undefined;
         this.since = undefined;
         this.reason = reason;

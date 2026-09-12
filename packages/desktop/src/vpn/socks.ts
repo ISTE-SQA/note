@@ -1,8 +1,8 @@
 import { connect as connectTcp, type Socket } from "node:net";
-import { connect as connectTls, type TLSSocket } from "node:tls";
 import { Agent as HttpsAgent, type AgentOptions, type RequestOptions } from "node:https";
 import type { Duplex } from "node:stream";
-import { Agent, buildConnector, type Dispatcher } from "undici";
+import { Agent, type Dispatcher } from "undici";
+import { connectVerified, verifiedConnector } from "../tls/verify.js";
 
 /**
  * Reaching the server through the tunnel (ADR 0048).
@@ -122,7 +122,7 @@ export function socksConnect(endpoint: ProxyEndpoint, host: string, port: number
  * door.
  */
 export function tunnelDispatcher(endpoint: ProxyEndpoint): Dispatcher {
-    const upgrade = buildConnector({});
+    const upgrade = verifiedConnector();
     return new Agent({
         connect: (options, callback) => {
             const port = Number(options.port) || (options.protocol === "https:" ? 443 : 80);
@@ -134,8 +134,8 @@ export function tunnelDispatcher(endpoint: ProxyEndpoint): Dispatcher {
                         return;
                     }
                     // undici's own connector does the TLS handshake over a socket it is handed, which
-                    // is how its HTTP-proxy support works. Reusing it keeps the session cache, the
-                    // ALPN list and the certificate checking exactly as they are without the tunnel.
+                    // is how its HTTP-proxy support works. Reusing it keeps the ALPN list and the
+                    // certificate checking (tls/verify.ts) exactly as they are without the tunnel.
                     upgrade({ ...options, httpSocket: socket }, callback);
                 },
                 (error: Error) => callback(error, null)
@@ -173,9 +173,10 @@ export class TunnelAgent extends HttpsAgent {
                     return;
                 }
                 const servername = options.servername ?? host;
-                const secured: TLSSocket = connectTls({ socket, servername, host, port });
-                secured.once("error", (error) => done(error, secured));
-                secured.once("secureConnect", () => done(null, secured));
+                connectVerified({ socket, servername, host, port }).then(
+                    (secured) => done(null, secured),
+                    (error: Error) => done(error, undefined as unknown as Duplex)
+                );
             },
             (error: Error) => done(error, undefined as unknown as Duplex)
         );

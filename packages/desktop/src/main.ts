@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "./logger.js";
 import { trustSystemCertificates } from "./system-ca.js";
+import { verifiedConnector } from "./tls/verify.js";
+import { Agent, setGlobalDispatcher } from "undici";
 import { buildDefaults } from "./build-defaults.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
 import { Session, sessionFile } from "./session.js";
@@ -79,6 +81,9 @@ try {
 } catch (error) {
     log.warn({ err: error }, "could not read the system's certificate store; only the bundled CAs are trusted");
 }
+// And a chain BoringSSL cannot finish checking — an IP-constrained instance CA — is finished there
+// (tls/verify.ts). The tunnel swaps this dispatcher for its own, which judges the same way.
+setGlobalDispatcher(new Agent({ connect: verifiedConnector() }));
 
 let origin: LocalOrigin | undefined;
 let running: RunningOrigin | undefined;

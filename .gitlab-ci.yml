@@ -69,6 +69,34 @@ stages:
   - verify
   - cleanup
 
+# ---------------------------------------------------------------------------------------------
+# The cluster is shared, and twelve pods at once is more than it always has room for.
+#
+# The `build` stage fans out to twelve jobs that start together, each asking for the runner's own
+# 2 CPUs. On the first green pipeline two of them never got a pod:
+#
+#     Unschedulable: "0/9 nodes are available: ... 5 Insufficient cpu"
+#     ERROR: Job failed (system failure): prepare environment: waiting for pod running: timed out
+#
+# Nothing was wrong with either build — `mail` and `mediawiki` were simply the two the scheduler had
+# no room for, and the runner gives a Pending pod 180 seconds by default before calling it a system
+# failure. A pod that is Pending costs the cluster nothing, so the fix is to let it wait for a slot
+# that a sibling job frees a few minutes later, and to retry if it never comes.
+#
+# Both halves are here because they cover different things: the timeout covers a cluster that is
+# busy, and the retry covers a node that goes away. Neither retries a *build* failure — both reasons
+# are the runner's own, and a kaniko that exits non-zero still fails the pipeline on the spot.
+# `stuck_or_timeout_failure` is deliberately not in the list even though it looks apt: GitLab
+# deprecated it, and the reason that replaced it for a job of this shape is `job_execution_timeout`,
+# which here would mean spending the hour again to reach the same wall.
+# ---------------------------------------------------------------------------------------------
+default:
+  retry:
+    max: 2
+    when:
+      - runner_system_failure
+      - scheduler_failure
+
 workflow:
   rules:
     # A release tag, and nothing else. Change the pattern here if the convention changes — it is
@@ -79,6 +107,11 @@ workflow:
 variables:
   # -debug carries a busybox shell, which GitLab needs to run the script.
   KANIKO_IMAGE: ghcr.io/osscontainertools/kaniko:v1.28.4-debug
+
+  # How long a job waits for the scheduler to find it a node, against the runner's default of 180
+  # seconds — see the `default: retry:` block above for what happens without it. Well inside the
+  # one-hour job timeout, so a pipeline that cannot be scheduled at all still ends by itself.
+  KUBERNETES_POLL_TIMEOUT: "900"
 
   # Layer cache, shared by every build job in the pipeline. Without it each of the twelve jobs runs
   # `npm ci` and `npm run build` from scratch — the same eight minutes, twelve times. It is a

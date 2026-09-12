@@ -30,7 +30,9 @@ keyboard. That means:
   Body: why, not what, when it is not obvious.
 - Commit granularity: one milestone task per commit where possible. Scaffolding may be one large commit.
 - Every commit ends with the `Co-Authored-By` trailer for the model that wrote it.
-- Never `git push` unless the user asked — there is no remote configured yet.
+- Never `git push` unless the user asked. The remote is `git.example.org/niklas.krieger/note`
+  and pushing needs a token — the instance has no SSH key here — so a push is something the user sets up,
+  not something a session can assume it has.
 - `package-lock.json` **is** committed (unlike mdeo-cloud), because the docker images build from it.
 
 ## 2. Repo layout
@@ -374,8 +376,10 @@ that changes how the shell **asks** for data, because that is the half it exists
 
 ## 6. When you finish a chunk of work
 
-**There is no CI.** This repository is private and hosted CI would cost real money for no benefit, so
-`npm run check` is the gate instead — build, lint, format, unit tests, end-to-end tests. Run it before
+**Nothing tests this repository but you.** `.gitlab-ci.yml` exists and runs on release tags only, and
+it builds the twelve images and proves they start — it runs no test at all, deliberately (ADR 0129:
+`npm test` over the whole workspace is OOM-killed on the machines this is worked on). So `npm run check`
+is the gate — build, lint, format, unit tests, end-to-end tests — and it is the only one. Run it before
 every commit. Do not add a `.github/workflows` directory.
 
 1. `npm run lint` (autofix), then `npm run format`, then `npm run check`.

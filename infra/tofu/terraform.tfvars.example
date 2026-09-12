@@ -70,6 +70,13 @@ gateway_class_name = "traefik"
 
 # Have cert-manager issue that Secret rather than bringing your own. With `public_host` set to an
 # address, the certificate carries it as an IP SAN.
+#
+# From a CA of the instance's own, name-constrained to it — the one to prefer whenever people will be
+# asked to trust the CA, because a trusted shared cluster CA vouches for every site on the internet.
+# Create it first with scripts/constrained-ca.sh (see the README).
+# tls_ca_secret_name = "note-ca"
+#
+# Or from a cluster-wide issuer. Not both.
 # tls_cluster_issuer = "internal-ca-issuer"
 
 # A cluster whose load balancer is MetalLB: the address and pool the Gateway's Service asks for. The

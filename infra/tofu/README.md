@@ -359,17 +359,56 @@ The first version of the scan passed that second case: `kubernetes_resources` wi
 
 A rule with no backend (`/api/internal`) answers **500** on NGF — a refusal, like Traefik's 503.
 
-### Serving on an address, with an internal CA
+### Serving on an address, with a CA of the instance's own
 
 `public_host` may be an IPv4 address, for an instance with no DNS name yet. The Gateway API's
-`Hostname` type refuses an IP, so the listeners and routes then carry no hostname at all.
-`tls_cluster_issuer` has cert-manager issue `tls_secret_name`, with the address as an IP SAN.
+`Hostname` type refuses an IP, so the listeners and routes then carry no hostname at all, and the
+certificate carries the address as an IP SAN.
 
-What an internal CA costs, all of it on the client side:
+**Do not ask anybody to trust the cluster's CA.** A root in a laptop's trust store vouches for
+whatever it signs, so trusting `cluster6-internal-ca` would let anyone who can read that CA's key —
+any cluster administrator, any compromise of cert-manager's namespace — present a certificate for a
+bank or a mail provider and have it accepted. The instance gets a CA of its own instead, carrying a
+**critical `nameConstraints` extension** that permits only the instance's names:
 
-- **Browsers and the desktop app** need the CA in the machine's trust store — on Windows,
-  `certutil -addstore -f Root cluster6-internal-ca.crt` (Electron uses the OS store there). Until then
-  the shell does not load.
+```
+infra/tofu/scripts/constrained-ca.sh --context cluster6 --namespace note --secret note-ca \
+    --out ~/Downloads 192.0.2.12
+```
+
+and `tls_ca_secret_name = "note-ca"` issues the gateway's certificate from it through a namespaced
+Issuer. The script closes off every name type it was not given a name of — with only an IP, DNS is
+permitted under `invalid` alone and IPv6 is excluded — because a constraint on one type says nothing
+about another. The key goes into the Secret and nowhere else.
+
+cert-manager can write that extension itself, and does not here: `spec.nameConstraints` needs the
+`NameConstraints` feature gate, and cluster6's v1.15.3 webhook refuses it
+(`feature gate NameConstraints must be enabled`). Signing under a constrained CA needs no gate.
+
+**The constraint is enforced by the client, so it holds whoever has the key.** Checked, not assumed:
+
+- **Windows' chain engine** (what schannel, .NET and most Windows applications use), with the CA as
+  the only root: a certificate for `192.0.2.12` validates; one for `10.9.9.9` and one for
+  `example.com` from the same CA fail with `HasNotPermittedNameConstraint`. An unconstrained control
+  CA validated, so the refusals are the constraint and not missing trust.
+- **Chromium — Chrome, Edge, and the Electron desktop app** — builds every root it reads out of the
+  Windows ROOT store with `CertificateTrust::ForTrustAnchorOrLeaf().WithEnforceAnchorConstraints()`
+  (`net/cert/internal/trust_store_win.cc`). That is read from the source; an attempt to measure it in
+  a Linux container was inconclusive, because Playwright's Chromium there ignored locally added roots
+  altogether, the unconstrained control included.
+- **OpenSSL** refuses both out-of-constraint certificates (`permitted subtree violation`).
+
+**Adding a hostname later is a new CA.** The permitted names are part of the CA certificate, so it is
+`constrained-ca.sh … --replace 192.0.2.12 note.example.edu`, and everyone removes the old
+certificate and trusts the new one. The script will not overwrite the Secret without `--replace`.
+
+What any private CA costs, all of it on the client side:
+
+- **Browsers and the desktop app** need the CA in the user's trust store before the shell loads. On
+  Windows, double-click `note-ca.crt` → _Install Certificate_ → _Current User_ → _Place all
+  certificates in the following store_ → _Trusted Root Certification Authorities_, or
+  `certutil -user -addstore Root note-ca.crt`. Firefox reads that store by default on Windows
+  (`security.enterprise_roots.enabled`).
 - **Windows `curl` fails even with `--cacert`**, as `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`: schannel
   insists on a revocation check an internal CA has no CRL for. `--ssl-no-revoke` is the client-side
   answer; the server is fine.

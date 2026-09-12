@@ -128,8 +128,36 @@ locals {
 # renderer's Chromium does not trust it at all — see the README.
 # ---------------------------------------------------------------------------------------------
 
+# The instance's own CA, when it has one (`scripts/constrained-ca.sh`). A namespaced Issuer rather than a
+# ClusterIssuer: nothing outside this namespace has any business signing under a CA that browsers are
+# asked to trust for this instance.
+resource "kubectl_manifest" "tls_ca_issuer" {
+  count = local.gateway_tls && var.tls_ca_secret_name != "" ? 1 : 0
+
+  yaml_body = yamlencode({
+    apiVersion = "cert-manager.io/v1"
+    kind       = "Issuer"
+    metadata = {
+      name      = var.tls_ca_secret_name
+      namespace = local.gateway_namespace
+      labels    = local.labels
+    }
+    spec = { ca = { secretName = var.tls_ca_secret_name } }
+  })
+}
+
+locals {
+  tls_issuer_ref = var.tls_ca_secret_name != "" ? {
+    group = "cert-manager.io", kind = "Issuer", name = var.tls_ca_secret_name
+    } : {
+    group = "cert-manager.io", kind = "ClusterIssuer", name = var.tls_cluster_issuer
+  }
+}
+
 resource "kubectl_manifest" "tls_certificate" {
-  count = local.gateway_tls && var.tls_cluster_issuer != "" ? 1 : 0
+  count = local.gateway_tls && (var.tls_cluster_issuer != "" || var.tls_ca_secret_name != "") ? 1 : 0
+
+  depends_on = [kubectl_manifest.tls_ca_issuer]
 
   yaml_body = yamlencode({
     apiVersion = "cert-manager.io/v1"
@@ -142,12 +170,17 @@ resource "kubectl_manifest" "tls_certificate" {
     spec = merge(
       {
         secretName  = var.tls_secret_name
-        commonName  = var.public_host
         duration    = "2160h"
         renewBefore = "720h"
         privateKey  = { algorithm = "ECDSA", size = 256, rotationPolicy = "Always" }
-        issuerRef   = { group = "cert-manager.io", kind = "ClusterIssuer", name = var.tls_cluster_issuer }
+        issuerRef   = local.tls_issuer_ref
       },
+      # No commonName, only the SAN. Browsers have ignored the subject CN for years, but OpenSSL still
+      # checks a CN that looks like a host name against the CA's DNS constraints, and `192.0.2.12`
+      # looks like one — so under a CA that permits DNS only below `invalid`, every OpenSSL client
+      # (Node, curl on Linux) refused the certificate with `permitted subtree violation` while Windows
+      # and Chromium accepted it. Measured with the same CA signing two certificates that differed only
+      # in the CN.
       local.public_host_is_ip ? { ipAddresses = [var.public_host] } : { dnsNames = [var.public_host] }
     )
   })

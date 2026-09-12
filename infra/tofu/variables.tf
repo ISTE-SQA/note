@@ -215,6 +215,25 @@ variable "tls_cluster_issuer" {
   default     = ""
 }
 
+variable "tls_ca_secret_name" {
+  description = <<-EOT
+    A CA Secret (`tls.crt`/`tls.key`) in the Gateway's namespace to issue tls_secret_name from, through
+    a namespaced cert-manager Issuer. Takes the place of tls_cluster_issuer.
+
+    Made by `scripts/constrained-ca.sh`, which gives the CA a critical nameConstraints extension
+    permitting only this instance's names. That is what makes it reasonable to ask people to trust it:
+    a shared cluster CA, once trusted, can vouch for any site at all, where this one cannot vouch for
+    anything but the instance, whoever holds its key.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.tls_ca_secret_name == "" || var.tls_cluster_issuer == ""
+    error_message = "Set tls_ca_secret_name or tls_cluster_issuer, not both: they are two answers to where the certificate comes from."
+  }
+}
+
 variable "gateway_load_balancer_ip" {
   description = <<-EOT
     The address the Gateway's LoadBalancer Service asks MetalLB for. Empty lets the load balancer

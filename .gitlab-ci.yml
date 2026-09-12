@@ -80,15 +80,23 @@ stages:
 #
 # Nothing was wrong with any of those builds — `mail`, `mediawiki` and `table` were simply the three
 # the scheduler had no room for, and all three went green when they were retried by hand. The runner
-# gives a Pending pod 180 seconds by default before calling it a system failure. A pod that is Pending costs the cluster nothing, so the fix is to let it wait for a slot
-# that a sibling job frees a few minutes later, and to retry if it never comes.
+# gives a Pending pod 180 seconds before calling it a system failure; started again a few minutes
+# later, the job finds the room a sibling has since freed.
 #
-# Both halves are here because they cover different things: the timeout covers a cluster that is
-# busy, and the retry covers a node that goes away. Neither retries a *build* failure — both reasons
-# are the runner's own, and a kaniko that exits non-zero still fails the pipeline on the spot.
-# `stuck_or_timeout_failure` is deliberately not in the list even though it looks apt: GitLab
-# deprecated it, and the reason that replaced it for a job of this shape is `job_execution_timeout`,
-# which here would mean spending the hour again to reach the same wall.
+# So the fix is the retry, and it is GitLab's rather than the runner's. Demonstrated on `v1.0.1`:
+# `literature`, `mail` and `mediawiki` hit the same wall, were retried with nobody watching, and all
+# three went green — twenty-four of the twenty-five jobs passed with no hand on the pipeline.
+#
+# **Raising the wait instead does not work, so do not add it back.** A `KUBERNETES_POLL_TIMEOUT` of
+# 900 was in this file for exactly one release, and the jobs that failed under it waited from
+# 17:20:54.98 to 17:23:58.40 — 183 seconds, the runner's default, unmoved. It is governed by the
+# runner's own config.toml the way `allowed_memory_overwrite` is, and a job here may not set it.
+#
+# This retries no *build* failure: both reasons listed are the runner's own, and a kaniko that exits
+# non-zero still fails the pipeline on the spot. `stuck_or_timeout_failure` is deliberately not among
+# them even though it looks apt: GitLab deprecated it, and the reason that replaced it for a job of
+# this shape is `job_execution_timeout`, which here would mean spending the hour again to reach the
+# same wall.
 # ---------------------------------------------------------------------------------------------
 default:
   retry:
@@ -107,19 +115,6 @@ workflow:
 variables:
   # -debug carries a busybox shell, which GitLab needs to run the script.
   KANIKO_IMAGE: ghcr.io/osscontainertools/kaniko:v1.28.4-debug
-
-  # How long a job waits for the scheduler to find it a node, against the runner's default of 180
-  # seconds — see the `default: retry:` block above for what happens without it. Well inside the
-  # one-hour job timeout, so a pipeline that cannot be scheduled at all still ends by itself.
-  #
-  # **Unproven, unlike the retry.** The release it was added for never queued behind a full cluster
-  # — GitLab held the twelfth job until a runner slot freed, and every pod it then asked for was
-  # scheduled on the first poll — so nothing here has yet waited longer than the default. Whether
-  # this runner honours the variable at all is a question its config.toml answers and this file
-  # cannot; `allowed_memory_overwrite` is not set there, and some of these are governed the same
-  # way. The measurement, when a pod does go Pending: the job that failed at 180 seconds waited
-  # 17:05:20 to 17:08:23, so a wait materially longer than that is the variable taking effect.
-  KUBERNETES_POLL_TIMEOUT: "900"
 
   # Layer cache, shared by every build job in the pipeline. Without it each of the twelve jobs runs
   # `npm ci` and `npm run build` from scratch — the same eight minutes, twelve times. It is a

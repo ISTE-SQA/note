@@ -24,8 +24,13 @@ that way locally, at the same cap, before the tag was cut — none OOM-killed.
 `build` stage fans out to twelve jobs at once, each asking for the runner's 2 CPUs, on a cluster
 shared with the rest of the institute, and the runner gives a Pending pod 180 seconds before calling
 it a system failure. Nothing was wrong with `mail`, `mediawiki` or `table` — retried by hand, all
-three went green. `KUBERNETES_POLL_TIMEOUT: "900"` and a `default: retry:` on `runner_system_failure`
-and `scheduler_failure` are in the file so the next release does not need a person watching it.
+three went green. A `default: retry:` on `runner_system_failure` and `scheduler_failure` is in the
+file so the next release does not need a person watching it, and `v1.0.1` demonstrated it: the same
+three-of-twelve went unscheduled, GitLab retried them, and twenty-four of twenty-five jobs passed
+with nobody watching. **Raising the wait does not work and is not the fix** —
+`KUBERNETES_POLL_TIMEOUT: "900"` shipped for exactly that one release and the jobs under it still
+timed out at 183 seconds, the runner's default, because it is a config.toml knob like
+`allowed_memory_overwrite`. It has been taken out again.
 
 **What is still red, and it is not a defect.** `cleanup-registry` fails with its own error message:
 `REGISTRY_CLEANUP_TOKEN is not set`. The project has no CI/CD variables at all. Deleting a registry

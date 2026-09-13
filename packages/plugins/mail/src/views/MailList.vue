@@ -143,6 +143,30 @@ const shown = computed(() => {
     );
 });
 
+/**
+ * How many of {@link shown} are in the DOM, grown by {@link windowStep} as the reader nears the end.
+ *
+ * The folder is still listed whole — the filter searches every conversation, and a cap once hid older
+ * mail outright (see {@link load}) — but drawing all of it put thousands of rows in the DOM at once,
+ * and the scrollbar was a sliver before anybody had scrolled. RocketChat's transcript draws a window
+ * of its copy for the same reason (`Conversation.vue`).
+ */
+const windowStep = 100;
+const rendered = ref(windowStep);
+const drawn = computed(() => shown.value.slice(0, rendered.value));
+/** How close to the end of what is drawn, in pixels, before the next step is drawn. */
+const growWithin = 800;
+
+// A different filter is a different list, and it starts at its top.
+watch(filter, () => {
+    rendered.value = windowStep;
+});
+
+/** Draws enough rows to include index `at`, with a step's worth after it. */
+function drawThrough(at: number): void {
+    rendered.value = Math.max(rendered.value, at + 1 + windowStep);
+}
+
 /** A row for one child of the folder, whichever of the four shapes it is. */
 async function describe(child: Container): Promise<Row | undefined> {
     if (child.type === "mail-message") {
@@ -425,13 +449,29 @@ async function restoreScroll(): Promise<void> {
         return;
     }
     await nextTick();
-    if (listEl.value) {
-        listEl.value.scrollTop = wanted;
+    const viewport = listEl.value;
+    if (!viewport) {
+        return;
     }
+    // The offset was taken on a list that may have been drawn further than the first window, so draw
+    // until it can be reached again — or until the rows run out.
+    while (viewport.scrollHeight < wanted + viewport.clientHeight && rendered.value < shown.value.length) {
+        rendered.value += windowStep;
+        await nextTick();
+    }
+    viewport.scrollTop = wanted;
 }
 
 function onScroll(): void {
-    scrollTop.value = listEl.value?.scrollTop ?? 0;
+    const viewport = listEl.value;
+    scrollTop.value = viewport?.scrollTop ?? 0;
+    if (
+        viewport &&
+        rendered.value < shown.value.length &&
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < growWithin
+    ) {
+        rendered.value += windowStep;
+    }
 }
 
 /**
@@ -458,7 +498,10 @@ async function showRevealed(): Promise<void> {
     // nothing where it has in fact found something.
     if (!shown.value.some((candidate) => candidate.id === row.id)) {
         filter.value = "";
+        await nextTick();
     }
+    // Only a drawn row can be scrolled to, and a hit is as likely to be the oldest mail as the newest.
+    drawThrough(shown.value.findIndex((candidate) => candidate.id === row.id));
     await nextTick();
     scrollToRow(row.id);
 }
@@ -983,7 +1026,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 </p>
 
                 <ul v-else class="mail-rows">
-                    <li v-for="row in shown" :key="row.id">
+                    <li v-for="row in drawn" :key="row.id">
                         <button
                             class="mail-row"
                             type="button"

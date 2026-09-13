@@ -933,8 +933,6 @@ async function showOlder(): Promise<boolean> {
         await nextTick();
         if (element) {
             element.scrollTop = element.scrollHeight - fromBottom;
-            seenTop = element.scrollTop;
-            seenHeight = element.scrollHeight;
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -983,28 +981,15 @@ function onScroll(): void {
      * Reading upwards gives up the pin, and coming back to the end takes it again. This is the only
      * place the reader decides it; everywhere else it is decided by what arrived.
      *
-     * Two things are not the reader, and both were read as one:
-     *
-     * - a scroller whose content **shrank** moved itself, because the browser clamps a `scrollTop`
-     *   that is now past the end (`seenHeight`);
-     * - a **few pixels** of drift while the transcript is settling. Measured in a room where an image
-     *   was still loading: `top=2153 seen=2162 h=3071 seenH=3007` — nine pixels up while the content
-     *   grew sixty-four, with nobody touching anything. A reader who leaves the end moves tens of
-     *   pixels; nine is layout.
-     *
-     * So being at the end vetoes giving it up, and "at the end" is the tolerance the stick already
-     * has (`STICK_WITHIN`). Note the asymmetry: this may *keep* the pin on a measurement of where we
-     * are, and may never take it — asking "am I at the bottom now" and answering *no* is what dropped
-     * the pin on the first thing that loaded, twice, in two earlier versions of this file.
+     * Being at the end always keeps it. Leaving the end gives it up **only while the reader is
+     * scrolling** ({@link readerAt}): a scroll with no wheel, touch, key or scrollbar press behind it
+     * is the layout moving the scroller, and the layout never decides where the reader wants to be.
      */
-    const shrank = element.scrollHeight < seenHeight;
     if (atBottom()) {
         pinned.value = true;
-    } else if (element.scrollTop < seenTop - 1 && !shrank) {
+    } else if (readerIsScrolling()) {
         pinned.value = false;
     }
-    seenTop = element.scrollTop;
-    seenHeight = element.scrollHeight;
     if (element.scrollTop < NEAR_TOP) {
         void showOlder();
     }
@@ -1145,36 +1130,50 @@ function atBottom(): boolean {
 const pinned = ref(true);
 
 /**
- * The last position anybody saw, so that a scroll the **reader** made can be told from one we made.
+ * **When the reader last touched the transcript**, which is the only thing allowed to give up the pin.
  *
- * Every move of the scroller fires the same event, and ours is delivered a frame later — by which time
- * the next embed has grown the transcript underneath it. Asking "is it at the bottom now" in the
- * handler therefore answers *no* about a scroll whose whole purpose was to go there, and drops the pin
- * on the first thing that loads. Measured while getting this wrong: the transcript settled 292px short
- * at 400ms and then 1095px short as the rest arrived, without a single reader gesture in it.
+ * This used to be inferred from the scroll event itself — `scrollTop` went up and the content did not
+ * shrink, so it must have been the reader — and every version of that inference had a case where
+ * layout alone satisfied it. A scroller clamps its own `scrollTop` when content above shrinks; the
+ * browser's scroll anchoring nudges it when an embed above the view changes size; and when one embed
+ * shrinks while another grows in the same frame, the total height has not shrunk and `scrollTop` has
+ * gone up, which is exactly what a reader looks like. That dropped the pin with nobody touching
+ * anything, and every embed that finished afterwards pushed the newest message further off the
+ * screen: "sometimes, when opening it, it does not scroll to the most recent message after all the
+ * embeds loaded" (2026-09-13, a room ending in six messages with files).
  *
- * Going **up** is the reader leaving the end, and that is the only thing that gives up the pin. Pinning
- * only ever moves the scroller down, and content growing does not move it at all.
+ * So the question is asked of the input instead of the position. A wheel, a touch, a scroll key or a
+ * press on the scrollbar marks the reader as present; a scroll that arrives within {@link READER_WINDOW}
+ * of one, and leaves the end, is theirs. Nothing the layout does can produce any of those events.
  */
-let seenTop = 0;
+let readerAt = 0;
+/** A press on the scrollbar lasts as long as the button is held, however long the drag takes. */
+let readerHolding = false;
+const READER_WINDOW = 600;
 
-/**
- * How tall the transcript was when we last looked — and the second half of telling a reader's scroll
- * from ours.
- *
- * **Content that goes away moves the scroller by itself.** A scroller whose content shrinks below its
- * own `scrollTop` has that value clamped by the browser, and the clamp arrives as an ordinary scroll
- * event with a smaller `scrollTop` — indistinguishable, on its own, from somebody dragging upwards.
- * Clicking from one room to another does exactly that twice over: the transcript is emptied before the
- * next one is read, and the embeds of the room being left are torn down a beat later, each one taking
- * its height with it. So the pin was given up by the act of *arriving* in a room, and the room then
- * opened wherever the scrollbar happened to land. Measured, clicking between four rooms with a second
- * in each: the room with embeds in it opened 958px and 601px short of its newest message, while the
- * three without embeds were fine every time.
- *
- * A shrink therefore explains the smaller `scrollTop` and is not the reader.
- */
-let seenHeight = 0;
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
+function noteReader(event: Event): void {
+    if (event instanceof KeyboardEvent && !SCROLL_KEYS.has(event.key)) {
+        return;
+    }
+    readerAt = performance.now();
+    if (event.type === "pointerdown") {
+        readerHolding = true;
+        window.addEventListener(
+            "pointerup",
+            () => {
+                readerHolding = false;
+                readerAt = performance.now();
+            },
+            { once: true }
+        );
+    }
+}
+
+function readerIsScrolling(): boolean {
+    return readerHolding || performance.now() - readerAt < READER_WINDOW;
+}
 
 function toBottom(): void {
     const element = log.value;
@@ -1182,8 +1181,6 @@ function toBottom(): void {
         return;
     }
     element.scrollTop = element.scrollHeight;
-    seenTop = element.scrollTop;
-    seenHeight = element.scrollHeight;
 }
 
 /**
@@ -1239,6 +1236,27 @@ onMounted(() => {
 });
 
 /**
+ * **The window onto the transcript changing size**, which the reel cannot see.
+ *
+ * A pane split, the thread panel opening beside the room, the composer growing under a long paste, a
+ * tab that was hidden being shown: the content is the same height and the box looking at it is not,
+ * so the reel's observer stays silent and a pinned room is left short of its end by the difference.
+ */
+onMounted(() => {
+    const element = log.value;
+    if (!element) {
+        return;
+    }
+    const observer = new ResizeObserver(() => {
+        if (pinned.value) {
+            toBottom();
+        }
+    });
+    observer.observe(element);
+    onBeforeUnmount(() => observer.disconnect());
+});
+
+/**
  * Opening this room: what we have, immediately — then, if this room has never been read, what the
  * server has.
  *
@@ -1282,9 +1300,9 @@ watch(roomId, () => {
     loading.value = true;
     messages.value = [];
     bodies.value = new Map();
-    // Nothing seen in the room being left says anything about the one being opened.
-    seenTop = 0;
-    seenHeight = 0;
+    // A room opens on its newest message, whatever the reader was doing in the one being left.
+    pinned.value = true;
+    readerAt = 0;
     // A refusal belongs to the room it was refused for: the rail shows one room after another
     // through this same component, and a shared account among them is the normal case.
     markRefused = false;
@@ -1647,7 +1665,17 @@ defineExpose({
 
         <div class="flex min-h-0 flex-1">
             <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                <ScrollArea class="min-h-0 flex-1" data-slot="chat-log" @scroll.capture="onScroll">
+                <!-- The reader's own input is listened for on the whole scroll area, scrollbar
+                     included, because it — and not the scroll event — is what gives up the pin. -->
+                <ScrollArea
+                    class="min-h-0 flex-1"
+                    data-slot="chat-log"
+                    @scroll.capture="onScroll"
+                    @wheel.capture.passive="noteReader"
+                    @touchmove.capture.passive="noteReader"
+                    @keydown.capture="noteReader"
+                    @pointerdown.capture="noteReader"
+                >
                     <!-- One element around everything in the scroller, so that its height can be
                          watched: a `ResizeObserver` on the scroller itself would report the pane,
                          which does not change when an embed inside it finishes mounting. -->

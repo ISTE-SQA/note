@@ -63,6 +63,23 @@ import type { Logger } from "../logger.js";
 const schemaVersion = 6;
 
 /**
+ * Tables added **without** bumping {@link schemaVersion}, run on every open, a checkpoint included.
+ *
+ * A bump discards the checkpoint and rebuilds from the response cache, and since ADR 0137 that is no
+ * longer a rebuild: the push writes rows straight into this database and never into the cache, and
+ * the push's watermark lives in the store, so a copy filled over the socket would come back empty and
+ * never be sent its rows again. So a new table that starts empty and means "not known yet" when it is
+ * empty is added here, idempotently, and the checkpoint is kept.
+ *
+ * `container_blob_listed` is which containers' blob listings this machine has actually been given
+ * (ADR 0158). `container_blob` has no row for a container that references nothing, so without this
+ * "no files" and "never told" were the same empty result — and the model answered `[]` for both.
+ */
+const additions = `
+create table if not exists container_blob_listed (container_id uuid primary key);
+`;
+
+/**
  * The projection.
  *
  * `container` is the tree as far as this machine has seen it, which is what makes a subtree filter
@@ -157,6 +174,7 @@ create table if not exists container_blob (
 );
 create index if not exists container_blob_order_idx on container_blob (container_id, position);
 create index if not exists container_blob_blob_idx on container_blob (blob_id);
+${additions}
 
 create table if not exists search_document (
     container_id uuid primary key,
@@ -220,6 +238,7 @@ export class LocalDatabase {
                     .query<{ value: string }>("select value from meta where key = 'schema'")
                     .catch(() => undefined);
                 if (Number(version?.rows[0]?.value) === schemaVersion) {
+                    await db.exec(additions);
                     this.db = db;
                     this.log.info("opened the local database from its checkpoint");
                     return { loaded: true };
@@ -318,7 +337,7 @@ export class LocalDatabase {
     /** Everything, for a sign-out or a change of account. The checkpoint goes with it. */
     async clear(): Promise<void> {
         await this.exec(
-            "truncate container; truncate container_text; truncate container_blob; truncate search_document;"
+            "truncate container; truncate container_text; truncate container_blob; truncate container_blob_listed; truncate search_document;"
         );
         rmSync(this.file, { force: true });
         this.dirty = false;

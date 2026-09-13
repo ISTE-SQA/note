@@ -95,6 +95,16 @@ export class Projection {
     private readonly attachments = new Map<string, { id: string; body: string }[]>();
     /** Parents whose children this machine has now seen to the end. See `database.ts` on `listed`. */
     private readonly levels = new Set<string>();
+    /**
+     * A blob's own row as `GET` or `PATCH /api/blobs/:id` last answered it, by blob id (ADR 0158).
+     *
+     * `container_blob.body` is each listing's copy of the same object, and it is what answers
+     * `GET /api/blobs/:id` offline — ahead of the response cache. A listing is only re-sent when a
+     * container's row moves, so marking a file safe updated nothing here: the model went on answering
+     * with the flag from the last listing and beat the newer answer the cache was holding. The flag is
+     * about the bytes, so every listing that names them takes the newer body.
+     */
+    private readonly blobRows = new Map<string, string>();
     private timer: ReturnType<typeof setTimeout> | undefined;
     private flushing: Promise<void> | undefined;
 
@@ -161,6 +171,15 @@ export class Projection {
             return;
         }
         const route = match("GET", pathname);
+        if (route === "blob") {
+            // `/api/blobs/:id` — the same pattern for the `PATCH` that changes the flag, whose answer
+            // the proxy hands here too. The id is the blob's, in the same segment.
+            const blob = blobSchema.safeParse(parsed);
+            if (blob.success && blob.data.id === containerId) {
+                this.blobRows.set(blob.data.id, JSON.stringify(parsed));
+            }
+            return;
+        }
         if (route === "containerText") {
             const text = containerTextSchema.safeParse(parsed);
             if (text.success) {
@@ -450,6 +469,7 @@ export class Projection {
         await this.db.write("delete from container where id = $1", [containerId]);
         await this.db.write("delete from container_text where container_id = $1", [containerId]);
         await this.db.write("delete from container_blob where container_id = $1", [containerId]);
+        await this.db.write("delete from container_blob_listed where container_id = $1", [containerId]);
         await this.db.write("delete from search_document where container_id = $1", [containerId]);
     }
 
@@ -471,12 +491,15 @@ export class Projection {
         this.attachments.clear();
         const levels = [...this.levels];
         this.levels.clear();
+        const blobRows = [...this.blobRows];
+        this.blobRows.clear();
         if (
             containers.length === 0 &&
             stale.length === 0 &&
             texts.length === 0 &&
             attachments.length === 0 &&
-            levels.length === 0
+            levels.length === 0 &&
+            blobRows.length === 0
         ) {
             return;
         }
@@ -533,6 +556,13 @@ export class Projection {
                 // empty listing clears the container out.
                 for (const batch of inBatches(attachments.map(([id]) => id))) {
                     await this.db.write("delete from container_blob where container_id = any($1::uuid[])", [batch]);
+                    // And that a listing was taken at all, which an empty one cannot say through
+                    // `container_blob`. See `database.ts` on `container_blob_listed`.
+                    await this.db.write(
+                        `insert into container_blob_listed (container_id)
+                         select unnest($1::uuid[]) on conflict (container_id) do nothing`,
+                        [batch]
+                    );
                 }
                 const rows = attachments.flatMap(([id, listing]) =>
                     listing.map((row, position) => ({ id, position, blob: row }))
@@ -564,6 +594,17 @@ export class Projection {
                         }
                     }
                 }
+            }
+
+            // After the listings, so a blob's own newer answer wins over a listing in the same burst.
+            // See {@link blobRows}.
+            for (const batch of inBatches(blobRows)) {
+                await this.db.write(
+                    `update container_blob set body = fresh.body
+                       from (select unnest($1::uuid[]) as blob_id, unnest($2::text[]) as body) fresh
+                      where container_blob.blob_id = fresh.blob_id`,
+                    [batch.map(([blobId]) => blobId), batch.map(([, body]) => body)]
+                );
             }
 
             // `insert … on conflict` rather than an update: the CRDT can reach this peer before any

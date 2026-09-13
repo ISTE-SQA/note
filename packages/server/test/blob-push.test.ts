@@ -72,43 +72,51 @@ function opened(bytes: Buffer, contentType = "image/png") {
 }
 
 describe("telling a copy what its containers hold", () => {
-    it("sends a listing per container, and nothing at all for containers with no files", async () => {
+    it("sends a listing per readable container, an empty one for a container with no files", async () => {
+        const other = "019f0000-0000-7000-8000-0000000000bb";
         const { connection, json } = peer();
         const push = new BlobPush(
             service({
-                listForContainers: async (_userId, ids) =>
-                    new Map(ids.includes(container) ? [[container, [blob(blobId)]]] : [])
+                // What `listEachContainer` answers: an entry for every readable id, empty included.
+                listEachContainer: async (_userId, ids) =>
+                    new Map(ids.map((id) => [id, id === container ? [blob(blobId)] : []]))
             }),
             log
         );
 
-        await push.announce(connection, [container, "019f0000-0000-7000-8000-0000000000bb"], { since: 0 });
+        await push.announce(connection, [container, other], { since: 0 });
 
         expect(json).toHaveLength(1);
+        /*
+         * The empty listing is the point (ADR 0158). Removing a container's last attachment re-pushes
+         * its row, and without an empty listing behind it the copy kept the removed file for ever — and
+         * could never tell "references nothing" from "was never told".
+         */
         expect(json[0]).toEqual({
             channel: "sync",
             type: "blobs",
-            items: [{ containerId: container, blobs: [blob(blobId)] }]
+            items: [
+                { containerId: container, blobs: [blob(blobId)] },
+                { containerId: other, blobs: [] }
+            ]
         });
     });
 
-    it("says nothing when a whole page references nothing, rather than sending an empty frame", async () => {
-        // The ordinary case, and the receiver has nothing to wait for: it learns what a container
-        // holds from a listing or not at all.
+    it("says nothing when nothing on the page is readable", async () => {
         const { connection, json } = peer();
-        const push = new BlobPush(service({ listForContainers: async () => new Map() }), log);
+        const push = new BlobPush(service({ listEachContainer: async () => new Map() }), log);
         await push.announce(connection, [container], { since: 0 });
         expect(json).toEqual([]);
     });
 
     it("leaves out a container the reader may not see, rather than reporting it", async () => {
-        // The ACL filter is inside `listForContainers`, which answers with what survived it — so a
+        // The ACL filter is inside `listEachContainer`, which answers with what survived it — so a
         // container the reader cannot see is one this never hears about, and a listing frame is not a
         // way to learn which ids exist.
         const { connection, json } = peer();
         const push = new BlobPush(
             service({
-                listForContainers: async (_userId, ids) =>
+                listEachContainer: async (_userId, ids) =>
                     new Map(ids.includes(container) ? [[container, [blob(blobId)]]] : [])
             }),
             log

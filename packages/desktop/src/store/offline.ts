@@ -227,6 +227,18 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerContent: "app",
     containerContents: "app",
     containerRoots: "model",
+    /**
+     * **Stored, and as fresh as the last time the server composed it** — a limit, stated rather than
+     * fixed (ADR 0158).
+     *
+     * The server computes this live on every request; the copy holds the answer it was last given,
+     * refreshed only by an online `GET` or the "Everything" walk. So a document edited since — here,
+     * or anywhere, with the change already in this peer's CRDT — answers offline with its older text.
+     * Declining when the document is newer does not help, because the response cache behind the model
+     * holds the same older body; and composing the text here would be this machine deriving what only
+     * the server may say (a budget, a plugin's own `toText`, a folder's child listing). Nothing in the
+     * shell reads this route today — the agent and the plugins' services do, and both need the server.
+     */
     containerText: "model",
     containerTypes: "copy",
 

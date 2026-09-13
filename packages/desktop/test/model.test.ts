@@ -262,7 +262,7 @@ describe("the container model", () => {
         expect(found?.items.map((item) => item.id)).toEqual([id(1)]);
     });
 
-    it("leaves the trash out unless it is asked for", async () => {
+    it("leaves the trash out, and declines to list it when it is asked for", async () => {
         await level([
             container({ id: id(1), title: "here" }),
             container({ id: id(2), title: "gone", deletedAt: "2026-08-19T00:00:00.000Z" })
@@ -270,10 +270,8 @@ describe("the container model", () => {
         expect((await model.children(parent, { limit: 200, includeDeleted: false }))?.items.map((c) => c.id)).toEqual([
             id(1)
         ]);
-        expect((await model.children(parent, { limit: 200, includeDeleted: true }))?.items.map((c) => c.id)).toEqual([
-            id(1),
-            id(2)
-        ]);
+        // The copy forgets what is deleted, so it cannot say what the trash holds (ADR 0158).
+        expect(await model.children(parent, { limit: 200, includeDeleted: true })).toBeUndefined();
     });
 
     it("hands a batch back in the order it was asked for, minus what it does not hold", async () => {
@@ -315,7 +313,15 @@ describe("the container model", () => {
                             sortKey: "b0",
                             title: "Zed"
                         }),
-                        container({ id: id(1), parentId: null, ownerId: me, sortKey: "z9", title: "Home" }),
+                        // A directory, as `ensureUserRoot` makes every home.
+                        container({
+                            id: id(1),
+                            parentId: null,
+                            ownerId: me,
+                            type: "directory",
+                            sortKey: "z9",
+                            title: "Home"
+                        }),
                         container({
                             id: id(3),
                             parentId: null,
@@ -381,5 +387,131 @@ describe("the container model", () => {
         });
         await level([original]);
         expect(await model.get(id(1))).toEqual(original);
+    });
+});
+
+describe("where the model agrees with the server, and where it declines (ADR 0158)", () => {
+    it("declines a cursor that is not a child of the level, rather than starting again from the top", async () => {
+        const elsewhere = "01a00000-0000-7000-8000-00000000dddd";
+        await level([container({ id: id(1), sortKey: "a1" }), container({ id: id(2), sortKey: "a2" })]);
+        await level([container({ id: id(3), parentId: elsewhere })], elsewhere);
+
+        // The server answers 400; answering page one instead made a pager draw every row twice.
+        expect(await model.children(parent, { limit: 1, includeDeleted: false, after: id(3) })).toBeUndefined();
+        // A cursor that is a child still pages.
+        expect(
+            (await model.children(parent, { limit: 1, includeDeleted: false, after: id(1) }))?.items.map((c) => c.id)
+        ).toEqual([id(2)]);
+    });
+
+    it("declines a listing that asks for the trash, which the copy never keeps", async () => {
+        await level([container({ id: id(1) })]);
+        expect(await model.children(parent, { limit: 200, includeDeleted: true })).toBeUndefined();
+    });
+
+    it("puts the home first — the oldest directory this account owns at the top — then every other root by sort key", async () => {
+        const me = "01a00000-0000-7000-8000-0000000000aa";
+        const someone = "01a00000-0000-7000-8000-0000000000bb";
+        await projection.apply([
+            container({
+                id: id(1),
+                parentId: null,
+                ownerId: me,
+                type: "directory",
+                sortKey: "z9",
+                title: "Home",
+                createdAt: "2026-01-01T00:00:00.000Z"
+            }),
+            // Also owned, and newer: `ContainerService.roots` sorts it among the rest by sort key.
+            container({
+                id: id(2),
+                parentId: null,
+                ownerId: me,
+                type: "directory",
+                sortKey: "c0",
+                title: "Restored",
+                createdAt: "2026-06-01T00:00:00.000Z"
+            }),
+            container({
+                id: id(3),
+                parentId: null,
+                ownerId: someone,
+                type: "directory",
+                sortKey: "a0",
+                title: "Shared"
+            })
+        ]);
+        expect((await model.roots(me)).map((root) => root.title)).toEqual(["Home", "Shared", "Restored"]);
+    });
+
+    it("says a container has children when one arrives under it, and none once the last is gone", async () => {
+        // Server-side `hasChildren` is computed live; the column is only what it was when the row came.
+        await level([container({ id: id(1), hasChildren: false })]);
+        await projection.markListed(id(1));
+        await projection.apply([container({ id: id(2), parentId: id(1) })]);
+        expect((await model.get(id(1)))?.hasChildren).toBe(true);
+        expect((await model.children(parent, { limit: 200, includeDeleted: false }))?.items[0]?.hasChildren).toBe(true);
+
+        await projection.forget(id(2));
+        expect((await model.get(id(1)))?.hasChildren).toBe(false);
+    });
+
+    it("keeps the server's word on children for a level it has not seen to the end", async () => {
+        await level([container({ id: id(1), hasChildren: true })]);
+        // Not listed: children may exist that this machine was never sent, so the column still counts.
+        expect((await model.get(id(1)))?.hasChildren).toBe(true);
+    });
+});
+
+describe("a container's files, offline (ADR 0158)", () => {
+    const blobId = "01a00000-0000-7000-8000-00000000b10b";
+    const blob = (safety: "safe" | "unsafe") => ({
+        id: blobId,
+        sha256: "a".repeat(64),
+        size: 5,
+        contentType: "application/pdf",
+        status: "ready",
+        safety,
+        extractionStatus: "ready",
+        createdAt: "2026-09-08T10:00:00.000Z"
+    });
+    const listing = async (containerId: string, blobs: unknown[]) => {
+        projection.absorb(
+            "application/json",
+            Buffer.from(JSON.stringify(blobs)),
+            `/api/containers/${containerId}/blobs`
+        );
+        await projection.flush();
+    };
+
+    it("answers nothing for a container whose listing it was never given, even when it holds the row", async () => {
+        await level([container({ id: id(1) })]);
+        // Under "What you have opened" the row arrives and a pushed listing does not: `[]` here drew
+        // every attachment as removed.
+        expect(await model.blobs(id(1))).toBeUndefined();
+
+        await listing(id(1), []);
+        expect(await model.blobs(id(1))).toEqual([]);
+    });
+
+    it("forgets that a listing was taken along with the container", async () => {
+        await level([container({ id: id(1) })]);
+        await listing(id(1), []);
+        await projection.forget(id(1));
+        expect(await model.blobs(id(1))).toBeUndefined();
+    });
+
+    it("takes a blob's newer flag from its own answer, for every container that lists it", async () => {
+        await level([container({ id: id(1) }), container({ id: id(2) })]);
+        await listing(id(1), [blob("unsafe")]);
+        await listing(id(2), [blob("unsafe")]);
+
+        // What the proxy hands the projection for `GET /api/blobs/:id?containerId=…` and for the `PATCH`.
+        projection.absorb("application/json", Buffer.from(JSON.stringify(blob("safe"))), `/api/blobs/${blobId}`);
+        await projection.flush();
+
+        expect(await model.blob(blobId, id(1))).toMatchObject({ safety: "safe" });
+        expect(await model.blob(blobId, id(2))).toMatchObject({ safety: "safe" });
+        expect(await model.blobs(id(2))).toEqual([blob("safe")]);
     });
 });

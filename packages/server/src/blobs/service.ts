@@ -479,12 +479,35 @@ export class BlobService {
         await this.reachable(actor, blobId, containerId, "edit");
         // The flag travels with the bytes rather than with the reference: clearing it means "I have
         // looked at this file", and that is a statement about the file, not about one of its homes.
-        const [updated] = await this.db
-            .update(blobs)
-            .set({ safety, updatedAt: new Date() })
-            .where(eq(blobs.id, blobId))
-            .returning();
-        return toDto(updated!);
+        const updated = await this.db.transaction(async (tx) => {
+            const [row] = await tx
+                .update(blobs)
+                .set({ safety, updatedAt: new Date() })
+                .where(eq(blobs.id, blobId))
+                .returning();
+            /*
+             * **Every home of the file changed, because a listing carries the flag.**
+             *
+             * `safety` is on the `Blob` DTO, so it is inside every container's listing — and a listing
+             * is only re-sent for a container whose row moved (ADR 0140). Updating the blob row alone
+             * left each referencing container's `rev` where it was: the socket never re-announced the
+             * listing, the desktop copy kept the flag as it was last pushed, and a file marked safe
+             * online was blocked again offline, offering "Mark safe" a second time (ADR 0158).
+             *
+             * Every reference, not just the container the request came through, for the reason the
+             * comment above gives: the flag is about the bytes, so every listing naming them is stale.
+             */
+            const homes = await tx
+                .selectDistinct({ containerId: blobReferences.containerId })
+                .from(blobReferences)
+                .where(eq(blobReferences.blobId, blobId));
+            for (const home of homes) {
+                await this.touch(tx, home.containerId);
+            }
+            return row!;
+        });
+        this.settle();
+        return toDto(updated);
     }
 
     /**

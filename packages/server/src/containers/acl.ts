@@ -2,7 +2,7 @@ import { permissionAtLeast, permissionLevels, type PermissionLevel } from "@note
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor, ServicePrincipal } from "../auth/principal.js";
-import type { Database } from "../db/index.js";
+import type { Database, Queryable } from "../db/index.js";
 import { aclGrants, containers } from "../db/schema.js";
 import { forbidden, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -492,7 +492,19 @@ export class AclService {
         grants: readonly { subjectType: "user" | "group"; subjectId: string; level: PermissionLevel }[]
     ): Promise<void> {
         await this.db.transaction(async (tx) => {
-            await tx.delete(aclGrants).where(eq(aclGrants.containerId, containerId));
+            const removed = await tx.delete(aclGrants).where(eq(aclGrants.containerId, containerId)).returning({
+                subjectType: aclGrants.subjectType,
+                subjectId: aclGrants.subjectId,
+                level: aclGrants.level
+            });
+            const shape = (list: readonly { subjectType: string; subjectId: string; level: string }[]) =>
+                list
+                    .map((grant) => `${grant.subjectType}|${grant.subjectId}|${grant.level}`)
+                    .sort()
+                    .join(",");
+            if (shape(removed) !== shape(grants)) {
+                await touchForGrants(tx, containerId);
+            }
             if (grants.length > 0) {
                 await tx.insert(aclGrants).values(
                     grants.map((grant) => ({
@@ -517,17 +529,22 @@ export class AclService {
      * anything, which is what makes it safe to let a non-owner call it.
      */
     async removeGrantsFor(containerId: string, userId: string): Promise<number> {
-        const removed = await this.db
-            .delete(aclGrants)
-            .where(
-                and(
-                    eq(aclGrants.containerId, containerId),
-                    eq(aclGrants.subjectType, "user"),
-                    eq(aclGrants.subjectId, userId)
+        return this.db.transaction(async (tx) => {
+            const removed = await tx
+                .delete(aclGrants)
+                .where(
+                    and(
+                        eq(aclGrants.containerId, containerId),
+                        eq(aclGrants.subjectType, "user"),
+                        eq(aclGrants.subjectId, userId)
+                    )
                 )
-            )
-            .returning({ id: aclGrants.id });
-        return removed.length;
+                .returning({ id: aclGrants.id });
+            if (removed.length > 0) {
+                await touchForGrants(tx, containerId);
+            }
+            return removed.length;
+        });
     }
 
     /**
@@ -822,4 +839,25 @@ function levelFromRank(rank: number | null): PermissionLevel | undefined {
         return undefined;
     }
     return permissionLevels[Math.min(rank, permissionLevels.length) - 1];
+}
+
+/**
+ * Moves a container's `rev` because who may read it changed (ADR 0158).
+ *
+ * `permission` is on every container DTO and belongs to the reader, and a grant is not a container
+ * row — so a share given, widened, narrowed or left moved nothing on the change feed. A copy that was
+ * connected heard the `aclChanged` push; one that was not caught up past it and kept the level it last
+ * had, and answered offline with it.
+ *
+ * **The granted container only, never its subtree.** The `container_rev` trigger moves `updated_at`
+ * with `rev`, so touching a subtree would mark every page in a shared home directory as modified by the
+ * act of sharing it, and re-send the whole subtree to every reader of it. One row is enough because a
+ * permission is the strongest grant anywhere on the chain above: if a reader's level on this container
+ * did not change, no level beneath it did either. The copy, handed this row with a different level
+ * than it held, refreshes what it holds beneath it — see `store/permission-refresh.ts` in the desktop.
+ *
+ * In the caller's transaction, so "the grant changed" and "the container changed" are one fact.
+ */
+async function touchForGrants(tx: Queryable, containerId: string): Promise<void> {
+    await tx.update(containers).set({ updatedAt: new Date() }).where(eq(containers.id, containerId));
 }

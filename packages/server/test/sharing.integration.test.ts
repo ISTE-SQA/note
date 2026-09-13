@@ -793,3 +793,45 @@ describe("one walk for a whole page (ADR 0139)", () => {
         expect(twelve.get(ids[0]!)).toBe(one.get(ids[0]!));
     });
 });
+
+describe("a grant change is on the clock (ADR 0158)", () => {
+    const rev = async (containerId: string): Promise<bigint> => {
+        const [row] = await db.execute<{ rev: string }>(sql`select rev from container where id = ${containerId}`);
+        return BigInt(row!.rev);
+    };
+
+    it("moves the shared container when its grants change, and only then, and not what is beneath it", async () => {
+        /*
+         * `permission` is on every row and a grant is not a row, so a share given or narrowed moved
+         * nothing a copy catching up from a watermark could hear: it kept the level it last had and
+         * answered offline with it. The granted container is re-sent; the copy reads beneath it again.
+         */
+        const home = await service.ensureUserRoot(owner.id);
+        const folder = await directory(owner.id, home.id, `Clock ${prefix}`);
+        const inside = await directory(owner.id, folder.id, `Clock inside ${prefix}`);
+
+        const beforeShare = await rev(folder.id);
+        const insideBefore = await rev(inside.id);
+        expect(await share(owner.token, folder.id, friend.id, "view")).toBe(204);
+        const afterShare = await rev(folder.id);
+        expect(afterShare).toBeGreaterThan(beforeShare);
+        // One row. Touching the subtree would mark every page in a shared folder as modified.
+        expect(await rev(inside.id)).toBe(insideBefore);
+
+        // The same dialog saved again changes nobody's level, and must not move anything.
+        expect(await share(owner.token, folder.id, friend.id, "view")).toBe(204);
+        expect(await rev(folder.id)).toBe(afterShare);
+
+        expect(await share(owner.token, folder.id, friend.id, "edit")).toBe(204);
+        const afterWiden = await rev(folder.id);
+        expect(afterWiden).toBeGreaterThan(afterShare);
+
+        const left = await app.server.inject({
+            method: "DELETE",
+            url: `/api/containers/${folder.id}/acl/me`,
+            headers: auth(friend.token)
+        });
+        expect(left.statusCode).toBe(200);
+        expect(await rev(folder.id)).toBeGreaterThan(afterWiden);
+    });
+});

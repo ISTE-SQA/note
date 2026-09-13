@@ -707,7 +707,20 @@ export class LocalOrigin {
          * ({@link answerRefreshOffline}).
          */
         const learning = upstream.status === 200 && sessionAnswer(url);
-        if (!keeping && !learning) {
+        /*
+         * **A blob's flag, changed — read in passing and never stored** (ADR 0158).
+         *
+         * A `PATCH` is not a response to keep: replayed, it would be this machine answering a write.
+         * But its answer is the blob's row as it now is, and the copy answers `GET /api/blobs/:id`
+         * from rows — ahead of the cache — so a file marked safe went on reading as unsafe offline
+         * until some listing happened to be re-sent. The projection takes the row; nothing else does.
+         */
+        const reflecting =
+            upstream.status === 200 &&
+            request.method === "PATCH" &&
+            this.options.projection !== undefined &&
+            match("PATCH", url.pathname) === "blobUpdate";
+        if (!keeping && !learning && !reflecting) {
             await Readable.fromWeb(upstream.body as never).pipe(response);
             return;
         }
@@ -743,6 +756,9 @@ export class LocalOrigin {
             } catch {
                 // A session answer that is not JSON is the server's business, not this proxy's.
             }
+        }
+        if (reflecting) {
+            this.options.projection?.absorb(contentType, body, url.pathname);
         }
         if (keeping && store) {
             try {

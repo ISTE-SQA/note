@@ -56,6 +56,8 @@ interface ContainerRow {
     config: string | null;
     link_to: string | null;
     has_children: boolean;
+    /** {@link liveHasChildren}, on every read that hands a DTO back. */
+    live_has_children?: boolean;
     permission: string | null;
     created_at: Date | string;
     updated_at: Date | string;
@@ -157,6 +159,22 @@ function likePattern(query: string): string {
     return `%${query.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
+/**
+ * `hasChildren`, read off the rows rather than out of the column (ADR 0158).
+ *
+ * The column is what the server said when it last sent the row, and the server does not re-send a
+ * parent when a child is made or removed under it — so a folder that gained its first page kept
+ * `false` and drew no expander, and one that lost its last kept `true`. The rows are right here.
+ *
+ * A level held in full (`listed`) is answered from its children alone. One that is not may have
+ * children this machine has never seen, so the column still counts; what the rows can add is a child
+ * that has arrived since, and what they cannot do is take away one nobody told this machine about.
+ */
+const liveHasChildren = `(exists (
+        select 1 from container child
+         where child.parent_id = c.id and child.deleted_at is null and child.complete
+    ) or (not c.listed and c.has_children)) as live_has_children`;
+
 function asIso(value: Date | string): string {
     return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
@@ -166,9 +184,10 @@ export class ContainerModel {
 
     /** One container, if this machine holds it in full. */
     async get(containerId: string): Promise<Container | undefined> {
-        const [row] = await this.db.query<ContainerRow>("select * from container c where c.id = $1 and c.complete", [
-            containerId
-        ]);
+        const [row] = await this.db.query<ContainerRow>(
+            `select c.*, ${liveHasChildren} from container c where c.id = $1 and c.complete`,
+            [containerId]
+        );
         return row && rowToContainer(row);
     }
 
@@ -184,7 +203,7 @@ export class ContainerModel {
             return [];
         }
         const rows = await this.db.query<ContainerRow>(
-            "select * from container c where c.id = any($1::uuid[]) and c.complete",
+            `select c.*, ${liveHasChildren} from container c where c.id = any($1::uuid[]) and c.complete`,
             [wanted]
         );
         const byId = new Map(rows.map((row) => [row.id, rowToContainer(row)]));
@@ -203,20 +222,51 @@ export class ContainerModel {
      * happened to be answerable. That is a coincidence rather than a design, and a root renamed or
      * shared while this machine was away was wrong until the next time it was online.
      *
-     * Reproduces `ContainerService.roots`: this account's own root first, then whatever is shared
-     * with it at top level, by sort key. A first copy holds every container the account can read
-     * (ADR 0136), and a shared folder *inside* somebody else's tree keeps the real `parent_id` it was
-     * given — which is not null even when the parent itself is unreadable and absent here. So "no
-     * parent" is exactly the set the route returns, without needing to know anything about the ACL.
+     * Reproduces `ContainerService.roots`: the account's **home** first — `ensureUserRoot`'s answer,
+     * the oldest top-level directory it owns — then every other root, owned or shared, by sort key. A
+     * first copy holds every container the account can read (ADR 0136), and a shared folder *inside*
+     * somebody else's tree keeps the real `parent_id` it was given — which is not null even when the
+     * parent itself is unreadable and absent here. So "no parent" is exactly the set the route
+     * returns, without needing to know anything about the ACL.
+     *
+     * It used to put *every* owned root first, which is not the server's order for an account with
+     * more than one (ADR 0158). With nobody remembered there is no home to find, and the order is the
+     * sort key alone.
      */
     async roots(ownerId: string | undefined): Promise<Container[]> {
         const rows = await this.db.query<ContainerRow>(
-            `select * from container c
+            `select c.*, ${liveHasChildren} from container c
              where c.parent_id is null and c.deleted_at is null and c.complete
-             order by (case when c.owner_id = $1 then 0 else 1 end), c.sort_key, c.id`,
-            [ownerId ?? ""]
+             order by c.sort_key, c.id`
         );
-        return rows.map(rowToContainer);
+        const home = ownerId
+            ? rows
+                  .filter((row) => row.owner_id === ownerId && row.type === "directory")
+                  .sort(
+                      (left, right) =>
+                          new Date(left.created_at).getTime() - new Date(right.created_at).getTime() ||
+                          (left.id < right.id ? -1 : 1)
+                  )[0]
+            : undefined;
+        const ordered = home ? [home, ...rows.filter((row) => row !== home)] : rows;
+        return ordered.map(rowToContainer);
+    }
+
+    /**
+     * The level this copy holds on each of these containers, for the ones it holds in full.
+     *
+     * Asked before a pushed batch is written, so the batch can say which levels moved — see
+     * `permission-refresh.ts`. A row held only as a mention has no level to compare and is left out.
+     */
+    async permissions(ids: readonly string[]): Promise<Map<string, string | null>> {
+        if (ids.length === 0) {
+            return new Map();
+        }
+        const rows = await this.db.query<{ id: string; permission: string | null }>(
+            "select id, permission from container where id = any($1::uuid[]) and complete",
+            [[...new Set(ids)]]
+        );
+        return new Map(rows.map((row) => [row.id, row.permission]));
     }
 
     /**
@@ -229,7 +279,9 @@ export class ContainerModel {
      * than a loss.
      */
     async all(): Promise<Container[]> {
-        const rows = await this.db.query<ContainerRow>("select * from container c where c.complete");
+        const rows = await this.db.query<ContainerRow>(
+            `select c.*, ${liveHasChildren} from container c where c.complete`
+        );
         return rows.map(rowToContainer);
     }
 
@@ -246,11 +298,36 @@ export class ContainerModel {
         parentId: string,
         options: ChildrenOptions
     ): Promise<{ items: Container[]; nextCursor: string | null } | undefined> {
+        /*
+         * **The trash is not in the copy**, so a listing that asks for it cannot be answered here.
+         *
+         * The copy forgets a container the moment it is deleted (ADR 0124, and `main.ts` on a pushed
+         * row with `deletedAt`), so `includeDeleted` over these rows is the live listing wearing a
+         * flag that says it is more — a restore dialog drawn empty. Falling through says so (ADR 0158).
+         */
+        if (options.includeDeleted) {
+            return undefined;
+        }
         const [parent] = await this.db.query<{ listed: boolean }>("select listed from container where id = $1", [
             parentId
         ]);
         if (!parent?.listed) {
             return undefined;
+        }
+        /*
+         * **A cursor from somewhere else is not a first page.** The server answers 400 for one that is
+         * not a child of this parent; this used to ignore it and start again from the top, so a pager
+         * that handed back a stale cursor got page one again and drew every row twice (ADR 0158). Not
+         * a 400 here either — falling through is the model's only way to decline.
+         */
+        if (options.after) {
+            const [cursor] = await this.db.query<{ found: boolean }>(
+                "select true as found from container where id = $1 and parent_id = $2 and complete",
+                [options.after, parentId]
+            );
+            if (!cursor) {
+                return undefined;
+            }
         }
 
         const sort = options.sort ?? "tree";
@@ -259,19 +336,15 @@ export class ContainerModel {
         const direction = ascending ? "asc" : "desc";
         const comparison = ascending ? ">" : "<";
 
-        const conditions = ["c.parent_id = $1", "c.complete"];
+        const conditions = ["c.parent_id = $1", "c.complete", "c.deleted_at is null"];
         const params: unknown[] = [parentId];
-        if (!options.includeDeleted) {
-            conditions.push("c.deleted_at is null");
-        }
         if (options.query) {
             params.push(likePattern(options.query));
             conditions.push(`${displayedTitle} ilike $${params.length} escape '\\'`);
         }
         // The cursor's own value under this order, so that a page boundary means what the ORDER BY
-        // means. Resolved in the query rather than in a round trip of its own, and left-joined so
-        // that a cursor naming something which is not a child of this parent simply does not
-        // constrain — the same non-answer the server gives a malformed cursor, minus the 400.
+        // means. Resolved in the query rather than in a round trip of its own; the cursor is known to
+        // be a child of this parent by now, so the left join always finds it when one was given.
         params.push(options.after ?? null);
         const cursorParam = `$${params.length}`;
         params.push(options.limit + 1);
@@ -283,7 +356,7 @@ export class ContainerModel {
                    from container c
                   where c.id = ${cursorParam}::uuid and c.parent_id = $1
              )
-             select c.*
+             select c.*, ${liveHasChildren}
                from container c
                left join cursor_row on true
               where ${conditions.join(" and ")}
@@ -352,10 +425,16 @@ export class ContainerModel {
      * `undefined` for a container whose listing this machine has never seen, because an empty array
      * is an answer — most containers reference nothing — and asserting it about a container nobody
      * asked for would draw a mail as one with its attachments removed.
+     *
+     * "Seen" is `container_blob_listed`, and not whether the container's row is here. It used to be
+     * the row, and the row arrives in every copy mode while a pushed listing is kept only under
+     * "Everything" — so under "What you have opened" every container answered `[]`, the exact
+     * assertion this comment forbids (ADR 0158). A copy made before the table existed has no marks
+     * yet; those fall through to the response cache, which holds the same listing.
      */
     async blobs(containerId: string): Promise<unknown[] | undefined> {
         const [known] = await this.db.query<{ any: boolean }>(
-            "select true as any from container where id = $1 and complete",
+            "select true as any from container_blob_listed where container_id = $1",
             [containerId]
         );
         if (!known) {
@@ -413,7 +492,7 @@ function rowToContainer(row: ContainerRow): Container {
         ownerId: row.owner_id ?? "",
         config: row.config === null ? null : (JSON.parse(row.config) as Record<string, unknown>),
         linkTo: row.link_to,
-        hasChildren: row.has_children,
+        hasChildren: row.live_has_children ?? row.has_children,
         permission: (row.permission ?? "view") as Container["permission"],
         createdAt: asIso(row.created_at),
         updatedAt: asIso(row.updated_at),

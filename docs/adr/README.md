@@ -196,3 +196,4 @@ Nothing outstanding.
 | [0155](0155-a-folder-nobody-wants-is-hidden-not-deleted.md)                | A folder nobody wants is hidden, not deleted                                                             | accepted   |
 | [0156](0156-a-name-match-is-a-tier-not-a-weight.md)                        | A name match is a tier, not a weight                                                                     | accepted   |
 | [0157](0157-a-file-is-opened-as-itself.md)                                 | A file is opened as itself, and an open is not captured into the view it came from                       | accepted   |
+| [0158](0158-what-a-row-does-not-say-still-reaches-the-copy.md)             | What a row does not say still reaches the copy                                                           | accepted   |

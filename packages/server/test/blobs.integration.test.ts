@@ -620,6 +620,34 @@ describe("the safety override (§7.2)", () => {
         expect(patched.statusCode).toBe(200);
         expect((patched.json() as Blob).safety).toBe("unsafe");
     });
+
+    it("moves every container that lists the file, so each listing is sent again (ADR 0158)", async () => {
+        /*
+         * The flag is on the `Blob` DTO, so it is inside every listing that names the bytes — and a
+         * listing is only pushed again for a container whose `rev` moved. Updating the blob row alone
+         * left the desktop copy answering with the flag it was last sent, for ever.
+         */
+        const bytes = tinyPdf(`Two homes ${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "application/pdf", "attachment");
+        await upload(owner.token, folderB, bytes, "application/pdf", "attachment");
+        const rev = async (containerId: string) => {
+            const [row] = await db.execute<{ rev: string }>(sql`select rev from container where id = ${containerId}`);
+            return BigInt(row!.rev);
+        };
+        const before = { a: await rev(folderA), b: await rev(folderB) };
+
+        const patched = await app.server.inject({
+            method: "PATCH",
+            url: `/api/blobs/${blob.id}?containerId=${folderA}`,
+            headers: auth(owner.token),
+            payload: { safety: "unsafe" }
+        });
+        expect(patched.statusCode).toBe(200);
+
+        // Both homes, not only the one the request came through: the flag is about the bytes.
+        expect(await rev(folderA)).toBeGreaterThan(before.a);
+        expect(await rev(folderB)).toBeGreaterThan(before.b);
+    });
 });
 
 describe("the orphan collector", () => {

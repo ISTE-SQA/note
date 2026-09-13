@@ -693,12 +693,16 @@ describe("the files those containers hold", () => {
         const client = await connect(owner.token);
         client.send({ channel: "sync", type: "containersSince", since: 0, blobs: true });
         await client.waitFor((batches) => batches.some((batch) => batch.complete), "the copy to complete");
-        expect(client.listings.some((item) => item.containerId === folder.id)).toBe(false);
+        // Told that it holds nothing, rather than told nothing (ADR 0158): an empty listing is how a
+        // copy learns that a last attachment went, and how it tells "no files" from "never told".
+        const before = client.listings.filter((item) => item.containerId === folder.id);
+        expect(before.length).toBeGreaterThan(0);
+        expect(before.every((item) => item.blobs.length === 0)).toBe(true);
 
         await upload(folder.id, owner.token, Buffer.from("attached later"));
 
         await client.until(
-            () => client.listings.some((item) => item.containerId === folder.id),
+            () => client.listings.some((item) => item.containerId === folder.id && item.blobs.length > 0),
             "the listing of a container that gained a file"
         );
         client.close();

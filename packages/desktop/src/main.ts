@@ -20,6 +20,7 @@ import { PluginAssets } from "./store/plugin-assets.js";
 import { OfflineContainers } from "./store/containers.js";
 import { LocalDatabase } from "./store/database.js";
 import { ContainerModel } from "./store/model.js";
+import { PermissionRefresh } from "./store/permission-refresh.js";
 import { BlobCopy } from "./store/blob-copy.js";
 import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
@@ -382,6 +383,17 @@ function openCopy(account: { id: string; email: string }): void {
     snapshots = new Snapshots(store, documents, held, log, model);
     const openedStore = store;
     /*
+     * A share changed above rows this copy holds (ADR 0158). The server re-sends the one container the
+     * grant is on; this notices its level moved and reads again what is beneath it.
+     */
+    const permissionRefresh = new PermissionRefresh({
+        held: (ids) => model!.permissions(ids),
+        descendants: async (containerId) => (await projection?.descendants(containerId)) ?? [],
+        fetch: async (path) => origin?.peek(path),
+        apply: async (rows) => projection?.apply(rows),
+        log
+    });
+    /*
      * The files half of the read path (ADR 0140). It writes through the proxy's own `keep`, which is
      * what puts a listing in front of the projection and a body under the URL the shell asks at —
      * `origin` is attached below and exists by the time anything arrives, because nothing arrives
@@ -423,7 +435,16 @@ function openCopy(account: { id: string; email: string }): void {
                 if (typeof batch.total === "number") {
                     pushTotal = batch.total;
                 }
-                await projection?.apply(batch.rows.filter((row) => !row.deletedAt));
+                const live = batch.rows.filter((row) => !row.deletedAt);
+                // Before the write, because afterwards the level it replaced is gone. See
+                // `store/permission-refresh.ts`.
+                const moved = await permissionRefresh.changed(live).catch(() => [] as string[]);
+                await projection?.apply(live);
+                if (moved.length > 0) {
+                    void permissionRefresh.refresh(moved).catch((error: unknown) => {
+                        log.warn({ err: error }, "could not read a shared subtree again");
+                    });
+                }
                 for (const row of batch.rows) {
                     // Truthiness, not `!== null`: a row is in the trash when it says so, and a field
                     // an older server did not send is not a deletion.

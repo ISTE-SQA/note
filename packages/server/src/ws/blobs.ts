@@ -100,24 +100,29 @@ export class BlobPush {
     /**
      * Tells one connection what a page of containers holds.
      *
-     * One walk and one query for the whole page — see `BlobService.listForContainers`. The
+     * One walk and one query for the whole page — see `BlobService.listEachContainer`. The
      * per-container form would be a permission walk each, which for a page of a thousand is a
      * thousand walks to answer a question the copy asked once.
      *
-     * A container the reader cannot see, or one that has gone since its row was sent, simply produces
+     * **A container with no files is sent an empty listing** (ADR 0158). This used to send nothing
+     * for it, on the reasoning that the receiver learns what a container holds from a listing or not
+     * at all — which is exactly the problem. Removing the last attachment touches the container, the
+     * row is re-pushed, and then no listing follows, so the copy went on drawing the file that had
+     * been removed; and a copy could never tell "references nothing" from "never told". An empty
+     * listing is a few dozen bytes and is the only way either of those can be said.
+     *
+     * A container the reader cannot see, or one that has gone since its row was sent, still produces
      * no entry: absence is how every other read in the platform answers that, and a listing frame is
      * not the place to start saying which ids exist.
      */
     async announce(connection: Connection, containerIds: readonly string[], quiet: Quiet): Promise<void> {
-        const listings = await this.blobs.listForContainers(connection.principal.userId, containerIds);
+        const listings = await this.blobs.listEachContainer(connection.principal.userId, containerIds);
         const items: { containerId: string; blobs: Blob[] }[] = [...listings].map(([containerId, blobs]) => ({
             containerId,
             blobs
         }));
         if (items.length === 0) {
-            // Nothing on this page references a file, which is the ordinary case. Not even an empty
-            // frame: the receiver learns what a container holds from a listing or not at all, and it
-            // has nothing to wait for.
+            // Nothing on this page is readable any more. Nothing to say, and nothing to wait for.
             return;
         }
 

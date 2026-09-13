@@ -3,10 +3,11 @@ import MessageBody from "../components/MessageBody.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
 import ReactionMark from "../components/ReactionMark.vue";
 import { fullLabel, readAvatars, readMessage, speakerName, stampLabel } from "../lib/config";
+import { recordBodies, unsettled, wantedBodies, type BodyEntry } from "../lib/bodies";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
  * One message on its own — what a search hit opens, and what an embed of one in a document is.
@@ -28,8 +29,53 @@ const avatarUrl = computed(() => {
 });
 const colours = computed(() => avatarColours(info.value.username, info.value.authorName));
 
+/**
+ * The text, read again when the message is edited.
+ *
+ * It was read once on mount, so a quote of a message somebody then corrected went on saying what they
+ * had corrected. The container row is reactive and the mirror stamps `editedAt` on it; the rewrite of
+ * the text itself comes a moment later with no event of its own, so an answer that still holds the
+ * old words is asked again for a little while (`lib/bodies.ts`, the same rules the transcript uses).
+ */
+let cache = new Map<string, BodyEntry>();
+let retry: ReturnType<typeof setTimeout> | undefined;
+let failures = 0;
+
+async function readBody(): Promise<void> {
+    clearTimeout(retry);
+    const container = props.ctx.container.value;
+    const row = { id: container.id, editedAt: info.value.editedAt, createdAt: container.createdAt };
+    const wanted = wantedBodies([row], cache, Date.now());
+    let failed = false;
+    if (wanted.length > 0) {
+        let text: string | undefined;
+        try {
+            text = await props.ctx.containers.content(container.id);
+        } catch {
+            failed = true;
+        }
+        cache = recordBodies(
+            wanted,
+            cache,
+            text === undefined ? undefined : new Map([[container.id, text]]),
+            Date.now()
+        );
+        body.value = cache.get(container.id)?.text ?? "";
+    }
+    failures = failed ? failures + 1 : 0;
+    if ((failed && failures <= 5) || unsettled([row], cache, Date.now())) {
+        retry = setTimeout(() => void readBody(), failed ? Math.min(30_000, 1000 * 2 ** failures) : 2000);
+    }
+}
+
+watch(
+    () => info.value.editedAt,
+    () => void readBody()
+);
+onBeforeUnmount(() => clearTimeout(retry));
+
 onMounted(async () => {
-    body.value = await props.ctx.containers.content(props.ctx.container.value.id).catch(() => "");
+    void readBody();
     let current: Container | undefined = props.ctx.container.value;
     for (let step = 0; step < 4 && current?.parentId; step += 1) {
         // `maybeContainer` rather than `get`: a message can be shared on its own (ADR 0116), and

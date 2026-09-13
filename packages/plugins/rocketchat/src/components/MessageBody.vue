@@ -95,19 +95,35 @@ const linksAContainer = ref(false);
 /** Until this is true, nothing decides anything: the answer is one request away and worth waiting for. */
 const linksChecked = ref(false);
 
+/**
+ * Asked through the batch route, which answers **absent** by leaving an id out and **could not answer**
+ * by failing — two different things `get(...).catch(() => false)` made one. A timeout or an offline
+ * minute was taken for a deleted event, and the invitation card and the `.ics` were drawn beside the
+ * event the link had already drawn. A failure decides nothing: neither is drawn, and it is asked again.
+ */
+let linkRetry: ReturnType<typeof setTimeout> | undefined;
+let linkFailures = 0;
+
 async function checkLinks(): Promise<void> {
-    for (const id of linkedContainers.value) {
-        const alive = await props.ctx.containers
-            .get(id)
-            .then(() => true)
-            .catch(() => false);
-        if (alive) {
-            linksAContainer.value = true;
-            linksChecked.value = true;
-            return;
+    clearTimeout(linkRetry);
+    const ids = linkedContainers.value;
+    let found: Map<string, Container>;
+    try {
+        found = await props.ctx.containers.many(ids);
+    } catch (error) {
+        linksChecked.value = false;
+        linkFailures += 1;
+        props.ctx.log.debug("could not check the links in a message", { error: String(error) });
+        if (linkFailures <= 5) {
+            linkRetry = setTimeout(() => void checkLinks(), Math.min(30_000, 1000 * 2 ** linkFailures));
         }
+        return;
     }
-    linksAContainer.value = false;
+    if (ids !== linkedContainers.value) {
+        return;
+    }
+    linkFailures = 0;
+    linksAContainer.value = ids.some((id) => found.has(id));
     linksChecked.value = true;
 }
 
@@ -355,7 +371,10 @@ onMounted(() => {
     });
 });
 
-onBeforeUnmount(() => unsubscribe?.());
+onBeforeUnmount(() => {
+    unsubscribe?.();
+    clearTimeout(linkRetry);
+});
 </script>
 
 <template>
@@ -391,7 +410,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 v-show="
                     !drawnAsEvent[file.container.id] &&
                     !sources.has(file.container.id) &&
-                    !(linksAContainer && isInvitation(file))
+                    !(isInvitation(file) && (linksAContainer || !linksChecked))
                 "
                 :key="file.container.id"
                 :data-testid="isInvitation(file) ? 'chat-invitation-file' : undefined"

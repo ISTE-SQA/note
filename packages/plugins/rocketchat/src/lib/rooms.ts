@@ -92,6 +92,47 @@ export function byActivity(left: RoomRow, right: RoomRow): number {
     return left.container.title.localeCompare(right.container.title, undefined, { sensitivity: "base" });
 }
 
+/**
+ * The rail's sections cut down to the first `count` rooms, in the order they are drawn.
+ *
+ * A server can be in thousands of rooms, and the rail used to put every one of them in the DOM. The
+ * window runs across sections because the reader scrolls across them; a folded section draws no rows
+ * and so spends none of it, and a section cut to nothing keeps its heading only if it has rows drawn
+ * — a heading with the window already spent above it would be a heading over nothing.
+ */
+export function windowOf(sections: readonly Section[], count: number, folded: (group: string) => boolean): Section[] {
+    const out: Section[] = [];
+    let left = count;
+    for (const section of sections) {
+        if (folded(section.group)) {
+            out.push(section);
+            continue;
+        }
+        if (left <= 0) {
+            break;
+        }
+        out.push(section.rooms.length <= left ? section : { ...section, rooms: section.rooms.slice(0, left) });
+        left -= section.rooms.length;
+    }
+    return out;
+}
+
+/** Where a room is in the drawn order — the count a window has to reach to include it. -1 when absent. */
+export function drawnIndexOf(sections: readonly Section[], roomId: string, folded: (group: string) => boolean): number {
+    let at = 0;
+    for (const section of sections) {
+        if (folded(section.group)) {
+            continue;
+        }
+        const index = section.rooms.findIndex((room) => room.container.id === roomId);
+        if (index !== -1) {
+            return at + index;
+        }
+        at += section.rooms.length;
+    }
+    return -1;
+}
+
 /** Everything unread across a set of sections, for the badge on a collapsed section header. */
 export function unreadIn(section: Section): number {
     return section.rooms.reduce((total, room) => total + room.info.unread, 0);

@@ -3,6 +3,8 @@ import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { avatarColours, initialsOf } from "../lib/avatar";
 import { readAvatars, readSelf } from "../lib/config";
+import { matchPeople } from "../lib/people";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -44,13 +46,9 @@ const loading = ref(true);
 
 const chosen = computed(() => new Set(props.modelValue));
 
-const shown = computed(() => {
-    const needle = filter.value.trim().toLowerCase();
-    return people.value.filter(
-        (person) =>
-            !needle || person.username.toLowerCase().includes(needle) || person.name.toLowerCase().includes(needle)
-    );
-});
+/** The matches drawn, and how many there are in all — the rest are behind "keep typing" (`lib/people.ts`). */
+const matched = computed(() => matchPeople(people.value, filter.value, chosen.value));
+const shown = computed(() => matched.value.rows);
 
 function toggle(username: string): void {
     emit(
@@ -79,8 +77,8 @@ onMounted(async () => {
             people.value = [];
             return;
         }
-        const page = await props.ctx.containers.children(folder.id, { limit: 500 });
-        people.value = page.items
+        // The whole folder: somebody past its first page could not be found by typing their name.
+        people.value = (await everyChild(props.ctx.containers, folder.id))
             .filter((entry: Container) => entry.type === "rocketchat-user")
             .map((entry: Container) => {
                 const config = (entry.config as Record<string, unknown> | null) ?? {};
@@ -176,6 +174,9 @@ onMounted(async () => {
                 </li>
             </ul>
         </ScrollArea>
+        <p v-if="!loading && matched.total > shown.length" class="px-1 text-[0.75rem] text-muted-foreground">
+            {{ matched.total - shown.length }} more — keep typing to find them.
+        </p>
         <p v-if="modelValue.length > 0" class="px-1 text-[0.75rem] text-muted-foreground">
             {{ modelValue.length }} {{ modelValue.length === 1 ? "person" : "people" }} will be added.
         </p>

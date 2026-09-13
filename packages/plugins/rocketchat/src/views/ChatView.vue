@@ -7,13 +7,14 @@ import NewChannelDialog from "../components/NewChannelDialog.vue";
 import RoomFace from "../components/RoomFace.vue";
 import { readAvatars, readSelf } from "../lib/config";
 import { registerNavigator } from "../lib/navigators";
-import { sectionsOf, unreadIn, type GroupedRooms, type RoomRow } from "../lib/rooms";
+import { drawnIndexOf, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { settles } from "@note/ui/lib/reveal";
+import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * A RocketChat server, or one section of one: the rooms on the left, the conversation on the right
@@ -146,6 +147,52 @@ const only = computed(() =>
 const sections = computed(() => sectionsOf(groups.value, { filter: filter.value, only: only.value }));
 
 /**
+ * How many rooms are in the DOM, grown by {@link WINDOW_STEP} as the reader nears the end of the rail.
+ *
+ * Every room is still listed — the filter searches all of them — but a server with thousands put
+ * thousands of rows on screen at once. The mail list draws a folder the same way (`MailList.vue`).
+ */
+const WINDOW_STEP = 100;
+/** How close to the end of what is drawn, in pixels, before the next step is drawn. */
+const GROW_WITHIN = 800;
+const rendered = ref(WINDOW_STEP);
+const drawnSections = computed(() => windowOf(sections.value, rendered.value, isCollapsed));
+
+// A different filter is a different list, and it starts at its top.
+watch(filter, () => {
+    rendered.value = WINDOW_STEP;
+});
+
+/**
+ * The selected room is always drawn, wherever it sorts: a reveal, a discussion picked from the
+ * conversation, or a selection remembered from before can all name a room past the first window, and
+ * an unmarked rail beside its conversation reads as the rail not knowing which room this is.
+ */
+watch([selected, sections], () => {
+    const at = selected.value ? drawnIndexOf(sections.value, selected.value, isCollapsed) : -1;
+    if (at !== -1) {
+        rendered.value = Math.max(rendered.value, at + 1 + WINDOW_STEP);
+    }
+});
+
+const railEl = ref<HTMLElement>();
+
+function onRailScroll(): void {
+    const viewport = railEl.value?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+    // Counted over the open sections only: a folded one draws no rows, so growing for it draws nothing.
+    const drawable = sections.value
+        .filter((section) => !isCollapsed(section.group))
+        .reduce((total, section) => total + section.rooms.length, 0);
+    if (
+        viewport &&
+        rendered.value < drawable &&
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < GROW_WITHIN
+    ) {
+        rendered.value += WINDOW_STEP;
+    }
+}
+
+/**
  * The **server** this rail belongs to, which is not always the container it is drawn for.
  *
  * A section's view is this same component one level down (`rocketchat-group`), and a channel is made
@@ -202,9 +249,9 @@ async function loadPeople(): Promise<void> {
             people.value = new Map();
             return;
         }
-        const page = await props.ctx.containers.children(folder.id, { limit: 500 });
+        // All of them: a person past the first page had no name and no status beside their face.
         const found = new Map<string, { status: string; name: string }>();
-        for (const person of page.items) {
+        for (const person of await everyChild(props.ctx.containers, folder.id)) {
             const config = (person.config as Record<string, unknown> | null) ?? {};
             if (typeof config.username === "string" && config.username) {
                 found.set(config.username, {
@@ -260,16 +307,17 @@ async function load(): Promise<void> {
     failure.value = "";
     try {
         const own = props.ctx.container.value;
+        // Every page, not the first: a room past it was simply not in the rail, with nothing to say so.
         if (isSection.value) {
-            const page = await props.ctx.containers.children(own.id, { limit: 300 });
-            groups.value = [{ container: own, rooms: page.items.filter((item) => item.type === "rocketchat-channel") }];
+            const rooms = await everyChild(props.ctx.containers, own.id);
+            groups.value = [{ container: own, rooms: rooms.filter((item) => item.type === "rocketchat-channel") }];
         } else {
-            const page = await props.ctx.containers.children(own.id, { limit: 100 });
-            const sections = page.items.filter((item) => item.type === "rocketchat-group");
+            const children = await everyChild(props.ctx.containers, own.id);
+            const sections = children.filter((item) => item.type === "rocketchat-group");
             groups.value = await Promise.all(
                 sections.map(async (container) => ({
                     container,
-                    rooms: (await props.ctx.containers.children(container.id, { limit: 300 })).items.filter(
+                    rooms: (await everyChild(props.ctx.containers, container.id)).filter(
                         (item) => item.type === "rocketchat-channel"
                     )
                 }))
@@ -496,85 +544,92 @@ async function onDrop(event: DragEvent): Promise<void> {
     >
         <!-- A column of its own width wherever there is room for a conversation beside it, and the
              whole pane where there is not. -->
-        <!-- `scroll-area-fill` so the empty space under the last room is still part of the rail: the
-             pane takes a container dropped anywhere on it, and "anywhere" has to include the part of
-             a short list that is not rooms. The search bar stays `sticky` — the viewport is the
-             scroll container, so it pins against the same edge it always did. -->
-        <ScrollArea class="scroll-area-fill min-w-0 flex-1" :style="canSplit ? { flex: `0 0 ${railPx}px` } : undefined">
-            <nav class="flex flex-1 flex-col pb-3" aria-label="Rooms">
-                <header
-                    class="sticky top-0 z-1 flex flex-none items-center gap-2 border-b border-border bg-background px-3 [block-size:var(--chat-head)]"
-                >
-                    <Input
-                        v-model="filter"
-                        class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] text-[0.8125rem]"
-                        type="search"
-                        placeholder="Search rooms"
-                        aria-label="Search rooms"
-                    />
-                    <!-- The controls as one group. The header's `gap-2` is the space between the
+        <!-- A column: the search bar above, and the rooms scrolling under it. The bar used to be
+             `sticky` inside the scroller, which kept it in place and put the scrollbar beside it too —
+             the bar ran through the header rather than along the rooms. -->
+        <div
+            ref="railEl"
+            class="flex min-h-0 min-w-0 flex-1 flex-col"
+            :style="canSplit ? { flex: `0 0 ${railPx}px` } : undefined"
+        >
+            <header
+                class="flex flex-none items-center gap-2 border-b border-border bg-background px-3 [block-size:var(--chat-head)]"
+            >
+                <Input
+                    v-model="filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] text-[0.8125rem]"
+                    type="search"
+                    placeholder="Search rooms"
+                    aria-label="Search rooms"
+                />
+                <!-- The controls as one group. The header's `gap-2` is the space between the
                          search field and *the buttons*; between two icon buttons it read as two
                          unrelated controls that happened to be near each other. -->
-                    <div class="flex flex-none items-center">
-                        <!-- The only room somebody starts from nothing, so the only creation the rail
+                <div class="flex flex-none items-center">
+                    <!-- The only room somebody starts from nothing, so the only creation the rail
                          offers: a direct message is opened from a person and a discussion from the
                          room it hangs off. -->
-                        <Button
-                            v-if="canCreate"
-                            class="size-8 text-muted-foreground"
-                            variant="ghost"
-                            size="icon"
-                            type="button"
-                            aria-label="New channel"
-                            data-tip="New channel"
-                            data-testid="chat-new-channel-button"
-                            @click="makingChannel = true"
-                        >
-                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                                <path
-                                    d="M12 5v14M5 12h14"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                />
-                            </svg>
-                        </Button>
-                        <Button
-                            class="size-8 text-muted-foreground"
-                            variant="ghost"
-                            size="icon"
-                            type="button"
-                            :disabled="refreshing"
-                            :data-busy="refreshing || undefined"
-                            aria-label="Check for new messages now"
-                            data-tip="Check now"
-                            @click="refresh"
-                        >
-                            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                                <path
-                                    d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                            </svg>
-                        </Button>
-                    </div>
-                </header>
+                    <Button
+                        v-if="canCreate"
+                        class="size-8 text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        aria-label="New channel"
+                        data-tip="New channel"
+                        data-testid="chat-new-channel-button"
+                        @click="makingChannel = true"
+                    >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path
+                                d="M12 5v14M5 12h14"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        </svg>
+                    </Button>
+                    <Button
+                        class="size-8 text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        :disabled="refreshing"
+                        :data-busy="refreshing || undefined"
+                        aria-label="Check for new messages now"
+                        data-tip="Check now"
+                        @click="refresh"
+                    >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path
+                                d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                            />
+                        </svg>
+                    </Button>
+                </div>
+            </header>
 
-                <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">Loading…</p>
-                <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
-                    Nothing mirrored yet. “Check now” asks the server for the rooms this account is in.
-                </p>
-                <p v-else-if="sections.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
-                    No room matches “{{ filter }}”.
-                </p>
+            <!-- `scroll-area-fill` so the empty space under the last room is still part of the rail: the
+                 pane takes a container dropped anywhere on it, and "anywhere" has to include the part
+                 of a short list that is not rooms. -->
+            <ScrollArea class="scroll-area-fill min-h-0 flex-1" @scroll.capture="onRailScroll">
+                <nav class="flex flex-1 flex-col pb-3" aria-label="Rooms">
+                    <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+                    <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">Loading…</p>
+                    <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
+                        Nothing mirrored yet. “Check now” asks the server for the rooms this account is in.
+                    </p>
+                    <p v-else-if="sections.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
+                        No room matches “{{ filter }}”.
+                    </p>
 
-                <!--
+                    <!--
                 A section's heading is a heading *among* others: it separates this group of rooms from
                 the next one and folds it away when you want the next one nearer. Opened on its own —
                 which is what a `rocketchat-group` container is — there is no next one. The heading
@@ -583,91 +638,92 @@ async function onDrop(event: DragEvent): Promise<void> {
 
                 So the rail is the rooms, and nothing else.
             -->
-                <!--
+                    <!--
                 `px-1.5` is the sidebar's gutter (`ContainerTree.vue`), and it is here for the same
                 reason: a selected row is a filled, rounded box, and a rounded box that touches both
                 walls of its column reads as a band across the rail with two corners cut off it. The
                 rooms are the same kind of list as the tree beside them and are indented the same
                 amount, so the two columns line up when they are on screen together.
             -->
-                <section
-                    v-for="section in sections"
-                    :key="section.group"
-                    class="px-1.5"
-                    :class="isSection ? 'mt-1' : 'mt-2'"
-                >
-                    <div v-if="!isSection" class="group/section flex items-center gap-1 px-0.5">
-                        <button
-                            class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
-                            type="button"
-                            :aria-expanded="!isCollapsed(section.group)"
-                            @click="toggleSection(section.group)"
-                        >
-                            <span
-                                class="inline-block text-[0.7rem] transition-transform duration-[120ms] ease-in-out data-[open]:rotate-90"
-                                :data-open="!isCollapsed(section.group) || undefined"
-                                aria-hidden="true"
-                                >▸</span
-                            >
-                            {{ section.title }}
-                            <span
-                                v-if="isCollapsed(section.group) && unreadIn(section) > 0"
-                                class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
-                                >{{ unreadIn(section) }}</span
-                            >
-                        </button>
-                        <!-- A section is a container: it can be opened, and then it is this view again
-                         with only these rooms in it. -->
-                        <Button
-                            v-if="!isSection && sectionContainer(section.group)"
-                            class="size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
-                            variant="ghost"
-                            size="icon"
-                            type="button"
-                            :aria-label="`Open ${section.title} in a tab`"
-                            :data-tip="`Open ${section.title} in a tab`"
-                            @click="ctx.ui.open(sectionContainer(section.group)!.id, { exact: true })"
-                        >
-                            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                                <path
-                                    d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                            </svg>
-                        </Button>
-                    </div>
-
-                    <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
-                        <li v-for="row in section.rooms" :key="row.container.id">
+                    <section
+                        v-for="section in drawnSections"
+                        :key="section.group"
+                        class="px-1.5"
+                        :class="isSection ? 'mt-1' : 'mt-2'"
+                    >
+                        <div v-if="!isSection" class="group/section flex items-center gap-1 px-0.5">
                             <button
-                                class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 px-2 py-[0.3rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
+                                class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
                                 type="button"
-                                draggable="true"
-                                :data-selected="row.container.id === showing || undefined"
-                                :data-unread="row.info.unread > 0 || undefined"
-                                :aria-current="row.container.id === showing ? 'true' : undefined"
-                                @click="openRoom(row.container)"
-                                @dragstart="startChatDrag($event, row.container.id, row.container.title)"
+                                :aria-expanded="!isCollapsed(section.group)"
+                                @click="toggleSection(section.group)"
                             >
-                                <RoomFace v-bind="faceOf(row)" />
-                                <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
-                                    row.container.title
-                                }}</span>
                                 <span
-                                    v-if="row.info.unread > 0"
+                                    class="inline-block text-[0.7rem] transition-transform duration-[120ms] ease-in-out data-[open]:rotate-90"
+                                    :data-open="!isCollapsed(section.group) || undefined"
+                                    aria-hidden="true"
+                                    >▸</span
+                                >
+                                {{ section.title }}
+                                <span
+                                    v-if="isCollapsed(section.group) && unreadIn(section) > 0"
                                     class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
-                                    >{{ row.info.unread }}</span
+                                    >{{ unreadIn(section) }}</span
                                 >
                             </button>
-                        </li>
-                    </ul>
-                </section>
-            </nav>
-        </ScrollArea>
+                            <!-- A section is a container: it can be opened, and then it is this view again
+                         with only these rooms in it. -->
+                            <Button
+                                v-if="!isSection && sectionContainer(section.group)"
+                                class="size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+                                variant="ghost"
+                                size="icon"
+                                type="button"
+                                :aria-label="`Open ${section.title} in a tab`"
+                                :data-tip="`Open ${section.title} in a tab`"
+                                @click="ctx.ui.open(sectionContainer(section.group)!.id, { exact: true })"
+                            >
+                                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                                    <path
+                                        d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                        stroke-linecap="round"
+                                        stroke-linejoin="round"
+                                    />
+                                </svg>
+                            </Button>
+                        </div>
+
+                        <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
+                            <li v-for="row in section.rooms" :key="row.container.id">
+                                <button
+                                    class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 px-2 py-[0.3rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
+                                    type="button"
+                                    draggable="true"
+                                    :data-selected="row.container.id === showing || undefined"
+                                    :data-unread="row.info.unread > 0 || undefined"
+                                    :aria-current="row.container.id === showing ? 'true' : undefined"
+                                    @click="openRoom(row.container)"
+                                    @dragstart="startChatDrag($event, row.container.id, row.container.title)"
+                                >
+                                    <RoomFace v-bind="faceOf(row)" />
+                                    <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
+                                        row.container.title
+                                    }}</span>
+                                    <span
+                                        v-if="row.info.unread > 0"
+                                        class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
+                                        >{{ row.info.unread }}</span
+                                    >
+                                </button>
+                            </li>
+                        </ul>
+                    </section>
+                </nav>
+            </ScrollArea>
+        </div>
 
         <div
             v-if="canSplit"

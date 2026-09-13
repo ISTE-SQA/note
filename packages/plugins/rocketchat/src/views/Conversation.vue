@@ -22,10 +22,11 @@ import {
     type MessageInfo
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
+import { recordBodies, unsettled, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
-import { maybeContainer } from "@note/plugin-api";
+import { everyChild, maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -101,8 +102,15 @@ const NEAR_TOP = 240;
 const room = shallowRef<Container>();
 const server = shallowRef<Container>();
 const messages = shallowRef<Stored[]>([]);
-/** `containerId → markdown`, read once each. A mirrored message is not a document anybody is typing. */
-const bodies = shallowRef(new Map<string, string>());
+/**
+ * `containerId → markdown`, kept rather than re-read on every reload — a mirrored message is not a
+ * document anybody is typing. Kept *with* what it was read against, so an edit or a create that raced
+ * its own text is asked about again (`lib/bodies.ts`).
+ */
+const bodies = shallowRef(new Map<string, BodyEntry>());
+const bodyTexts = computed(() => new Map([...bodies.value].map(([id, entry]) => [id, entry.text])));
+/** The last read of the texts failed. Said under the transcript, and retried rather than remembered. */
+const bodiesFailed = ref(false);
 const loading = ref(true);
 const failure = ref("");
 const refreshing = ref(false);
@@ -248,18 +256,17 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
                   (entry) => ((entry.config as Record<string, unknown> | null)?.group ?? "") === "discussions"
               );
 
-        const pages = await Promise.all(
-            wanted.map((section) => props.ctx.containers.children(section.id, { limit: 300 }))
-        );
-        siblings.value = pages.flatMap((page) => page.items).filter((entry) => entry.type === "rocketchat-channel");
+        // Every page of each, not the first: a room past it had no discussions and no way up, and a
+        // person past it had no status dot and no card.
+        const pages = await Promise.all(wanted.map((section) => everyChild(props.ctx.containers, section.id)));
+        siblings.value = pages.flat().filter((entry) => entry.type === "rocketchat-channel");
 
         if (!folder) {
             people.value = new Map();
             return;
         }
-        const page = await props.ctx.containers.children(folder.id, { limit: 500 });
         const found = new Map<string, { containerId: string; status: string }>();
-        for (const person of page.items) {
+        for (const person of await everyChild(props.ctx.containers, folder.id)) {
             const config = (person.config as Record<string, unknown> | null) ?? {};
             const username = typeof config.username === "string" ? config.username : "";
             if (username) {
@@ -312,7 +319,7 @@ const fetching = computed(() => transcript.value.length === 0 && (fetchingRoom.v
 const threadParent = computed(() => messages.value.find((entry) => entry.container.id === threadOf.value));
 
 /** The panel's front page: every thread in what has been mirrored, newest activity first. */
-const threads = computed(() => threadsIn(messages.value, bodies.value));
+const threads = computed(() => threadsIn(messages.value, bodyTexts.value));
 
 /** And the rooms hanging off this one, matched by the upstream id RocketChat calls `prid`. */
 const discussionRows = computed(() => discussionsOf(siblings.value, info.value?.channelId ?? ""));
@@ -424,7 +431,7 @@ const threadReplies = computed<Entry[]>(() => {
 });
 
 function bodyOf(container: Container): string {
-    return bodies.value.get(container.id) ?? "";
+    return bodies.value.get(container.id)?.text ?? "";
 }
 
 /**
@@ -822,19 +829,60 @@ async function readMessages(): Promise<Stored[]> {
  * requests" was looking at. `contents` asks for all of them together (§5, `ContainerApi.contents`).
  */
 async function loadBodies(rows: Stored[]): Promise<void> {
-    const wanted = rows.filter((entry) => !bodies.value.has(entry.container.id)).map((entry) => entry.container.id);
-    if (wanted.length === 0) {
-        return;
+    const asking = roomId.value;
+    const described = rows.map(bodyRow);
+    const wanted = wantedBodies(described, bodies.value, Date.now());
+    if (wanted.length > 0) {
+        let texts: Map<string, string> | undefined;
+        try {
+            texts = await props.ctx.containers.contents(wanted.map((row) => row.id));
+        } catch (error) {
+            // Nothing recorded: a read that failed says nothing about what the messages hold, and
+            // recording it as empty was a page of blank messages that were never asked about again.
+            props.ctx.log.debug("could not read the text of these messages", { error: String(error) });
+        }
+        if (roomId.value !== asking) {
+            return;
+        }
+        bodiesFailed.value = texts === undefined;
+        bodies.value = recordBodies(wanted, bodies.value, texts, Date.now());
     }
-    const texts = await props.ctx.containers.contents(wanted).catch(() => new Map<string, string>());
-    const next = new Map(bodies.value);
-    // Recorded either way: a message whose body did not come back is a message that has none, and a
-    // miss that is not remembered is asked for again on every reload of the room.
-    for (const id of wanted) {
-        next.set(id, texts.get(id) ?? "");
-    }
-    bodies.value = next;
+    scheduleBodyRetry(described);
 }
+
+function bodyRow(entry: Stored): BodyRow {
+    return { id: entry.container.id, editedAt: entry.info.editedAt, createdAt: entry.container.createdAt };
+}
+
+/**
+ * Asking again for texts that could not be trusted yet — a failed read, a create or an edit whose
+ * write the platform does not announce (there is no change event for a service writing content).
+ *
+ * One timer, re-armed only while something is waiting. A failure backs off, and gives up after a
+ * handful of tries; the next change in the room reloads anyway, which asks again.
+ */
+let bodyRetry: ReturnType<typeof setTimeout> | undefined;
+let bodyFailures = 0;
+
+function scheduleBodyRetry(rows: BodyRow[]): void {
+    clearTimeout(bodyRetry);
+    bodyRetry = undefined;
+    if (bodiesFailed.value) {
+        bodyFailures += 1;
+        if (bodyFailures > 5) {
+            return;
+        }
+    } else {
+        bodyFailures = 0;
+        if (!unsettled(rows, bodies.value, Date.now())) {
+            return;
+        }
+    }
+    const delay = bodiesFailed.value ? Math.min(30_000, 1000 * 2 ** bodyFailures) : 2000;
+    bodyRetry = setTimeout(() => void loadBodies(visible(messages.value, shown.value)), delay);
+}
+
+onBeforeUnmount(() => clearTimeout(bodyRetry));
 
 /** The messages that will be on screen: the visible tail, plus whatever an open thread holds. */
 function visible(rows: Stored[], count: number): Stored[] {
@@ -1300,6 +1348,9 @@ watch(roomId, () => {
     loading.value = true;
     messages.value = [];
     bodies.value = new Map();
+    bodiesFailed.value = false;
+    bodyFailures = 0;
+    clearTimeout(bodyRetry);
     // A room opens on its newest message, whatever the reader was doing in the one being left.
     pinned.value = true;
     readerAt = 0;
@@ -1740,6 +1791,14 @@ defineExpose({
                                 @edit="composer?.startCorrection($event.id)"
                             />
                         </template>
+                        <!-- Under the transcript and not instead of it: what was read is still worth
+                             reading, and the rest is being asked for again. -->
+                        <p
+                            v-if="bodiesFailed && transcript.length > 0"
+                            class="mt-2 px-4 text-[0.75rem] text-destructive"
+                        >
+                            Some messages could not be read. Trying again…
+                        </p>
                     </div>
                 </ScrollArea>
 

@@ -92,7 +92,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 <template>
     <ScrollArea class="scroll-area-fill min-h-0 flex-1">
         <div
-            class="flex min-h-full flex-col px-1.5 pb-1.5"
+            class="flex min-h-full flex-col px-1.5 pt-1 pb-1.5"
             :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
             role="tree"
             aria-label="Favourites"

@@ -432,7 +432,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                              and what the "New…" menu below creates into. -->
                         <div
                             ref="rowsElement"
-                            class="flex flex-1 flex-col gap-0.5 px-1.5 pb-1.5"
+                            class="flex flex-1 flex-col gap-0.5 px-1.5 pt-1 pb-1.5"
                             :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
                             role="tree"
                             aria-label="Containers"

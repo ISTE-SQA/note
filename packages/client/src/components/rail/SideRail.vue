@@ -115,7 +115,11 @@ onMounted(() => {
  * Listing it twice would make "the current one" ambiguous — two tiles, one lit.
  */
 const unpinnedOpenGroups = computed(() => openGroups.value.filter((group) => !group.pinned));
-const showSeparator = computed(() => savedGroups.value.length > 0 && unpinnedOpenGroups.value.length > 0);
+/**
+ * Below the saved layouts whenever there are any — with open ones after it or only the `+`. The `+` is
+ * not a saved layout, and without the line it read as the last of them.
+ */
+const showSeparator = computed(() => savedGroups.value.length > 0);
 
 /** The two sections, as the boxes and tiles to draw: a folder stands where its first member stood. */
 const savedItems = computed(() => railItems(savedGroups.value));

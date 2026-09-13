@@ -101,7 +101,7 @@ function address(ownerId: string): string {
 <template>
     <ScrollArea class="scroll-area-fill min-h-0 flex-1">
         <div
-            class="flex min-h-full flex-col px-1.5 pb-1.5"
+            class="flex min-h-full flex-col px-1.5 pt-1 pb-1.5"
             role="tree"
             aria-label="Shared with me"
             data-testid="shared-tree"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import NotificationCentre from "@/components/notifications/NotificationCentre.vue";
-import { centreOpen, ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
+import { centreOpen, ensureNotificationsLoaded, takeFocusBack, unreadCount } from "@/state/notifications";
 import { Badge } from "@note/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@note/ui/popover";
 import { cn } from "@note/ui/lib/utils";
@@ -88,6 +88,7 @@ const badgeLabel = computed(() => (unreadCount.value > 9 ? "9+" : String(unreadC
             class="flex max-h-(--reka-popover-content-available-height) w-96 flex-col overflow-hidden p-0"
             aria-label="Notifications"
             data-testid="notification-centre"
+            @close-auto-focus="(event: Event) => !takeFocusBack() && event.preventDefault()"
         >
             <NotificationCentre />
         </PopoverContent>

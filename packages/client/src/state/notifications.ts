@@ -76,6 +76,11 @@ export interface NotificationStore {
     readonly notifications: ComputedRef<Notification[]>;
     readonly unreadCount: Ref<number>;
     readonly centreOpen: Ref<boolean>;
+    /**
+     * Whether the centre's next close should hand focus back to the bell. False for exactly one close:
+     * the one {@link openNotification} makes, because focus then belongs to what was opened.
+     */
+    takeFocusBack(): boolean;
     readonly loading: Ref<boolean>;
     readonly hasMore: ComputedRef<boolean>;
     readonly mutes: Ref<NotificationMute[]>;
@@ -306,8 +311,24 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         }
     }
 
+    /**
+     * Set while the centre is closing because a row opened something.
+     *
+     * Closing a popover returns focus to its trigger, and here that is the wrong place: the bell took
+     * focus a moment after the opened container had been revealed, and a card the calendar had just
+     * put up for the event read that as focus leaving it and shut — the popup "for a split second".
+     */
+    let openedSomething = false;
+
+    function takeFocusBack(): boolean {
+        const answer = !openedSomething;
+        openedSomething = false;
+        return answer;
+    }
+
     async function openNotification(notification: Notification): Promise<void> {
         void markRead([notification.id]);
+        openedSomething = centreOpen.value && notification.containerId !== null;
         centreOpen.value = false;
         if (notification.containerId === null) {
             return;
@@ -467,6 +488,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         notifications: computed(() => items.value),
         unreadCount: unread,
         centreOpen,
+        takeFocusBack,
         loading,
         hasMore: computed(() => cursor.value !== null),
         mutes,
@@ -550,6 +572,11 @@ export function dismiss(id: string): Promise<void> {
 
 export function clearAll(): Promise<void> {
     return store.clearAll();
+}
+
+/** See {@link NotificationStore.takeFocusBack}. Asked by the bell's popover as it closes. */
+export function takeFocusBack(): boolean {
+    return store.takeFocusBack();
 }
 
 export function openNotification(notification: Notification): Promise<void> {

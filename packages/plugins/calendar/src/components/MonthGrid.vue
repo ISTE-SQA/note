@@ -41,6 +41,8 @@ const props = defineProps<{
     weekStartsOn: number;
     locale: string;
     canEdit: boolean;
+    /** The container whose card is open, marked on every bar it draws until the card closes. */
+    selected?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -460,8 +462,12 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                                     pending: !segment.entry.source,
                                     cancelled: isCancelled(segment.entry.fields),
                                     continuesBefore: segment.continuesBefore,
-                                    continuesAfter: segment.continuesAfter
+                                    continuesAfter: segment.continuesAfter,
+                                    selected: Boolean(segment.entry.source) && segment.entry.id === props.selected
                                 })
+                            "
+                            :data-selected="
+                                segment.entry.source && segment.entry.id === props.selected ? '' : undefined
                             "
                             type="button"
                             :data-pending="segment.entry.source ? undefined : ''"

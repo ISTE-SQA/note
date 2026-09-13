@@ -21,6 +21,18 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   Delete the two events and the workflow when they are no longer wanted.
 - **Not done:** no priority marker on the month/week chips; no drag-and-drop of an `.ics` onto the
   calendar; no e2e spec for the import button (checked by hand in a browser against the running shell).
+- **Fixed after: a notification about an event opened its card for a split second.** The centre closed
+  and reka returned focus to the bell; when the reveal was slow (the calendar on another month) that
+  landed after the card was up and read as focus leaving it. Two changes: the bell does not take focus
+  back for the close that opens something (`takeFocusBack` in `state/notifications.ts`), and the card
+  ignores `focusOutside` while it has never held focus (which also covers the desktop app focusing its
+  window on a toast's click). Reproduced 2/2 in a browser before, 0/2 after the bell change alone.
+- **Reveal trace:** `localStorage.setItem("note.debug.reveal", "1")` and reload — the calendar logs
+  every step from `show` to the card, and every reason the card closes, as `[reveal]` warnings.
+- **The open card's entry is marked** while the card is up: an inset ring (and a tint on an unfilled
+  chip) on every chip, bar and block the calendar draws for that container, through `selected` on
+  `chipClass` and `blockClass`. Checked in a browser: marked on click and from a notification, gone
+  on Escape.
 
 **2026-09-13, plugins: a version is a build digest, and upgrades happen with nobody asking (ADR 0152).**
 

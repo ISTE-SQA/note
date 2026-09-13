@@ -36,6 +36,8 @@ const props = defineProps<{
     now: Date;
     locale: string;
     canEdit: boolean;
+    /** The container whose card is open, marked on every chip and block it draws until the card closes. */
+    selected?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -315,7 +317,11 @@ const BLOCK_BASE =
  * grid draws, and this is the only template that draws it. Every utility is still written out whole:
  * Tailwind scans this file as source text and emits nothing for a class assembled at runtime.
  */
-function blockClass(state: { pending?: boolean; cancelled?: boolean } = {}): string {
+function blockClass(state: { pending?: boolean; cancelled?: boolean; selected?: boolean } = {}): string {
+    // The open card's block, ringed inside its own edge for the reason `chipClass` gives.
+    const ring = state.selected
+        ? " ring-2 ring-inset ring-[color-mix(in_oklch,var(--primary-foreground)_75%,transparent)]"
+        : "";
     if (state.pending) {
         // The finished block, ringed to say it is not saved yet, and taking no pointers so the drag
         // drawing it goes on being drawn.
@@ -340,10 +346,11 @@ function blockClass(state: { pending?: boolean; cancelled?: boolean } = {}): str
             BLOCK_BASE +
             " bg-[color-mix(in_oklch,var(--muted-foreground)_20%,transparent)] text-muted-foreground" +
             " line-through decoration-1 outline-1 -outline-offset-1" +
-            " outline-[color-mix(in_oklch,var(--muted-foreground)_35%,transparent)]"
+            " outline-[color-mix(in_oklch,var(--muted-foreground)_35%,transparent)]" +
+            (state.selected ? " ring-2 ring-inset ring-ring" : "")
         );
     }
-    return BLOCK_BASE + " bg-primary text-primary-foreground";
+    return BLOCK_BASE + " bg-primary text-primary-foreground" + ring;
 }
 
 onMounted(() => {
@@ -401,7 +408,14 @@ onMounted(() => {
                     v-for="entry in allDayOn(day)"
                     :key="entryKey(entry)"
                     :data-entry="entry.container.id"
-                    :class="chipClass({ filled: true, cancelled: isCancelled(entry.fields) })"
+                    :class="
+                        chipClass({
+                            filled: true,
+                            cancelled: isCancelled(entry.fields),
+                            selected: entry.container.id === props.selected
+                        })
+                    "
+                    :data-selected="entry.container.id === props.selected ? '' : undefined"
                     type="button"
                     :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
                     :title="blockLabel(entry)"
@@ -457,7 +471,13 @@ onMounted(() => {
                         v-for="entry in timedOn(day)"
                         :key="entryKey(entry)"
                         :data-entry="entry.container.id"
-                        :class="blockClass({ cancelled: isCancelled(entry.fields) })"
+                        :class="
+                            blockClass({
+                                cancelled: isCancelled(entry.fields),
+                                selected: entry.container.id === props.selected
+                            })
+                        "
+                        :data-selected="entry.container.id === props.selected ? '' : undefined"
                         type="button"
                         :data-cancelled="isCancelled(entry.fields) ? '' : undefined"
                         :style="blockStyle(entry, day)"

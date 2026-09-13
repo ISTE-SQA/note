@@ -397,6 +397,23 @@ describe("acting on one", () => {
         expect(notices).toHaveLength(1);
         expect(opened).toEqual([]);
     });
+
+    /*
+     * The close that opening makes must not hand focus back to the bell: focus arriving there a moment
+     * after the calendar had revealed an event dismissed the card it had just opened.
+     */
+    it("does not give focus back to the bell for the close that opens something, and only that one", async () => {
+        store.centreOpen.value = true;
+        await store.openNotification(note());
+
+        expect(store.centreOpen.value).toBe(false);
+        expect(store.takeFocusBack()).toBe(false);
+        expect(store.takeFocusBack()).toBe(true);
+
+        store.centreOpen.value = true;
+        await store.openNotification(note({ containerId: null }));
+        expect(store.takeFocusBack()).toBe(true);
+    });
 });
 
 /**

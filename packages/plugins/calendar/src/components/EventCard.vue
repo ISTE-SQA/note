@@ -131,6 +131,30 @@ onBeforeUnmount(() => release?.());
  * already known to be outside this card, so a hit inside a dismissable layer is a hit inside a
  * *nested* one.
  */
+/**
+ * Whether focus has ever been inside this card.
+ *
+ * The card never takes focus when it opens (`open-auto-focus` is prevented, so a reveal does not
+ * steal the caret), which means a focus change elsewhere is not focus *leaving* it — and treating it as
+ * one closed the card a revealed event had just opened: the notification centre gave focus back to the
+ * bell as it closed, the desktop app focuses its window on a toast's click, and either landing a moment
+ * after the card was up read as "dismiss". A click outside and Escape still close it as ever.
+ */
+let hadFocus = false;
+
+function markFocused(): void {
+    hadFocus = true;
+}
+
+function focusOutside(event: CustomEvent<{ originalEvent: Event }>): void {
+    if (!hadFocus) {
+        noteDismiss(`${event.type} (ignored: the card never had focus)`, event);
+        event.preventDefault();
+        return;
+    }
+    insideANestedPopup(event);
+}
+
 function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void {
     noteDismiss(event.type, event);
     const inNestedLayer = event.detail.originalEvent
@@ -155,7 +179,8 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             data-testid="event-card"
             @open-auto-focus.prevent="ready($event)"
             @pointer-down-outside="insideANestedPopup"
-            @focus-outside="insideANestedPopup"
+            @focus-outside="focusOutside"
+            @focusin="markFocused"
             @escape-key-down="noteDismiss('escape', $event)"
         >
             <!--

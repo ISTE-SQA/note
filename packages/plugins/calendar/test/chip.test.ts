@@ -118,4 +118,22 @@ describe("a chip's classes", () => {
         // And no fill: there are no lanes out here for one to mean anything against.
         expect(CANCELLED_TITLE).not.toContain("bg-");
     });
+
+    /*
+     * The entry whose card is open stays marked while the card is up. Inside the chip, because the
+     * chip and its lane both clip — and never on a draft, whose dashed outline is its whole message.
+     */
+    it("marks the entry whose card is open, inside its own edge", () => {
+        expect(chipClass({ selected: true })).toContain("ring-inset");
+        expect(chipClass({ selected: true })).toContain("bg-accent");
+        expect(chipClass({ filled: true, selected: true })).toContain("ring-inset");
+        expect(chipClass({ filled: true })).not.toContain("ring-");
+        expect(chipClass({ pending: true, selected: true })).not.toContain("ring-");
+        for (const utility of [
+            ...chipClass({ selected: true }).split(" "),
+            ...chipClass({ filled: true, selected: true }).split(" ")
+        ]) {
+            expect(source).toContain(utility);
+        }
+    });
 });

@@ -51,6 +51,8 @@ export interface ChipState {
     lane?: boolean;
     continuesBefore?: boolean;
     continuesAfter?: boolean;
+    /** The entry whose card is open: marked for as long as the card is up, so the card says what it is about. */
+    selected?: boolean;
 }
 
 export function chipClass(state: ChipState = {}): string {
@@ -117,7 +119,24 @@ export function chipClass(state: ChipState = {}): string {
         // says "all day", and swapping it for the hover colour says the event stopped being one.
         out.push("bg-primary text-primary-foreground hover:bg-primary");
     } else {
-        out.push("bg-transparent text-foreground hover:bg-accent");
+        out.push(
+            state.selected
+                ? "bg-accent text-accent-foreground hover:bg-accent"
+                : "bg-transparent text-foreground hover:bg-accent"
+        );
+    }
+
+    /*
+     * The open card's entry. A ring **inside** the chip, because the chip clips its own overflow and
+     * sits in a lane that clips too — an outline outside it would be cut off on exactly the bars that
+     * touch a week boundary. Never on a pending chip, whose dashed outline is the one thing it says.
+     */
+    if (state.selected && !state.pending) {
+        out.push(
+            state.filled
+                ? "ring-2 ring-inset ring-[color-mix(in_oklch,var(--primary-foreground)_75%,transparent)]"
+                : "ring-2 ring-inset ring-ring"
+        );
     }
     return out.join(" ");
 }

@@ -2,6 +2,20 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13, mail: a conversation opens where the reading is, and HTML mail in the dark theme.**
+
+- **Opening a conversation** expands every unread message plus the last one and scrolls to the first
+  unread (else the last). Before, it expanded only the last message and never scrolled, so on a long
+  thread the pane showed the oldest collapsed rows. Measured: newest mail 546px down a 728px pane
+  before; first unread 151px from the top after.
+- **Dark theme** (`src/lib/dark.ts`): Outlook's approach. Each element's computed text, background and
+  border colour is adapted in OKLab (lightness flipped, hue kept, contrast floor ~4.5:1), images left
+  alone. Mails that declare their own dark styling are not touched. **Show original colours** under
+  every adapted mail.
+- **The sanitiser now keeps `<head>` stylesheets.** It returned only the body, so every class-based rule
+  of a newsletter was lost — which is most of why they looked broken in either theme.
+- Checked in a browser against GreenMail (`bob`); not yet looked at against real newsletters.
+
 **2026-09-13, mail: no more skipped mail, hidden folders, and a folder checklist (ADR 0155).**
 
 - **The gap is closed.** Following a folder's mark, `fetchRecent` takes the _oldest_ `recent` uids above

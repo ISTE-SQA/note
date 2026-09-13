@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { adaptDocument, declaresDarkSupport } from "../lib/dark";
 import { inlineReferences, renderableDocument, sanitiseMailHtml, withImages, withInlineParts } from "../lib/html";
 import { text } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
@@ -64,6 +65,40 @@ const shown = ref("");
 const contentHeight = ref(0);
 
 const dark = computed(() => props.ctx.platform.theme.value === "dark");
+
+/**
+ * Whether the sender styled this mail for a dark page themselves (`lib/dark.ts`). Such a mail is drawn
+ * with the frame's colour scheme set to dark, so its own `prefers-color-scheme` rules apply, and its
+ * colours are not touched.
+ */
+const selfStyled = computed(() => declaresDarkSupport(props.source));
+
+/**
+ * "Show the original colours" — per message, for as long as it is on screen.
+ *
+ * Adapting is a guess about somebody else's design, and sometimes the guess is wrong: a colour chart,
+ * a mail that is mostly one photograph. So the original is one click away, as in Outlook.
+ */
+const originalColours = ref(false);
+
+/** How many colours the last draw adapted. Zero means the control has nothing to offer. */
+const adapted = ref(0);
+
+/** Adapts the frame's document for a dark reader, unless the sender did or the reader asked not to. */
+function adaptColours(frameDocument: Document): void {
+    adapted.value = 0;
+    if (!dark.value || selfStyled.value || originalColours.value) {
+        return;
+    }
+    adapted.value = adaptDocument(frameDocument);
+}
+
+function toggleOriginalColours(): void {
+    originalColours.value = !originalColours.value;
+    // A fresh document rather than undoing the writes: the originals are the sender's markup, and
+    // redrawing it is the one way back that cannot miss a property.
+    draw();
+}
 
 /**
  * The frame is exactly as tall as the mail, and never has a scrollbar of its own.
@@ -167,6 +202,9 @@ function onFrameLoad(): void {
         contentHeight.value = UNMEASURABLE_HEIGHT;
         return;
     }
+    // Before the first measurement: adapting writes colours only, but a mail whose look changes is a
+    // mail whose height is best read afterwards.
+    adaptColours(document);
     measure();
     if (document.body) {
         observer = new ResizeObserver(() => measure());
@@ -403,8 +441,27 @@ watch(dark, draw);
             title="Message, as it was sent"
             sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
             referrerpolicy="no-referrer"
-            :style="{ height: frameHeight }"
+            :style="{
+                height: frameHeight,
+                // What a frame's `prefers-color-scheme` answers is the colour scheme of the element that
+                // embeds it, so this is what lets a mail's own dark rules apply.
+                ...(dark && selfStyled && !originalColours ? { colorScheme: 'dark' } : {})
+            }"
             @load="onFrameLoad"
         ></iframe>
+        <!-- Only when there is something to switch: a dark reader, and colours that were adapted. -->
+        <div v-if="dark && (adapted > 0 || originalColours)" class="flex justify-end">
+            <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                class="h-7 text-[0.8125rem] text-muted-foreground"
+                :aria-pressed="originalColours"
+                data-testid="mail-original-colours"
+                @click="toggleOriginalColours"
+            >
+                {{ originalColours ? "Adapt colours to the dark theme" : "Show original colours" }}
+            </Button>
+        </div>
     </div>
 </template>

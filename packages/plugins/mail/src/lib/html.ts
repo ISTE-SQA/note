@@ -164,7 +164,18 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
         link.setAttribute("rel", "noreferrer noopener");
     }
 
-    return { html: parsed.body.innerHTML, blocked };
+    /*
+     * The sender's stylesheets, carried into the body.
+     *
+     * Only the body's markup is handed on, and a newsletter's `<style>` is in its `<head>` — so every
+     * class-based rule a mail had was dropped: banners lost their colour, cards their background, and
+     * text meant for a dark banner came out white on the white page around it. A `<style>` is as valid
+     * at the top of the body as in the head, and these have already had their remote URLs removed above.
+     */
+    const headStyles = Array.from(parsed.head.querySelectorAll("style"))
+        .map((style) => style.outerHTML)
+        .join("");
+    return { html: headStyles + parsed.body.innerHTML, blocked };
 }
 
 /**

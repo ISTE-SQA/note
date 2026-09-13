@@ -201,20 +201,24 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
         drafts.value = children.filter((container) => container.type === "mail-draft");
         void readPreviews();
+        /** Where the reader starts, on a conversation opened fresh. */
+        let start: string | undefined;
         if (opened.value.length > 0) {
             // Reading already under way: put back exactly what was open.
             for (const row of rows) {
                 row.open = opened.value.includes(row.container.id);
             }
         } else {
-            // The last message open, the rest collapsed — a thread is read from the bottom, and one
-            // that opens with fifteen expanded mails is one you have to scroll to the end of before
-            // reading.
+            // What has not been read yet, and the last message — the rest collapsed. A thread is read
+            // from the bottom, and one that opens with fifteen expanded mails is one you have to scroll
+            // to the end of before reading; but the three that arrived since you last looked are the
+            // point of opening it, which is what every client that groups by conversation shows.
             const lastRow = rows.at(-1);
-            if (lastRow) {
-                lastRow.open = true;
-                opened.value = [lastRow.container.id];
+            for (const row of rows) {
+                row.open = !row.info.seen || row === lastRow;
             }
+            opened.value = rows.filter((row) => row.open).map((row) => row.container.id);
+            start = (rows.find((row) => !row.info.seen) ?? lastRow)?.container.id;
         }
         entries.value = rows;
 
@@ -223,6 +227,13 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         const wanted = takeRevealed(props.ctx.containerId);
         if (wanted) {
             show(wanted);
+        } else if (start && !options.quiet && rows.length > 1) {
+            /*
+             * Opened from the list: taken to the mail worth reading. It never scrolled — the newest mail
+             * was expanded at the foot of a column of collapsed rows, below the fold on any conversation
+             * longer than a few messages, and the pane showed the oldest lines of the exchange.
+             */
+            void scrollToMessage(start);
         }
 
         /**

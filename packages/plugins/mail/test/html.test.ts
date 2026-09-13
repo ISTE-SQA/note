@@ -19,6 +19,21 @@ describe("sanitiseMailHtml", () => {
         expect(html).toContain("<b>Invoice</b>");
     });
 
+    it("keeps the stylesheets in the head, which is where a newsletter's colours are", () => {
+        const { html } = sanitiseMailHtml(
+            '<html><head><style>.hero{background:#0b5cad;color:#fff}</style></head><body><div class="hero">Hi</div></body></html>'
+        );
+        expect(html).toContain(".hero{background:#0b5cad;color:#fff}");
+        expect(html).toContain('<div class="hero">Hi</div>');
+    });
+
+    it("strips remote urls from a head stylesheet too", () => {
+        const { html } = sanitiseMailHtml(
+            '<html><head><style>.a{background:url("https://tracker.test/px.png")}</style></head><body>x</body></html>'
+        );
+        expect(html).not.toContain("tracker.test");
+    });
+
     it("removes scripts, frames and forms outright", () => {
         const { html } = sanitiseMailHtml(
             '<p>hi</p><script>fetch("https://evil.test")</script><iframe src="https://evil.test"></iframe><form action="https://evil.test"><input></form>'

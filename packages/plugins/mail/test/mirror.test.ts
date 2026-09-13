@@ -53,9 +53,13 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
             // validity is not a mark at all.
             const sinceUid = cursor && cursor.uidValidity === state.uidValidity ? cursor.uid : undefined;
             asked.push(sinceUid);
+            // Following a mark: the oldest `limit` above it. A first visit: the newest `limit`.
             return {
-                messages: state.messages.filter((entry) => !sinceUid || entry.uid > sinceUid).slice(-limit),
-                uidValidity: state.uidValidity
+                messages: sinceUid
+                    ? state.messages.filter((entry) => entry.uid > sinceUid).slice(0, limit)
+                    : state.messages.slice(-limit),
+                uidValidity: state.uidValidity,
+                exists: state.messages.length
             };
         },
         markSeen: async (_path, uids) => {
@@ -122,8 +126,11 @@ function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFo
             const messages = state.get(path) ?? [];
             const sinceUid = cursor?.uid;
             return {
-                messages: messages.filter((entry) => !sinceUid || entry.uid > sinceUid).slice(-limit),
-                uidValidity: 1
+                messages: sinceUid
+                    ? messages.filter((entry) => entry.uid > sinceUid).slice(0, limit)
+                    : messages.slice(-limit),
+                uidValidity: 1,
+                exists: messages.length
             };
         },
         markSeen: async () => undefined,
@@ -294,6 +301,31 @@ describe("mirroring a mailbox", () => {
         expect(platform.containers.size).toBe(afterFirst);
     });
 
+    /**
+     * The gap. More new mail between two passes than one pass takes used to lose everything but the
+     * newest part: the mark jumped over the rest, and the import only walks below the oldest mail.
+     */
+    it("takes a burst larger than one pass over several passes, and loses none of it", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, asked, state } = fakeProvider([message(1, "One"), message(2, "Two")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        state.messages.push(
+            ...Array.from({ length: 30 }, (_unused, index) => message(index + 3, `Burst ${index + 3}`))
+        );
+        await mirror.syncAccount(account.id);
+        expect(ofType(platform, "mail-message")).toHaveLength(22);
+        await mirror.syncAccount(account.id);
+
+        expect(asked).toEqual([undefined, 2, 22]);
+        const uids = ofType(platform, "mail-message").map((entry) => (entry.config as { uid: number }).uid);
+        expect(uids.sort((left, right) => left - right)).toEqual(
+            Array.from({ length: 32 }, (_unused, index) => index + 1)
+        );
+    });
+
     it("starts again when the server says the uids it had are no longer valid", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);
@@ -368,6 +400,108 @@ describe("mirroring a mailbox", () => {
         expect(asked).toHaveLength(1);
         const messages = [...platform.containers.values()].filter((container) => container.type === "mail-message");
         expect(messages).toHaveLength(1);
+    });
+});
+
+/** Folders nobody wants to see (ADR 0155): unticked in the account's settings, or empty on the server. */
+describe("hiding folders", () => {
+    function folderNamed(platform: ReturnType<typeof fakePlatform>, path: string): Container {
+        return ofType(platform, "mail-folder").find((folder) => (folder.config as { path?: string }).path === path)!;
+    }
+
+    it("hides a folder that is empty on the server, but never Inbox, Drafts or Sent", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [] },
+            { path: "Sent", specialUse: "sent", messages: [] },
+            { path: "Newsletters", messages: [] },
+            { path: "Projects", messages: [message(1, "Kickoff")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+
+        await mirror.syncAccount(account.id);
+
+        const hidden = (path: string) => (folderNamed(platform, path).config as { hidden?: boolean }).hidden === true;
+        expect(hidden("INBOX")).toBe(false);
+        expect(hidden("Sent")).toBe(false);
+        expect(hidden("Newsletters")).toBe(true);
+        expect(hidden("Projects")).toBe(false);
+
+        // Mail arriving is what shows it again.
+        state.get("Newsletters")!.push(message(1, "Weekly"));
+        await mirror.syncAccount(account.id);
+        expect(hidden("Newsletters")).toBe(false);
+    });
+
+    it("hides and stops mirroring a folder the account unticked, and keeps what it already had", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(1, "Hello")] },
+            // Distinct uids across the two folders, because `message` derives the Message-ID from the uid
+            // and one Message-ID in two folders is one mail filed twice.
+            { path: "RSS Feeds", messages: [message(2, "Feed item")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        expect(ofType(platform, "mail-message")).toHaveLength(2);
+
+        await platform.client.updateContainer(account.id, {
+            config: { ...(account.config as Record<string, unknown>), hiddenFolders: ["RSS Feeds"] }
+        });
+        state.get("RSS Feeds")!.push(message(3, "Another feed item"));
+        await mirror.syncAccount(account.id);
+
+        expect((folderNamed(platform, "RSS Feeds").config as { hidden?: boolean }).hidden).toBe(true);
+        expect(ofType(platform, "mail-message")).toHaveLength(2);
+        expect((await mirror.importHistory(account.id, fakeJob())).folders).toBe(1);
+    });
+
+    it("writes nothing on a pass where no folder changed whether it is shown", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(1, "Hello")] },
+            { path: "Empty", messages: [] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const folders = new Set(ofType(platform, "mail-folder").map((folder) => folder.id));
+        const before = new Map([...folders].map((id) => [id, JSON.stringify(platform.containers.get(id)!.config)]));
+
+        await mirror.syncAccount(account.id);
+
+        for (const id of folders) {
+            expect(JSON.stringify(platform.containers.get(id)!.config)).toBe(before.get(id));
+        }
+    });
+
+    /**
+     * Found on the development instance: `Sent` had been deleted on the server, its container stayed,
+     * and every import asked the server to open it — "Command failed", once a minute, for ever.
+     */
+    it("does not import a folder the server no longer has", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const folders = [
+            { path: "INBOX", specialUse: "inbox" as const, messages: [message(1, "Hello")] },
+            { path: "Gone", messages: [message(2, "Old")] }
+        ];
+        const { provider } = fakeMailbox(folders);
+        const asked: string[] = [];
+        const listUids = provider.listUids.bind(provider);
+        provider.listUids = async (path) => {
+            asked.push(path);
+            return listUids(path);
+        };
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        folders.splice(1, 1);
+        await mirror.importHistory(account.id, fakeJob());
+
+        expect(asked).toEqual(["INBOX"]);
     });
 });
 
@@ -712,6 +846,40 @@ describe("storing one message on demand", () => {
         expect(pages[0]!.at(-1)).toBe(40);
         const folder = ofType(platform, "mail-folder")[0]!;
         expect((folder.config as { historyComplete?: boolean }).historyComplete).toBe(true);
+    });
+
+    /**
+     * A folder the old forward pass left a hole in: its mark says everything up to 40 was read, and
+     * 21–40 never arrived. The import fills it once, and a folder that has finished its history is
+     * still visited for it.
+     */
+    it("fills mail an earlier pass skipped below the mark, once", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const mails = Array.from({ length: 40 }, (_unused, index) => message(index + 1, `Mail ${index + 1}`));
+        const { provider, state, pages } = fakeProvider(mails.slice(0, 20));
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.importHistory(account.id, fakeJob());
+
+        // What the old pass did: the server grew by twenty and the mark jumped over all of them — on a
+        // folder mirrored before the gap check existed, so it carries no `gapsChecked`.
+        state.messages = mails;
+        const folder = ofType(platform, "mail-folder")[0]!;
+        const older = { ...(folder.config as Record<string, unknown>), lastUid: 40 };
+        delete older.gapsChecked;
+        await platform.client.updateContainer(folder.id, { config: older });
+        expect(ofType(platform, "mail-message")).toHaveLength(20);
+
+        const report = await mirror.importHistory(account.id, fakeJob());
+
+        expect(report).toMatchObject({ stored: 20, complete: true });
+        expect(ofType(platform, "mail-message")).toHaveLength(40);
+        expect(pages.at(-1)!.at(-1)).toBe(40);
+
+        const asked = pages.length;
+        expect(await mirror.importHistory(account.id, fakeJob())).toMatchObject({ stored: 0, folders: 0 });
+        expect(pages.length).toBe(asked);
     });
 
     it("costs nothing to run again once a folder has reached its first mail", async () => {

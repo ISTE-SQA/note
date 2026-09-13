@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13, mail: no more skipped mail, hidden folders, and a folder checklist (ADR 0155).**
+
+- **The gap is closed.** Following a folder's mark, `fetchRecent` takes the _oldest_ `recent` uids above
+  it (found with a `UID SEARCH` first), so a burst arrives over several passes. Gaps the old pass left
+  are filled once per folder by the history import (`gapsChecked`) — only where the import runs.
+- **Hidden folders.** The mirror writes `config.hidden` on a folder unticked in the account's settings
+  (`hiddenFolders`, by path) or empty on the server (never Inbox/Drafts/Sent), only when it changes.
+  Unticked folders are not polled or imported; their containers and mail stay. The account's rail and
+  the sidebar both leave hidden folders out — the sidebar through a new manifest field, `hiddenBy`.
+- **Settings UI.** New schema-form annotation `x-note-children` draws the account's folders as a
+  checklist in the Configure dialog (existing accounts only). The "Messages per folder" text now says
+  what it means.
+- **The import skips folders the server no longer has.** Found on the dev instance: `Sent` had gone from
+  GreenMail and the import failed on it every minute.
+- **Checked in a browser** against GreenMail (`bob`) as the e2e worker: empty folder hidden, untick →
+  hidden in sidebar and rail. **Left behind:** two empty folders, `Projects` and `RSS Feeds`, in `bob`'s
+  GreenMail mailbox — GreenMail drops the connection on `DELETE`, so they could not be removed.
+
 **2026-09-13, RocketChat: rate limits, a page for every room, and slow RPCs not read as offline (ADR 0154).**
 
 - **The REST client waits out RocketChat's limiter** (10 calls/min per endpoint by default) instead of

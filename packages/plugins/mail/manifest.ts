@@ -264,7 +264,9 @@ run: there is no such operation, in a graph or anywhere else.`
                     recent: {
                         type: "integer",
                         title: "Messages to mirror per folder",
-                        description: "The most recent this many, per folder. Older mail stays on the server.",
+                        description:
+                            "How much of each folder is fetched the first time, and the most any one check " +
+                            "fetches. Older mail follows in the background when the whole history is imported.",
                         default: 50
                     },
                     /**
@@ -302,6 +304,24 @@ run: there is no such operation, in a graph or anywhere else.`
                             "Fetches every mail this account has, oldest-ward, a page at a time in " +
                             "the background. Off keeps only the recent window above.",
                         default: true
+                    },
+                    /**
+                     * The folders this account does not want (ADR 0155), by upstream path.
+                     *
+                     * Stored as the **excluded** ones, so a folder the server grows later is shown and
+                     * mirrored without anybody having to tick it. A hidden folder is not polled and not
+                     * imported; its container and what is already in it stay, so ticking it again
+                     * picks up where it left off. Empty folders are hidden without being listed here.
+                     */
+                    hiddenFolders: {
+                        type: "array",
+                        items: { type: "string" },
+                        title: "Folders",
+                        description:
+                            "Untick a folder to hide it and stop mirroring it. Folders that are empty on " +
+                            "the server are hidden on their own; Inbox, Drafts and Sent always show.",
+                        default: [],
+                        "x-note-children": { type: "mail-folder", value: "path" }
                     },
                     calendarId: {
                         type: "string",
@@ -393,6 +413,9 @@ run: there is no such operation, in a graph or anywhere else.`
             type: "mail-folder",
             // The mailbox names its folders; a folder renamed here would stop matching the IMAP path it is.
             derived: true,
+            // Written by the mirror for a folder the account unticked, or one empty on the server, so
+            // the sidebar leaves it out the same way the account's own rail does (ADR 0155).
+            hiddenBy: "hidden",
             // Its text is the subject line of every conversation in it — each already indexed under the container it belongs to,
             // so indexing it here too returns this container for words it never said itself.
             textSummarisesChildren: true,

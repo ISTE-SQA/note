@@ -241,8 +241,9 @@ export class ImapMailProvider implements MailProvider {
             }
             // `uidValidity` is a 32-bit unsigned integer that imapflow hands over as a BigInt.
             const uidValidity = Number(mailbox.uidValidity ?? 0);
-            if (mailbox.exists === 0) {
-                return { messages: [], uidValidity };
+            const exists = mailbox.exists;
+            if (exists === 0) {
+                return { messages: [], uidValidity, exists };
             }
 
             // The mark is only usable if it was taken under the validity the server still reports.
@@ -251,10 +252,34 @@ export class ImapMailProvider implements MailProvider {
             // returns nothing, for ever, without ever looking like a failure.
             const sinceUid = cursor && cursor.uidValidity === uidValidity ? cursor.uid : undefined;
 
-            // Two shapes of range, one rule: never ask for the whole folder. Following on from a
-            // known uid asks for what is new; a first visit asks for a window at the end.
-            const range = sinceUid ? `${sinceUid + 1}:*` : `${Math.max(1, mailbox.exists - limit + 1)}:*`;
-            const options = sinceUid ? { uid: true } : {};
+            /*
+             * Following on from a known uid takes the **oldest** `limit` of what is new.
+             *
+             * It took everything above the mark and kept the newest `limit`, and the mirror then moved
+             * the mark to the highest uid it stored — so a burst of more than `limit` mails between two
+             * passes lost all but its newest part for good: below the mark, so no later pass asked for
+             * them, and above the oldest mail already here, so the history import never reached them
+             * either. Taking the oldest part instead means the mark only moves over mail that was
+             * fetched, and the rest arrives on the next pass. The uids come from a `SEARCH` first, so
+             * a burst of a thousand is a list of numbers and `limit` bodies, not a thousand bodies.
+             */
+            let range: string;
+            let options: { uid?: boolean } = {};
+            if (sinceUid) {
+                const found = await client.search({ uid: `${sinceUid + 1}:*` }, { uid: true });
+                const wanted = (Array.isArray(found) ? found : [])
+                    .filter((uid) => uid > sinceUid)
+                    .sort((left, right) => left - right)
+                    .slice(0, limit);
+                if (wanted.length === 0) {
+                    return { messages: [], uidValidity, exists };
+                }
+                range = wanted.join(",");
+                options = { uid: true };
+            } else {
+                // A first visit asks for a window at the end, and never the whole folder.
+                range = `${Math.max(1, exists - limit + 1)}:*`;
+            }
 
             const messages: MailMessage[] = [];
             for await (const message of client.fetch(range, { source: true, uid: true, flags: true }, options)) {

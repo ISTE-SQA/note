@@ -48,7 +48,14 @@ const paneWidth = ref(0);
  */
 const SPLIT_AT = 420;
 
-const entries = computed(() => railEntries(folders.value));
+/**
+ * The rail, without the folders the mirror marked hidden (ADR 0155) — unticked in the account's
+ * settings, or empty on the server. `folders` keeps all of them, so a search hit in a hidden folder
+ * still opens where it lives.
+ */
+const entries = computed(() =>
+    railEntries(folders.value.filter((folder) => (folder.config as { hidden?: unknown } | null)?.hidden !== true))
+);
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const showing = computed(() => (canSplit.value ? selected.value : undefined));
 const canEdit = computed(() => props.ctx.permission.value !== "view");

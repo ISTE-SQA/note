@@ -139,6 +139,12 @@ export interface FolderRead {
     messages: MailMessage[];
     /** What the server says now. Stored with the mark, and compared against it on the next pass. */
     uidValidity: number;
+    /**
+     * How many messages the folder holds on the server, whatever was fetched. What "empty" means when
+     * the mirror decides whether to hide a folder (ADR 0155). Optional so a provider that cannot say
+     * leaves every folder shown.
+     */
+    exists?: number;
 }
 
 /**
@@ -179,7 +185,9 @@ export interface MailProvider {
      * The most recent messages in a folder, oldest first.
      *
      * `cursor` is the mirror's high-water mark **and** the uid validity it was taken under. On a
-     * folder that has been seen before under the same validity, only what arrived after it. On a
+     * folder that has been seen before under the same validity, the **oldest** `limit` of what arrived
+     * after it — so the mark only ever moves over mail that was fetched, and a burst larger than
+     * `limit` arrives over several passes instead of losing everything but its newest part. On a
      * folder that has not — or one whose validity has changed underneath us — the newest `limit` and
      * no more; **never the whole folder**, which is the risk register's line about melting the
      * upstream server, and the reason this takes a limit at all rather than a date range.

@@ -1,7 +1,7 @@
 import { decodeEmbed, encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
-import type { Extension } from "@codemirror/state";
+import { Prec, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 import { blockDropLine, blockDropLineOf, insertionLineAt, insertionPosFor, showBlockDropLine } from "./block-drop.js";
 import { draggingABlock } from "./block-drag.js";
@@ -690,8 +690,159 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
                 return false;
             }
         }),
-        marginDrop(offered, accept)
+        marginDrop(offered, accept),
+        filePaste(ctx, into)
     ];
+}
+
+/**
+ * Pasting a picture — a screenshot, an image copied out of a browser — or any other file.
+ *
+ * It did nothing at all, everywhere. `clipboard.ts` reads the three text flavours and nothing else, so
+ * a clipboard holding only `image/png` came back as "not ours", CodeMirror's own paste found no text
+ * either, and the keystroke vanished. Reported 2026-09-13 for chat and documents, and true of every
+ * editor this extension is in: a page, a chat message, a mail reply, a table cell.
+ *
+ * What a pasted file becomes is what a dropped one becomes in the sidebar: a **file container**, made
+ * by whichever plugin provides `file.create` (§2.5), under the container whose text this is — a draft
+ * for a message, so the picture goes out with it (`outbound.ts`), the page for a page — and embedded
+ * where the caret was. One path for bytes in the product, not a second one in the editor.
+ *
+ * **Text wins when there is text.** Excel, Word and LibreOffice put a *picture* of the copied cells on
+ * the clipboard beside the cells themselves, and pasting a table as a screenshot of a table would be a
+ * worse bug than the one this fixes. So files are taken only from a clipboard with no `text/plain` —
+ * which is exactly a screenshot, and exactly "Copy image" in a browser (that one carries an `<img>` as
+ * `text/html`, and `Prec.highest` is what keeps `clipboard.ts` from turning it into a link to a site
+ * this page may not load from).
+ *
+ * The upload takes seconds and the person goes on typing, so the paste point is held in a state field
+ * and mapped through every edit meanwhile, rather than read off a document that has since moved.
+ */
+function filePaste(ctx: ContainerContext, into: string): Extension {
+    let nextPaste = 0;
+    return [
+        pendingPastes,
+        Prec.highest(
+            EditorView.domEventHandlers({
+                paste(event, view) {
+                    const files = pastedFiles(event.clipboardData);
+                    if (files.length === 0 || view.state.readOnly || ctx.permission.value === "view") {
+                        return false;
+                    }
+                    event.preventDefault();
+                    const id = ++nextPaste;
+                    view.dispatch({ effects: holdPaste.of({ id, pos: view.state.selection.main.head }) });
+                    void uploadPasted(ctx, into, view, id, files);
+                    return true;
+                }
+            })
+        )
+    ];
+}
+
+/** Files on a clipboard that carries no text. See {@link filePaste} for why text disqualifies it. */
+function pastedFiles(data: DataTransfer | null): File[] {
+    if (!data || data.files.length === 0 || data.getData("text/plain").trim() !== "") {
+        return [];
+    }
+    return [...data.files];
+}
+
+const holdPaste = StateEffect.define<{ id: number; pos: number }>();
+const releasePaste = StateEffect.define<number>();
+
+/** Where each paste still uploading will land, kept current through the edits made meanwhile. */
+const pendingPastes = StateField.define<ReadonlyMap<number, number>>({
+    create: () => new Map(),
+    update(held, tr) {
+        let next =
+            tr.docChanged && held.size > 0
+                ? new Map([...held].map(([id, pos]) => [id, tr.changes.mapPos(pos)]))
+                : undefined;
+        for (const effect of tr.effects) {
+            if (effect.is(holdPaste)) {
+                next ??= new Map(held);
+                next.set(effect.value.id, effect.value.pos);
+            } else if (effect.is(releasePaste)) {
+                next ??= new Map(held);
+                next.delete(effect.value);
+            }
+        }
+        return next ?? held;
+    }
+});
+
+/**
+ * The block line a picture pasted at `pos` goes on: this one when it is empty or the caret is at its
+ * start, otherwise the one after — a screenshot pasted at the end of a sentence belongs under it, not
+ * on top of it.
+ */
+function pasteLine(state: EditorState, pos: number): number {
+    const line = state.doc.lineAt(pos);
+    return line.text.trim() === "" || pos === line.from ? line.number : line.number + 1;
+}
+
+/** `image.png` is what every screenshot is called; a tree full of those is a tree nobody can read. */
+function pastedName(file: File, index: number): string {
+    if (!/^image\.\w+$/i.test(file.name) && file.name) {
+        return file.name;
+    }
+    const extension = /\.(\w+)$/.exec(file.name)?.[1] ?? file.type.split("/")[1] ?? "png";
+    const now = new Date();
+    const pad = (value: number): string => String(value).padStart(2, "0");
+    const stamp =
+        `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
+        `${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}`;
+    return `Pasted image ${stamp}${index > 0 ? ` (${index + 1})` : ""}.${extension}`;
+}
+
+async function uploadPasted(
+    ctx: ContainerContext,
+    into: string,
+    view: EditorView,
+    id: number,
+    files: File[]
+): Promise<void> {
+    try {
+        const capability = await ctx.capabilities.get("file.create");
+        if (!capability) {
+            ctx.ui.toast("Files cannot be pasted here", {
+                kind: "error",
+                description: "No installed plugin provides a file container type."
+            });
+            return;
+        }
+        for (const [index, file] of files.entries()) {
+            const name = pastedName(file, index);
+            let created: string | undefined;
+            try {
+                const result = (await capability.invoke({
+                    containerId: into,
+                    parentId: into,
+                    name,
+                    type: file.type,
+                    bytes: file
+                })) as { containerId?: string } | undefined;
+                created = result?.containerId;
+            } catch (error) {
+                ctx.log.warn(`could not paste ${name}`, { error: String(error) });
+                ctx.ui.toast(`Could not paste ${name}`, { kind: "error", description: String(error) });
+            }
+            // The editor may have closed while the bytes were on their way: the file is stored and in
+            // the tree, and there is simply no longer a text for it to appear in.
+            const pos = view.dom.isConnected ? view.state.field(pendingPastes, false)?.get(id) : undefined;
+            if (!created || pos === undefined) {
+                continue;
+            }
+            await placeEmbed(ctx, into, view, pos, created, "embed", pasteLine(view.state, pos));
+            // The next file goes under this one, which is where the embed just left the caret.
+            view.dispatch({ effects: holdPaste.of({ id, pos: view.state.selection.main.head }) });
+        }
+    } finally {
+        if (view.dom.isConnected) {
+            view.dispatch({ effects: releasePaste.of(id) });
+        }
+    }
 }
 
 /**

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { checkExpression, functionDocs, shapeOf, type NodeContext } from "@note/container-model";
+import { branchPresets, checkExpression, functionDocs, shapeOf, type NodeContext } from "@note/container-model";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
@@ -178,6 +178,20 @@ const expression = computed({
 const condition = computed({
     get: () => String(props.node.config.condition ?? ""),
     set: (value: string) => change({ condition: value })
+});
+/** The menu a preset branch draws over its condition — "Filter by priority" — or undefined for a plain one. */
+const branchPreset = computed(() =>
+    props.node.kind === "branch" ? branchPresets.find((preset) => preset.id === props.node.config.preset) : undefined
+);
+/** Which menu choice the condition currently is, or empty when somebody has edited it by hand. */
+const branchChoice = computed({
+    get: () => branchPreset.value?.choices.find((choice) => choice.condition === condition.value)?.id ?? "",
+    set: (id: string) => {
+        const choice = branchPreset.value?.choices.find((candidate) => candidate.id === id);
+        if (choice) {
+            condition.value = choice.condition;
+        }
+    }
 });
 const expressionProblem = computed(() =>
     props.node.kind === "transform"
@@ -622,6 +636,21 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
 
             <section v-if="node.kind === 'branch'" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Condition</h3>
+                <template v-if="branchPreset">
+                    <p class="text-muted-foreground text-xs">
+                        Wire the priority into “Value”. What passes goes out of “Yes”; everything else out of “No”.
+                    </p>
+                    <Select v-model="branchChoice">
+                        <SelectTrigger class="w-full" data-testid="workflow-branch-preset">
+                            <SelectValue placeholder="Edited by hand" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem v-for="choice in branchPreset.choices" :key="choice.id" :value="choice.id">
+                                {{ choice.label }}
+                            </SelectItem>
+                        </SelectContent>
+                    </Select>
+                </template>
                 <p class="text-muted-foreground text-xs">
                     What arrives is called <code>value</code>. When this is true the value goes out of “Yes”, and out of
                     “No” when it is not.

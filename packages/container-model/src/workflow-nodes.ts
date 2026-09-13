@@ -91,6 +91,9 @@ export function templateKeyOf(node: Pick<WorkflowNode, "kind" | "config">): stri
             return `operate:${str(node.config.operation)}`;
         case "transform":
             return `transform:${str(node.config.preset) || "expression"}`;
+        // A plain branch is still `branch`; one dropped from a preset row is that row (ADR 0153).
+        case "branch":
+            return str(node.config.preset) ? `branch:${str(node.config.preset)}` : "branch";
         default:
             return node.kind;
     }

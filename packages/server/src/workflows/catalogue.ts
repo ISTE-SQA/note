@@ -1,4 +1,4 @@
-import { portsFromSchema, shapeOf, transformPresets } from "@note/container-model";
+import { branchPresets, portsFromSchema, shapeOf, transformPresets } from "@note/container-model";
 import type { WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
 import { allTriggers } from "./triggers.js";
 import type { Operation, OperationRegistry } from "../agent/operations/index.js";
@@ -220,6 +220,20 @@ export async function buildCatalogue(
         config: { condition: "value" },
         ...shapeIn(templates, node("branch", { condition: "value" }))
     });
+
+    for (const preset of branchPresets) {
+        const config = { preset: preset.id, condition: preset.condition };
+        templates.push({
+            id: `branch:${preset.id}`,
+            kind: "branch",
+            label: preset.label,
+            description: preset.description,
+            icon: preset.icon,
+            group: preset.group,
+            config,
+            ...shapeIn(templates, node("branch", config))
+        });
+    }
 
     templates.push({
         id: "ask",

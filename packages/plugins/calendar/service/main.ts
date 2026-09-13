@@ -1,5 +1,6 @@
 import { serveTextProjection, type Logger } from "@note/plugin-sdk-server";
 import { eventToText, formatWhen, readEvent } from "../src/lib/model.js";
+import { startReminders } from "./reminders.js";
 
 /**
  * The calendar plugin's backend service (ADR 0036).
@@ -102,3 +103,6 @@ const service = serveTextProjection({
 
 const port = await service.rpc.listening;
 logger.info(`calendar projection service listening on ${port}`);
+
+// "Before an event" (ADR 0153): the one thing this service does on its own initiative.
+startReminders({ client: service.client, logger, locale });

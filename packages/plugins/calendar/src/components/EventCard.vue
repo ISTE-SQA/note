@@ -3,7 +3,8 @@ import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
 import { entryBox, sideForBox, type Anchor } from "../lib/interaction";
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { describeFocus, describeTarget, revealTrace } from "../lib/debug";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
@@ -45,7 +46,35 @@ const props = defineProps<{
     label?: string;
 }>();
 
-const emit = defineEmits<{ open: []; close: [] }>();
+const emit = defineEmits<{ open: []; close: [reason: string] }>();
+
+/**
+ * What reka last reported as a reason to dismiss, so the close says *why* (see `lib/debug.ts`). A card
+ * that shuts by itself was otherwise indistinguishable from one somebody clicked away.
+ */
+let lastDismiss = "unknown";
+
+function noteDismiss(kind: string, event: CustomEvent<{ originalEvent: Event }> | KeyboardEvent): void {
+    const original = event instanceof KeyboardEvent ? event : event.detail.originalEvent;
+    lastDismiss = `${kind} on ${describeTarget(original)}`;
+    revealTrace(props.ctx, "card dismiss event", {
+        containerId: props.containerId,
+        kind,
+        target: describeTarget(original),
+        focus: describeFocus(),
+        prevented: event.defaultPrevented
+    });
+}
+
+function onOpenChange(value: boolean): void {
+    if (!value) {
+        revealTrace(props.ctx, "card asked to close", { containerId: props.containerId, because: lastDismiss });
+        emit("close", lastDismiss);
+    }
+}
+
+onMounted(() => revealTrace(props.ctx, "card mounted", { containerId: props.containerId }));
+onBeforeUnmount(() => revealTrace(props.ctx, "card unmounting", { containerId: props.containerId }));
 
 /** The popup is `w-[26rem]`. `sideForBox` needs the number, and this is the one place it is written. */
 const WIDTH = 416;
@@ -103,6 +132,7 @@ onBeforeUnmount(() => release?.());
  * *nested* one.
  */
 function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void {
+    noteDismiss(event.type, event);
     const inNestedLayer = event.detail.originalEvent
         .composedPath()
         .some((node) => node instanceof Element && node.matches("[data-dismissable-layer]"));
@@ -113,7 +143,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
 </script>
 
 <template>
-    <Popover :open="true" @update:open="(value: boolean) => !value && emit('close')">
+    <Popover :open="true" @update:open="onOpenChange">
         <PopoverAnchor :reference="reference" />
         <PopoverContent
             class="relative flex w-[26rem] flex-col rounded-lg p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
@@ -126,6 +156,7 @@ function insideANestedPopup(event: CustomEvent<{ originalEvent: Event }>): void 
             @open-auto-focus.prevent="ready($event)"
             @pointer-down-outside="insideANestedPopup"
             @focus-outside="insideANestedPopup"
+            @escape-key-down="noteDismiss('escape', $event)"
         >
             <!--
                 The way in, in the corner beside the name — and **no strip to hold it**.

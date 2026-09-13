@@ -225,6 +225,25 @@ function touch(): void {
     schedule();
 }
 
+/**
+ * The priority buttons. Saved **without** stamping `changedAt`: how much a meeting matters to me is
+ * not something its guests hold an old copy of, so choosing one must not raise "send an update".
+ */
+const priorityOptions: { value: EventFields["priority"]; label: string }[] = [
+    { value: "", label: "None" },
+    { value: "low", label: "Low" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "High" }
+];
+
+function setPriority(value: EventFields["priority"]): void {
+    if (!canEdit.value || fields.value.priority === value) {
+        return;
+    }
+    fields.value.priority = value;
+    schedule();
+}
+
 function toggleAllDay(value: boolean): void {
     fields.value.allDay = value;
     gather();
@@ -661,6 +680,24 @@ function openSeries(): void {
                         placeholder="A room, a link, nothing"
                         @input="touch"
                     />
+                </Field>
+
+                <Field class="flex flex-col gap-1 text-[0.75rem]">
+                    <FieldLabel>Priority</FieldLabel>
+                    <div class="flex flex-wrap gap-1" role="group" aria-label="Priority" data-testid="event-priority">
+                        <Button
+                            v-for="option in priorityOptions"
+                            :key="option.value || 'none'"
+                            type="button"
+                            size="sm"
+                            :variant="fields.priority === option.value ? 'secondary' : 'outline'"
+                            :aria-pressed="fields.priority === option.value"
+                            :disabled="!canEdit"
+                            @click="setPriority(option.value)"
+                        >
+                            {{ option.label }}
+                        </Button>
+                    </div>
                 </Field>
 
                 <!-- Who is coming, and how each of them will be told (§7.9). Below the where and above

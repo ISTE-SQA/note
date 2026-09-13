@@ -211,6 +211,7 @@ const calendar: ContainerTypeImpl = {
                         allDay,
                         location: typeof input.location === "string" ? input.location : "",
                         notes: typeof input.notes === "string" ? input.notes : "",
+                        priority: input.priority,
                         source: typeof input.source === "string" ? input.source : null,
                         // Read through `readEvent`, which drops anything that could not be delivered
                         // to. A caller writing a guest list is not a caller sending to it (§7.9).

@@ -1,4 +1,5 @@
 import type { PluginManifestInput } from "@note/protocol";
+import { leadTimes } from "./src/lib/upcoming.js";
 
 /**
  * The calendar (`Note.md` §7.9): a calendar container, and its entries as children.
@@ -42,6 +43,11 @@ export const createEventArgs = {
         allDay: { type: "boolean" },
         location: { type: "string" },
         notes: { type: "string" },
+        priority: {
+            type: "string",
+            enum: ["low", "medium", "high"],
+            description: "How much it matters. Omit for none."
+        },
         source: { type: "string", description: "The container this event came from — a mail, a document." },
         /**
          * The guest list (§7.9). Writing one is *not* sending to it: an invitation leaves only when a
@@ -106,12 +112,64 @@ export const manifest = {
         // Milestone 9 shipped this plugin with no service at all, and the comment at the top of this
         // file said why: a calendar the user owns has nothing to fetch. ADR 0036 gave it the other
         // reason a plugin needs a backend — an event's content is `container.config`, and only this
-        // plugin knows how to read one. It answers `container.toText` and nothing else, watches no
-        // containers, and therefore asks for no events.
+        // plugin knows how to read one. It answers `container.toText`, and since ADR 0153 it also
+        // fires `calendar.eventUpcoming` below — by polling its own type once a minute rather than by
+        // watching changes, so it still asks for no events.
         baseUrl: process.env.CALENDAR_SERVICE_URL ?? "http://127.0.0.1:4317",
         events: []
     },
-    triggers: [],
+    /**
+     * "Before an event" (ADR 0153): the door a reminder workflow comes in by.
+     *
+     * `before` is an enum and not a free number because the service cannot know what a subscription
+     * asked for — it fires once per lead time in `src/lib/upcoming.ts`, and the platform matches the
+     * id exactly. `parentId` is the platform's own "inside this container" filter, which is how a
+     * workflow is narrowed to one calendar. Priority is deliberately **not** a filter here: it is on
+     * the output, for a step after the trigger to decide on, which keeps one trigger node serving a
+     * graph that treats high and low differently.
+     */
+    triggers: [
+        {
+            id: "calendar.eventUpcoming",
+            name: "Before an event",
+            configSchema: {
+                type: "object",
+                required: ["before"],
+                properties: {
+                    before: {
+                        type: "string",
+                        title: "When",
+                        enum: leadTimes.map((lead) => lead.id),
+                        "x-note-enum-labels": Object.fromEntries(leadTimes.map((lead) => [lead.id, lead.label])),
+                        default: "1d"
+                    },
+                    parentId: {
+                        type: "string",
+                        title: "In calendar",
+                        description: "Only events in this calendar. Any of yours if blank.",
+                        "x-note-container": true
+                    }
+                }
+            },
+            payloadSchema: {
+                type: "object",
+                properties: {
+                    container: { type: "string", description: "The event (the series, for a repeating one)." },
+                    title: { type: "string" },
+                    when: { type: "string", description: "When it is, written out: Thu 20 Aug 2026, 14:00–15:00." },
+                    start: { type: "string", description: "An ISO instant, or YYYY-MM-DD for an all-day event." },
+                    end: { type: "string" },
+                    allDay: { type: "boolean" },
+                    location: { type: "string" },
+                    priority: {
+                        type: "string",
+                        description: "low, medium, high — or empty when the event has none."
+                    },
+                    before: { type: "string", description: "Which lead time fired: 1d, 1h, 0m…" }
+                }
+            }
+        }
+    ],
     /**
      * How an appointment is actually made (ADR 0093).
      *
@@ -152,6 +210,10 @@ wrong the moment the date changes.
 \`start\` and \`end\` are ISO instants, or \`YYYY-MM-DD\` with \`allDay: true\`. \`end\` defaults to an hour
 after \`start\`. \`notes\` is prose and becomes a document under the event, so an agenda or a list of
 what to bring belongs there rather than in the title.
+
+\`priority\` is \`low\`, \`medium\` or \`high\`, and left out when the user did not say. It is what a
+reminder workflow filters on ("Before an event" → "Filter by priority" → notify), so set it when the
+user calls something important rather than writing "IMPORTANT" into the title.
 
 ## Guests
 
@@ -341,7 +403,8 @@ is no such event, there is nothing to apply.`
                         end: { type: "string" },
                         allDay: { type: "boolean" },
                         location: { type: "string" },
-                        notes: { type: "string" }
+                        notes: { type: "string" },
+                        priority: { type: "string", enum: ["", "low", "medium", "high"] }
                     }
                 },
                 edit: {
@@ -352,7 +415,8 @@ is no such event, there is nothing to apply.`
                         end: { type: "string" },
                         allDay: { type: "boolean" },
                         location: { type: "string" },
-                        notes: { type: "string" }
+                        notes: { type: "string" },
+                        priority: { type: "string", enum: ["", "low", "medium", "high"] }
                     }
                 }
             }

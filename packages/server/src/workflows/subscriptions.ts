@@ -185,7 +185,7 @@ export class WorkflowSubscriptions {
                 );
                 break;
             }
-            if (!payloadMatches(subscription.config, request.payload)) {
+            if (!payloadMatches(subscription.config, request.payload, definition?.configSchema)) {
                 continue;
             }
             if (!(await this.permitted(subscription.userId, subscription.config, request.containerId ?? null))) {

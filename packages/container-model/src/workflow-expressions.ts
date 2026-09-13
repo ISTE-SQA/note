@@ -984,3 +984,45 @@ export const transformPresets: TransformPreset[] = [
         expression: ""
     }
 ];
+
+/**
+ * A `branch` with its condition chosen from a menu rather than written (ADR 0153).
+ *
+ * The same node kind, runner and ports as a hand-written branch — `preset` only tells the properties
+ * panel to draw a menu over the condition, and the catalogue to offer it under its own name. A preset
+ * node whose condition somebody then edits by hand is still a correct branch.
+ */
+export interface BranchPreset {
+    id: string;
+    label: string;
+    description: string;
+    icon: string;
+    group: string;
+    /** The condition it starts with: the first of {@link BranchPreset.choices}. */
+    condition: string;
+    /** What the menu offers. Each writes its condition verbatim. */
+    choices: { id: string; label: string; condition: string }[];
+}
+
+export const branchPresets: BranchPreset[] = [
+    {
+        id: "priority",
+        label: "Filter by priority",
+        description:
+            "Lets through only what is important enough — wire a priority (an event's, say) into it, and " +
+            "“Yes” on to the steps that should only happen then.",
+        icon: "flag",
+        group: "Logic",
+        condition: 'value == "high"',
+        choices: [
+            { id: "high", label: "High only", condition: 'value == "high"' },
+            { id: "medium", label: "Medium or high", condition: 'value == "high" || value == "medium"' },
+            {
+                id: "low",
+                label: "Any priority",
+                condition: 'value == "high" || value == "medium" || value == "low"'
+            },
+            { id: "none", label: "No priority set", condition: 'value == ""' }
+        ]
+    }
+];

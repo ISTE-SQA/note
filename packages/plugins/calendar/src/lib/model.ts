@@ -112,6 +112,26 @@ export interface EventFields {
      * against each invitee's `sentAt` by `needsResending` (ADR 0080).
      */
     changedAt: string;
+    /**
+     * How much this appointment matters to the person whose calendar it is — `low`, `medium`, `high`,
+     * or empty for the ordinary case of nobody having said.
+     *
+     * Three words rather than iCalendar's 1–9, because three is what a person can actually choose
+     * between and what a workflow filters on ("for a high-priority event, remind me a day before").
+     * `ics.ts` maps to and from `PRIORITY` on the way through, using RFC 5545's own three bands.
+     */
+    priority: Priority;
+}
+
+/** An event's priority, or empty for none. See {@link EventFields.priority}. */
+export type Priority = "" | "low" | "medium" | "high";
+
+/** The three that can be chosen, lowest first — the order a picker lists them and a filter ranks them. */
+export const priorities: Exclude<Priority, "">[] = ["low", "medium", "high"];
+
+export function readPriority(value: unknown): Priority {
+    const lower = typeof value === "string" ? value.trim().toLowerCase() : "";
+    return (priorities as string[]).includes(lower) ? (lower as Priority) : "";
 }
 
 /** What an attendee can say, in iCalendar's own words. */
@@ -190,7 +210,8 @@ export const emptyFields: EventFields = {
     myPartstat: "",
     status: "",
     sequence: 0,
-    changedAt: ""
+    changedAt: "",
+    priority: ""
 };
 
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
@@ -249,7 +270,8 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         myPartstat: readPartstat(raw.myPartstat),
         status: string(raw.status).toUpperCase() === "CANCELLED" ? "CANCELLED" : "",
         sequence: typeof raw.sequence === "number" && raw.sequence >= 0 ? Math.floor(raw.sequence) : 0,
-        changedAt: string(raw.changedAt)
+        changedAt: string(raw.changedAt),
+        priority: readPriority(raw.priority)
     };
 }
 
@@ -337,7 +359,8 @@ export function eventConfig(fields: EventFields): Record<string, unknown> {
         myPartstat: fields.myPartstat,
         status: fields.status,
         sequence: fields.sequence,
-        changedAt: fields.changedAt
+        changedAt: fields.changedAt,
+        priority: fields.priority
     };
 }
 
@@ -855,6 +878,9 @@ export function eventToText(title: string, fields: EventFields, locale: string):
     }
     if (fields.location) {
         lines.push(`Where: ${fields.location}`);
+    }
+    if (fields.priority) {
+        lines.push(`Priority: ${fields.priority}`);
     }
     if (fields.notes) {
         lines.push("", fields.notes);

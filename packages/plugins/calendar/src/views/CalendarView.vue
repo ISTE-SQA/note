@@ -34,8 +34,11 @@ import {
 import { invitedAlready, sendOutcome, sendPending, tellInvitees } from "../lib/invitations";
 import { isOverride, overrideFields, splitPlan } from "../lib/series";
 import { fileFor, periodOf, refile } from "../lib/periods";
+import { looksLikeIcs, parseIcs } from "../lib/ics";
+import { collectEvents, describeImport, planImport, runImport } from "../lib/import";
 import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
+import { revealTrace } from "../lib/debug";
 import { flash, revealIn } from "@note/ui/lib/reveal";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
@@ -98,9 +101,13 @@ onBeforeUnmount(() => clearInterval(clock));
  * Two ticks, not one. The first lets the anchor's watcher redraw the grid; the chip does not exist in
  * the DOM until it has. `data-entry` is on every chip in every scale for exactly this lookup.
  */
+onBeforeUnmount(() => revealTrace(props.ctx, "calendar view unmounting", { calendar: props.ctx.containerId }));
+
 onBeforeUnmount(
     registerCalendar(props.ctx, {
         show(containerId) {
+            const began = performance.now();
+            revealTrace(props.ctx, "show called", { containerId, anchor: anchorDay.value, mode: mode.value });
             void (async () => {
                 /**
                  * **Every** chip for this entry, not the first one.
@@ -146,6 +153,14 @@ onBeforeUnmount(
                 // The first, for the scroll: bringing the *start* of a run into view is the answer to
                 // "where is it", and centring its last day would open the week after the meeting.
                 const chip = chips[0];
+                revealTrace(props.ctx, chip ? "chips found" : "no chip before the deadline; no card", {
+                    containerId,
+                    chips: chips.length,
+                    waitedMs: Math.round(performance.now() - began),
+                    entries: entries.value.length,
+                    status: status.value,
+                    anchor: anchorDay.value
+                });
                 if (!chip) {
                     return;
                 }
@@ -191,6 +206,12 @@ onBeforeUnmount(
                  * embedded agenda draws no grid, and a card in a paragraph of somebody's document is
                  * not what a search result should do to the page they were reading.
                  */
+                revealTrace(props.ctx, "scrolled; opening the card", {
+                    containerId,
+                    chipStillThere: Boolean(chipsFor()[0]),
+                    isEmbed,
+                    elapsedMs: Math.round(performance.now() - began)
+                });
                 if (!isEmbed && chipsFor()[0]) {
                     const box = chipsFor()[0]!.getBoundingClientRect();
                     openEntry(containerId, { x: box.left, y: box.bottom });
@@ -361,7 +382,7 @@ function sweep(direction: -1 | 0 | 1): void {
 async function goTo(day: Date): Promise<void> {
     // A card is anchored to a chip; paging the calendar takes that chip away, and a card left behind
     // points at whatever now occupies the rectangle it measured.
-    card.value = null;
+    closeCard("the calendar was paged");
     const direction = day.getTime() === anchor.value.getTime() ? 0 : day.getTime() > anchor.value.getTime() ? 1 : -1;
     anchorDay.value = formatDay(day);
     // After the render, so the nudge carries the days it is moving to rather than the ones it left.
@@ -448,7 +469,7 @@ function openDraft(request: Draft): void {
     if (!canEdit.value) {
         return;
     }
-    card.value = null;
+    closeCard("a draft was opened");
     menu.value = null;
     draft.value = request;
 }
@@ -469,7 +490,16 @@ function openDraft(request: Draft): void {
  */
 const card = ref<{ containerId: string; at: Anchor } | null>(null);
 
+/** Every way the card goes away, through one door, so the trace can say which (`lib/debug.ts`). */
+function closeCard(reason: string): void {
+    if (card.value) {
+        revealTrace(props.ctx, "card closed", { containerId: card.value.containerId, reason });
+    }
+    card.value = null;
+}
+
 function openEntry(containerId: string, at: Anchor): void {
+    revealTrace(props.ctx, "openEntry", { containerId, isEmbed, replacing: card.value?.containerId ?? null });
     draft.value = null;
     menu.value = null;
     /**
@@ -500,7 +530,7 @@ function titleOf(containerId: string): string {
 /** The tab, from the card. `exact` because the calendar is the application this was clicked in
  * (ADR 0087): without it the event resolves back to this calendar, which is the view that asked. */
 function openInTab(containerId: string): void {
-    card.value = null;
+    closeCard("opened in a tab");
     props.ctx.ui.open(containerId, { exact: true });
 }
 
@@ -623,7 +653,7 @@ async function invite(containerId: string, input: { title: string; fields: Event
 const menu = ref<MenuRequest | null>(null);
 
 function openMenu(request: MenuRequest): void {
-    card.value = null;
+    closeCard("the context menu was opened");
     draft.value = null;
     menu.value = request;
 }
@@ -1001,6 +1031,45 @@ function whenLabel(entry: CalendarEntry): string {
     return isCancelled(entry.fields) ? `Cancelled · ${written}` : written;
 }
 
+const importing = ref(false);
+const importInput = ref<HTMLInputElement | null>(null);
+
+/**
+ * Reads the chosen `.ics` file into this calendar (ADR 0153). Repeatable: events the calendar already
+ * holds are matched by `UID` and updated rather than added twice — see `lib/import.ts`.
+ */
+async function importFile(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    // Cleared at once, so choosing the same file again — the updated timetable — fires `change`.
+    input.value = "";
+    if (!file) {
+        return;
+    }
+    importing.value = true;
+    try {
+        const text = await file.text();
+        if (!looksLikeIcs(text)) {
+            props.ctx.ui.toast("That is not an iCalendar file", {
+                description: "Choose an .ics file exported from a calendar.",
+                kind: "error"
+            });
+            return;
+        }
+        const existing = await collectEvents(props.ctx.containers, props.ctx.containerId);
+        const plan = planImport(parseIcs(text), existing);
+        const result = await runImport(props.ctx.containers, props.ctx.containerId, locale, plan, existing, (error) =>
+            props.ctx.log.warn("an imported event could not be written", { error: String(error) })
+        );
+        props.ctx.ui.toast(describeImport(result), { kind: result.failed > 0 ? "warning" : "success" });
+        await load();
+    } catch (error) {
+        props.ctx.ui.toast("The file could not be imported", { description: String(error), kind: "error" });
+    } finally {
+        importing.value = false;
+    }
+}
+
 function agendaDay(entry: CalendarEntry): string {
     return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(startsAt(entry.fields));
 }
@@ -1055,6 +1124,28 @@ function agendaDay(entry: CalendarEntry): string {
                 >
                     {{ option[0].toUpperCase() + option.slice(1) }}
                 </Button>
+                <!-- Import an `.ics` file. The input is the browser's own file dialog, opened by the
+                     button; it is never shown. -->
+                <Button
+                    v-if="canEdit"
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    :disabled="importing"
+                    data-testid="calendar-import"
+                    @click="importInput?.click()"
+                >
+                    {{ importing ? "Importing…" : "Import" }}
+                </Button>
+                <input
+                    v-if="canEdit"
+                    ref="importInput"
+                    type="file"
+                    accept=".ics,text/calendar"
+                    hidden
+                    data-testid="calendar-import-file"
+                    @change="importFile"
+                />
                 <Button v-if="canEdit" size="sm" type="button" @click="draftFromBar"> New event </Button>
             </div>
         </header>
@@ -1173,12 +1264,12 @@ function agendaDay(entry: CalendarEntry): string {
             :surface="surface"
             :label="titleOf(card.containerId)"
             @open="openInTab(card.containerId)"
-            @close="card = null"
+            @close="(reason: string) => closeCard(`the card dismissed itself: ${reason}`)"
         >
             <EventMount
                 :ctx="ctx"
                 :container-id="card.containerId"
-                @ready="(drawn: boolean) => !drawn && (card = null)"
+                @ready="(drawn: boolean) => !drawn && closeCard('the event could not be drawn in the card')"
             />
         </EventCard>
         <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />

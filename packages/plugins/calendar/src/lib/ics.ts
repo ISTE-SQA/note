@@ -6,7 +6,8 @@ import {
     localMidnightOf,
     readPartstat,
     type EventFields,
-    type Partstat
+    type Partstat,
+    type Priority
 } from "./model.js";
 
 /**
@@ -170,6 +171,9 @@ export function parseIcs(text: string): ParsedEvent[] {
             }
             case "STATUS":
                 current.fields.status = line.value.trim().toUpperCase() === "CANCELLED" ? "CANCELLED" : "";
+                break;
+            case "PRIORITY":
+                current.fields.priority = priorityFromIcs(line.value);
                 break;
             case "RECURRENCE-ID": {
                 /*
@@ -673,6 +677,9 @@ function eventBlock(
     if (fields.location) {
         lines.push(`LOCATION:${escapeText(fields.location)}`);
     }
+    if (fields.priority) {
+        lines.push(`PRIORITY:${priorityToIcs(fields.priority)}`);
+    }
     if (input.description) {
         lines.push(`DESCRIPTION:${escapeText(input.description)}`);
     }
@@ -696,6 +703,24 @@ function eventBlock(
     }
     lines.push("END:VEVENT");
     return lines;
+}
+
+/**
+ * `PRIORITY` (RFC 5545 §3.8.1.9) to a word: 1–4 is high, 5 is medium, 6–9 is low, and 0 — or anything
+ * that is not a number — is "not said". Those are the RFC's own three bands, and they are what Outlook
+ * and Thunderbird write when somebody picks "high" in their menus (1) or "low" (9).
+ */
+export function priorityFromIcs(value: string): Priority {
+    const number = Number.parseInt(value.trim(), 10);
+    if (!Number.isFinite(number) || number <= 0 || number > 9) {
+        return "";
+    }
+    return number <= 4 ? "high" : number === 5 ? "medium" : "low";
+}
+
+/** The inverse, at the centre of each band's usual value: 1, 5, 9. */
+export function priorityToIcs(priority: Exclude<Priority, "">): number {
+    return priority === "high" ? 1 : priority === "medium" ? 5 : 9;
 }
 
 /** `YYYYMMDDTHHMMSSZ`. */

@@ -264,9 +264,26 @@ export async function allTriggers(plugins: PluginRegistry): Promise<TriggerDefin
  * Two keys are the platform's and are not matched here: `parentId`, which is a question about the
  * containment tree that needs a database, and `container`, which is an input rather than a filter.
  * `subscriptions.ts` answers the first and ignores the second.
+ *
+ * **A property the trigger's `configSchema` declares as an `enum` is matched exactly** (ADR 0153),
+ * and its `default` stands in for a node that was never given a value. A choice out of a list is not
+ * a phrase to look for: `calendar.eventUpcoming` fires once per lead time, and "1h" found inside "12h"
+ * — or a node left at its default matching every one of the nine — would be nine reminders for one
+ * event.
  */
-export function payloadMatches(config: Record<string, unknown>, payload: Record<string, unknown>): boolean {
-    for (const [key, expected] of Object.entries(config)) {
+export function payloadMatches(
+    config: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    configSchema?: Record<string, unknown>
+): boolean {
+    const enums = enumProperties(configSchema);
+    const effective: Record<string, unknown> = { ...config };
+    for (const [key, property] of enums) {
+        if (effective[key] === undefined && property.default !== undefined) {
+            effective[key] = property.default;
+        }
+    }
+    for (const [key, expected] of Object.entries(effective)) {
         if (key === "parentId" || key === "container") {
             continue;
         }
@@ -278,7 +295,9 @@ export function payloadMatches(config: Record<string, unknown>, payload: Record<
             return false;
         }
         if (typeof expected === "string") {
-            if (!String(actual).toLowerCase().includes(expected.toLowerCase())) {
+            const wanted = expected.toLowerCase();
+            const found = String(actual).toLowerCase();
+            if (enums.has(key) ? found !== wanted : !found.includes(wanted)) {
                 return false;
             }
             continue;
@@ -288,4 +307,19 @@ export function payloadMatches(config: Record<string, unknown>, payload: Record<
         }
     }
     return true;
+}
+
+/** The top-level properties of a JSON Schema that carry an `enum`, by name. */
+function enumProperties(schema: Record<string, unknown> | undefined): Map<string, Record<string, unknown>> {
+    const properties = schema?.properties;
+    const found = new Map<string, Record<string, unknown>>();
+    if (properties === null || typeof properties !== "object" || Array.isArray(properties)) {
+        return found;
+    }
+    for (const [key, property] of Object.entries(properties as Record<string, unknown>)) {
+        if (property !== null && typeof property === "object" && Array.isArray((property as { enum?: unknown }).enum)) {
+            found.set(key, property as Record<string, unknown>);
+        }
+    }
+    return found;
 }

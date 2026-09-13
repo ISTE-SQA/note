@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13, calendar: `.ics` import, event priority, and "Before an event" reminders (ADR 0153).**
+
+- **Import.** The calendar toolbar has an **Import** button (`lib/import.ts`). It is repeatable: events
+  are matched by `UID` (or by our own container id, which our exports carry), an older `SEQUENCE` is
+  ignored, and an update keeps the notes page, guests and a priority the file does not mention.
+- **Priority** (`low`/`medium`/`high`) is a field on an event: buttons in the event view, `PRIORITY` in
+  and out of iCalendar (1–4/5/6–9), `priority` in the agent's create/edit schema and in `toText`. It
+  does not stamp `changedAt`.
+- **`calendar.eventUpcoming`** ("Before an event") is a plugin trigger with nine lead times. The
+  calendar service (`service/reminders.ts`) polls its own type once a minute and fires per event, per
+  occurrence, per lead time; **a trigger's `enum` config is now matched exactly and defaulted** in
+  `payloadMatches`, for every plugin. **"Filter by priority"** is a `branch` preset with a menu.
+- **The demo is live in the dev instance:** workflow _Remind me a day before high-priority events_ in
+  the admin's root (enabled), and two events in the admin's calendar, _Thesis defence rehearsal_
+  (high) and _Coffee with Robin_ (low), tomorrow at 16:52. Their day-before reminder fired at
+  14:52 UTC: the high one ran through to a red notification, the low one stopped at the filter.
+  Delete the two events and the workflow when they are no longer wanted.
+- **Not done:** no priority marker on the month/week chips; no drag-and-drop of an `.ics` onto the
+  calendar; no e2e spec for the import button (checked by hand in a browser against the running shell).
+
 **2026-09-13, plugins: a version is a build digest, and upgrades happen with nobody asking (ADR 0152).**
 
 - **No plugin has a written version any more.** `scripts/vite-note-plugin.mjs` writes `version` into

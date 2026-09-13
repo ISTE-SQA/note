@@ -1187,7 +1187,13 @@ test.describe("the shell", () => {
 
         // No confirmation: it deletes read notifications and everything below the fold, and it is a
         // list of receipts for things that have already been delivered.
+        // The list empties optimistically, so the reload below must wait for the server's answer: a
+        // reload fired while the DELETE is in flight cancels it, and the next list is the old one.
+        const cleared = page.waitForResponse(
+            (response) => response.url().endsWith("/api/notifications") && response.request().method() === "DELETE"
+        );
         await page.getByTestId("notification-clear-all").click();
+        expect((await cleared).status()).toBe(200);
         await expect(page.getByRole("alertdialog")).toHaveCount(0);
 
         await expect(rows).toHaveCount(0);

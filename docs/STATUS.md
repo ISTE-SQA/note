@@ -25,14 +25,16 @@ deployed, and no desktop version bumped.
   whose level moved, derives `hasChildren`, and declines cursors, trash and roots it cannot answer.
 
 **Needs a desktop release** before installed apps change: everything in `packages/desktop/src` above
-(`blobSource`, ADR 0158's copy half). Run `npm run test:offline` by hand before building it; it was not
-run. The e2e suite was not run either (the dev stack was shared); unit, integration and typechecks were,
-per package, and the mail list, library, folder embeds and RocketChat rail were checked in a browser.
+(`blobSource`, ADR 0158's copy half). `npm run test:offline` was run after all of it: 26 passed. The
+full e2e suite (`--workers=4`): 149 passed, 10 skipped (the agent specs, stack not on the mock model), 1
+failed — `shell.spec.ts` "pages the centre by scrolling" reloaded while "Clear all"'s DELETE was in
+flight, which cancels it; the test now waits for the answer, and the whole file passes (39).
 
-**Open, not fixed:** a session refresh that fails on the _network_ clears the session
-(`client/src/lib/api.ts` `doRefresh`), so a cold load during a blip shows the sign-in page though the
-cookie is still good. `containerPresence` still says "absent" on a closed socket. `packages/ui`'s
-`test/reveal.test.ts:299` has a type error outside the typecheck gate.
+**Also fixed, same evening:** a session refresh that failed on the _network_ cleared the session, so a
+cold load during a blip showed the sign-in page and a socket reconnecting on a dead network went to
+`closed` (read as signed out, and by embeds as unavailable). Only a 4xx ends the session now; a cold
+load asks again for 30 seconds and the socket schedules a reconnection. `packages/ui`'s reveal test
+type error is fixed. Not released or deployed: no tag, no desktop version bump.
 
 **2026-09-13 (last), cluster6 on `v1.0.4`.**
 

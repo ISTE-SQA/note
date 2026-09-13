@@ -132,6 +132,38 @@ export interface WikiPageAst {
 const REDIRECT = /^\s*#\s*redirect\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/i;
 
 /**
+ * Removes `<!-- … -->`, before anything else looks at the text — which is where MediaWiki's own
+ * preprocessor does it, and for the same reason: a comment is not a block or an inline, it is text the
+ * page does not have. Parsed as anything, it was a paragraph starting `<!--`, its body as ordinary
+ * prose and a paragraph ending `-->`, all of it on screen, which is exactly what commenting a schedule
+ * out was meant to prevent.
+ *
+ * Three details are MediaWiki's and matter:
+ *
+ * - **A comment that is a whole line takes its line break with it**, so `a⏎<!-- x -->⏎b` is still one
+ *   paragraph and a commented-out block between two paragraphs leaves one blank line, not three.
+ * - **An unclosed `<!--` runs to the end of the page.** MediaWiki hides the rest rather than printing
+ *   the opener, and a mirror that showed what the wiki hides would be the wrong way round.
+ * - **`<nowiki>` and `<pre>` are left alone**: a comment written there is being shown, not hidden.
+ */
+function stripComments(text: string): string {
+    return text.replace(
+        /(<nowiki>[\s\S]*?<\/nowiki>|<pre>[\s\S]*?<\/pre>)|([ \t]*)<!--[\s\S]*?(?:-->|$)([ \t]*)(\n?)/g,
+        (match: string, verbatim: string | undefined, lead: string, trail: string, newline: string, offset: number) => {
+            if (verbatim !== undefined) {
+                return verbatim;
+            }
+            // Whether the comment is alone on its line is asked here and not in the pattern: an
+            // optional group that matches nothing counts as not having matched at all in JavaScript,
+            // so `(^[ \t]*)?` could never say "at the start of a line with no indent".
+            const startsLine = offset === 0 || text[offset - 1] === "\n";
+            const endsLine = newline !== "" || offset + match.length === text.length;
+            return startsLine && endsLine ? "" : `${lead}${trail}${newline}`;
+        }
+    );
+}
+
+/**
  * Removes what core wikitext emits but §7.8 does not ask us to understand.
  *
  * Templates nest, so this loops from the inside out rather than running one non-greedy regex, which
@@ -425,7 +457,8 @@ function parseTable(lines: string[], start: number): { block: Block; next: numbe
 }
 
 /** Wikitext in, AST out. Pure — no DOM, no Vue, no network. */
-export function parseWikitext(source: string): WikiPageAst {
+export function parseWikitext(raw: string): WikiPageAst {
+    const source = stripComments(raw.replace(/\r\n?/g, "\n"));
     const redirect = REDIRECT.exec(source);
     if (redirect) {
         return { blocks: [], categories: [], redirectTo: redirect[1].trim() };

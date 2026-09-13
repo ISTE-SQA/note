@@ -23,7 +23,20 @@ export interface PageInfo {
      * read here nobody ever did — see {@link isMirrored}.
      */
     filesAt: number;
+    /** Which {@link PAGE_FORMAT} the stored markdown was converted with; 1 for a page stored before it. */
+    format: number;
 }
+
+/**
+ * The version of the wikitext → markdown conversion, stamped on every page the mirror stores.
+ *
+ * Raise it when the conversion changes what a page *reads as*. The stored markdown is written once per
+ * revision, so a fix to the parser otherwise reaches only pages the wiki happens to edit afterwards —
+ * 2 is the release that stopped rendering `<!-- … -->` as text, and every page converted before it
+ * still showed its comments. A page on an older format counts as not mirrored, so opening it converts
+ * it again; the listing pass does not re-read the whole wiki to find them.
+ */
+export const PAGE_FORMAT = 2;
 
 /**
  * Whether the text on this container is the revision the wiki currently has.
@@ -67,7 +80,7 @@ export function hasFiles(info: PageInfo): boolean {
  * the wiki to discover there was nothing to download.
  */
 export function isMirrored(info: PageInfo): boolean {
-    return hasText(info) && hasFiles(info);
+    return hasText(info) && hasFiles(info) && info.format === PAGE_FORMAT;
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -85,7 +98,8 @@ export function readPage(container: Container): PageInfo {
         categories: Array.isArray(config.categories)
             ? config.categories.filter((name) => typeof name === "string")
             : [],
-        filesAt: typeof config.filesAt === "number" ? config.filesAt : 0
+        filesAt: typeof config.filesAt === "number" ? config.filesAt : 0,
+        format: typeof config.format === "number" ? config.format : 1
     };
 }
 

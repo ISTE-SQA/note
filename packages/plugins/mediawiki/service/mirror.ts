@@ -11,7 +11,7 @@ import {
     type WikiSource
 } from "./source.js";
 import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
-import { articleUrl, normaliseTitle } from "../src/lib/config.js";
+import { PAGE_FORMAT, articleUrl, normaliseTitle } from "../src/lib/config.js";
 import { sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
@@ -67,6 +67,8 @@ export interface WikiPageConfig {
      * the wiki rather than containers.
      */
     filesAt?: number;
+    /** The conversion this page's markdown was written with — `PAGE_FORMAT` in `src/lib/config.ts`. */
+    format?: number;
     /** The upstream title, kept because the container's own title is what the user may rename. */
     wikiTitle: string;
     editedAt: string;
@@ -860,7 +862,9 @@ export class WikiMirror {
         return this.serialize(siteId, async () => {
             // Read again inside the queue: a pass that ran while this was waiting may have fetched it.
             const current = await this.deps.client.getContainer(pageContainerId);
-            if (isCurrent(current) && hasFiles(current)) {
+            // The format too, and only here: a page converted by an older parser is converted again
+            // when somebody opens it, rather than the listing pass re-reading every page on the wiki.
+            if (isCurrent(current) && hasFiles(current) && numberAt(current, "format") === PAGE_FORMAT) {
                 return { fetched: false, upToDate: true };
             }
             const { settings, source } = await this.open(siteId);
@@ -1072,6 +1076,7 @@ export class WikiMirror {
             // Metadata, not prose: a category is what the wiki files a page under, and putting it in
             // the text would put it in the search index as a sentence and in the outline as content.
             categories: ast.categories,
+            format: PAGE_FORMAT,
             // A page with no pictures is fully mirrored whichever menu item asked for it — otherwise
             // "fetch everything with files" would re-read every text-only page on the wiki to find
             // out, one by one, that there was nothing to download.

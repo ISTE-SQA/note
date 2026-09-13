@@ -14,6 +14,52 @@ function first(source: string): Block {
     return blocks(source)[0];
 }
 
+describe("comments", () => {
+    it("hides a commented-out block, markers included", () => {
+        const source = [
+            "=== Schedule ===",
+            "<!--",
+            "'''9:00''' Departure from the university",
+            "",
+            "Routes:",
+            "* https://example.test/tour (1h)",
+            "-->",
+            "",
+            "After"
+        ].join("\n");
+        expect(blocks(source)).toEqual([
+            { kind: "heading", level: 3, content: [{ kind: "text", text: "Schedule" }] },
+            { kind: "paragraph", content: [{ kind: "text", text: "After" }] }
+        ]);
+    });
+
+    it("keeps a paragraph whole around a comment on its own line", () => {
+        expect(blocks("one\n<!-- aside -->\ntwo")).toEqual([
+            { kind: "paragraph", content: [{ kind: "text", text: "one two" }] }
+        ]);
+    });
+
+    it("removes an inline comment and keeps the text around it", () => {
+        expect(first("before <!-- hidden --> after")).toEqual({
+            kind: "paragraph",
+            content: [{ kind: "text", text: "before  after" }]
+        });
+    });
+
+    it("hides the rest of the page after an unclosed comment", () => {
+        expect(blocks("shown\n\n<!-- never closed\n\nhidden")).toEqual([
+            { kind: "paragraph", content: [{ kind: "text", text: "shown" }] }
+        ]);
+    });
+
+    it("leaves a comment inside nowiki alone", () => {
+        expect(first("<nowiki><!-- shown --></nowiki>")).toEqual({
+            kind: "paragraph",
+            content: [{ kind: "nowiki", text: "<!-- shown -->" }]
+        });
+    });
+});
+
 describe("headings", () => {
     it("reads a level from the number of equals signs", () => {
         expect(first("== What it is ==")).toEqual({

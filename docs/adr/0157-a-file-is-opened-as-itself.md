@@ -44,10 +44,15 @@ This also applies to search hits. A hit on a file opens the file, not the page o
 to.
 
 **2. An open is not captured into the view it came from.** `OpenOptions.from` is the view key of the
-surface that asked. `EmbeddedContainer` passes its own. If the capturing container is mounted
-anywhere along that key, the target opens as itself. That covers the tab's container and every embed
-between the tab and the caller. The reader is already looking at that container, so a reveal into it
-can only scroll to what they clicked.
+surface that asked. `EmbeddedContainer` passes its own. If the capturing container is the target's
+**parent** and is mounted anywhere along that key, the target opens as itself. That covers the tab's
+container and every embed between the tab and the caller. The reader is already looking at that
+container, so a reveal into it can only scroll to what they clicked.
+
+Only the parent. A capturing container further up is a different place inside the same view: a quote
+of a message from another room, clicked in the chat client, switches room, and a plugin's own opens
+inside its application (the calendar opening an event) are what capture is for. `UiApi.open` does
+not pass `from` for that reason.
 
 **Call sites that name one specific container pass `exact`:**
 
@@ -66,8 +71,8 @@ opens in its application, which is what ADR 0087 wanted.
   can reveal the page of the match.
 - A table from page A embedded in page B still opens page A at the table. A table is part of a page,
   like a section, not a thing with its own life.
-- `from` is only as good as the callers that pass it. `UiApi.open` does not pass the plugin's view
-  key yet (`state/plugins.ts`), so a plugin's own "open" inside a page that captures it can still
-  resolve to that page.
+- `from` is only passed by embeds. A plugin's own "open" of a direct child of the container it is
+  showing is still captured into that view, which is what the plugin asked for or it would pass
+  `exact`.
 - A future capturing type whose files really are better read in context would need a type-level
   opt-out. None of the four capturing types has one today.

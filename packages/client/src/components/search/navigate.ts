@@ -282,7 +282,7 @@ async function capturedOpen(
     const capture = path.find((entry) => capturesOpen(entry.type));
     // `capture.id === container.id` is the container that captures being opened as itself, which is
     // simply opening it: an application is not a place inside itself.
-    if (!capture || capture.id === container.id || shownAlong(from).has(capture.id)) {
+    if (!capture || capture.id === container.id || intoItsOwnView(container, capture.id, from)) {
         return undefined;
     }
     const target: RevealTarget = provided
@@ -293,6 +293,19 @@ async function capturedOpen(
 
 /** The platform's file type: opened as itself, never captured (ADR 0157). */
 const fileType = "file";
+
+/**
+ * Whether capture would only take the reader back to the view they clicked in.
+ *
+ * Only for a direct child: a table or a page embedded in the page that holds it resolves to that page,
+ * already on screen, and a reveal there scrolls to the card that was clicked. Anything further down is
+ * a different place in the capturing view — a quote of a message from another room in the chat client
+ * that shows this one switches room, and a click on an event in the calendar goes to its day — so a
+ * capturing container merely *somewhere* along the view is not enough.
+ */
+function intoItsOwnView(container: Container, captureId: string, from: string | undefined): boolean {
+    return container.parentId === captureId && shownAlong(from).has(captureId);
+}
 
 /**
  * The containers mounted along a view key: the tab's own, and each embed on the way down to the view

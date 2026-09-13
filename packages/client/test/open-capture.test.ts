@@ -125,6 +125,14 @@ describe("the view the open came from is not captured into", () => {
         expect(opened()).toEqual(["table"]);
     });
 
+    it("but a quote of a message deeper in the application still opens there", async () => {
+        // The chat client is on screen, and the message is in some room of it: capture switches room,
+        // which is a different place, not the card that was clicked.
+        mount("tab:s", "server");
+        await openContainer("message", { from: "tab:s/message" });
+        expect(opened()).toEqual(["server"]);
+    });
+
     it("an embed inside an embed of the capturing page", async () => {
         mount("tab:b", "pageB");
         mount("tab:b/mid", "mid");

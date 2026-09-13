@@ -44,8 +44,26 @@ export async function everyChild(containers: ContainerApi, containerId: string):
  * browser console for something that is working exactly as designed. This asks {@link
  * ContainerApi.many} instead, which answers **200 with the unreadable ids left out** (ADR 0059) — the
  * same information through a door that is not an exception.
+ *
+ * **Only a refusal is an absence.** A timeout, a dropped connection or a 500 is *no answer*, and it is
+ * rethrown: this used to turn every failure into `undefined`, and callers then drew a confident "not
+ * found" — a quote captioned as coming from another room, a conversation with no server above it —
+ * for a container that exists and simply could not be asked about right now. A 404 or 403 from an
+ * implementation that answers with a status instead of leaving the id out is still an absence.
  */
 export async function maybeContainer(containers: ContainerApi, containerId: string): Promise<Container | undefined> {
-    const found = await containers.many([containerId]).catch(() => new Map<string, Container>());
-    return found.get(containerId);
+    try {
+        return (await containers.many([containerId])).get(containerId);
+    } catch (error) {
+        if (isRefusal(error)) {
+            return undefined;
+        }
+        throw error;
+    }
+}
+
+/** A "not there" or "not yours" answer, however the implementation carried its status. */
+function isRefusal(error: unknown): boolean {
+    const status = typeof error === "object" && error !== null ? (error as { status?: unknown }).status : undefined;
+    return status === 404 || status === 403;
 }

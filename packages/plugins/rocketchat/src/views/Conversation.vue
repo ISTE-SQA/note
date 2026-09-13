@@ -912,7 +912,15 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
         const container = await props.ctx.containers.get(roomId.value);
         reachedStart.value = readRoom(container).reachedStart;
 
-        const [rows, owner] = await Promise.all([readMessages(), findServer(container)]);
+        // The server is for the faces and the header, not for the messages: a lookup that failed is
+        // drawn without them, and the next reload asks again, rather than failing the whole room.
+        const [rows, owner] = await Promise.all([
+            readMessages(),
+            findServer(container).catch((error: unknown) => {
+                props.ctx.log.debug("could not find the server above a room", { error: String(error) });
+                return undefined;
+            })
+        ]);
         if (!options.keepShown) {
             shown.value = PAGE;
         }

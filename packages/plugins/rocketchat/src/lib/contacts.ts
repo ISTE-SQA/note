@@ -36,7 +36,10 @@ async function serverOf(ctx: ContainerContext, person: Container): Promise<strin
         if (current.type === "rocketchat-server") {
             return current.id;
         }
-        current = current.parentId ? await maybeContainer(ctx.containers, current.parentId) : undefined;
+        // A failed lookup leaves the contact without `via`, which is what an unknown server means.
+        current = current.parentId
+            ? await maybeContainer(ctx.containers, current.parentId).catch(() => undefined)
+            : undefined;
     }
     return undefined;
 }

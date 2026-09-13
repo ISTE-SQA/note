@@ -144,7 +144,9 @@ const hasText = computed(() => props.body.trim().length > 0);
 async function quotesThisRoom(containerId: string, element: HTMLElement): Promise<boolean> {
     // A quote of something the reader may not open is an ordinary state of a shared room, and
     // `maybeContainer` is how that is asked without a 404 (ADR 0059).
-    const target = await maybeContainer(props.ctx.containers, containerId);
+    // A lookup that failed is not an answer either way; the quote is drawn as an ordinary embed, with
+    // the shell's caption, which is what it is for anything not known to be from this room.
+    const target = await maybeContainer(props.ctx.containers, containerId).catch(() => undefined);
     if (target?.type === "rocketchat-message") {
         // Any quoted message, from this room or another: a line of speech rather than a page, so
         // the card is sized to what it says (`style.css`) instead of the embed measure's 32rem.

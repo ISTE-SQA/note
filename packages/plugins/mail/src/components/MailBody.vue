@@ -189,7 +189,22 @@ async function load(): Promise<void> {
             props.ctx.containers.children(props.container.id, { limit: 50 })
         ]);
         await handle.ready;
-        body.value = handle.doc.getText(CONTENT).toString();
+        if (unmounted) {
+            // A subscription taken after unmount would never be dropped.
+            return;
+        }
+        const content = handle.doc.getText(CONTENT);
+        body.value = content.toString();
+        // Followed, not copied. The mirror creates the message and writes its body as two steps, and
+        // the thread opens a new unseen mail on the *create* — so this can read the document before
+        // the words are in it. The write that fills it is a document update, not a change to any
+        // container, so nothing else would tell this component, and a plain-text mail with no HTML and
+        // no files stayed blank until it was opened again. A `load()` from the children listener
+        // re-subscribes, so drop the previous one first.
+        unfollow?.();
+        unfollow = handle.doc.subscribe(() => {
+            body.value = content.toString();
+        });
         // Files only. A message is a `document@1` container, so the document projection creates a
         // `document.section` child per heading in its body (ADR 0011) — and a newsletter with an
         // `<h1>` in it was listing "Three things happened this week" as an attachment.
@@ -216,6 +231,9 @@ async function load(): Promise<void> {
  * expansion for as long as the thread is open.
  */
 let unsubscribe: (() => void) | undefined;
+/** The body document's subscription, which follows the same rule. See `load`. */
+let unfollow: (() => void) | undefined;
+let unmounted = false;
 
 onMounted(() => {
     void load();
@@ -228,7 +246,12 @@ onMounted(() => {
     });
 });
 
-onBeforeUnmount(() => unsubscribe?.());
+onBeforeUnmount(() => {
+    unmounted = true;
+    unsubscribe?.();
+    unfollow?.();
+    unfollow = undefined;
+});
 
 /**
  * The sender's HTML, read as bytes rather than pointed at.

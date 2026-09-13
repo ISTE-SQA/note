@@ -38,6 +38,7 @@ import {
     containersById,
     dropContainer,
     ensureContainer,
+    containerAvailable,
     findContainer,
     findContainers,
     listChildrenPage,
@@ -1291,10 +1292,15 @@ const ui: UiApi = {
          * The same attribute convention as `data-note-embed-chrome` right above, and read the same
          * way: after the mount resolves, off the element that was passed in.
          */
-        // `findContainer`, which asks the batch route: an embed pointing at something the reader was
-        // never shared is an ordinary state of a page, and the ordinary `GET` answers it with a 404 —
-        // a red line in the console under a placeholder that is working exactly as designed.
-        const available = (await findContainer(containerId)) !== undefined;
+        // `containerAvailable`, not `findContainer`: hosts *act* on "unavailable" — an invitation
+        // falls back to its `.ics`, a calendar card closes — so it is only said of a container that is
+        // really not there for this reader. A copy still levelling (across a closed socket too) is
+        // waited for; a read that failed without a refusal is not an answer, so the embed is mounted
+        // and `EmbeddedContainer`'s live presence says what there is once it can be said.
+        const available = await containerAvailable(containerId).catch((error: unknown) => {
+            logger.debug(`could not tell whether ${containerId} is available`, error);
+            return true;
+        });
         element.dataset.noteEmbedState = available ? "ready" : "unavailable";
         const readonly = options?.readonly === true;
 

@@ -839,6 +839,85 @@ export async function findContainer(id: string): Promise<Container | undefined> 
     }
 }
 
+/**
+ * Settles once absence would be an *answer*: the copy is level, whatever the socket went through
+ * on the way.
+ *
+ * {@link copySettled} gives up when the socket is `closed`, which is right for a caller that must not
+ * hang — and wrong for one that draws what it is told, because `closed` is not only signing out. A
+ * reconnect whose token refresh failed on a dead network lands there too, and `reconnectNow` brings
+ * it back. A copy that never levelled says nothing about what it does not carry.
+ */
+function copyAnswers(): Promise<void> {
+    if (copyComplete.value) {
+        return Promise.resolve();
+    }
+    if (!copyWanted) {
+        requestCopy();
+    }
+    return new Promise<void>((resolve) => {
+        const stop = watch(copyComplete, (complete) => {
+            if (complete) {
+                stop();
+                resolve();
+            }
+        });
+    });
+}
+
+/**
+ * Whether an embed has anything to draw: `true`, `false` — or it throws, when nobody could say.
+ *
+ * `findContainer` is an answer for callers that must be given one now: it settles to nothing once the
+ * socket closes, and swallows a failed read in the export shell. An embed's state is read by hosts
+ * that *act* on "unavailable" — an invitation falls back to its `.ics`, an event card closes itself —
+ * so it may only be said of a container that is really not there for this reader. This waits for a
+ * copy that is going to level, and lets a failure that is not a refusal through.
+ */
+export async function containerAvailable(id: string): Promise<boolean> {
+    if (containersById.has(id)) {
+        return true;
+    }
+    if (connection.scope.value !== undefined) {
+        try {
+            await ensureContainer(id);
+            return true;
+        } catch (error) {
+            // A refusal, or `ensureContainer`'s own "deleted": both are answers. Anything else — the
+            // network, a 500, a timeout — is not one.
+            const refused =
+                error instanceof ApiRequestError
+                    ? error.status === 404 || error.status === 403
+                    : error instanceof Error && /deleted/.test(error.message);
+            if (refused) {
+                return false;
+            }
+            throw error;
+        }
+    }
+    if (!copyComplete.value) {
+        // Named, so the server sends this row ahead of the scan — the same as `awaitContainer`.
+        wanted.add(id);
+        const arrived = new Promise<void>((resolve) => {
+            const stop = watch(
+                () => containersById.has(id),
+                (row) => {
+                    if (row) {
+                        stop();
+                        resolve();
+                    }
+                }
+            );
+            void copyAnswers().then(() => {
+                stop();
+                resolve();
+            });
+        });
+        await arrived;
+    }
+    return containersById.has(id);
+}
+
 /** Whether a container is one this reader has: still being decided, yes, or no. */
 export type ContainerPresence = "loading" | "present" | "absent";
 
@@ -934,7 +1013,10 @@ export async function findContainers(ids: readonly string[]): Promise<Map<string
         }
         return answer;
     }
-    await copySettled();
+    // `copyAnswers` and not `copySettled`: this is `ContainerApi.many`, and a plugin takes an id left
+    // out of the map as "not yours" (`maybeContainer`). A socket that closed before the copy levelled
+    // has not said that about anything.
+    await copyAnswers();
     return resolveContainers(ids);
 }
 

@@ -77,18 +77,23 @@ onBeforeUnmount(() => clearTimeout(retry));
 onMounted(async () => {
     void readBody();
     let current: Container | undefined = props.ctx.container.value;
-    for (let step = 0; step < 4 && current?.parentId; step += 1) {
-        // `maybeContainer` rather than `get`: a message can be shared on its own (ADR 0116), and
-        // then the room above it is not this reader's — an answer, not an error, and `get` made it a
-        // 404 in the console under a view that had drawn the message perfectly well.
-        current = await maybeContainer(props.ctx.containers, current.parentId);
-        if (current?.type === "rocketchat-channel") {
-            room.value = current;
+    try {
+        for (let step = 0; step < 4 && current?.parentId; step += 1) {
+            // `maybeContainer` rather than `get`: a message can be shared on its own (ADR 0116), and
+            // then the room above it is not this reader's — an answer, not an error, and `get` made it
+            // a 404 in the console under a view that had drawn the message perfectly well.
+            current = await maybeContainer(props.ctx.containers, current.parentId);
+            if (current?.type === "rocketchat-channel") {
+                room.value = current;
+            }
+            if (current?.type === "rocketchat-server") {
+                server.value = current;
+                return;
+            }
         }
-        if (current?.type === "rocketchat-server") {
-            server.value = current;
-            return;
-        }
+    } catch (error) {
+        // The message is already drawn; the room and the faces are what a failed walk costs.
+        props.ctx.log.debug("could not walk up from a message", { error: String(error) });
     }
 });
 </script>

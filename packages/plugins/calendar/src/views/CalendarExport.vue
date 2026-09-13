@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { loadEntries, type CalendarEntry } from "../lib/events";
+import { loadEntries, maxEntries, type CalendarEntry } from "../lib/events";
 import { formatWhen, startsAt } from "../lib/model";
 import type { ContainerContext } from "@note/plugin-api";
 import { ref } from "vue";
@@ -19,6 +19,11 @@ import { ref } from "vue";
 const props = defineProps<{ ctx: ContainerContext }>();
 
 const groups = ref<{ day: string; entries: CalendarEntry[] }[]>([]);
+/**
+ * Whether `loadEntries` stopped at its ceiling. The whole point of this projection is that it is
+ * complete, so a printed agenda that is not says so on the page rather than ending as if it were.
+ */
+const truncated = ref(false);
 const locale = props.ctx.platform.locale;
 
 void loadEntries(props.ctx.containers, props.ctx.containerId).then((result) => {
@@ -39,12 +44,17 @@ void loadEntries(props.ctx.containers, props.ctx.containerId).then((result) => {
         }
     }
     groups.value = [...byDay].map(([day, entries]) => ({ day, entries }));
+    truncated.value = result.truncated;
 });
 </script>
 
 <template>
     <div class="bg-background p-4 text-foreground">
         <h1 class="text-[1.25rem]">{{ ctx.container.value.title || "Calendar" }}</h1>
+        <p v-if="truncated" class="mb-3 text-[0.875rem] text-muted-foreground" data-testid="calendar-export-truncated">
+            This calendar has more than {{ maxEntries.toLocaleString(locale) }} entries, and only that many are included
+            here.
+        </p>
         <section v-for="group in groups" :key="group.day">
             <h2 class="mb-1 text-[0.9375rem]">{{ group.day }}</h2>
             <ul class="mt-0 mr-0 mb-3 ml-0 pl-5">

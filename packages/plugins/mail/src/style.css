@@ -175,7 +175,8 @@
  * A reply is roomier than a chat message: nine rems of writing space and room to grow to half the
  * window. Both are **defaults for a box nobody has dragged**. They used to be flat values, and being
  * more specific than the editor's own rule they beat the height the grip writes (`composer-resize.ts`):
- * text grew past a dragged box to 50vh, and a box dragged under nine rems snapped back up on release.
+ * a box dragged under nine rems snapped back up on release, and one dragged past half the window could
+ * not hold that size.
  * The `- 1rem` is the content's padding plus a pixel of margin, so a small dragged box holding one
  * line does not overflow into a scrollbar.
  */

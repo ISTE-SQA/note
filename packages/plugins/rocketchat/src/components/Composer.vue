@@ -854,8 +854,6 @@ async function send(typed?: string): Promise<void> {
             await props.ctx.containers.remove(current.id).catch(() => undefined);
         }
         emit("sent");
-        // A size chosen for that message is not a size for the next one (`composer-resize.ts`).
-        resize.reset();
         await begin();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -1038,8 +1036,8 @@ const outbound = computed(() => ({
                      by the editor's scroller, and there is no editor here — so dragging the grip on a
                      room nobody had typed in yet moved the number and nothing on screen. Standing in
                      for the editor means standing in for its height: what is dragged is the box's
-                     size (`composer-resize.ts`), here and in the editor alike, until the message
-                     is sent or the grip double-clicked. Its own default is the fallback; `items-start` rather than
+                     floor (`composer-resize.ts`), here and in the editor alike, until the grip is
+                     double-clicked. Its own default is the fallback; `items-start` rather than
                      centred because a taller box is a box the text starts at the top of, which is
                      where the caret will be. -->
                     <button

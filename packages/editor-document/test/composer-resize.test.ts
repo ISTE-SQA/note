@@ -7,9 +7,9 @@ import { ref, type Ref } from "vue";
  * What a dragged composer height *means* — the one decision in `composer-resize.ts`.
  *
  * The drag itself is a pointer gesture and belongs to a browser; what can be wrong here without
- * anything failing is the pair of custom properties the height turns into. It was a ceiling alone,
- * with a floor only while the grip was held, and every transition of that read as the box jumping
- * (2026-09-13): so it is now the box's size, the same during and after the drag, until reset.
+ * anything failing is the pair of custom properties the height turns into: a floor the text grows
+ * above and shrinks back down to — neither a ceiling (a paste stopped at an invisible limit) nor a
+ * fixed size (the box stopped growing at all), both reported on 2026-09-13.
  */
 function viewState(): { view: ViewStateApi; kept: Map<string, Ref<unknown>> } {
     const kept = new Map<string, Ref<unknown>>();
@@ -35,18 +35,20 @@ describe("the height a composer was dragged to", () => {
         expect(resize.style.value).toEqual({});
     });
 
-    it("is the box's size, so it neither snaps back on release nor grows past it", () => {
+    it("is a floor, and the text may still grow the box past it", () => {
         const resize = useComposerResize(undefined, () => null);
         resize.height.value = 300;
-        expect(resize.style.value).toEqual({ "--note-composer-min": "300px", "--note-composer-max": "300px" });
+        expect(resize.style.value).toEqual({
+            "--note-composer-min": "300px",
+            "--note-composer-max": "max(300px, 50vh)"
+        });
     });
 
-    it("draws the same box while the grip is held as after it is let go", () => {
+    it("is the box's own height while the grip is held, or the gesture moves nothing", () => {
         const resize = useComposerResize(undefined, () => null);
         resize.height.value = 300;
-        const settled = resize.style.value;
         resize.dragging.value = true;
-        expect(resize.style.value).toEqual(settled);
+        expect(resize.style.value).toEqual({ "--note-composer-min": "300px", "--note-composer-max": "300px" });
     });
 
     it("goes back to the stylesheet's default when it is reset", () => {

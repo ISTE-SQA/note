@@ -16,20 +16,19 @@ import { computed, ref, type ComputedRef, type Ref } from "vue";
  * composer with no view — an embed, a test mounting one on its own — keeps the height in an ordinary
  * `ref` and loses it, which is the right answer there.
  *
- * **What is dragged is the size, and it stays where it was let go.** Untouched, a composer grows with
- * what is written up to 12rem. Dragged, it is the height it was dragged to — a floor and a ceiling at
- * the same number — and what does not fit scrolls inside it, the way a resized text box does.
+ * **What is dragged is the floor, and the box grows and shrinks above it.** Untouched, a composer
+ * grows with what is written up to 12rem. Dragged, it never gets smaller than the height it was
+ * dragged to, and still grows with its text past that — up to half the window, or the dragged height
+ * if that is taller — and shrinks back down to it when the text goes.
  *
- * It was a ceiling only for a week (2026-09-04, "these should automatically grow up to their max size
- * when needed"), with the floor applied only while the grip was held, and every transition of that
- * was reported on 2026-09-13 as weird: a paste grew the box to a size nobody could see had been set,
- * a box dragged taller than its text snapped back on release, and grabbing it again jumped straight
- * to the invisible ceiling because the drag started from the stored number rather than the box.
+ * Two earlier readings were each reported as wrong. A **ceiling** (2026-09-04, with a floor only while
+ * the grip was held): a paste grew the box to a limit nobody could see, and grabbing it again jumped
+ * to that stored number. A **fixed size** (2026-09-13, morning): it stopped growing at all — "it
+ * should automatically grow and shrink! (shrink to the last manual resize point)". The jump was the
+ * drag starting from the stored height instead of the box on screen, which is fixed separately below.
  *
- * What that request was actually about — an empty box pinned open at the last size — is answered by
- * {@link ComposerResize.reset} instead: a composer calls it when a message goes out, so the next one
- * starts growing again, and a size somebody chose lasts exactly as long as the message they chose it
- * for.
+ * While the grip is held the box is exactly the dragged height, so the gesture moves something even
+ * when the text is taller; let go below the text and it grows back to fit it.
  */
 export interface ComposerResize {
     /** The chosen height in pixels, or 0 while nothing has been chosen. */
@@ -67,6 +66,12 @@ export interface ComposerResize {
  */
 const FLOOR_REM = 2.4;
 
+/**
+ * How far text may grow a box somebody has dragged. Half the window: taller than any default cap, so
+ * a long paste still makes room for itself, and short of taking the conversation away.
+ */
+const GROWTH = "50vh";
+
 function floorOf(): number {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return (Number.isFinite(rem) && rem > 0 ? rem : 16) * FLOOR_REM;
@@ -95,8 +100,10 @@ export function useComposerResize(
             return growing;
         }
         const px = `${height.value}px`;
-        // The same during the drag and after it, so letting go changes nothing on screen.
-        return { "--note-composer-min": px, "--note-composer-max": px };
+        // Held: the box is the pointer. Let go: the floor stays, and the text may grow it.
+        return dragging.value
+            ? { "--note-composer-min": px, "--note-composer-max": px }
+            : { "--note-composer-min": px, "--note-composer-max": `max(${px}, ${GROWTH})` };
     });
 
     function grab(event: PointerEvent): void {

@@ -140,8 +140,6 @@ function submit(): void {
         return;
     }
     text.value = "";
-    // A size chosen for that prompt is not a size for the next one (`composer-resize.ts`).
-    resize.reset();
     emit("send", body);
 }
 

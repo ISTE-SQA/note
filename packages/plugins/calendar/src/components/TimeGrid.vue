@@ -318,16 +318,16 @@ const BLOCK_BASE =
  * Tailwind scans this file as source text and emits nothing for a class assembled at runtime.
  */
 function blockClass(state: { pending?: boolean; cancelled?: boolean; selected?: boolean } = {}): string {
-    // The open card's block: the fill deepens, for the reason `chipClass` gives for a filled bar.
-    const fill = state.selected ? " bg-[color-mix(in_oklch,var(--brand)_62%,var(--foreground))]" : " bg-brand";
+    // The open card's block turns the theme colour, for the reason `chipClass` gives for a filled bar.
+    const fill = state.selected ? " bg-brand text-brand-foreground" : " bg-primary text-primary-foreground";
     if (state.pending) {
         // The finished block, ringed to say it is not saved yet, and taking no pointers so the drag
         // drawing it goes on being drawn.
         return (
             BLOCK_BASE +
-            " pointer-events-none cursor-default bg-[color-mix(in_oklch,var(--brand)_78%,transparent)]" +
-            " text-brand-foreground outline-1 outline-dashed -outline-offset-1" +
-            " outline-[color-mix(in_oklch,var(--brand-foreground)_70%,transparent)]"
+            " pointer-events-none cursor-default bg-[color-mix(in_oklch,var(--primary)_78%,transparent)]" +
+            " text-primary-foreground outline-1 outline-dashed -outline-offset-1" +
+            " outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]"
         );
     }
     if (state.cancelled) {
@@ -348,7 +348,7 @@ function blockClass(state: { pending?: boolean; cancelled?: boolean; selected?: 
             (state.selected ? " ring-1 ring-inset ring-brand" : "")
         );
     }
-    return BLOCK_BASE + fill + " text-brand-foreground";
+    return BLOCK_BASE + fill;
 }
 
 onMounted(() => {
@@ -380,7 +380,7 @@ onMounted(() => {
             >
                 <span class="text-[0.6875rem] tracking-[0.04em] uppercase">{{ dayLabels[index].weekday }}</span>
                 <span
-                    class="inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[0.9375rem] font-semibold tabular-nums text-foreground group-data-[today]:bg-brand group-data-[today]:text-brand-foreground"
+                    class="inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[0.9375rem] font-semibold tabular-nums text-foreground group-data-[today]:bg-primary group-data-[today]:text-primary-foreground"
                 >
                     {{ dayLabels[index].number }}
                 </span>
@@ -395,7 +395,7 @@ onMounted(() => {
                 class="flex min-w-0 flex-col gap-0.5 border-l border-border p-0.5"
                 :class="[
                     canEdit && 'cursor-cell',
-                    tinted(day) && 'bg-[color-mix(in_oklch,var(--brand)_6%,transparent)]'
+                    tinted(day) && 'bg-[color-mix(in_oklch,var(--primary)_6%,transparent)]'
                 ]"
                 :data-day="day.getTime()"
                 @pointerdown="beginBandDrag(day, $event)"
@@ -451,7 +451,7 @@ onMounted(() => {
                     class="relative border-l border-border"
                     :class="[
                         canEdit && 'cursor-cell',
-                        tinted(day) && 'bg-[color-mix(in_oklch,var(--brand)_6%,transparent)]'
+                        tinted(day) && 'bg-[color-mix(in_oklch,var(--primary)_6%,transparent)]'
                     ]"
                     @pointerdown="beginDrag(day, $event)"
                     @contextmenu.prevent.stop="openColumnMenu(day, $event)"

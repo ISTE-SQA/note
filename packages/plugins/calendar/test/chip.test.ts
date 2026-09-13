@@ -123,13 +123,15 @@ describe("a chip's classes", () => {
      * The entry whose card is open stays marked while the card is up. Inside the chip, because the
      * chip and its lane both clip — and never on a draft, whose dashed outline is its whole message.
      */
-    it("marks the entry whose card is open, in the theme colour", () => {
+    it("marks the entry whose card is open in the theme colour, and only that one", () => {
         expect(chipClass({ selected: true })).toContain("ring-brand");
         expect(chipClass({ selected: true })).toContain("bg-[var(--brand-tint)]");
-        // A filled bar deepens instead of growing a ring nobody can see against the fill.
+        expect(chipClass({})).not.toContain("brand");
+        // A filled bar turns the theme colour rather than growing a ring nobody can see against the fill.
+        expect(chipClass({ filled: true, selected: true })).toContain("bg-brand");
         expect(chipClass({ filled: true, selected: true })).not.toContain("ring-");
-        expect(chipClass({ filled: true, selected: true })).not.toContain("bg-brand ");
-        expect(chipClass({ filled: true })).toContain("bg-brand");
+        expect(chipClass({ filled: true })).toContain("bg-primary");
+        expect(chipClass({ filled: true })).not.toContain("brand");
         expect(chipClass({ pending: true, selected: true })).not.toContain("ring-");
         for (const utility of [
             ...chipClass({ selected: true }).split(" "),

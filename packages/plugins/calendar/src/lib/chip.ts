@@ -86,9 +86,9 @@ export function chipClass(state: ChipState = {}): string {
         out.push("pointer-events-none cursor-default outline-1 outline-dashed -outline-offset-1");
         out.push(
             state.filled
-                ? "bg-[color-mix(in_oklch,var(--brand)_78%,transparent)] text-brand-foreground " +
-                      "outline-[color-mix(in_oklch,var(--brand-foreground)_70%,transparent)]"
-                : "bg-[color-mix(in_oklch,var(--brand)_20%,transparent)] text-foreground outline-brand"
+                ? "bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] text-primary-foreground " +
+                      "outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]"
+                : "bg-[color-mix(in_oklch,var(--primary)_20%,transparent)] text-foreground outline-primary"
         );
     } else if (state.cancelled) {
         /*
@@ -116,21 +116,17 @@ export function chipClass(state: ChipState = {}): string {
         );
     } else if (state.filled) {
         /*
-         * In the theme's own colour (`--brand`), which is what the rest of the shell draws "this is
-         * yours, and it is here" in — the focus ring, a drop target, the unread badge. It was
-         * `--primary`, which in this palette is near-black in light and near-white in dark: a
-         * calendar of dark bars nobody would call coloured.
-         *
          * Deliberately unchanged under the pointer: the fill is what says "all day", and swapping it
-         * for the hover colour says the event stopped being one. **Selected**, the fill itself
-         * deepens towards the text colour — a ring on a filled bar was a thin grey line that nobody
-         * could find, because any ring colour that reads on the fill is a colour the fill nearly is.
+         * for the hover colour says the event stopped being one.
+         *
+         * **Selected** — the entry whose card is open — the fill turns the theme's colour (`--brand`),
+         * the colour the shell marks "this one" in everywhere else. A ring on the dark fill was a thin
+         * grey line nobody could find: any ring that reads on a fill is a colour the fill nearly is.
          */
         out.push(
             state.selected
-                ? "bg-[color-mix(in_oklch,var(--brand)_62%,var(--foreground))] text-brand-foreground " +
-                      "hover:bg-[color-mix(in_oklch,var(--brand)_62%,var(--foreground))]"
-                : "bg-brand text-brand-foreground hover:bg-brand"
+                ? "bg-brand text-brand-foreground hover:bg-brand"
+                : "bg-primary text-primary-foreground hover:bg-primary"
         );
     } else {
         out.push(

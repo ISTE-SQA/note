@@ -29,11 +29,10 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   window on a toast's click). Reproduced 2/2 in a browser before, 0/2 after the bell change alone.
 - **Reveal trace:** `localStorage.setItem("note.debug.reveal", "1")` and reload — the calendar logs
   every step from `show` to the card, and every reason the card closes, as `[reveal]` warnings.
-- **The calendar draws in the theme colour** (`--brand`) rather than `--primary`, which is near-black
-  in light and near-white in dark: all-day bars, timed blocks, drafts, today's mark and the date
-  picker. **The open card's entry is marked** while the card is up — a filled bar deepens its fill
-  (a ring on it was an invisible grey line), an unfilled chip gets the brand tint and a thin brand
-  ring. `selected` on `chipClass` and `blockClass`; checked in light and dark in a browser.
+- **The open card's entry is marked in the theme colour** (`--brand`) while the card is up, and
+  nothing else is: a filled bar or block turns brand (a ring on the dark fill was an invisible grey
+  line), an unfilled chip gets the brand tint and a thin brand ring. `selected` on `chipClass` and
+  `blockClass`; checked in light and dark in a browser.
 
 **2026-09-13, plugins: a version is a build digest, and upgrades happen with nobody asking (ADR 0152).**
 

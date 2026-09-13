@@ -396,7 +396,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                         <div
                             v-for="day in week"
                             :key="day.toISOString()"
-                            class="group flex min-w-0 flex-col gap-1 border-t border-l border-border p-1 first:border-l-0 data-[editable]:cursor-cell data-[other-month]:bg-[color-mix(in_oklch,var(--muted)_45%,transparent)] data-[today]:bg-[color-mix(in_oklch,var(--brand)_6%,transparent)]"
+                            class="group flex min-w-0 flex-col gap-1 border-t border-l border-border p-1 first:border-l-0 data-[editable]:cursor-cell data-[other-month]:bg-[color-mix(in_oklch,var(--muted)_45%,transparent)] data-[today]:bg-[color-mix(in_oklch,var(--primary)_6%,transparent)]"
                             :data-other-month="isOtherMonth(day) ? '' : undefined"
                             :data-today="sameDay(day, today) ? '' : undefined"
                             :data-editable="canEdit ? '' : undefined"
@@ -409,7 +409,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                                 <!-- Today's number in the same filled disc the week view uses: one
                                      mark across the plugin rather than an emphasis per view. -->
                                 <button
-                                    class="cursor-pointer rounded-full border-0 bg-transparent px-1.5 py-[0.0625rem] font-[inherit] text-[0.75rem] text-muted-foreground hover:bg-accent hover:text-accent-foreground group-data-[today]:bg-brand group-data-[today]:font-semibold group-data-[today]:text-brand-foreground"
+                                    class="cursor-pointer rounded-full border-0 bg-transparent px-1.5 py-[0.0625rem] font-[inherit] text-[0.75rem] text-muted-foreground hover:bg-accent hover:text-accent-foreground group-data-[today]:bg-primary group-data-[today]:font-semibold group-data-[today]:text-primary-foreground"
                                     type="button"
                                     @pointerdown.stop
                                     @click.stop="emit('day', day)"

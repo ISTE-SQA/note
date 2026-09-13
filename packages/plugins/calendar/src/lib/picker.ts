@@ -43,9 +43,9 @@ export function pickerCellClass(shape: "day" | "month", state: PickerCell = {}):
     );
 
     if (state.active) {
-        out.push("border-brand bg-brand text-brand-foreground");
+        out.push("border-primary bg-primary text-primary-foreground");
     } else if (state.today) {
-        out.push("border-brand font-bold text-brand opacity-100 hover:bg-accent hover:text-accent-foreground");
+        out.push("border-primary font-bold text-primary opacity-100 hover:bg-accent hover:text-accent-foreground");
     } else if (state.otherMonth) {
         out.push("text-muted-foreground opacity-65 hover:bg-accent hover:text-accent-foreground");
     } else {

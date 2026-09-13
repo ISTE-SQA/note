@@ -49,6 +49,27 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   the behaviour is covered by `test/ratelimit.test.ts` and new cases in `test/mirror.test.ts`. An
   account whose rooms were stale reorders on the next full pass (at most 15 min with the socket up).
 
+**2026-09-13, cluster6 on `v1.0.3`, and desktop 1.0.7 published to it.**
+
+`v1.0.3` is `9ae73ff9` (the server image's `org.opencontainers.image.revision` label; GitHub carries no
+tags). Deployed by digest to `https://note.cluster6.internal`: 12 Deployments rolled, the five
+bootstrap Jobs ran as `*-v1-0-3` and completed, nothing destroyed. The plan was refused in advance if it
+touched the gateway, certificate, routes, namespace, StatefulSets or Postgres; it did not.
+`/api/health` answers 200 through the name against the instance CA.
+
+**Desktop win-x64 1.0.7**, because `v1.0.3` changes the main process (`clock.ts`, `preload.cjs`,
+`origin.ts`, `shell-source.ts`, `store/plugin-assets.ts`) and an installed app is offered only a higher
+version: `desktop: 1.0.7` (`f83aeb6e`) first, then built with `--server https://note.cluster6.internal`
+and published. Verified the way the release section asks: the dry run picked exactly
+`Note Setup 1.0.7.exe` (1.0.6 is still in `dist/desktop`), the feed says `version: 1.0.7` with `sha512`
+and size equal to the build, and the installer downloaded through `note.cluster6.internal` is
+byte-identical (130,725,589 bytes). The `releases:write` token was minted for a day and revoked.
+
+Two things about doing this from the Windows workstation. The instance CA the user trusted lives at
+`C:\Users\nikla\.note\note-ca.crt` (it is `NODE_EXTRA_CA_CERTS` for the publish); the name resolves
+from that machine's hosts file. And Docker Desktop is not running after a reboot, so `desktop:build`
+fails at once on `dockerDesktopLinuxEngine` until it is started.
+
 **2026-09-13, calendar: `.ics` import, event priority, and "Before an event" reminders (ADR 0153).**
 
 - **Import.** The calendar toolbar has an **Import** button (`lib/import.ts`). It is repeatable: events

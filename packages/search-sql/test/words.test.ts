@@ -1,4 +1,4 @@
-import { fuzzyCandidate, parseSearchWords, prefixLexeme } from "../src/index.js";
+import { fuzzyCandidate, nameContainsPattern, parseSearchWords, prefixLexeme } from "../src/index.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -86,5 +86,23 @@ describe("what may be offered to a spelling correction", () => {
         expect(fuzzyCandidate('"annual report"')).toBe("");
         expect(fuzzyCandidate("invoice -draft")).toBe("");
         expect(fuzzyCandidate("mail or arch")).toBe("");
+    });
+});
+
+describe("what may be matched as a run of characters in a name", () => {
+    it("takes a file name, hyphens and dots included", () => {
+        expect(nameContainsPattern("notes")).toBe("%notes%");
+        expect(nameContainsPattern("meeting-notes.md")).toBe("%meeting-notes.md%");
+    });
+
+    it("escapes what ilike would read as a wildcard", () => {
+        expect(nameContainsPattern("100%_done\\")).toBe("%100\\%\\_done\\\\%");
+    });
+
+    it("refuses a query too short for the trigram index, and syntax it would have to ignore", () => {
+        expect(nameContainsPattern("ab")).toBe("");
+        expect(nameContainsPattern('"annual report"')).toBe("");
+        expect(nameContainsPattern("invoice -draft")).toBe("");
+        expect(nameContainsPattern("mail or arch")).toBe("");
     });
 });

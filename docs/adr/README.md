@@ -194,3 +194,4 @@ Nothing outstanding.
 | [0152](0152-a-plugins-version-is-its-build.md)                             | A plugin's version is its build, and nobody asks for an upgrade                                          | accepted   |
 | [0154](0154-every-room-gets-its-newest-page.md)                            | Every room gets its newest page, behind the chat server's rate limiter                                   | accepted   |
 | [0155](0155-a-folder-nobody-wants-is-hidden-not-deleted.md)                | A folder nobody wants is hidden, not deleted                                                             | accepted   |
+| [0156](0156-a-name-match-is-a-tier-not-a-weight.md)                        | A name match is a tier, not a weight                                                                     | accepted   |

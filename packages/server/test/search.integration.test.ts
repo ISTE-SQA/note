@@ -351,8 +351,23 @@ describe("querying", () => {
     let folder = "";
     let nested = "";
     let misspelt = "";
+    let exactName = "";
+    let startsName = "";
+    let insideName = "";
+    let chatty = "";
 
     beforeAll(async () => {
+        // One name per tier, and a body that says the word often enough to outrank all of them by
+        // `ts_rank_cd` alone — which is what it did before a name became a tier (see `nameTierSql`).
+        exactName = await newContainer("directory", `${nonce}.md`);
+        startsName = await newContainer("directory", `${nonce} roadmap`);
+        insideName = await newContainer("directory", `plan_${nonce}`);
+        for (const id of [exactName, startsName, insideName]) {
+            await app.server.searchService.index(id);
+        }
+        chatty = await newContainer("document", "Chatter");
+        await writeDocument(chatty, 414, `${nonce} ${nonce} ${nonce} ${nonce} ${nonce}`);
+
         fox = await newContainer("document", "Fox");
         await writeDocument(fox, 411, `${nonce} the quick brown fox jumps over it`);
 
@@ -378,6 +393,20 @@ describe("querying", () => {
     it("finds every document containing the word", async () => {
         const { hits } = await search(owner.token, `q=${nonce}`);
         expect(idsOf(hits)).toEqual(expect.arrayContaining([fox, silver, nested]));
+    });
+
+    it("ranks a name above any body, and an exact name above a prefix above the rest", async () => {
+        const order = idsOf((await search(owner.token, `q=${nonce}`)).hits);
+        const at = [exactName, startsName, insideName, chatty].map((id) => order.indexOf(id));
+        expect(at.every((index) => index >= 0)).toBe(true);
+        expect(at).toEqual([...at].sort((a, b) => a - b));
+    });
+
+    it("finds a name by a run of characters inside it", async () => {
+        // The middle of the nonce is no token and no prefix of one, so only the name match can answer.
+        const order = idsOf((await search(owner.token, `q=${nonce.slice(3)}`)).hits);
+        expect(order).toEqual(expect.arrayContaining([exactName, startsName, insideName]));
+        expect(order).not.toContain(chatty);
     });
 
     it("honours a quoted phrase", async () => {

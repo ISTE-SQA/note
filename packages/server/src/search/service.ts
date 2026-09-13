@@ -11,6 +11,9 @@ import {
     fuzzyCandidate,
     fuzzyMatchSql,
     fuzzyThreshold,
+    nameContainsPattern,
+    nameContainsSql,
+    nameTierSql,
     parseSearchWords,
     searchTextConfig,
     snippetSql,
@@ -109,8 +112,13 @@ function tsQueryFor(words: SearchWords): SQL {
  * shape of the call, in the one place that owns it.
  */
 function similarityTo(needle: string): SQL {
-    const [before, after] = fuzzyMatchSql("sd.title", "\u0000").split("\u0000");
-    return sql`${sql.raw(before ?? "")}${needle}${sql.raw(after ?? "")}`;
+    return bound(fuzzyMatchSql("sd.title", "\u0000"), needle);
+}
+
+/** A shared fragment with its one placeholder (`\u0000`) replaced by a bound text parameter. */
+function bound(fragment: string, value: string): SQL {
+    const [before, after] = fragment.split("\u0000");
+    return sql`${sql.raw(before ?? "")}${value}::text${sql.raw(after ?? "")}`;
 }
 
 type CandidateRow = {
@@ -251,11 +259,19 @@ export class SearchService {
 
         // Without words there is nothing to match and nothing to rank by, so the filters stand alone
         // and the order is the only one that means anything: most recently changed first.
-        const matches = words === "" ? sql`true` : sql`sd.tsv @@ query.tsq`;
+        // A name is also matched as a run of characters (`notes` in `meeting-notes.md`), and any name
+        // hit ranks above every body hit: `nameTierSql` has the measurement that made that a tier.
+        const pattern = nameContainsPattern(words);
+        const matches =
+            words === ""
+                ? sql`true`
+                : pattern === ""
+                  ? sql`sd.tsv @@ query.tsq`
+                  : sql`(sd.tsv @@ query.tsq or ${bound(nameContainsSql("sd.title", "\u0000"), pattern)})`;
         const ranking =
             words === ""
                 ? sql`sd.updated_at desc, sd.container_id desc`
-                : sql`ts_rank_cd(sd.tsv, query.tsq) desc, sd.updated_at desc, sd.container_id desc`;
+                : sql`${sql.raw(nameTierSql("sd.title", "query.needle", "query.tsq"))} asc, ts_rank_cd(sd.tsv, query.tsq) desc, sd.updated_at desc, sd.container_id desc`;
 
         // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
         // page that survives, and the ACL filter needs nothing but the ids.
@@ -272,7 +288,7 @@ export class SearchService {
         const scan = async (tsq: SQL, fuzzy?: string): Promise<{ readableIds: string[]; exhausted: boolean }> => {
             // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
             // harmless when the subtree walk is absent — which it is for a root scope and for none.
-            const tsquery = sql`query as (select ${tsq} as tsq)`;
+            const tsquery = sql`query as (select ${tsq} as tsq, lower(${words}::text) as needle)`;
             const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
             const readableIds: string[] = [];
             let scanned = 0;

@@ -3,6 +3,9 @@ import {
     fuzzyCandidate,
     fuzzyMatchSql,
     fuzzyThreshold,
+    nameContainsPattern,
+    nameContainsSql,
+    nameTierSql,
     parseSearchWords,
     rankSql,
     searchTextConfig,
@@ -119,7 +122,8 @@ export class LocalSearch {
             // Bound first, so the `query` CTE's placeholders come before the filters' — the SQL below
             // is assembled in a different order from the one the parameters are read in.
             const tsqSql = tsq(bind);
-            let prelude = `with recursive query as (select ${tsqSql} as tsq)`;
+            const needle = `lower(${bind(words)}::text)`;
+            let prelude = `with recursive query as (select ${tsqSql} as tsq, ${needle} as needle)`;
 
             if (query.container !== undefined) {
                 const scope = bind(query.container);
@@ -137,7 +141,7 @@ export class LocalSearch {
                     `union all ` +
                     `select child.id from container child join subtree on child.parent_id = subtree.id` +
                     `), ` +
-                    `query as (select ${tsqSql} as tsq)`;
+                    `query as (select ${tsqSql} as tsq, ${needle} as needle)`;
                 conditions.push("sd.container_id in (select id from subtree)");
             }
             if (query.type.length > 0) {
@@ -154,7 +158,16 @@ export class LocalSearch {
             // exactly that reason: the two databases getting its arguments the wrong way round is a
             // divergence no test would fail and every long title would feel.
             const alike = fuzzy === undefined ? undefined : fuzzyMatchSql("sd.title", bind(fuzzy));
-            const matches = alike ? `${alike} >= ${fuzzyThreshold}` : words === "" ? "true" : "sd.tsv @@ query.tsq";
+            // A name is also matched as a run of characters, and every name hit ranks above every body
+            // hit — the server's rule, from `@note/search-sql`, so the two lists are the same list.
+            const pattern = nameContainsPattern(words);
+            const matches = alike
+                ? `${alike} >= ${fuzzyThreshold}`
+                : words === ""
+                  ? "true"
+                  : pattern === ""
+                    ? "sd.tsv @@ query.tsq"
+                    : `(sd.tsv @@ query.tsq or ${nameContainsSql("sd.title", `${bind(pattern)}::text`)})`;
             // With no words there is nothing to rank by, so the only order that means anything is the
             // most recently changed first — the server's rule, for the server's reason. A correction
             // ranks by how close the title is: nothing matched the text, so there is no cover density
@@ -163,7 +176,8 @@ export class LocalSearch {
                 ? `${alike} desc, sd.updated_at desc, sd.container_id desc`
                 : words === ""
                   ? "sd.updated_at desc, sd.container_id desc"
-                  : `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
+                  : `${nameTierSql("sd.title", "query.needle", "query.tsq")} asc, ` +
+                    `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
             const marked = words !== "" && alike === undefined;
             const rank = marked ? rankSql("sd.tsv", "query.tsq") : "0";
             const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", marked);

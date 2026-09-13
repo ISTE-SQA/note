@@ -94,6 +94,73 @@ export function rankSql(vectorColumn: string, queryColumn: string): string {
 }
 
 /**
+ * How much of a row's **name** the query is, for ordering ahead of {@link rankSql}. Lower is better.
+ *
+ * - `0` — the name *is* the query, ignoring case and a file extension: `readme` against `README.md`;
+ * - `1` — the name starts with it;
+ * - `2` — the query appears somewhere in the name, as its words or as a run of characters;
+ * - `3` — only the body matched.
+ *
+ * A tier and not a weight, because a weight is a multiplier and a body adds up. `ts_rank_cd` scores a
+ * title hit 1.0 and every body mention 0.4, so any page that says a word three times outranked the file
+ * *called* that word — measured on the dev instance, `architecture` put a paper that cites it first and
+ * the page named "Architecture notes" fourth. `setweight` above always meant to say the name wins; this
+ * is the part that makes it true. The palette's "open that thing" is the question it serves, and a
+ * body match is still in the list, below every name.
+ *
+ * `needleColumn` holds the query already lowercased and trimmed; `titleColumn` and `queryColumn` are the
+ * row's title and the `tsquery`. All three are column references, so nothing is interpolated here.
+ */
+export function nameTierSql(titleColumn: string, needleColumn: string, queryColumn: string): string {
+    const name = `lower(${titleColumn})`;
+    // An extension of one to eight letters or digits, so `v1.2` keeps its dot and `notes.md` loses its.
+    const bare = `regexp_replace(${name}, '\\.[a-z0-9]{1,8}$', '')`;
+    return (
+        `case ` +
+        `when ${name} = ${needleColumn} or ${bare} = ${needleColumn} then 0 ` +
+        `when starts_with(${name}, ${needleColumn}) then 1 ` +
+        `when strpos(${name}, ${needleColumn}) > 0 ` +
+        `or to_tsvector('${searchTextConfig}', coalesce(${titleColumn}, '')) @@ ${queryColumn} then 2 ` +
+        `else 3 end`
+    );
+}
+
+/**
+ * The shortest query matched as a run of characters inside a name. Three, because that is one trigram
+ * and the index {@link fuzzyIndexSql} builds can answer nothing shorter without reading every row.
+ */
+export const nameMatchMinLength = 3;
+
+/**
+ * The `ilike` pattern that finds the query **inside** a name, or `""` where it must not be tried.
+ *
+ * `simple` keeps `meeting-notes.md` as one token, so neither `notes` nor `meeting notes` matched a file
+ * by the words anyone would use for it — the text query can only see the name the way the tokeniser
+ * cut it. A run of characters in the title is how people think of a file name, and it is still a claim
+ * about the name, so it is ranked by {@link nameTierSql} like any other name hit.
+ *
+ * Refused for the same syntax {@link fuzzyCandidate} refuses — a phrase, an exclusion, an operator —
+ * because matching those as characters answers a different question. A hyphen *inside* a word is a
+ * file name and is allowed; one that starts a word is an exclusion and is not.
+ */
+export function nameContainsPattern(input: string): string {
+    const words = input.trim();
+    if (words.length < nameMatchMinLength || words.includes('"')) {
+        return "";
+    }
+    const tokens = words.split(/\s+/);
+    if (tokens.some((token) => token.startsWith("-") || operators.has(token.toLowerCase()))) {
+        return "";
+    }
+    return `%${words.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
+/** Whether a title contains the pattern above. Case-insensitive, and answerable from the trigram index. */
+export function nameContainsSql(titleColumn: string, patternExpression: string): string {
+    return `${titleColumn} ilike ${patternExpression}`;
+}
+
+/**
  * The snippet, given a body expression that is **already escaped**.
  *
  * With no words there is nothing to highlight, and `ts_headline` would hand back the head of the body

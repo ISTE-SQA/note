@@ -40,6 +40,8 @@ const root = "01a00000-0000-7000-8000-0000000000ff";
 const folder = "01a00000-0000-7000-8000-00000000cccc";
 const meeting = "01a00000-0000-7000-8000-00000000aaaa";
 const recipe = "01a00000-0000-7000-8000-00000000bbbb";
+const postponed = "01a00000-0000-7000-8000-00000000dddd";
+const standup = "01a00000-0000-7000-8000-00000000eeee";
 
 /** One listing, as a shell leaves behind after a session, plus the folder that holds part of it. */
 function listing(): Buffer {
@@ -61,6 +63,22 @@ function listing(): Buffer {
                     title: "Tuesday meeting",
                     icon: null,
                     updatedAt: "2026-08-18T10:00:00.000Z"
+                },
+                {
+                    id: postponed,
+                    parentId: root,
+                    type: "directory",
+                    title: "Postpone list",
+                    icon: null,
+                    updatedAt: "2026-08-10T10:00:00.000Z"
+                },
+                {
+                    id: standup,
+                    parentId: root,
+                    type: "file",
+                    title: "standup-notes.md",
+                    icon: null,
+                    updatedAt: "2026-08-10T10:00:00.000Z"
                 },
                 {
                     id: recipe,
@@ -106,7 +124,10 @@ beforeAll(async () => {
 
     // And one document this peer actually holds.
     const peer = new LoroDoc();
-    peer.getText("content").insert(0, "We agreed to postpone the migration until the new hardware lands.");
+    peer.getText("content").insert(
+        0,
+        "We agreed to postpone the migration until the new hardware lands. Postpone the review; postpone the launch."
+    );
     peer.commit();
     documents.apply(meeting, "content", peer.export({ mode: "snapshot" }));
 
@@ -187,6 +208,19 @@ describe("searching with no server", () => {
     it("matches the word still being typed as a prefix, exactly as the server does", async () => {
         expect((await find("q=migration")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
         expect((await find("q=migra")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+    });
+
+    /**
+     * **A name ranks above a body**, however often the body says it — the server's order, out of
+     * `@note/search-sql`'s `nameTierSql`. The meeting says "postpone" three times, which by `ts_rank_cd`
+     * alone (1.2) outranks a folder whose name is the word (1.0).
+     */
+    it("puts a container named by the query above a body that repeats it", async () => {
+        expect((await find("q=postpone")).body.hits.map((hit) => hit.containerId)).toEqual([postponed, meeting]);
+    });
+
+    it("finds a file by a run of characters in its name, which the tokeniser keeps whole", async () => {
+        expect((await find("q=notes")).body.hits.map((hit) => hit.containerId)).toEqual([standup]);
     });
 
     /**

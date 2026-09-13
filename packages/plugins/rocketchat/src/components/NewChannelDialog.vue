@@ -112,7 +112,10 @@ async function create(): Promise<void> {
             </DialogHeader>
 
             <form class="flex min-h-0 flex-col" @submit.prevent="create">
-                <ScrollArea class="min-h-0 flex-1">
+                <!-- The dialog is only *max*-height, so the viewport's `100%` has nothing definite to resolve
+                     against and the form drew at full length over the footer in a short window. The bound
+                     is on the viewport, in `vh`: the dialog's 80vh less its header, footer and gaps. -->
+                <ScrollArea class="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:max-h-[calc(80vh-12rem)]">
                     <!--
                         `pl-[3px]` is the focus ring, not a margin. Every ring in `@note/ui` is 3px and
                         **outset**, so a field whose left edge is the scroller's left edge loses that

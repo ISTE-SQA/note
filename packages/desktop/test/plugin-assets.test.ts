@@ -111,6 +111,8 @@ let asked: string[] = [];
  * the only honest way to test the live half is to look at it from inside the fetch it is doing.
  */
 let whileFetching: PluginCopyProgress | undefined;
+/** Called on every asset request, so a test can move the registry in the middle of a pass. */
+let onAsset: (() => void) | undefined;
 /** The pass {@link pass} made last, which is the one a fetch belongs to. */
 let watched: PluginAssets;
 /** What the socket has been told the registry is at. `undefined` is "nothing has said yet". */
@@ -123,6 +125,7 @@ beforeEach(async () => {
     limiting = false;
     asked = [];
     whileFetching = undefined;
+    onAsset = undefined;
     announced = 100;
     registryRows = freshRegistry();
     upstream = createServer((request, response) => {
@@ -145,6 +148,7 @@ beforeEach(async () => {
                 return;
             }
             whileFetching ??= watched.progress();
+            onAsset?.();
             response.writeHead(200, { "content-type": "text/javascript" });
             response.end(`// ${asset[1]}${asset[2]}`);
             return;
@@ -253,6 +257,92 @@ describe("copying the plugins' code", () => {
         await plugins.run();
         expect(asked).toEqual([]);
         expect(plugins.progress().state).toBe("complete");
+    });
+
+    /**
+     * **And the window asks for nothing either, with the server right there.**
+     *
+     * The names above are hex, and every file Vite actually emits is not — `index-of8ghswA.js`. The
+     * origin used to recognise a content-hashed plugin asset by hex alone, so with a server connected
+     * it forwarded 1182 of the 1193 first-party files upstream on every load, however complete the
+     * copy was. A copy that is complete and still asks is the per-file check this design exists to
+     * avoid, done by a different part of the app.
+     */
+    it("answers a Vite-named file from the copy while the server is up", async () => {
+        registryRows = [
+            {
+                id: "dev.note.document",
+                name: "Document",
+                enabled: true,
+                frontend: {
+                    entry: "/assets/index-of8ghswA.js",
+                    css: ["/assets/style-C_eisQCp.css"],
+                    files: ["/assets/index-of8ghswA.js", "/assets/rust-DCl_8MCW.js", "/assets/style-C_eisQCp.css"]
+                }
+            }
+        ];
+        await plugins.run();
+        expect(plugins.progress().state).toBe("complete");
+        asked = [];
+
+        for (const file of ["index-of8ghswA.js", "rust-DCl_8MCW.js", "style-C_eisQCp.css"]) {
+            const answer = await ask(`/api/plugins/dev.note.document/assets/assets/${file}`);
+            expect(answer.status).toBe(200);
+            expect(await answer.text()).toContain(file);
+        }
+        expect(asked).toEqual([]);
+    });
+
+    /**
+     * **A plugin rebuilt while a pass is copying another one** (ADR 0152).
+     *
+     * The platform adopts rebuilds on its own now, and a shared package re-hashes every plugin, so a
+     * second announcement landing while the first one's pass is still fetching is the ordinary case.
+     * The gateway asks for a run each time the registry moves. That run used to be refused because
+     * one was in progress, and the running pass then wrote the *new* version down beside the lists it
+     * had fetched before it — so the copy called itself settled and the second plugin's code never
+     * arrived.
+     */
+    it("follows a registry that moves in the middle of a pass", async () => {
+        await plugins.run();
+        expect(plugins.progress().state).toBe("complete");
+
+        // The document plugin is rebuilt, and the gateway hears about it.
+        registryRows[0]!.frontend = {
+            entry: "/assets/index-aaaa9999.js",
+            css: ["/assets/style-cccc3333.css"],
+            files: ["/assets/index-aaaa9999.js", "/assets/rust-bbbb2222.js", "/assets/style-cccc3333.css"]
+        };
+        announced = 101;
+
+        // And while that pass is fetching, the probe is rebuilt too — announced exactly as the socket
+        // would announce it, by asking for a run.
+        let moved = false;
+        onAsset = () => {
+            if (moved) {
+                return;
+            }
+            moved = true;
+            registryRows[1] = {
+                id: "dev.note.probe",
+                name: "Probe",
+                enabled: true,
+                frontend: { entry: "/assets/probe-ffff6666.js" }
+            };
+            announced = 102;
+            void plugins.run();
+        };
+
+        await plugins.run();
+
+        expect(origin.holds("/api/plugins/dev.note.document/assets/assets/index-aaaa9999.js")).toBe(true);
+        expect(origin.holds("/api/plugins/dev.note.probe/assets/assets/probe-ffff6666.js")).toBe(true);
+        expect(plugins.progress().state).toBe("complete");
+
+        // And what it wrote down is true: the next pass at this version has nothing to ask.
+        asked = [];
+        await plugins.run();
+        expect(asked).toEqual([]);
     });
 
     /**

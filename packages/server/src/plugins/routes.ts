@@ -159,19 +159,6 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
         }
     );
 
-    routes.post(
-        "/api/plugins/:id/refresh",
-        {
-            preHandler: app.requireAdmin,
-            schema: {
-                tags: ["plugins"],
-                params: paramsSchema,
-                response: { 200: pluginSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => registry.refresh(request.params.id)
-    );
-
     routes.delete(
         "/api/plugins/:id",
         {

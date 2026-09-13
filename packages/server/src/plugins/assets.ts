@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@note/protocol";
+import { isContentHashed, type PluginManifest } from "@note/protocol";
 import type { FastifyInstance } from "fastify";
 import { AppError, notFound } from "../http/errors.js";
 import { manifestOf } from "./registry.js";
@@ -52,22 +52,7 @@ const allowedContentTypes = new Set([
     "application/font-woff2"
 ]);
 
-/**
- * A content-hashed name: `-` then at least eight characters of a bundler hash before the extension.
- * Those may be cached forever, because the name changes when the bytes do.
- *
- * The alphabet is Rollup's, which is what Vite emits and therefore what every first-party plugin
- * ships — `index-CR2CvKS3.js`, base64url rather than hex. Matching only hex looked tidier and marked
- * every real plugin asset `no-cache`, which is the whole feature gone.
- *
- * The second condition is what keeps `button-component.js` out: a hash of eight base64url characters
- * effectively always contains a digit or a capital, and an ordinary kebab-case filename never does.
- * The failure it guards against is the expensive one — a year of immutable caching on a name that can
- * change underneath it.
- */
-const hashedName = /-([A-Za-z0-9_-]{8,})\.[a-z0-9]+$/;
-const looksLikeHash = /[0-9A-Z]/;
-
+/** For a content-hashed name (`isContentHashed`, shared with the desktop app's copy). */
 const immutable = "public, max-age=31536000, immutable";
 
 export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
@@ -146,11 +131,6 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
 function namedByManifest(manifest: PluginManifest, path: string): boolean {
     const frontend = manifest.frontend;
     return frontend !== undefined && (frontend.entry === path || frontend.css.includes(path));
-}
-
-export function isContentHashed(path: string): boolean {
-    const match = hashedName.exec(path);
-    return match !== null && looksLikeHash.test(match[1]!);
 }
 
 /**

@@ -182,7 +182,6 @@ export const routes = {
     pluginCreate: { method: "POST", pattern: "/api/plugins", actor: "admin" },
     pluginDelete: { method: "DELETE", pattern: "/api/plugins/:id", actor: "admin" },
     pluginMe: { method: "GET", pattern: "/api/plugins/me", actor: "service" },
-    pluginRefreshCreate: { method: "POST", pattern: "/api/plugins/:id/refresh", actor: "admin" },
     pluginRpcCreate: { method: "POST", pattern: "/api/plugins/:id/rpc", actor: "user" },
     pluginRuntime: { method: "GET", pattern: "/api/plugins/runtime", actor: "user" },
     plugins: { method: "GET", pattern: "/api/plugins", actor: "admin" },

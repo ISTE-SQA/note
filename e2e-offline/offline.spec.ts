@@ -354,7 +354,7 @@ test("says what was updated since this machine last looked", async ({ page }) =>
     expect(seen.app, "the desktop app's own version, through the bridge").toBe("9.9.9");
     expect(Object.keys(seen.plugins).length, "and every plugin it is running").toBeGreaterThan(0);
 
-    const [firstPlugin] = Object.keys(seen.plugins);
+    const [firstPlugin, secondPlugin] = Object.keys(seen.plugins);
     await page.evaluate(
         ([at, older]) => localStorage.setItem(at!, older!),
         [
@@ -362,7 +362,13 @@ test("says what was updated since this machine last looked", async ({ page }) =>
             JSON.stringify({
                 ...seen,
                 app: "9.9.8",
-                plugins: { ...seen.plugins, [firstPlugin!]: "0.0.1" }
+                // One plugin this machine had not seen, and one whose build moved. Only the first is
+                // news: a plugin's version is a digest of its build (ADR 0152), and a rebuild the
+                // platform adopted on its own is not something to tell anybody about.
+                plugins: {
+                    ...Object.fromEntries(Object.entries(seen.plugins).filter(([id]) => id !== firstPlugin)),
+                    ...(secondPlugin && { [secondPlugin]: "0000000000000000" })
+                }
             })
         ]
     );
@@ -374,7 +380,8 @@ test("says what was updated since this machine last looked", async ({ page }) =>
     // announced when the app moved too: a new installer usually brings a new shell with it, and two
     // notices about one update is one too many.
     await expect(page.getByText("Note was updated to 9.9.9")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/was updated$/).first()).toBeVisible();
+    await expect(page.getByText(/was added$/).first()).toBeVisible();
+    await expect(page.getByText(/ was updated$/)).toHaveCount(0);
 
     // And it says it once: the second launch has nothing left to compare against.
     await page.reload();

@@ -19,6 +19,11 @@ import { toast } from "vue-sonner";
  * - **The plugins**, which arrive the same way, and which are most of what the product *is* to
  *   somebody using it.
  *
+ * For the plugins, only a plugin **arriving or leaving** is said. A plugin's version is a digest of
+ * its build (ADR 0152) and the platform adopts a rebuild without anybody asking, so a new build is
+ * background work: on a development box it happens on every save, and "Document was updated" once a
+ * minute is a notice about nothing a person did or can do anything about.
+ *
  * The failure this fixes is not a crash. It is a person deciding they misremembered where a button
  * was.
  *
@@ -129,22 +134,11 @@ export function noticeWhatChanged(): void {
         }
 
         const wasThere = before.plugins ?? {};
-        const changed = Object.entries(now.plugins ?? {}).filter(
-            ([id, version]) => wasThere[id] !== undefined && wasThere[id] !== version
-        );
         const added = Object.keys(now.plugins ?? {}).filter((id) => wasThere[id] === undefined);
         // Only when there was something to compare against: a plugin listing that arrived empty last
         // time would otherwise report the whole set as new.
         const gone = Object.keys(wasThere).filter((id) => now.plugins?.[id] === undefined);
 
-        if (changed.length > 0) {
-            toast.success(
-                describe(
-                    changed.map(([id]) => nameOf(id)),
-                    "updated"
-                )
-            );
-        }
         if (added.length > 0) {
             toast.success(describe(added.map(nameOf), "added"));
         }
@@ -176,18 +170,17 @@ function describe(names: string[], what: string): string {
 /**
  * And the live half, for the window that happens to be open when an administrator changes something.
  *
- * `installed`, `upgraded` and `removed` only. The other three — `enabled`, `disabled`, `configured` —
- * are almost always the person at this keyboard doing it in the settings dialog, and telling somebody
- * what they have just done is how an indicator earns being ignored.
+ * `installed` and `removed` only. `upgraded` is a rebuild the platform adopted on its own, which the
+ * shell swaps in silently (see the file comment); `enabled`, `disabled` and `configured` are almost
+ * always the person at this keyboard doing it in the settings dialog, and telling somebody what they
+ * have just done is how an indicator earns being ignored.
  */
 export function watchForPluginChanges(): void {
     connection.on((message) => {
         if (message.channel !== "system" || message.type !== "pluginChanged") {
             return;
         }
-        if (message.change === "upgraded") {
-            toast.success(`${nameOf(message.pluginId)} was updated`);
-        } else if (message.change === "installed") {
+        if (message.change === "installed") {
             toast.success(`${nameOf(message.pluginId)} was added`);
         } else if (message.change === "removed") {
             toast.info(`${nameOf(message.pluginId)} was removed`);

@@ -185,6 +185,8 @@ export class PluginAssets {
         bytes: 0
     };
     private running = false;
+    /** Asked to run while a pass was running. See {@link run}. */
+    private again = false;
 
     constructor(private readonly options: PluginAssetsOptions) {}
 
@@ -197,11 +199,18 @@ export class PluginAssets {
      * those.
      *
      * Cheap when there is nothing to do, which is what makes running it on a timer reasonable.
-     * Overlapping passes are refused rather than queued: the second would find the first's work
-     * already done.
+     *
+     * **A run asked for during a pass is queued, once — not refused.** It used to be refused, on the
+     * belief that the second would find the first's work already done. It would not: the gateway asks
+     * for a run when the registry *moves*, and a registry that moved while a pass was fetching moved
+     * after that pass had asked what the bundles are. Refused, the pass finished with the old lists
+     * and wrote the new registry version down beside them — so every later pass was "settled", and a
+     * plugin rebuilt during a copy never reached this machine until something else about the plugins
+     * changed. Several asks during one pass are one follow-up: it reads the registry as it is by then.
      */
     async run(): Promise<void> {
         if (this.running) {
+            this.again = true;
             return;
         }
         const verify = this.options.verify?.() === true;
@@ -237,9 +246,17 @@ export class PluginAssets {
         } finally {
             this.running = false;
         }
+        if (this.again) {
+            this.again = false;
+            await this.run();
+        }
     }
 
     private async pass(verify: boolean): Promise<void> {
+        // The registry version this pass's answers belong to, read **before** it asks anything. Read at
+        // the end instead, a version announced mid-pass was recorded as settled beside file lists that
+        // predate it, and the next pass skipped the plugin that moved.
+        const version = this.options.version();
         const recorded = this.recorded();
         this.progressState = {
             ...this.progressState,
@@ -287,7 +304,7 @@ export class PluginAssets {
             // Every fingerprint matched. Nothing was fetched, nothing was looked up, and the registry
             // version this was true at is written down so the next pass does not even ask this much.
             const kept = keptFor(bundles, recorded);
-            this.remember({ version: this.options.version(), bundles: kept });
+            this.remember({ version, bundles: kept });
             this.progressState = {
                 state: "complete",
                 ...totals({ bundles: kept }),
@@ -421,7 +438,7 @@ export class PluginAssets {
 
         const complete = answered && Object.values(kept).every((one) => one.held === one.files);
         this.remember({
-            version: complete && !stop && failed === 0 ? this.options.version() : undefined,
+            version: complete && !stop && failed === 0 ? version : undefined,
             bundles: kept
         });
         this.progressState = {

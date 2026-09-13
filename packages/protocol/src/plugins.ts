@@ -512,7 +512,15 @@ export const pluginManifestSchema = z.object({
         .min(3)
         .max(200)
         .regex(/^[a-z][a-z0-9]*(\.[a-z0-9-]+)+$/, "Plugin ids are reverse-DNS, e.g. dev.note.document"),
-    version: z.string().min(1).max(60),
+    /**
+     * **Written by the build, never by an author** (ADR 0152): a digest of the files the build emitted
+     * and of the manifest itself, so it moves exactly when something a client would load has moved.
+     *
+     * Optional because a manifest source does not carry one and a plugin built by somebody else may
+     * not either. The registry stores a digest of the manifest in its place, which moves whenever an
+     * entry's content hash does — so no installation has a version a person has to remember to bump.
+     */
+    version: z.string().min(1).max(60).optional(),
     name: z.string().min(1).max(200),
     description: z.string().max(2000).default(""),
     icon: z.string().max(120).default("puzzle"),
@@ -751,6 +759,26 @@ export const pluginBundleSchema = z.object({
 });
 
 export type PluginBundle = z.infer<typeof pluginBundleSchema>;
+
+/**
+ * A content-hashed name: `-` then at least eight characters of a bundler hash before the extension.
+ * Those may be cached forever, because the name changes when the bytes do.
+ *
+ * The alphabet is Rollup's, which is what Vite emits and therefore what every first-party plugin
+ * ships — `index-CR2CvKS3.js`, base64url rather than hex. Matching only hex looked tidier and marked
+ * every real plugin asset `no-cache`, which is the whole feature gone. The desktop app made that
+ * mistake a second time, on its own: its copy recognised 11 of 1193 first-party files as immutable
+ * and asked the server about the other 1182 on every load. Both sides read this one rule now.
+ *
+ * The second condition is what keeps `button-component.js` out: a hash of eight base64url characters
+ * effectively always contains a digit or a capital, and an ordinary kebab-case filename never does.
+ * The failure it guards against is the expensive one — a year of immutable caching on a name that can
+ * change underneath it.
+ */
+export function isContentHashed(path: string): boolean {
+    const match = /-([A-Za-z0-9_-]{8,})\.[a-z0-9]+$/.exec(path);
+    return match !== null && /[0-9A-Z]/.test(match[1]!);
+}
 
 /** Every change to the set of installed plugins bumps this; the service worker keys its cache on it. */
 export const pluginRegistryVersionSchema = z.number().int().nonnegative();

@@ -20,7 +20,6 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.hylimo",
-    version: "1.0.0",
     name: "HyLiMo",
     description: "UML and other diagrams written as code, edited as pictures, rendered live.",
     icon: "shapes",

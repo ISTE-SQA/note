@@ -353,7 +353,6 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     pluginCreate: needsServer,
     pluginDelete: needsServer,
     pluginMe: needsServer,
-    pluginRefreshCreate: needsServer,
     pluginTokenCreate: needsServer,
     pluginTriggersCreate: needsServer,
     pluginUpdate: needsServer,

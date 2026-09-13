@@ -31,7 +31,6 @@ export const bibtexArgs = {
 
 export const manifest = {
     id: "dev.note.literature",
-    version: "1.0.0",
     name: "Literature",
     description: "Papers, books and reports as containers, with BibTeX in and out and a citation embed.",
     icon: "book-marked",

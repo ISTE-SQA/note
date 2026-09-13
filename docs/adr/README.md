@@ -191,3 +191,4 @@ Nothing outstanding.
 | [0149](0149-a-broken-round-is-asked-for-again.md)                          | A broken round is asked for again                                                                        | superseded |
 | [0150](0150-the-gateway-was-fixed-so-the-retry-goes.md)                    | The gateway was fixed, so the retry goes                                                                 | accepted   |
 | [0151](0151-a-notification-reaches-the-operating-system.md)                | A notification reaches the operating system                                                              | accepted   |
+| [0152](0152-a-plugins-version-is-its-build.md)                             | A plugin's version is its build, and nobody asks for an upgrade                                          | accepted   |

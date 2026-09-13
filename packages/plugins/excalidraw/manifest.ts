@@ -12,7 +12,6 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.excalidraw",
-    version: "1.0.0",
     name: "Excalidraw",
     description: "Hand-drawn diagrams, edited together, with containers embedded on the canvas.",
     icon: "pencil-ruler",

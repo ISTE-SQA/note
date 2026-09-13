@@ -196,33 +196,58 @@ async function installPlugins(admin: Admin): Promise<void> {
     }
 
     /*
-     * And **everything else that happens to be installed**, which the four above are not.
+     * And **everything else that happens to be installed**, which the ones above are not.
      *
      * A manifest is stored at install time and names content-hashed bundles, so every plugin in the
-     * database goes stale the moment `build:plugins` runs — including the seven this suite does not
+     * database goes stale the moment `build:plugins` runs — including the ones this suite does not
      * use. That is not harmless: the service-worker spec asserts that a second load is served from
      * cache, and it loads *every* plugin the shell knows about, so one stale manifest anywhere fails
-     * a test about something else entirely. It is the same `plugins:sync` an operator runs by hand
-     * after a deploy, done where the suite can rely on it.
+     * a test about something else entirely.
      *
-     * The server now keeps these in step on its own (ADR 0102), which makes this loop redundant
-     * rather than pointless: it stays because it is *synchronous*. Auto-refresh closes the gap within
-     * an interval, and a suite that started in that interval would be racing a timer for its first
-     * spec. This makes the state true before the first page loads.
+     * The server keeps these in step on its own (ADR 0102) and there is nothing to ask it with any more
+     * (ADR 0152), so this waits for it: a suite that started inside the server's interval would
+     * otherwise be racing a timer for its first spec. A build's `version` is a digest of what it
+     * emitted, so "the registry holds the origin's version" is the whole of "in step".
      */
-    const installed = await admin.api.get("/api/plugins", {
-        headers: { authorization: `Bearer ${admin.token}` }
-    });
-    if (!installed.ok()) {
-        return;
-    }
-    for (const plugin of (await installed.json()) as { id: string }[]) {
-        const response = await admin.api.post(`/api/plugins/${encodeURIComponent(plugin.id)}/refresh`, {
-            headers: { authorization: `Bearer ${admin.token}` }
-        });
-        if (!response.ok()) {
-            // A plugin whose origin is not being served by this run. Its own specs will say so.
-            console.warn(`could not refresh ${plugin.id}: ${response.status()}`);
+    await untilInStep(admin);
+}
+
+/** How long the server may take to adopt a rebuild. Its clock is ten seconds (`PLUGIN_AUTO_REFRESH_MS`). */
+const inStepTimeoutMs = 30_000;
+
+async function untilInStep(admin: Admin): Promise<void> {
+    const headers = { authorization: `Bearer ${admin.token}` };
+    const deadline = Date.now() + inStepTimeoutMs;
+    let behind: string[] = [];
+    while (Date.now() < deadline) {
+        const installed = await admin.api.get("/api/plugins", { headers });
+        if (!installed.ok()) {
+            return;
         }
+        behind = [];
+        for (const plugin of (await installed.json()) as {
+            id: string;
+            url: string;
+            version: string;
+            enabled: boolean;
+        }[]) {
+            if (!plugin.enabled) {
+                continue;
+            }
+            const built = await admin.api.get(`${plugin.url}/plugin.json`).catch(() => undefined);
+            if (!built?.ok()) {
+                // A plugin whose origin is not being served by this run. Its own specs will say so.
+                continue;
+            }
+            const { version } = (await built.json()) as { version?: string };
+            if (version !== undefined && version !== plugin.version) {
+                behind.push(plugin.id);
+            }
+        }
+        if (behind.length === 0) {
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
     }
+    console.warn(`the server had not adopted the rebuilt ${behind.join(", ")} after ${inStepTimeoutMs / 1000}s`);
 }

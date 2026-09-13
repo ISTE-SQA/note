@@ -24,7 +24,6 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.disposable",
-    version: "1.0.0",
     name: "Disposable fixture",
     description: "Development-only test fixture: exists to be disabled and enabled again.",
     icon: "power",

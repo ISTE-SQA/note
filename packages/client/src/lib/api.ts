@@ -1051,11 +1051,6 @@ export class ApiClient {
         return this.request<Plugin>("/api/plugins", { method: "POST", body: request });
     }
 
-    /** Re-fetches the manifest and swaps the pinned version and asset hashes if it moved. */
-    async refreshPlugin(id: string): Promise<Plugin> {
-        return this.request<Plugin>(`/api/plugins/${encodeURIComponent(id)}/refresh`, { method: "POST" });
-    }
-
     async uninstallPlugin(id: string): Promise<void> {
         await this.request<void>(`/api/plugins/${encodeURIComponent(id)}`, { method: "DELETE" });
     }

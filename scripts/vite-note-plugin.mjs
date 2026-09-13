@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 /**
@@ -27,6 +28,25 @@ async function walk(root, prefix = "") {
         }
     }
     return found;
+}
+
+/**
+ * A plugin's version: a digest of what the build emitted (ADR 0152).
+ *
+ * Over the **bytes** of every file the manifest lists, and the manifest itself. Not a number anybody
+ * writes — every first-party plugin said `1.0.0` for its whole life, which told a cache nothing — and
+ * not only the file names: a file copied in `writeBundle` (Excalidraw's fonts) keeps its name while its
+ * bytes change, and the manifest carries data (a container type's flags) that no file name reflects.
+ * Deterministic, so rebuilding the same sources announces nothing to anybody.
+ */
+async function versionOf(root, names, manifest) {
+    const hash = createHash("sha256");
+    hash.update(JSON.stringify(manifest));
+    for (const name of names) {
+        hash.update(`\0${name}\0`);
+        hash.update(await readFile(join(root, name)));
+    }
+    return hash.digest("hex").slice(0, 16);
 }
 
 /**
@@ -245,14 +265,13 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
                 const { dir, manifest: full } = pending;
                 pending = undefined;
                 const root = resolve(dir, "assets");
-                const files = (await walk(root))
-                    .filter((name) => !name.endsWith(".map"))
-                    .sort()
-                    .map((name) => `/assets/${name}`);
-                await writeFile(
-                    join(dir, "plugin.json"),
-                    `${JSON.stringify({ ...full, frontend: { ...full.frontend, files } }, null, 2)}\n`
-                );
+                const names = (await walk(root)).filter((name) => !name.endsWith(".map")).sort();
+                const files = names.map((name) => `/assets/${name}`);
+                // A version in the manifest source is ignored rather than trusted: the build's is the only one.
+                const { id, ...rest } = { ...full, frontend: { ...full.frontend, files } };
+                delete rest.version;
+                const version = await versionOf(root, names, rest);
+                await writeFile(join(dir, "plugin.json"), `${JSON.stringify({ id, version, ...rest }, null, 2)}\n`);
             }
         }
     ];

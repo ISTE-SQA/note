@@ -2,10 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13, plugins: a version is a build digest, and upgrades happen with nobody asking (ADR 0152).**
+
+- **No plugin has a written version any more.** `scripts/vite-note-plugin.mjs` writes `version` into
+  `plugin.json` as a digest of the manifest and every emitted file's bytes; `manifest.ts` and the
+  plugins' `package.json` files carry none. The registry falls back to a digest of the manifest for a
+  build that wrote nothing.
+- **The Refresh button, the version badge, `POST /api/plugins/:id/refresh` and "X was updated" notices
+  are gone.** The clock (`PLUGIN_AUTO_REFRESH_MS`) and the proxy's stale-asset signal are the upgrade
+  path; `plugins:sync` runs the same sweep and announces only when something moved. `e2e/global-setup.ts`
+  waits (bounded) for the registry to hold each origin's version instead of refreshing.
+- **Three ways the automatic path did not reach the desktop copy, fixed:** its origin recognised a
+  content-hashed plugin file only by a hex hash, so 1182 of 1193 files went upstream on every load
+  (now `isContentHashed` from `@note/protocol`, the server's own rule); a rebuild announced during a
+  copy pass was dropped and the stale lists recorded as settled (now queued, and the pass records the
+  version it started at); the registry version was whole seconds, so two adoptions in one second were
+  one announcement (now milliseconds). **The first two are main-process code — they reach nobody until
+  a desktop release is published.**
+- **Tested as a chain:** `packages/server/test/plugin-live-update.integration.test.ts` (clock on, two
+  sockets) and `e2e-offline/plugin-update.spec.ts` (rewrites `disposable`'s `dist` under the running
+  stack; a browser tab and a desktop window both run the new code without a reload, the copy swaps the
+  entry and serves it offline). Each desktop fix was put back and its test failed; so did the spec
+  with the harness's registry-moved trigger removed.
+
 **2026-09-13, RocketChat: the rail by recency, faces, presence, typing — and the system clock.**
 
 - **The rail sorts every section by the last message**, newest first (`src/lib/rooms.ts`). The mirror
-  now keeps `lastAt` on each room — from the listing (the *room's* `lm`, not the subscription's
+  now keeps `lastAt` on each room — from the listing (the _room's_ `lm`, not the subscription's
   `_updatedAt`, which moves on every read) and from the socket as messages arrive (`applyHints`, only
   ever forwards).
 - **A direct message is drawn as a person** (`RoomFace.vue`): the face and the status dot for one other
@@ -14,14 +37,14 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 - **Statuses are live.** The socket subscribes to `user-status` and writes a known person's status
   straight through, so the dots are no longer a quarter of an hour stale.
 - **This account's own presence is honest.** RocketChat counts the service's signed-in socket as the
-  person being there, so every mirrored account showed *online* around the clock. The socket now says
+  person being there, so every mirrored account showed _online_ around the clock. The socket now says
   `UserPresence:away` after login and `online` only while a browser reports input (`lib/presence.ts`,
   a heartbeat per window per owned server, `presence` RPC). Not `offline`: that would mean closing the
   socket that carries the messages.
 - **Typing is sent** (`typing` RPC → `stream-notify-room` `<rid>/user-activity`), from local edits of
   the draft only, repeated every 4 s, stopped 5 s after the last keystroke, on send and on unmount.
 - **A quoted message is sized to what it says** rather than capped at the 32rem embed measure, and its
-  header wraps as whole pieces with a short stamp — it used to wrap *inside* the date and the room name.
+  header wraps as whole pieces with a short stamp — it used to wrap _inside_ the date and the room name.
 - **The "bluish border" on a name was `:focus-visible`**: a click focused the name button under the
   person card, and the next bare modifier (Win+Shift+S) turned the ring on. The face and name no
   longer take focus from a pointer.

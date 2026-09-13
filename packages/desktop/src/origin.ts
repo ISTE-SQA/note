@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
 import { connectVerified } from "./tls/verify.js";
-import { childrenQuerySchema, idSchema, match, type RouteName } from "@note/protocol";
+import { childrenQuerySchema, idSchema, isContentHashed, match, type RouteName } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
@@ -1864,9 +1864,13 @@ export class LocalOrigin {
 /**
  * A plugin asset the platform has marked content-hashed. Its name cannot describe two different
  * files, so a stored copy is as good as a fetched one and better than a round trip.
+ *
+ * The platform's own rule, not a copy of it. This used to be `-[0-9a-f]{8,}\.` — hex — and Vite's
+ * hashes are base64url (`index-of8ghswA.js`), so 1182 of the 1193 first-party plugin files went to the
+ * server on every load of an installed app that held every one of them.
  */
 function immutableAsset(url: URL): boolean {
-    return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && /-[0-9a-f]{8,}\./.test(url.pathname);
+    return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && isContentHashed(url.pathname);
 }
 
 /**

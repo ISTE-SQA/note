@@ -48,7 +48,7 @@ onMounted(() => {
         return;
     }
     void load();
-    // Another administrator — or this shell's own refresh of a plugin — changes the registry; the
+    // Another administrator — or the platform adopting a rebuilt plugin — changes the registry; the
     // list is worth keeping honest while the dialog is open, and the frame is already arriving.
     unsubscribe = connection.on((message) => {
         if (message.channel === "system" && message.type === "pluginChanged") {

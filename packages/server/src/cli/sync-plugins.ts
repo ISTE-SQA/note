@@ -23,13 +23,14 @@ import { RedisBus } from "../ws/bus.js";
  *
  * ## What it does
  *
- * `refresh` for everything already installed, which is the registry's own upgrade path: re-fetch,
- * re-validate, store. Then `install` for any first-party origin that has no row yet — which is how a
- * newly written plugin gets into a development instance without a trip through the admin UI.
+ * The sweep a running server makes on its own clock (ADR 0102) for everything already installed:
+ * re-fetch, re-validate, and store **only** what moved — so a deploy that rebuilt nothing announces
+ * nothing. Then `install` for any first-party origin that has no row yet, which is how a newly written
+ * plugin gets into an instance without a trip through the admin UI. That second half is the job this
+ * file still has; the first is only here so a deploy is in step before the server's next tick.
  *
- * It is deliberately not automatic. A server that re-read manifests on boot would be a server that
- * trusts a plugin origin on boot, and the difference between development and production would be a
- * thing to remember rather than a thing to run.
+ * There is no per-plugin refresh any more (ADR 0152): a plugin's version is a digest of its build, so
+ * there is nothing to pin and nothing for a person to ask for.
  *
  * ## Telling the server
  *
@@ -104,18 +105,17 @@ async function main(): Promise<void> {
     let failed = false;
 
     const installed = await registry.list();
-    for (const plugin of installed) {
-        try {
-            const before = plugin.manifest.frontend?.entry;
-            const after = (await registry.refresh(plugin.id)).manifest.frontend?.entry;
-            console.log(`refreshed ${plugin.id}${before === after ? " (unchanged)" : `\n    ${before} -> ${after}`}`);
-        } catch (error) {
-            failed = true;
-            console.error(`could not refresh ${plugin.id}: ${(error as Error).message}`);
-        }
-    }
+    // Everything already installed, exactly as the running server's own clock does it: re-read, and
+    // adopted only where the origin moved. An origin that cannot be read keeps its registration — the
+    // rule the clock follows, because an origin mid-restart must not cost a working plugin anything.
+    let changed = await registry.syncFromOrigins("plugins:sync");
+    console.log(
+        changed === 0
+            ? `all ${installed.length} installed plugins are in step with their origins`
+            : `adopted ${changed} rebuilt plugin${changed === 1 ? "" : "s"}`
+    );
 
-    // A fixture already installed is still refreshed by the loop above — taking one away from an
+    // A fixture already installed is still kept in step by the sweep above — taking one away from an
     // instance that has it is `DELETE /api/plugins/:id`, deliberately, because this file's job is to
     // keep builds in step and removing a container type from under its containers is not that.
     const wanted = [...firstParty, ...(installFixtures(config) ? fixtures : [])];
@@ -131,13 +131,18 @@ async function main(): Promise<void> {
             // A plugin whose id was installed from a *different* origin is a conflict the registry
             // raises for us; this only reports the ones that were genuinely new.
             console.log(`${known.has(plugin.id) ? "reinstalled" : "installed"} ${plugin.id} from ${url}`);
+            changed += 1;
         } catch (error) {
             failed = true;
             console.error(`could not install ${url}: ${(error as Error).message}`);
         }
     }
 
-    await announce(config, log);
+    // Only when something moved. A deploy re-runs this Job on every revision, and an announcement of
+    // nothing is every connected browser tearing its plugins down and importing them again.
+    if (changed > 0) {
+        await announce(config, log, await registry.registryVersion());
+    }
     await close();
     if (failed) {
         process.exitCode = 1;
@@ -152,7 +157,11 @@ async function main(): Promise<void> {
  * nowhere, and a single-instance development setup is exactly where a restart is cheapest. Saying so
  * is better than pretending it worked.
  */
-async function announce(config: ReturnType<typeof loadConfig>, log: pino.Logger): Promise<void> {
+async function announce(
+    config: ReturnType<typeof loadConfig>,
+    log: pino.Logger,
+    registryVersion: number
+): Promise<void> {
     const bus = await RedisBus.connect(config, log, "plugins-sync");
     try {
         bus.publish("plugin.changed", {
@@ -160,7 +169,9 @@ async function announce(config: ReturnType<typeof loadConfig>, log: pino.Logger)
             type: "pluginChanged",
             pluginId: "*",
             change: "upgraded",
-            registryVersion: Math.floor(Date.now() / 1000)
+            // The registry's own number rather than a clock reading: a desktop app keeps it, and one
+            // that differed from what the server's welcome later says would be one more pass for nothing.
+            registryVersion
         });
         // The publish is fire-and-forget on a socket that is about to be closed; a beat is enough for
         // it to leave, and it is the difference between the message arriving and not.

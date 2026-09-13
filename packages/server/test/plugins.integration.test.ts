@@ -9,7 +9,8 @@ import { AclService } from "../src/containers/acl.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { identities, plugins, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
-import { isContentHashed, staleAssetCooldownMs } from "../src/plugins/assets.js";
+import { isContentHashed } from "@note/protocol";
+import { staleAssetCooldownMs } from "../src/plugins/assets.js";
 
 /**
  * The plugin registry, the asset proxy and service tokens against a real Postgres **and a real plugin
@@ -32,7 +33,7 @@ let port = 0;
 const admin = { id: uuidv7(), email: `${prefix}-admin@example.test`, token: "" };
 const member = { id: uuidv7(), email: `${prefix}-member@example.test`, token: "" };
 
-/** Bumped by a test to prove that `refresh` picks up a rebuilt plugin. */
+/** Bumped by a test to prove that the sweep picks up a rebuilt plugin. */
 let fixtureVersion = "1.0.0";
 /**
  * The entry the origin currently has, named by the manifest and served by the fixture — both from
@@ -271,20 +272,44 @@ describe("installing", () => {
         }
     });
 
-    it("picks up a new version on refresh", async () => {
-        await install();
-        fixtureVersion = "2.0.0";
+    /**
+     * ADR 0152: nobody writes a version. A manifest built by something that did not stamp one is named
+     * by a digest of itself, which moves whenever an entry's content hash does.
+     */
+    it("names a build that wrote no version by what it is, and renames it when it is rebuilt", async () => {
+        const previous = fixtureManifest;
+        fixtureManifest = () => {
+            const manifest = { ...(previous() as Record<string, unknown>) };
+            delete manifest.version;
+            return manifest;
+        };
+        const entry = fixtureEntry;
         try {
-            const response = await app.server.inject({
-                method: "POST",
-                url: `/api/plugins/${pluginId}/refresh`,
-                headers: auth(admin.token)
-            });
-            expect(response.statusCode).toBe(200);
-            expect(response.json().version).toBe("2.0.0");
+            await install();
+            const first = (await app.server.pluginRegistry.get(pluginId)).version;
+            expect(first).toMatch(/^[0-9a-f]{16}$/);
+
+            fixtureEntry = "/assets/entry-0badc0de.js";
+            await app.server.pluginRegistry.syncFromOrigins("test");
+            const second = (await app.server.pluginRegistry.get(pluginId)).version;
+            expect(second).toMatch(/^[0-9a-f]{16}$/);
+            expect(second).not.toBe(first);
         } finally {
-            fixtureVersion = "1.0.0";
+            fixtureManifest = previous;
+            fixtureEntry = entry;
+            // Back to the manifest every other test expects to find installed.
+            await install();
         }
+    });
+
+    it("has no route to refresh a plugin by hand", async () => {
+        await install();
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/refresh`,
+            headers: auth(admin.token)
+        });
+        expect(response.statusCode).toBe(404);
     });
 });
 
@@ -454,11 +479,13 @@ describe("the runtime view", () => {
             .select()
             .from(plugins)
             .where(sql`${plugins.id} = ${pluginId}`);
-        expect(version).toBe(Math.floor(row!.updatedAt.getTime() / 1000));
+        // In milliseconds: two adoptions inside one second must not announce one number (ADR 0152).
+        expect(version).toBe(row!.updatedAt.getTime());
 
         // And it moves when the registry does.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         await app.server.pluginRegistry.setSettings(pluginId, { touched: true });
-        expect(await app.server.pluginRegistry.registryVersion()).toBeGreaterThanOrEqual(version);
+        expect(await app.server.pluginRegistry.registryVersion()).toBeGreaterThan(version);
     });
 });
 

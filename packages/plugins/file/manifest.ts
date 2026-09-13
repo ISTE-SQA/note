@@ -9,7 +9,6 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.file",
-    version: "1.0.0",
     name: "File",
     description: "Uploaded files with PDF and image viewers, served through presigned URLs.",
     icon: "paperclip",

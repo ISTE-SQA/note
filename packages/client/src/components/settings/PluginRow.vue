@@ -7,13 +7,17 @@ import { api } from "@/state/auth";
 import { requestConfirmation } from "@/state/confirm";
 import { pluginFailureFor } from "@/state/plugins";
 import type { Plugin } from "@note/protocol";
-import { RefreshCw, Trash2, TriangleAlert } from "@lucide/vue";
+import { Trash2, TriangleAlert } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
  * One installed plugin. Everything an administrator can do to a plugin short of installing it, which
  * needs a URL and therefore lives one level up.
+ *
+ * Nothing here is about which build is installed (ADR 0152). The platform adopts a rebuilt plugin on
+ * its own and its version is a digest, so a badge would be a hash nobody can read and a refresh button
+ * would be a way to ask for something that has already happened.
  */
 const props = defineProps<{ plugin: Plugin }>();
 const emit = defineEmits<{ changed: [Plugin]; removed: [string] }>();
@@ -47,14 +51,6 @@ function setEnabled(enabled: boolean): void {
     });
 }
 
-function refresh(): void {
-    void run(async () => {
-        const updated = await api.refreshPlugin(props.plugin.id);
-        emit("changed", updated);
-        toast.success(`${updated.manifest.name} is at ${updated.version}`);
-    });
-}
-
 function uninstall(): void {
     void run(async () => {
         const confirmed = await requestConfirmation(`Uninstall ${props.plugin.manifest.name}?`, {
@@ -78,9 +74,6 @@ function uninstall(): void {
             <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-baseline gap-2">
                     <span class="text-sm font-medium">{{ plugin.manifest.name }}</span>
-                    <span class="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                        {{ plugin.version }}
-                    </span>
                     <span v-if="!plugin.enabled" class="text-xs text-muted-foreground">disabled</span>
                 </div>
                 <p v-if="plugin.manifest.description" class="mt-1 text-xs text-muted-foreground">
@@ -107,10 +100,6 @@ function uninstall(): void {
         </p>
 
         <div class="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" :disabled="busy" @click="refresh">
-                <RefreshCw class="size-3.5" />
-                Refresh
-            </Button>
             <Button size="sm" variant="ghost" class="text-destructive" :disabled="busy" @click="uninstall">
                 <Trash2 class="size-3.5" />
                 Uninstall

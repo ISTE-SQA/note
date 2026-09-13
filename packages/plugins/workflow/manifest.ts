@@ -19,7 +19,6 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.workflow",
-    version: "1.0.0",
     name: "Workflow",
     description: "The canvas for a workflow: its steps, its wires, and what its runs did.",
     icon: "workflow",

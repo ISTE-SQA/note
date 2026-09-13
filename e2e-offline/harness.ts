@@ -186,6 +186,8 @@ export interface Harness {
     courier: Courier;
     /** The peer that terminates the window's socket and holds the one to the server (ADR 0042). */
     gateway: SyncGateway;
+    /** The plugins' code in the copy (ADR 0105), started by the gateway when the registry moves. */
+    pluginCopy: PluginAssets;
     /**
      * Runs the "Everything" walk (ADR 0041) to completion against the real server, and answers what it
      * copied.
@@ -611,10 +613,30 @@ export async function startHarness(): Promise<Harness> {
 
     const containers = new OfflineContainers(store, documents, outbox, log, projection, realModel);
 
+    /** Filled in once the plugin copy below exists; the gateway calls it when the registry moves. */
+    const pluginCopyTrigger: { run?: () => void } = {};
+
     const gateway = new SyncGateway({
         session,
         documents,
         log,
+        /*
+         * **Told when the plugins move, the way `main.ts` is** (ADR 0106, 0152). A plugin the platform
+         * adopted while this app is connected reaches the copy through this and nothing else: the
+         * socket announces a new registry version, the gateway writes it down, and the write starts a
+         * pass. Without it the harness would only ever copy plugins on the way offline, and could not
+         * show that a rebuild reaches a running app on its own.
+         */
+        registryVersion: {
+            read: () => {
+                const written = Number(store.meta("plugin-registry-version"));
+                return Number.isInteger(written) && written >= 0 ? written : undefined;
+            },
+            write: (version) => {
+                store.setMeta("plugin-registry-version", String(version));
+                pluginCopyTrigger.run?.();
+            }
+        },
         /*
          * **The live half of ADR 0124, which this harness did not have and `main.ts` has never been
          * without.** A container deleted while the app is running leaves the copy when the frame
@@ -833,6 +855,7 @@ export async function startHarness(): Promise<Harness> {
         },
         log
     });
+    pluginCopyTrigger.run = () => void plugins.run();
 
     return {
         running,
@@ -840,6 +863,7 @@ export async function startHarness(): Promise<Harness> {
         outbox,
         containers,
         courier,
+        pluginCopy: plugins,
         setToken: (value: string) => {
             token = value;
         },

@@ -11,7 +11,6 @@ import type { PluginManifestInput } from "@note/protocol";
  */
 export const manifest = {
     id: "dev.note.probe",
-    version: "1.0.0",
     name: "Isolation probe",
     description: "Development-only test fixture: verifies plugin CSP and style isolation.",
     icon: "shield-alert",

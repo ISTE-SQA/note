@@ -205,13 +205,21 @@ export class PluginRegistry {
     }
 
     /**
-     * Derived, never stored: the epoch second of the newest row, or 0 when nothing is installed. A
-     * stored counter would need its own transaction and would drift the moment a row was touched by
-     * anything else; `max(updated_at)` cannot.
+     * Derived, never stored: the epoch **millisecond** of the newest row, or 0 when nothing is
+     * installed. A stored counter would need its own transaction and would drift the moment a row was
+     * touched by anything else; `max(updated_at)` cannot.
+     *
+     * Milliseconds, and it used to be seconds. A rebuild of a shared package re-hashes every plugin
+     * and the sweep adopts them as their builds land, so two adoptions inside one second is the
+     * ordinary case — and they announced the same number. Everything that keys on this number reads
+     * an unchanged one as "nothing happened": the desktop app's gateway did not tell its plugin copy,
+     * whose last pass had already written that number down beside the file lists from before the
+     * second build, so that plugin's new code never reached the machine. `updated_at` is written from
+     * a JavaScript `Date`, so a millisecond is the finest grain it has.
      */
     async registryVersion(): Promise<number> {
         const rows = await this.db.execute<{ version: number | null }>(
-            sql`select floor(extract(epoch from max(${plugins.updatedAt})))::int as version from ${plugins}`
+            sql`select floor(extract(epoch from max(${plugins.updatedAt})) * 1000)::float8 as version from ${plugins}`
         );
         return rows[0]?.version ?? 0;
     }
@@ -240,47 +248,30 @@ export class PluginRegistry {
             .values({
                 id: manifest.id,
                 url: base,
-                version: manifest.version,
+                version: versionOf(manifest),
                 manifest,
                 enabled,
                 settings: {}
             })
             .onConflictDoUpdate({
                 target: plugins.id,
-                set: { url: base, version: manifest.version, manifest, enabled, updatedAt: new Date() }
+                set: { url: base, version: versionOf(manifest), manifest, enabled, updatedAt: new Date() }
             })
             .returning();
 
-        this.log.info({ pluginId: manifest.id, url: base, version: manifest.version }, "installed a plugin");
+        this.log.info({ pluginId: manifest.id, url: base, version: versionOf(manifest) }, "installed a plugin");
         return this.announce(row!, existing ? "upgraded" : "installed");
     }
 
     /**
-     * Re-fetches and re-validates the manifest. This is the upgrade path: a plugin's build changes its
-     * content hashes and its version, and the registry is what tells every client to go and get them.
-     */
-    async refresh(id: string): Promise<Plugin> {
-        const current = await this.row(id);
-        const manifest = await this.fetchManifest(current.url);
-        if (manifest.id !== id) {
-            throw conflict(`The manifest at ${current.url} now claims to be ${manifest.id}`);
-        }
-
-        const [row] = await this.db
-            .update(plugins)
-            .set({ version: manifest.version, manifest, updatedAt: new Date() })
-            .where(eq(plugins.id, id))
-            .returning();
-
-        this.log.info({ pluginId: id, from: current.version, to: manifest.version }, "refreshed a plugin manifest");
-        return this.announce(row!, "upgraded");
-    }
-
-    /**
      * Re-reads every enabled plugin's manifest from its origin and adopts the ones that have changed.
-     * This is `refresh` for all of them at once, with the difference that matters: it writes **only**
-     * when the manifest actually differs, so a sweep that finds nothing is silent rather than an
-     * `updatedAt` bump that tells every connected browser to tear its plugins down and load them again.
+     *
+     * **This is the only upgrade path, and nobody asks for it** (ADR 0152). There was a refresh button
+     * and a route behind it; both are gone, because "the origin has a newer build" has no answer other
+     * than "take it". The clock (`PLUGIN_AUTO_REFRESH_MS`) and the asset proxy's stale-entry signal are
+     * what call this. It writes **only** when the manifest actually differs, so a sweep that finds
+     * nothing is silent rather than an `updatedAt` bump that tells every connected browser to tear its
+     * plugins down and load them again.
      *
      * **Why a manifest comparison catches everything.** A plugin's bundle is content-hashed and the
      * hash is *in* the manifest — `frontend.entry` is `/assets/index-BQIjMPTe.js` — so a rebuild
@@ -334,7 +325,7 @@ export class PluginRegistry {
             return false;
         }
         if (manifest.id !== row.id) {
-            // The same refusal `refresh` makes, for the same reason: adopting this would strand every
+            // The same refusal `install` makes, for the same reason: adopting this would strand every
             // container the old id created. It needs an administrator, so it is a warning.
             this.log.warn(
                 { pluginId: row.id, claims: manifest.id, url: row.url },
@@ -348,11 +339,11 @@ export class PluginRegistry {
 
         const [updated] = await this.db
             .update(plugins)
-            .set({ version: manifest.version, manifest, updatedAt: new Date() })
+            .set({ version: versionOf(manifest), manifest, updatedAt: new Date() })
             .where(eq(plugins.id, row.id))
             .returning();
         this.log.info(
-            { pluginId: row.id, from: row.version, to: manifest.version },
+            { pluginId: row.id, from: row.version, to: versionOf(manifest) },
             "a plugin origin had a newer build"
         );
         await this.announce(updated!, "upgraded");
@@ -662,7 +653,18 @@ export class PluginRegistry {
     }
 }
 
-/** `/api/plugins/:id/assets/...` — root-relative, so `import()` resolves it against this origin. */
+/**
+ * What an installation is at: the version its build wrote, or a digest of the manifest when the build
+ * wrote none (ADR 0152).
+ *
+ * The fallback is the manifest rather than nothing because the manifest names content-hashed files, so
+ * its digest moves whenever a bundle does — the same property the build's own digest has, for a
+ * plugin built by something other than `scripts/vite-note-plugin.mjs`. Never a string a person picks.
+ */
+export function versionOf(manifest: PluginManifest): string {
+    return manifest.version ?? createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16);
+}
+
 /**
  * A short digest of a bundle's paths. Short on purpose: it is compared, never inverted, and a cache
  * that keeps one of these per plugin between launches should not carry sixty-four characters to say
@@ -673,6 +675,7 @@ function fingerprintOf(files: readonly string[]): string {
     return createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 16);
 }
 
+/** `/api/plugins/:id/assets/...` — root-relative, so `import()` resolves it against this origin. */
 export function assetUrl(pluginId: string, path: string): string {
     return `/api/plugins/${encodeURIComponent(pluginId)}/assets${path}`;
 }

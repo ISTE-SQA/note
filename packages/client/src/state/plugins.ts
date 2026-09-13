@@ -22,6 +22,7 @@ import { logger } from "@/lib/logger";
 // entry. The static import edge is what guarantees the global exists first (ADR 0004).
 import { pluginRuntime } from "@/lib/plugin-runtime";
 import { shellEvents } from "@/lib/shell-events";
+import { formattingLocale } from "@/lib/system-clock";
 import { theme } from "@/lib/theme";
 import { api, currentUser, updateUserSettings, userSettings } from "@/state/auth";
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
@@ -1613,7 +1614,9 @@ export function createPluginContext(
         platform: {
             version: pluginRuntime.version,
             theme,
-            locale: navigator.language,
+            // The machine's clock and region in the desktop app, the browser's language otherwise
+            // (`lib/system-clock.ts`) — so a plugin that names this locale agrees with one that does not.
+            locale: formattingLocale(),
             // Plugins only ever run behind the router's auth guard, so there is a user by the time
             // any of this is constructed. The fallback is a shape, not a fiction: it exists so a
             // plugin reading `user.id` during a teardown race gets an empty string rather than a

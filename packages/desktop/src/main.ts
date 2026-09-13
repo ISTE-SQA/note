@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "electron";
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { systemClock } from "./clock.js";
 import { createLogger } from "./logger.js";
 import { trustSystemCertificates } from "./system-ca.js";
 import { verifiedConnector } from "./tls/verify.js";
@@ -802,6 +803,12 @@ async function confirmServerChange(from: string, to: string): Promise<boolean> {
 }
 
 function registerHandlers(): void {
+    // Synchronous, and the only handler that is: the preload reads it while the window loads, so the
+    // shell can format its very first date in this machine's clock (`clock.ts`).
+    ipcMain.on("note:clock", (event) => {
+        event.returnValue = systemClock();
+    });
+
     ipcMain.handle("note:configure", async (_event, value: unknown) => {
         // Two shapes, because the first-run page grew a second half: a bare address, or an address
         // together with the VPN that is the only way to reach it (ADR 0048).

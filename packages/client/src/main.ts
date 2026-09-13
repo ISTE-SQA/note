@@ -1,5 +1,6 @@
 import App from "@/App.vue";
 import { registerServiceWorker } from "@/lib/service-worker";
+import { applySystemClock } from "@/lib/system-clock";
 import { startWindowControls } from "@/lib/window-controls";
 import { router } from "@/router";
 import { createApp } from "vue";
@@ -24,6 +25,12 @@ registerServiceWorker();
  * desktop app it is what keeps the rightmost tab strip from drawing a tab under the close button.
  */
 startWindowControls();
+
+/*
+ * The desktop app's clock and region, as the default for every date the shell and its plugins format
+ * (`lib/system-clock.ts`). Before the app mounts, so no frame is drawn in the wrong clock.
+ */
+applySystemClock();
 
 createApp(App).use(router).mount("#app");
 

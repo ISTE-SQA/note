@@ -26,13 +26,28 @@ const { contextBridge, ipcRenderer } = require("electron");
  * these two, on purpose: raising the floor would refuse this shell to every 1.0.x app installed
  * today, and what those apps lose by not having them is a toast, not a working product.
  */
-const contract = 4;
+const contract = 5;
 
 contextBridge.exposeInMainWorld("note", {
     /** Present only in the desktop app; a shell feature-detects on this and nothing else. */
     desktop: true,
     contract,
     platform: process.platform,
+
+    /**
+     * How the operating system writes a time: `{ locale, hourCycle? }` (`src/clock.ts`).
+     *
+     * A value rather than a method, and read synchronously while the window loads, because the shell
+     * has to apply it before it formats its first date — an answer that arrived a frame later would
+     * leave every time drawn in that frame in the wrong clock. Contract 5.
+     */
+    clock: (() => {
+        try {
+            return ipcRenderer.sendSync("note:clock");
+        } catch {
+            return undefined;
+        }
+    })(),
 
     /** First run: point the app at a server. Resolves `{ ok }` or `{ ok: false, message }`. */
     configure: (url) => ipcRenderer.invoke("note:configure", url),

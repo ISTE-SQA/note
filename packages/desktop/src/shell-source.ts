@@ -73,8 +73,11 @@ import type { Session } from "./session.js";
  * **4 is the operating system's notifications** (ADR 0151): `notify` and `onNotificationActivated`.
  * The client's `shellNativeContract` stays at 3 and feature-detects them instead of asking for 4 —
  * raising the floor would refuse this shell to every app installed today, to deliver a toast.
+ *
+ * **5 is the system clock**: `clock`, the region and hour cycle the operating system writes times in
+ * (`clock.ts`). Feature-detected in the same way — an app without it formats dates as it always did.
  */
-export const nativeContract = 4;
+export const nativeContract = 5;
 
 /** Bytes and the type they should be served as. */
 interface Answer {

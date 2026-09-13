@@ -2,7 +2,47 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-13 (last), cluster6 is on `v1.0.2`.**
+**2026-09-13, RocketChat: the rail by recency, faces, presence, typing — and the system clock.**
+
+- **The rail sorts every section by the last message**, newest first (`src/lib/rooms.ts`). The mirror
+  now keeps `lastAt` on each room — from the listing (the *room's* `lm`, not the subscription's
+  `_updatedAt`, which moves on every read) and from the socket as messages arrive (`applyHints`, only
+  ever forwards).
+- **A direct message is drawn as a person** (`RoomFace.vue`): the face and the status dot for one other
+  person, the member count for several. The mirror keeps `members` and `memberCount` on a direct
+  message and puts its other side in the people folder even if they have never spoken.
+- **Statuses are live.** The socket subscribes to `user-status` and writes a known person's status
+  straight through, so the dots are no longer a quarter of an hour stale.
+- **This account's own presence is honest.** RocketChat counts the service's signed-in socket as the
+  person being there, so every mirrored account showed *online* around the clock. The socket now says
+  `UserPresence:away` after login and `online` only while a browser reports input (`lib/presence.ts`,
+  a heartbeat per window per owned server, `presence` RPC). Not `offline`: that would mean closing the
+  socket that carries the messages.
+- **Typing is sent** (`typing` RPC → `stream-notify-room` `<rid>/user-activity`), from local edits of
+  the draft only, repeated every 4 s, stopped 5 s after the last keystroke, on send and on unmount.
+- **A quoted message is sized to what it says** rather than capped at the 32rem embed measure, and its
+  header wraps as whole pieces with a short stamp — it used to wrap *inside* the date and the room name.
+- **The "bluish border" on a name was `:focus-visible`**: a click focused the name button under the
+  person card, and the next bare modifier (Win+Shift+S) turned the ring on. The face and name no
+  longer take focus from a pointer.
+
+Verified in a browser against the dev RocketChat with a throwaway server signed in as `nik`: order,
+faces, count, dots, `nik` away with no browser and online with one, typing frames received by `anna`
+over DDP, the quote card 512px → 779px on one header line, and the ring reproduced by focus + Shift and
+gone after a click. 154 plugin tests. Neither `presence` nor `typing` is in the manifest, so both cost
+`edit` and the agent cannot reach them.
+
+**The system clock needs a desktop release to reach anybody.** Electron's renderer formats dates in the
+app's display language, so a Windows with a 24-hour clock showed "7:35 PM" where Chrome showed "19:35".
+`packages/desktop/src/clock.ts` reads the region (`app.getSystemLocale()`) and the hour cycle
+(`sShortTime` on Windows, `AppleICUForce24HourTime` on macOS); the preload exposes it as `clock`
+(contract 5, feature-detected — `shellNativeContract` stays 3); `client/src/lib/system-clock.ts`
+makes `en-<REGION>-u-hc-<cycle>` the default for `Intl.DateTimeFormat` and `Date#toLocale*` before the
+app mounts, which reaches every plugin, and hands the same locale to `ctx.platform.locale`. The shell
+half is live on any server; the main-process half ships with **`desktop: 1.0.7`**, which has not been
+built or published. Unit-tested in `client/test/system-clock.test.ts`; not run on Windows.
+
+**2026-09-13, cluster6 is on `v1.0.2`.**
 
 `v1.0.2` is `7f7fbc8e` — read off the server image's `org.opencontainers.image.revision` label, since
 GitHub carries no tags and the GitLab tag is not readable with the pull token — and it is one server

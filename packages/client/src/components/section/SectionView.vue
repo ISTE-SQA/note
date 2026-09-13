@@ -198,7 +198,7 @@ onBeforeUnmount(close);
                 type="button"
                 class="px-4 pt-3 text-xs text-muted-foreground hover:text-foreground hover:underline"
                 data-testid="section-open-document"
-                @click="openContainer(documentId)"
+                @click="openContainer(documentId, { exact: true })"
             >
                 Open the whole document
             </button>

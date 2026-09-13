@@ -342,7 +342,7 @@ function pathOf(containerId: string): string {
                                 class="flex w-full items-center gap-2 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:border-border hover:bg-accent/50"
                                 data-testid="start-suggestion"
                                 :data-container-id="container.id"
-                                @click="openContainer(container.id)"
+                                @click="openContainer(container.id, { exact: true })"
                             >
                                 <component :is="iconOf(container)" class="size-4 shrink-0 text-muted-foreground" />
                                 <span class="truncate">{{ container.title || "Untitled" }}</span>

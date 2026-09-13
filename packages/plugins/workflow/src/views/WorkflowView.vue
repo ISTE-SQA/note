@@ -1155,7 +1155,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     :problems="graph.problemsByNode.value.get(selectedNode.id) ?? []"
                     @configure="graph.configure(selectedNode.id, $event)"
                     @rename="graph.rename(selectedNode.id, $event)"
-                    @open="ctx.ui.open($event)"
+                    @open="ctx.ui.open($event, { exact: true })"
                     @remove="
                         graph.remove(selectedNode.id);
                         selectedNodeId = undefined;

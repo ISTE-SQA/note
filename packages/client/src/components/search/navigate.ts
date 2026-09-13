@@ -56,6 +56,15 @@ export interface OpenOptions {
      */
     exact?: boolean;
     /**
+     * **The view the open came from**, when the caller is drawn inside one — an embed's caption or a
+     * reference badge passes its own view key (ADR 0157).
+     *
+     * Capture never resolves to a container already mounted along that key: the reader is looking at
+     * it, and asking it to reveal a block of itself is a click that at best scrolls to where they
+     * already are. The target is opened as itself instead.
+     */
+    from?: string;
+    /**
      * What to hand the capturing container, when the caller knows more than the container id.
      *
      * A search hit does: it carries the locator that says *where inside* — the eleventh match, this
@@ -120,9 +129,9 @@ export async function openContainer(containerId: string, options: OpenOptions = 
      * the palette and the palette is most useful when nothing is open.
      */
     if (!options.exact) {
-        const captured = await capturedOpen(container, options.reveal);
+        const captured = await capturedOpen(container, options.reveal, options.from);
         if (captured) {
-            await openContainer(captured.capture.id, { ...options, exact: true, reveal: undefined });
+            await openContainer(captured.capture.id, { ...options, exact: true, reveal: undefined, from: undefined });
             whenContainerShown(captured.capture.id, (instance) => {
                 void revealIn(instance.viewKey, captured.target);
             });
@@ -243,12 +252,24 @@ async function revealInsideEmbed(hostKey: string, target: RevealTarget): Promise
  *
  * An ancestry the ACL trimmed resolves to whatever is visible, which is the correct answer and not
  * always the expected one.
+ *
+ * **Two things are never captured** (ADR 0157):
+ *
+ * - **A file.** Under a chat message, a mail or a page it is an attachment, and the application above
+ *   it has nothing better to show than a card for it: the chat client's `reveal` declined after
+ *   waiting on a settle and two tabs opened, the mailbox opened on the mail and the file never did.
+ *   A file's own viewer is where a file is read, and where a locator into it (a page of a PDF) means
+ *   anything.
+ * - **A container already on screen in the view the open came from** ({@link OpenOptions.from}). A
+ *   captioned embed inside the page that holds its target resolved to that page, which was already
+ *   open, and the click scrolled to the card that had been clicked.
  */
 async function capturedOpen(
     container: Container,
-    provided?: RevealTarget
+    provided?: RevealTarget,
+    from?: string
 ): Promise<{ capture: { id: string; title: string }; target: RevealTarget } | undefined> {
-    if (!anythingCapturesOpen.value) {
+    if (!anythingCapturesOpen.value || container.type === fileType) {
         return undefined;
     }
     const path =
@@ -261,13 +282,36 @@ async function capturedOpen(
     const capture = path.find((entry) => capturesOpen(entry.type));
     // `capture.id === container.id` is the container that captures being opened as itself, which is
     // simply opening it: an application is not a place inside itself.
-    if (!capture || capture.id === container.id) {
+    if (!capture || capture.id === container.id || shownAlong(from).has(capture.id)) {
         return undefined;
     }
     const target: RevealTarget = provided
         ? { ...provided, path }
         : { containerId: container.id, type: container.type, title: container.title, path };
     return { capture, target };
+}
+
+/** The platform's file type: opened as itself, never captured (ADR 0157). */
+const fileType = "file";
+
+/**
+ * The containers mounted along a view key: the tab's own, and each embed on the way down to the view
+ * that asked. A key nests as `<hostKey>/<containerId>` (`UiApi.embed`), so every prefix ending at a
+ * slash is a view that encloses this one.
+ */
+function shownAlong(viewKey: string | undefined): Set<string> {
+    const shown = new Set<string>();
+    if (!viewKey) {
+        return shown;
+    }
+    const segments = viewKey.split("/");
+    for (let end = 1; end <= segments.length; end++) {
+        const id = containerInstance(segments.slice(0, end).join("/"))?.containerId;
+        if (id) {
+            shown.add(id);
+        }
+    }
+    return shown;
 }
 
 /**

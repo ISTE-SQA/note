@@ -83,7 +83,7 @@ describe("the files a copy is told about", () => {
 
         // The listing is not a means to an end: the shell fetches it to draw an attachment card, and
         // the projection reads it to record which container each blob belongs to — which is what
-        // answers `blobSource` with no server.
+        // answers `blob` with no server.
         const listing = kept.find((row) => row.path === url("containerBlobs", { id: container }));
         expect(listing).toBeDefined();
         expect(JSON.parse(listing!.body.toString())).toEqual([one]);

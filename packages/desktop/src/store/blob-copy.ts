@@ -36,7 +36,7 @@ import type { Logger } from "../logger.js";
  * answers `blobContent` from the copy by looking up the exact address a client would have fetched it
  * from — `containerId` in the query string and all — so a body written anywhere else is a body
  * nothing will ever read. `keep` is the proxy's own, which means the listing also reaches the
- * projection, which is what fills `container_blob`, which is what answers `blobSource` offline.
+ * projection, which is what fills `container_blob`, which is what answers `blob` offline.
  */
 
 /**

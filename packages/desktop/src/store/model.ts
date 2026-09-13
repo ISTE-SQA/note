@@ -397,24 +397,6 @@ export class ContainerModel {
         );
         return rows.map((row) => ({ containerId: row.container_id, blobId: row.blob_id }));
     }
-
-    /**
-     * Which container a blob was exported from — what draws an attachment as the thing it is rather
-     * than as a filename (§7.7).
-     *
-     * Derived from the listings this machine already holds rather than stored a second time. The
-     * server answers `{containerId: null}` for a blob whose source the reader may not see; here the
-     * only reason to hold a listing is that this account was given it, so a blob nobody has listed
-     * is `undefined` and falls through rather than answering null — "I do not know" and "it has no
-     * source" being different sentences.
-     */
-    async sourceOf(blobId: string): Promise<string | undefined> {
-        const [row] = await this.db.query<{ container_id: string }>(
-            "select container_id from container_blob where blob_id = $1 limit 1",
-            [blobId]
-        );
-        return row?.container_id;
-    }
 }
 
 /** A row as the platform's DTO. See `database.ts` on why `config` is text and comes back parsed. */

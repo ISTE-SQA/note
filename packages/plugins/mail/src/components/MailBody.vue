@@ -204,7 +204,9 @@ async function load(): Promise<void> {
         props.ctx,
         children.value.map((file) => ({ id: file.id, blobId: text(file, "blobId") }))
     ).then((found) => {
-        sources.value = found;
+        // A file is not an export of itself — see the same filter in RocketChat's `MessageBody.vue`.
+        const own = new Set(children.value.map((file) => file.id));
+        sources.value = new Map([...found].filter(([, sourceId]) => !own.has(sourceId)));
     });
 }
 

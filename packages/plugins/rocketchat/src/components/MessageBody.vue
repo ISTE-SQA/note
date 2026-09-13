@@ -4,7 +4,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import { EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
 import InvitationCard from "./InvitationCard.vue";
-import { computed, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
  * One message's text and whatever it carried.
@@ -301,24 +301,24 @@ watch(
     { immediate: true }
 );
 
-onMounted(async () => {
-    if (!props.hasFile) {
-        // The overwhelming majority of messages. `hasFile` is on the container the mirror wrote, so
-        // asking is free — and a transcript that listed every message's children would make one
-        // request per line to learn that there is nothing under it.
-        ready.value = true;
-        return;
-    }
+async function loadFiles(): Promise<void> {
     const children = await props.ctx.containers.children(props.container.id, { limit: 20 });
     files.value = children.items.filter((child) => child.type === "file").map(describe);
     ready.value = true;
 
     // Before the invitation bytes, because it decides what is drawn rather than what is offered, and
     // it is one request per file against the platform's own index.
-    sources.value = await exportSources(
+    //
+    // A source that is one of this message's own files is not an export: it is the file answering for
+    // itself. The platform never says that, but the desktop's offline copy did — it named whichever
+    // container *listed* the blob — and a received PDF was drawn as an embed of itself, behind the
+    // "not marked safe" gate, until the app was restarted online.
+    const own = new Set(files.value.map((file) => file.container.id));
+    const exported = await exportSources(
         props.ctx,
         files.value.map((file) => ({ id: file.container.id, blobId: file.blobId }))
     );
+    sources.value = new Map([...exported].filter(([, sourceId]) => !own.has(sourceId)));
 
     const found: { container: Container; ics: string }[] = [];
     for (const file of files.value.filter(isInvitation)) {
@@ -333,7 +333,29 @@ onMounted(async () => {
         }
     }
     invitations.value = found;
+}
+
+let unsubscribe: (() => void) | undefined;
+
+onMounted(() => {
+    if (!props.hasFile) {
+        // The overwhelming majority of messages. `hasFile` is on the container the mirror wrote, so
+        // asking is free — and a transcript that listed every message's children would make one
+        // request per line to learn that there is nothing under it.
+        ready.value = true;
+        return;
+    }
+    void loadFiles();
+    // The mirror writes the message first and its file after the download, so a message drawn in
+    // between listed no children and showed no attachment until it was drawn again.
+    unsubscribe = props.ctx.containers.onChanged((event) => {
+        if (event.parentId === props.container.id) {
+            void loadFiles();
+        }
+    });
 });
+
+onBeforeUnmount(() => unsubscribe?.());
 </script>
 
 <template>

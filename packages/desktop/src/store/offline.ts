@@ -133,12 +133,18 @@ export const offline: Record<RouteName, OfflineAnswer> = {
      * Which container these bytes were exported from — what draws an attachment as the thing it is
      * rather than as a filename (§7.7).
      *
-     * The walk fetches it beside each blob's content — it did not, which is why every attachment
-     * card in a mirrored mail said "Request failed with 503" offline — but it is not read back out of
-     * the cache. `container_blob` already records which container each blob was listed under, so the
-     * answer is one `select` rather than a second copy of the same fact under another key.
+     * **The server's answer, kept; never one derived here.** This was `model` for a while, answered
+     * from `container_blob` — but that table records which container *lists* a blob, and the
+     * question is which container *rendered* it (a verified `export` reference, which nothing on
+     * this side holds). For a PDF somebody sent into a chat the two differ: the platform says
+     * `null`, and the copy named the file's own container. So whenever the server was slow to
+     * answer, a received attachment was drawn as an embed of itself, behind the "not marked safe"
+     * gate, and opening it went through the embed's slow road; online after a restart it was a pill
+     * again. The walk fetches this route beside each blob's content (`backfill.ts`) and every answer
+     * that passes through is kept, so the copy holds the server's own sentence; a miss is a 503,
+     * which `exportSources` reads as "a file", the right fallback.
      */
-    blobSource: "model",
+    blobSource: "copy",
     blobContentSet: needsServer,
     blobCreate: needsServer,
     blobUpdate: needsServer,

@@ -999,10 +999,6 @@ export class LocalOrigin {
             const blob = await model.blob(id, url.searchParams.get("containerId") ?? undefined);
             return blob !== undefined && this.answeredJson(response, route, blob);
         }
-        if (route === "blobSource" && id) {
-            const containerId = await model.sourceOf(id);
-            return containerId !== undefined && this.answeredJson(response, route, { containerId });
-        }
         return false;
     }
 

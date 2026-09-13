@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as connectTcp, type Socket } from "node:net";
-import { connect as connectTls } from "node:tls";
 import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { URL } from "node:url";
+import { connectVerified } from "./tls/verify.js";
 import { childrenQuerySchema, idSchema, match, type RouteName } from "@note/protocol";
 import type { Logger } from "./logger.js";
 import { isOfflineToken, offlineTokenPrefix, type Session } from "./session.js";
@@ -1824,7 +1824,7 @@ export class LocalOrigin {
             upstream = this.options.route
                 ? await this.options.route.connect(target.hostname, port, secure)
                 : secure
-                  ? connectTls({ host: target.hostname, port, servername: target.hostname })
+                  ? await connectVerified({ host: target.hostname, port, servername: target.hostname })
                   : connectTcp({ host: target.hostname, port });
         } catch (error) {
             this.options.log.warn({ err: error }, "upstream socket failed");
@@ -1838,10 +1838,11 @@ export class LocalOrigin {
         });
         socket.on("error", () => upstream.destroy());
 
-        // A socket that came back from the route has already connected — the tunnel's own handshake
-        // happened before it was handed over — so there is no event left to wait for.
-        if (!this.options.route) {
-            await new Promise<void>((resolve) => upstream.once(secure ? "secureConnect" : "connect", resolve));
+        // A secure socket, and any socket that came back from the route, has already connected — the
+        // TLS handshake and its certificate check (tls/verify.ts) finish before it is handed over — so
+        // there is no event left to wait for. Only a plain socket dialled here still has one.
+        if (!this.options.route && !secure) {
+            await new Promise<void>((resolve) => upstream.once("connect", resolve));
         }
 
         const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`];

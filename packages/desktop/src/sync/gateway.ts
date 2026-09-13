@@ -2,6 +2,7 @@ import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Agent } from "node:https";
 import type { Duplex } from "node:stream";
+import { VerifiedAgent } from "../tls/verify.js";
 import {
     decodeBinaryFrame,
     encodeBinaryFrame,
@@ -599,7 +600,9 @@ export class SyncGateway {
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         // Asked for each time rather than kept: the tunnel comes and goes underneath this, and an
         // agent from a session that has ended dials a port that is no longer listening.
-        const agent = this.options.route?.agent();
+        // Without a tunnel, `wss:` still gets an agent: the one that finishes a certificate check
+        // BoringSSL cannot (tls/verify.ts).
+        const agent = this.options.route?.agent() ?? (url.protocol === "wss:" ? new VerifiedAgent() : undefined);
         const socket = new WebSocket(url, agent ? { agent } : undefined);
         socket.binaryType = "nodebuffer";
         this.upstream = socket;

@@ -64,6 +64,22 @@ What is not working, or not known:
   copy now makes the root first, `server/src/ws/containers.ts`), and not on cluster6 until a `v1.0.2`
   tag is built and applied. Until then, anything that still calls it makes the root for that account:
   `GET /api/containers/roots` with the account's bearer, or one agent chat. Reload afterwards.
+- **The desktop app cannot reach cluster6 on `1.0.1`, with the CA installed** (reported 2026-09-13).
+  The browser works; every request from the main process fails. There were two faults:
+  1. Node never read the OS certificate store (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`).
+  2. Electron's Node is BoringSSL, which does not implement IP name constraints and fails the instance
+     CA as `UNSPECIFIED` (`unsupported name constraint type`).
+
+  Fixed on `main`, in `packages/desktop/src/system-ca.ts` and `src/tls/verify.ts`. The app merges in the
+  system store. It then finishes a chain BoringSSL gave up on with its own verifier, which checks
+  signatures, validity, path length, host and constraints, and refuses anything it does not read.
+  Checked inside Electron 44 against a CA shaped like cluster6's, one out-of-constraint CA refused.
+  Reaches nobody until a desktop release: bump `packages/desktop/package.json`, build, publish.
+  Chromium networking was considered and dropped: it cannot authenticate to the tunnel's SOCKS5 proxy.
+  **The verifier is a stopgap.** A proper hostname for the instance is expected within days. Measured in
+  Electron 44 with no verifier: a CA that permits one DNS name and excludes all IPs works, which is
+  what `constrained-ca.sh --replace <hostname>` makes. Once cluster6 serves that name, revert
+  `b748b72c8` (`src/tls/`), keep `system-ca.ts`, and have everyone re-trust the new CA.
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
   instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
   that trusts this one.

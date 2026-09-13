@@ -2,6 +2,38 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13 (evening), search ranks names first, and a sweep for the PDF-embed family of bugs.** Not
+deployed, and no desktop version bumped.
+
+- **Search** (ADR 0156): a name match is a tier above any body match, on the server and the desktop
+  index alike, and a name also matches as a run of characters (`notes` finds `meeting-notes.md`).
+- **A received PDF drawn as an embed of itself** in RocketChat: the desktop copy answered
+  `blobSource` from `container_blob` (a container that _lists_ the blob, not the one it was exported
+  from). Now `copy`; the chat and mail bodies also ignore a source that is one of their own files.
+- **Opening** (ADR 0157): a file is never captured, and an embed's caption does not capture a direct
+  child into the view it is already in.
+- **RocketChat**: edited texts re-read (editedAt-keyed cache, `src/lib/bodies.ts`), failed reads say so
+  instead of drawing blank messages, the rail and people lists read every page and draw rooms in
+  windows, the rail's search bar and the mail list's filter sit above their scrollers.
+- **Lists**: mail folder, literature library and rail draw 100 rows at a time (reset to the top on
+  filter); trash loads more pages and the server pages it by `(deleted_at, id)`; embedded directories
+  and categories draw 50 with "Open to see all"; the calendar export says when it stopped at 2000.
+- **Failures are not absences**: `maybeContainer` rethrows anything but a refusal, and an embed's
+  `noteEmbedState` waits for a copy that will level instead of saying `unavailable`.
+- **Desktop copy** (ADR 0158): safety changes and grant changes touch the containers they affect, empty
+  blob listings are announced, and the copy records which listings it has seen, re-reads beneath a share
+  whose level moved, derives `hasChildren`, and declines cursors, trash and roots it cannot answer.
+
+**Needs a desktop release** before installed apps change: everything in `packages/desktop/src` above
+(`blobSource`, ADR 0158's copy half). Run `npm run test:offline` by hand before building it; it was not
+run. The e2e suite was not run either (the dev stack was shared); unit, integration and typechecks were,
+per package, and the mail list, library, folder embeds and RocketChat rail were checked in a browser.
+
+**Open, not fixed:** a session refresh that fails on the _network_ clears the session
+(`client/src/lib/api.ts` `doRefresh`), so a cold load during a blip shows the sign-in page though the
+cookie is still good. `containerPresence` still says "absent" on a closed socket. `packages/ui`'s
+`test/reveal.test.ts:299` has a type error outside the typecheck gate.
+
 **2026-09-13 (last), cluster6 on `v1.0.4`.**
 
 `v1.0.4` is `4ea29570` (the server image's `org.opencontainers.image.revision` label): the mail,

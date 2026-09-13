@@ -295,8 +295,16 @@ const cursor = computed(() => {
                 </DialogDescription>
 
                 <!-- The controls float on the picture rather than sitting in a bar above it: a bar
-                     costs the same height on every image, and the tall ones need it most. -->
-                <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 p-3">
+                     costs the same height on every image, and the tall ones need it most.
+
+                     Kept clear of the window's own buttons (`lib/window-controls.ts`). In the desktop
+                     app minimise, maximise and close are drawn by the operating system over the page's
+                     top corner, and this row sits in exactly that corner: on Windows the viewer's X and
+                     the window's X were a few pixels apart, so closing the picture could close Note.
+                     Both properties are 0px in a browser. -->
+                <div
+                    class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 py-3 pr-[calc(0.75rem+var(--note-controls-right,0px))] pl-[calc(0.75rem+var(--note-controls-left,0px))]"
+                >
                     <p
                         class="pointer-events-auto min-w-0 flex-1 truncate rounded-md bg-black/40 px-2.5 py-1.5 text-sm text-white/90"
                     >

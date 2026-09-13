@@ -505,6 +505,40 @@ describe("the listing and the sweep", () => {
         expect(listed.items.filter((item) => item.container.parentId === parent.id)).toHaveLength(0);
     });
 
+    it("pages in delete order, without skipping what was created later but deleted earlier", async () => {
+        // Created one, two, three — deleted three, then one, then two. The cursor used to be `id <
+        // last`, against an order by delete time, and the page after "one" skipped "three".
+        const root = await service.ensureUserRoot(owner.id);
+        const made = [];
+        for (const title of ["paging one", "paging two", "paging three"]) {
+            made.push(await folder(root.id, `${title} ${uuidv7()}`));
+        }
+        const [one, two, three] = made as [(typeof made)[0], (typeof made)[0], (typeof made)[0]];
+        const base = Date.now() + 60_000;
+        for (const [index, subject] of [three, one, two].entries()) {
+            await service.remove(owner.id, subject.id);
+            await db
+                .update(containers)
+                .set({ deletedAt: new Date(base + index * 1000) })
+                .where(eq(containers.id, subject.id));
+        }
+
+        const seen: string[] = [];
+        let after: string | undefined;
+        for (let round = 0; round < 500; round++) {
+            const listed = await trash.list(owner.id, { limit: 1, ...(after ? { after } : {}) });
+            seen.push(...listed.items.map((item) => item.container.id));
+            if (!listed.nextCursor) {
+                break;
+            }
+            after = listed.nextCursor;
+        }
+
+        const ours = seen.filter((id) => [one.id, two.id, three.id].includes(id));
+        expect(ours).toEqual([two.id, one.id, three.id]);
+        expect(new Set(seen).size).toBe(seen.length);
+    });
+
     it("purges what is past the retention window and leaves what is not", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const old = await folder(root.id, "deleted long ago");

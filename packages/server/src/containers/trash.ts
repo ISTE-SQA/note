@@ -95,7 +95,14 @@ export class TrashService {
                 and(
                     eq(containers.deletedBy, userId),
                     isNotNull(containers.deletedAt),
-                    ...(options.after ? [sql`${containers.id} < ${options.after}`] : [])
+                    // After the cursor's row in *this* order, not after its id. The two used to differ:
+                    // `id < cursor` against an order by delete time skipped every entry deleted before
+                    // the cursor but created after it, and repeated the ones created before it.
+                    ...(options.after
+                        ? [
+                              sql`(${containers.deletedAt}, ${containers.id}) < (select c.deleted_at, c.id from ${containers} c where c.id = ${options.after})`
+                          ]
+                        : [])
                 )
             )
             // uuidv7 ids sort by creation, which is not the delete order — so the cursor is the id and

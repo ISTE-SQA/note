@@ -268,7 +268,9 @@ describe("holding it there while the page settles", () => {
 });
 
 /** A CSS animation, and a transition that must be left alone. */
-function animated(): { element: HTMLElement; animation: { cancel: () => void; play: () => void }; transition: object } {
+type Played = { cancel: () => void; play: () => void };
+
+function animated(): { element: HTMLElement; animation: Played; transition: Played } {
     const animation = { animationName: "chat-landed", cancel: vi.fn(), play: vi.fn() };
     const transition = { transitionProperty: "opacity", cancel: vi.fn(), play: vi.fn() };
     const element = {

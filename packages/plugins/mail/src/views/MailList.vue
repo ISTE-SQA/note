@@ -160,6 +160,12 @@ const growWithin = 800;
 // A different filter is a different list, and it starts at its top.
 watch(filter, () => {
     rendered.value = windowStep;
+    // And its top is where the reader is put. Left scrolled down, the shorter list clamps the offset
+    // near its new end, the scroll event that clamp fires grows the window straight back, and the
+    // reader is left at the bottom of a list they have just asked to start again.
+    if (listEl.value) {
+        listEl.value.scrollTop = 0;
+    }
 });
 
 /** Draws enough rows to include index `at`, with a step's worth after it. */

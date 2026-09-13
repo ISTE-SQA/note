@@ -75,6 +75,11 @@ const growWithin = 800;
 // A different filter or order is a different list, and it starts at its top.
 watch([query, onlyType, sort], () => {
     rendered.value = windowStep;
+    // Put there too: left scrolled down, the clamp to the shorter list fires a scroll near its end and
+    // the window grows straight back (the same trap `MailList` names).
+    if (scroller.value) {
+        scroller.value.scrollTop = 0;
+    }
 });
 
 /** Draws enough rows to include index `at`, with a step's worth after it. */

@@ -10,7 +10,7 @@ import { registerNavigator } from "../lib/navigators";
 import { drawnIndexOf, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
-import { settles } from "@note/ui/lib/reveal";
+import { centreIn, settles } from "@note/ui/lib/reveal";
 import { everyChild } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -98,6 +98,15 @@ props.ctx.onDispose(
                 selected.value = roomId;
                 await nextTick();
             }
+            if (roomId) {
+                // Drawn is not shown: a room past the first screen of the rail was selected and marked,
+                // and the rail stayed at its top with the mark thousands of pixels below it.
+                const viewport = railEl.value?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+                const row = viewport?.querySelector<HTMLElement>("[data-selected]");
+                if (viewport && row) {
+                    centreIn(viewport, row, "nearest");
+                }
+            }
             if (!messageId) {
                 // A hit on the **room itself**: selecting it is the whole of showing it. True only if
                 // the room is actually on screen — in a pane too narrow to split there is no
@@ -161,6 +170,13 @@ const drawnSections = computed(() => windowOf(sections.value, rendered.value, is
 // A different filter is a different list, and it starts at its top.
 watch(filter, () => {
     rendered.value = WINDOW_STEP;
+    // And the reader is put at that top. Left scrolled down, the shorter rail clamps the offset near its
+    // new end, the scroll event that fires grows the window straight back, and the rooms on screen are
+    // the last few of the filtered list rather than its first.
+    const viewport = railEl.value?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+    if (viewport) {
+        viewport.scrollTop = 0;
+    }
 });
 
 /**

@@ -120,7 +120,14 @@ onMounted(async () => {
         <p v-else-if="shown.length === 0" class="px-1 text-[0.8125rem] text-muted-foreground">
             Nobody matches “{{ filter }}”.
         </p>
-        <ScrollArea v-else class="rounded-md border border-border" :style="{ maxHeight: maxHeight ?? '11rem' }">
+        <!-- The bound is on the viewport, not the root: a max-height box gives the viewport's `100%`
+             nothing definite to resolve against, so the list drew at full length over what followed
+             it and never scrolled. -->
+        <ScrollArea
+            v-else
+            class="rounded-md border border-border [&>[data-slot=scroll-area-viewport]]:max-h-(--people-max)"
+            :style="{ '--people-max': maxHeight ?? '11rem' }"
+        >
             <ul class="list-none p-1">
                 <li v-for="person in shown" :key="person.containerId">
                     <button

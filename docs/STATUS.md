@@ -2,6 +2,27 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13 (last), cluster6 on `v1.0.4`.**
+
+`v1.0.4` is `4ea29570` (the server image's `org.opencontainers.image.revision` label): the mail,
+RocketChat and schema-form commits below. Deployed by digest to `https://note.cluster6.internal`: 12
+Deployments rolled, the five bootstrap Jobs ran as `*-v1-0-4` and completed, nothing destroyed, and the
+plan was refused in advance if it touched the gateway, certificate, routes, namespace, StatefulSets or
+Postgres. `/api/health` answers 200 through the name against the instance CA.
+
+**Desktop win-x64 1.0.8**, because `v1.0.4` changes the main process (`packages/desktop/src/origin.ts`,
+in the RocketChat rate-limit commit) and 1.0.7 was already on the instance, so only a higher version is
+offered: `desktop: 1.0.8` (`755ade70`), built with `--server https://note.cluster6.internal` and
+published. The dry run picked exactly `Note Setup 1.0.8.exe` (1.0.6 and 1.0.7 are still in
+`dist/desktop`), the feed says `version: 1.0.8` with `sha512` and size equal to the build, and the
+installer downloaded through the name is byte-identical (130,730,196 bytes). The `releases:write` token
+was minted for a day and revoked.
+
+The workstation's `main` had diverged from the pushed one: `desktop: 1.0.7` and the v1.0.3 entry below
+were never pushed, and five commits had landed on `v1.0.3` elsewhere. Both were rebased onto
+`origin/main`; the only conflict was this file, where both sides added entries at the top, and both are
+kept, newest first.
+
 **2026-09-13, mail: a conversation opens where the reading is, and HTML mail in the dark theme.**
 
 - **Opening a conversation** expands every unread message plus the last one and scrolls to the first

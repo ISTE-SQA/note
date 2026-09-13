@@ -2,6 +2,54 @@ import { describe, expect, it } from "vitest";
 import { parseSettingsSchema, toDraft, toSettings, visibleFields } from "../src/components/schema-form/schema";
 
 /**
+ * The `children` field kind (`x-note-children`, ADR 0155): a checklist of the configured container's
+ * children, stored as the values that are **unticked**.
+ */
+describe("a children checklist field", () => {
+    const schema = {
+        type: "object",
+        properties: {
+            hiddenFolders: {
+                type: "array",
+                items: { type: "string" },
+                title: "Folders",
+                default: [],
+                "x-note-children": { type: "mail-folder", value: "path" }
+            }
+        }
+    };
+
+    it("is recognised, with the child type and the key it stores", () => {
+        expect(parseSettingsSchema(schema).fields[0]).toMatchObject({
+            kind: "children",
+            containerType: "mail-folder",
+            valueKey: "path"
+        });
+    });
+
+    it("round-trips the unticked values as an array", () => {
+        const form = parseSettingsSchema(schema);
+        const draft = toDraft(form, { hiddenFolders: ["Junk", "Archive/2019"] });
+        expect(toSettings(form, draft, {}).values).toEqual({ hiddenFolders: ["Junk", "Archive/2019"] });
+    });
+
+    it("stores an empty list, not an absent key, when nothing is unticked", () => {
+        const form = parseSettingsSchema(schema);
+        expect(toSettings(form, toDraft(form, {}), { hiddenFolders: ["Junk"] }).values).toEqual({
+            hiddenFolders: []
+        });
+    });
+
+    it("refuses an annotation on something that is not a list of strings", () => {
+        const form = parseSettingsSchema({
+            type: "object",
+            properties: { folder: { type: "string", "x-note-children": { type: "mail-folder", value: "path" } } }
+        });
+        expect(form.fields[0]).toMatchObject({ kind: "unsupported" });
+    });
+});
+
+/**
  * The `container` field kind (`x-note-container`): a setting whose value is another container's id.
  * Without it a schema like the mail account's `calendarId` renders as a box asking for a uuid.
  */

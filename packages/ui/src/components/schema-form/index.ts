@@ -1,7 +1,9 @@
 export { default as ContainerField } from "./ContainerField.vue";
 export { default as SchemaFields } from "./SchemaFields.vue";
-export type { ContainerPicking } from "./picking.js";
+export { default as ChildrenField } from "./ChildrenField.vue";
+export type { ChildOption, ContainerPicking } from "./picking.js";
 export {
+    CHILDREN_ANNOTATION,
     CONTAINER_ANNOTATION,
     ENUM_LABELS_ANNOTATION,
     VISIBLE_WHEN_ANNOTATION,

@@ -144,6 +144,11 @@ export interface ContainerTypeDescriptor {
      */
     derived: boolean;
     /**
+     * A `config` key whose `true` leaves a row of this type out of the sidebar (ADR 0155). Optional
+     * because a server older than the field sends nothing, which means nothing is hidden.
+     */
+    hiddenBy?: string | null;
+    /**
      * What deleting one of these means (ADR 0123). `trash` is recoverable for the instance's
      * retention window; `immediate` is not, and the shell confirms before asking for one.
      */

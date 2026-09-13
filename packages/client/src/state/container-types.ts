@@ -88,6 +88,22 @@ export function deletesImmediately(type: string | undefined): boolean {
     return describeType(type)?.deletion === "immediate";
 }
 
+/**
+ * Whether the sidebar leaves this row out (ADR 0155): its type names a `config` key, and the key is
+ * `true`. A mail folder the person unticked, or one that is empty on the server.
+ *
+ * An unknown type hides nothing. A row that is drawn and should not have been is a nuisance; a row
+ * that is missing because the registry had not loaded yet is a container nobody can find.
+ */
+export function isHiddenInTree(container: { type: string; config: unknown }): boolean {
+    const key = describeType(container.type)?.hiddenBy;
+    if (!key) {
+        return false;
+    }
+    const config = container.config as Record<string, unknown> | null;
+    return config?.[key] === true;
+}
+
 /** Whether deleting one of these destroys a stored credential with it. See `secrets` in the manifest. */
 export function holdsSecrets(type: string | undefined): boolean {
     return (describeType(type)?.secrets?.length ?? 0) > 0;

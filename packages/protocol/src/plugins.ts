@@ -306,6 +306,21 @@ export const containerTypeManifestSchema = z.object({
      */
     deletion: z.enum(["trash", "immediate"]).default("trash"),
     /**
+     * A `config` key whose value `true` **leaves the row out of the sidebar** (ADR 0155).
+     *
+     * A mirror decides some of what it mirrors is not worth looking at — a mail folder the person
+     * unticked, one that is empty on the server — and still has to keep the container, because what
+     * is inside it is filed there and a hidden folder can be shown again. So the container stays and
+     * the tree leaves it out, which is a question only the shell can answer and only if it is told
+     * which key to read.
+     *
+     * Named here rather than hard-coded, for the reason {@link secrets} is: the platform interprets a
+     * property only where a manifest has said which one. It is presentation and nothing more — search,
+     * links, embeds and the agent still reach a hidden container, and the plugin's own views decide for
+     * themselves.
+     */
+    hiddenBy: z.string().min(1).max(120).optional(),
+    /**
      * This type is **an application over everything beneath it** (ADR 0087).
      *
      * A RocketChat message opened from anywhere opens the RocketChat client with that room and that

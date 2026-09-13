@@ -21,4 +21,17 @@ export interface ContainerPicking {
      * cache — so it is a promise, and `undefined` means "no longer there", which the field says.
      */
     title(id: string): Promise<string | undefined>;
+    /**
+     * The configured container's children of one type, for an `x-note-children` field: each one's
+     * `config[valueKey]` and its title. Absent where the form is not about an existing container —
+     * a create dialog has nothing to list yet.
+     */
+    children?(containerType: string, valueKey: string): Promise<ChildOption[]>;
+}
+
+/** One row of an `x-note-children` checklist. */
+export interface ChildOption {
+    /** What is stored when the row is unticked. */
+    value: string;
+    label: string;
 }

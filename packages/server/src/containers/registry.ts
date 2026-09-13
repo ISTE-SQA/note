@@ -106,6 +106,8 @@ export interface ContainerTypeDescriptor {
      * wherever its target has got to since.
      */
     deletion: "trash" | "immediate";
+    /** A `config` key whose `true` leaves the row out of the sidebar (ADR 0155). See the manifest. */
+    hiddenBy?: string;
     /**
      * This type is an application over everything beneath it (ADR 0087): opening anything in its
      * subtree opens **it**, and hands it what was asked for through `reveal`. Declared per type in
@@ -427,6 +429,7 @@ export class ContainerTypeRegistry {
                     structural: declared.structural,
                     derived: declared.derived,
                     deletion: declared.deletion,
+                    hiddenBy: declared.hiddenBy,
                     textSummarisesChildren: declared.textSummarisesChildren,
                     openCapture: declared.openCapture,
                     crdtSchema: declared.crdt?.schema,

@@ -5,6 +5,7 @@ import { NumberInput } from "@note/ui/number-input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Switch } from "@note/ui/switch";
 import { Textarea } from "@note/ui/textarea";
+import ChildrenField from "./ChildrenField.vue";
 import ContainerField from "./ContainerField.vue";
 import type { ContainerPicking } from "./picking.js";
 import {
@@ -185,6 +186,22 @@ function setText(name: string, value: unknown): void {
     commit();
 }
 
+/** An `x-note-children` field's list, which the draft carries as JSON text (see `toDraft`). */
+const list = (name: string): string[] => {
+    try {
+        const parsed: unknown = JSON.parse(text(name) || "[]");
+        return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    } catch {
+        return [];
+    }
+};
+
+function setList(name: string, value: string[]): void {
+    draft.value[name] = JSON.stringify(value);
+    delete errors.value[name];
+    commit();
+}
+
 function setFlag(name: string, value: boolean): void {
     draft.value[name] = value;
     delete errors.value[name];
@@ -233,8 +250,17 @@ function setFlag(name: string, value: boolean): void {
 
                 <!-- Without `picking` there is no tree to reach, so the field says so rather than
                      drawing a button that opens nothing. -->
+                <ChildrenField
+                    v-if="field.kind === 'children'"
+                    :id="`${idPrefix}-${field.name}`"
+                    :value="list(field.name)"
+                    :container-type="field.containerType ?? ''"
+                    :value-key="field.valueKey ?? ''"
+                    :picking="picking"
+                    @update:value="setList(field.name, $event)"
+                />
                 <ContainerField
-                    v-if="field.kind === 'container' && picking"
+                    v-else-if="field.kind === 'container' && picking"
                     :id="`${idPrefix}-${field.name}`"
                     :value="text(field.name)"
                     :container-type="field.containerType ?? ''"

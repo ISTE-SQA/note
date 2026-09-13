@@ -22,7 +22,25 @@
  *   plugin that declared it is the only thing that knows what its settings mean.
  */
 
-export type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum" | "container";
+export type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum" | "container" | "children";
+
+/**
+ * A list of strings drawn as a **checklist of the configured container's own children**.
+ *
+ * ```json
+ * "hiddenFolders": { "type": "array", "items": { "type": "string" },
+ *                    "x-note-children": { "type": "mail-folder", "value": "path" } }
+ * ```
+ *
+ * `type` narrows the children to one container type; `value` is the `config` key whose string is
+ * what gets stored. The stored array holds the **unticked** ones, so a child that appears later is
+ * ticked without anybody having done anything — which is the answer a mailbox wants for a folder the
+ * server grows next month (ADR 0155).
+ *
+ * Only a form drawn for a container that already exists can list its children; a create form says so
+ * instead of drawing an empty list.
+ */
+export const CHILDREN_ANNOTATION = "x-note-children";
 
 /**
  * The annotation that turns a string property into a **pointer at another container**.
@@ -119,8 +137,13 @@ export interface SupportedField extends FieldBase {
     default?: unknown;
     /** Present exactly when `kind` is `"enum"`. */
     options?: EnumOption[];
-    /** Present exactly when `kind` is `"container"`: the container type the picker is filtered to. */
+    /**
+     * Present when `kind` is `"container"` (the type the picker is filtered to) or `"children"` (the
+     * type of child the checklist lists).
+     */
     containerType?: string;
+    /** Present exactly when `kind` is `"children"`: the `config` key whose value is stored. */
+    valueKey?: string;
     /**
      * `minimum`/`maximum`/`multipleOf`, for `number` and `integer`.
      *
@@ -235,6 +258,21 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
         };
     }
 
+    const children = raw[CHILDREN_ANNOTATION];
+    if (isRecord(children)) {
+        const items = isRecord(raw.items) ? raw.items : {};
+        const childType = stringOrUndefined(children.type);
+        const valueKey = stringOrUndefined(children.value);
+        if (raw.type !== "array" || items.type !== "string" || childType === undefined || valueKey === undefined) {
+            return {
+                ...base,
+                kind: "unsupported",
+                detail: `\`${CHILDREN_ANNOTATION}\` needs an array of strings, a \`type\` and a \`value\``
+            };
+        }
+        return { ...base, kind: "children", containerType: childType, valueKey };
+    }
+
     const annotation = raw[CONTAINER_ANNOTATION];
     if (isRecord(annotation)) {
         const wanted = stringOrUndefined(annotation.type);
@@ -321,6 +359,11 @@ export function toDraft(form: SchemaForm, settings: Record<string, unknown>): Fo
         const value = entry.unlimited && stored === null ? null : (stored ?? entry.default);
         if (entry.kind === "boolean") {
             draft[entry.name] = value === true;
+        } else if (entry.kind === "children") {
+            // A draft holds text, so the list travels as JSON and is parsed back in `toSettings`.
+            draft[entry.name] = JSON.stringify(
+                Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+            );
         } else {
             draft[entry.name] = value === undefined || value === null ? "" : String(value);
         }
@@ -358,6 +401,12 @@ export function toSettings(form: SchemaForm, draft: FormDraft, settings: Record<
 
         if (entry.kind === "boolean") {
             values[entry.name] = raw === true;
+            continue;
+        }
+
+        if (entry.kind === "children") {
+            // Always an array, never absent: an empty list is the answer "hide none of them".
+            values[entry.name] = stringList(raw);
             continue;
         }
 
@@ -428,6 +477,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isString(value: unknown): value is string {
     return typeof value === "string";
+}
+
+/** An `x-note-children` draft — a JSON list as text — back to its strings. Anything unreadable is empty. */
+function stringList(raw: unknown): string[] {
+    if (typeof raw !== "string" || raw === "") {
+        return [];
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.filter(isString) : [];
+    } catch {
+        return [];
+    }
 }
 
 function isScalar(value: unknown): value is string | number | boolean {

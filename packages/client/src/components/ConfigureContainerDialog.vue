@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { SchemaFields, parseSettingsSchema } from "@note/ui/schema-form";
+import { SchemaFields, parseSettingsSchema, type ChildOption, type ContainerPicking } from "@note/ui/schema-form";
 import { shellPicking } from "@/state/picking";
+import { listChildrenPage } from "@/state/containers";
 import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Input } from "@note/ui/input";
@@ -37,6 +38,40 @@ const open = computed({
             answerConfiguration(null);
         }
     }
+});
+
+/**
+ * The shell's picking, plus a way to list **this** container's children for an `x-note-children`
+ * field (ADR 0155) — which only exists when there is a container, so a create dialog gets none and the
+ * field says why.
+ */
+const picking = computed<ContainerPicking>(() => {
+    const existing = request.value?.existing;
+    if (!existing) {
+        return shellPicking;
+    }
+    return {
+        ...shellPicking,
+        children: async (containerType, valueKey) => {
+            const options: ChildOption[] = [];
+            let after: string | undefined;
+            // Bounded: a checklist of a thousand rows is not a setting anybody can use.
+            for (let page = 0; page < 10; page += 1) {
+                const answer = await listChildrenPage(existing.id, { after, limit: 200 });
+                for (const child of answer.items) {
+                    const value = (child.config as Record<string, unknown> | null)?.[valueKey];
+                    if (child.type === containerType && typeof value === "string") {
+                        options.push({ value, label: child.title || value });
+                    }
+                }
+                if (!answer.nextCursor) {
+                    break;
+                }
+                after = answer.nextCursor;
+            }
+            return options;
+        }
+    };
 });
 
 const schema = computed(() => descriptor.value?.configSchema ?? undefined);
@@ -126,7 +161,7 @@ async function submit(): Promise<void> {
 
                 <SchemaFields
                     ref="fields"
-                    :picking="shellPicking"
+                    :picking="picking"
                     id-prefix="configure"
                     :schema="schema"
                     :values="stored"

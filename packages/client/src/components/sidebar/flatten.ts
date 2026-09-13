@@ -1,4 +1,5 @@
 import type { Container } from "@note/protocol";
+import { isHiddenInTree } from "@/state/container-types";
 import { childrenOf, expanded, levelPending, rowKey, type TreeScope } from "@/state/containers";
 
 /**
@@ -129,7 +130,9 @@ function walk(
         if (ancestors.has(treeId)) {
             continue;
         }
-        const children = childrenOf(treeId);
+        // Without the rows their type hides (ADR 0155). Filtered before the length check, so a level
+        // whose every child is hidden still draws as empty rather than as nothing at all.
+        const children = childrenOf(treeId).filter((child) => !isHiddenInTree(child));
         if (children.length > 0) {
             ancestors.add(treeId);
             walk(children, depth + 1, key, rows, ancestors, scope);

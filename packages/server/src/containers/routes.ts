@@ -1173,6 +1173,8 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         // wiki page, a section of a document. The sidebar offers no rename, appearance, cut or delete
         // over one; see the manifest's `derived`.
         derived: z.boolean(),
+        // The config key that hides a row from the sidebar (ADR 0155). Null for nearly every type.
+        hiddenBy: z.string().nullable(),
         openCapture: z.boolean(),
         // Sent so the client can answer "what may be put here" for every level of the tree from one
         // listing, instead of a request per menu. The filtering it does with these is cosmetic:
@@ -1212,6 +1214,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 secrets: descriptor.secrets,
                 structural: descriptor.structural,
                 derived: descriptor.derived,
+                hiddenBy: descriptor.hiddenBy ?? null,
                 openCapture: descriptor.openCapture,
                 creatableIn: descriptor.creatableIn,
                 contains: descriptor.contains,

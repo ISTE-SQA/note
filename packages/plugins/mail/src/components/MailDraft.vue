@@ -15,8 +15,7 @@ import {
     containerFromDrag,
     exportEmbeds,
     isContainerDrag,
-    tableCommand,
-    useComposerResize
+    tableCommand
 } from "@note/editor-document";
 import type { DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
@@ -130,17 +129,8 @@ const extensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...
 const box = useTemplateRef<HTMLElement>("box");
 const editor = useTemplateRef<{ focus: () => void }>("editor");
 
-/**
- * The top edge of a reply box is a grip (`composer-resize.ts`): twelve rems is right for two
- * sentences and wrong for a mail with a table in it. Keyed by the draft, because a thread can hold
- * more than one and they are not the same box — and not applied when this composer *is* the pane
- * (`fill`), where the height is the window's and there is nothing above it to drag against.
- */
-const resize = useComposerResize(
-    props.ctx.view,
-    () => box.value?.querySelector<HTMLElement>(".cm-scroller"),
-    `composerHeight:${props.draft.id}`
-);
+// No grip on a reply: it grows with its text and shrinks with it, and nothing else sizes it. A
+// draggable top edge was removed on 2026-09-13 for the reason given in the chat composer.
 let release: (() => void) | undefined;
 onMounted(() => {
     if (box.value) {
@@ -370,25 +360,9 @@ const outbound = { accepts: ACCEPTS, formatsFor: (id: string) => props.ctx.expor
         ]"
         data-slot="mail-draft"
         :data-fill="fill || undefined"
-        :style="fill ? undefined : resize.style.value"
         @dragover="overDrop"
         @drop="onDrop"
     >
-        <!-- The divider between the conversation and the reply, made grabbable. Not in `fill`, where
-             this composer is the whole pane and there is nothing above it to take room from. -->
-        <div
-            v-if="!fill"
-            class="note-resizer note-resizer--horizontal note-resizer--overlay"
-            :data-dragging="resize.dragging.value || undefined"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Resize the mail box"
-            data-testid="composer-grip"
-            data-tip="Drag to resize · double-click to reset"
-            @pointerdown="resize.grab"
-            @dblclick="resize.reset"
-        ></div>
-
         <div ref="box" :class="['flex flex-col items-start gap-2', fill && 'min-h-0 w-full flex-1']">
             <!--
                 No "Draft — not sent yet" banner here. A box with a To field, a Subject field and a

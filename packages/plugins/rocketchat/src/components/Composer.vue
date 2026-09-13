@@ -13,8 +13,7 @@ import {
     editOnUp,
     exportEmbeds,
     sendOnEnter,
-    tableCommand,
-    useComposerResize
+    tableCommand
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -169,25 +168,12 @@ onMounted(() => {
     });
 });
 
-/**
- * The strip along the top of the composer is a grip: a room where somebody is writing something with
- * structure in it should not be typed into a two-line slot, and a room being read should not give up
- * a third of the window to an empty box. Which of those it is changes several times an hour, so it is
- * a drag rather than a setting, and it is remembered per view (`composer-resize.ts`).
+/*
+ * **No grip on this box.** It grows with what is written and shrinks when it is deleted, and that is
+ * the whole of its sizing. A draggable top edge was tried three ways — as a ceiling, as a fixed size
+ * and as a floor — and each let the box be dragged to a height its text then contradicted, so it was
+ * removed on 2026-09-13 ("this does just annoying things"). The agent's composer still has one.
  */
-// Two composers can be on screen in one view — the room's and the thread panel's — and they are two
-// boxes, so they are two heights. One key each, or dragging either one moved both.
-const resize = useComposerResize(
-    props.ctx.view,
-    // The editor's scroller, or — before anybody has engaged and there is no editor — the placeholder
-    // standing in for it. A drag starts from the height of the box on screen, and until this had
-    // something to measure in the second case it started from the floor instead, so the first pixel
-    // of movement jumped an empty box to the floor's height.
-    () =>
-        host.value?.querySelector<HTMLElement>(".cm-scroller") ??
-        host.value?.querySelector<HTMLElement>("[data-slot=composer-placeholder]"),
-    props.threadId ? "composerHeight:thread" : "composerHeight"
-);
 
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, options);
@@ -959,24 +945,9 @@ const outbound = computed(() => ({
     <section
         class="relative px-4 pt-[0.6rem] pb-3"
         data-slot="chat-composer"
-        :style="{ ...resize.style.value, '--chat-draft-reserve': `${reserve}px` }"
+        :style="{ '--chat-draft-reserve': `${reserve}px` }"
         @keydown.escape.capture="cancelCorrection"
     >
-        <!-- The divider itself, made grabbable: it *is* the border between the transcript and this
-             box, so what is dragged is the line the eye already reads as the edge between the two.
-             `.note-resizer` is the one description of a divider (`@note/ui/base.css`); `--overlay`
-             is the arrangement that lies on an existing edge instead of standing between two boxes. -->
-        <div
-            class="note-resizer note-resizer--horizontal note-resizer--overlay"
-            :data-dragging="resize.dragging.value || undefined"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Resize the message box"
-            data-testid="composer-grip"
-            data-tip="Drag to resize · double-click to reset"
-            @pointerdown="resize.grab"
-            @dblclick="resize.reset"
-        ></div>
         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
 
         <!-- **Inside the reservation**, which is why this wrapper exists at all.
@@ -1030,19 +1001,10 @@ const outbound = computed(() => ({
                     />
                     <!-- Before anybody has engaged: the same box, with nothing behind it. Clicking or
                      tabbing to it is what makes the draft, so a room that was only read stays a room
-                     that was only read.
-
-                     **Including the height while it is being dragged.** `--note-composer-min` is read
-                     by the editor's scroller, and there is no editor here — so dragging the grip on a
-                     room nobody had typed in yet moved the number and nothing on screen. Standing in
-                     for the editor means standing in for its height: what is dragged is the box's
-                     floor (`composer-resize.ts`), here and in the editor alike, until the grip is
-                     double-clicked. Its own default is the fallback; `items-start` rather than
-                     centred because a taller box is a box the text starts at the top of, which is
-                     where the caret will be. -->
+                     that was only read. -->
                     <button
                         v-else
-                        class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:var(--note-composer-min,calc(var(--chat-line)-2px))]"
+                        class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:calc(var(--chat-line)-2px)]"
                         type="button"
                         data-slot="composer-placeholder"
                         :disabled="starting || ctx.permission.value === 'view'"

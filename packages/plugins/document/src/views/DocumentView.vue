@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { blockSource, containerDrop, embedCommands, tableImport } from "../lib/embeds";
 import { registerEditor } from "../lib/editors";
-import { MarkdownView, NoteEditor, documentText } from "@note/editor-document";
+import { MarkdownView, NoteEditor, OutlineFrame, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
@@ -106,6 +106,14 @@ watchEffect(async () => {
             release = opened.onRemoteUpdate(() => {
                 source.value = text.toString();
             });
+        } else if (paned) {
+            // The outline beside the editor reads the headings off the text, local keystrokes
+            // included — which `onRemoteUpdate` is not.
+            const text = documentText(opened.doc);
+            source.value = text.toString();
+            release = opened.doc.subscribe(() => {
+                source.value = text.toString();
+            });
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : "This document could not be opened.";
@@ -119,7 +127,13 @@ watchEffect(async () => {
  * Only in `full`: the other two modes render markdown and have no editor to scroll, so a search hit
  * on an embedded document falls through to opening it, which is what a reader wants anyway.
  */
-const editor = useTemplateRef<{ select(from: number, to: number): boolean }>("editor");
+const editor = useTemplateRef<{
+    select(from: number, to: number): boolean;
+    topAt(position: number): number | undefined;
+}>("editor");
+
+/** Where a heading is, for the outline: the editor's own answer, since most of its lines are not drawn. */
+const locate = editable ? (section: { from: number }) => editor.value?.topAt(section.from) : undefined;
 let unregister: (() => void) | undefined;
 
 watch(editor, (instance) => {
@@ -148,23 +162,26 @@ onBeforeUnmount(() => {
                 a bar nobody should ever see, and a document whose table is drawn off the edge of the
                 pane with no way to reach it is the alternative.
             -->
-            <ScrollArea v-if="paned" class="scroll-area-fill min-h-0 flex-1">
-                <div class="flex min-h-0 flex-1 flex-col" :class="editable ? undefined : 'px-6'">
-                    <NoteEditor
-                        v-if="editable"
-                        ref="editor"
-                        :class="hostClass"
-                        :doc="handle.doc"
-                        :presence="handle.presence"
-                        :embed="embed"
-                        :commands="embedCommands(ctx)"
-                        :extensions="[containerDrop(ctx), blockSource(ctx), tableImport(ctx)]"
-                        placeholder="Write something, or press / for commands"
-                    />
-                    <MarkdownView v-else :source="source" :embed="embed" />
-                </div>
-                <ScrollBar orientation="horizontal" />
-            </ScrollArea>
+            <!-- The outline only in a tab: a `reference` card is too small to hold one. -->
+            <OutlineFrame v-if="paned" :source="ctx.mode === 'full' ? source : ''" :locate="locate">
+                <ScrollArea class="scroll-area-fill min-h-0 flex-1">
+                    <div class="flex min-h-0 flex-1 flex-col" :class="editable ? undefined : 'px-6'">
+                        <NoteEditor
+                            v-if="editable"
+                            ref="editor"
+                            :class="hostClass"
+                            :doc="handle.doc"
+                            :presence="handle.presence"
+                            :embed="embed"
+                            :commands="embedCommands(ctx)"
+                            :extensions="[containerDrop(ctx), blockSource(ctx), tableImport(ctx)]"
+                            placeholder="Write something, or press / for commands"
+                        />
+                        <MarkdownView v-else :source="source" :embed="embed" />
+                    </div>
+                    <ScrollBar orientation="horizontal" />
+                </ScrollArea>
+            </OutlineFrame>
             <!--
                 Embedded, and editable: the same editor without a scroller of its own, because the
                 page around it is already scrolling and a box that scrolls inside a scrolling page is

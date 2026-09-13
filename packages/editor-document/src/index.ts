@@ -10,6 +10,8 @@ import "./style.css";
 
 export { default as NoteEditor } from "./editor/NoteEditor.vue";
 export { default as MarkdownView } from "./render/MarkdownView.vue";
+/** A page's headings beside it, following the scroll — the document's tab and a mirrored wiki page. */
+export { default as OutlineFrame } from "./outline/OutlineFrame.vue";
 /**
  * One container drawn inside something else, outside any markdown — what a mirrored message uses to
  * show the diagram an attachment was exported from. Same component the renderer mounts embeds with,

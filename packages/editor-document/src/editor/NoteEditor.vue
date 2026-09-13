@@ -171,6 +171,22 @@ defineExpose({
     /** The markdown source, for callers that need it without reading the CRDT. */
     source: () => view.value?.state.doc.toString() ?? "",
     /**
+     * Where the line holding a source position starts, in client coordinates — for the page outline.
+     *
+     * From CodeMirror's height map rather than the DOM, because the line is usually not drawn: the
+     * editor virtualises, and the headings of a long document are mostly off screen. A line that has
+     * never been drawn is at its estimated height, which is close enough to say which section is being
+     * read and is corrected the moment it is measured.
+     */
+    topAt: (position: number): number | undefined => {
+        const editor = view.value;
+        if (!editor) {
+            return undefined;
+        }
+        const block = editor.lineBlockAt(Math.max(0, Math.min(position, editor.state.doc.length)));
+        return editor.contentDOM.getBoundingClientRect().top + editor.documentPadding.top + block.top;
+    },
+    /**
      * Puts the selection on a range of the source and scrolls it into the middle of the viewport.
      *
      * For showing somebody a place they asked to be taken to — a search hit (ADR 0059). The caret

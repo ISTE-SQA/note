@@ -4,7 +4,7 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "../components/WikiBody.vue";
 import { editedLabel, isMirrored, pageIndex, readCategoryIds, readPage, wikiUrl } from "../lib/config";
 import { registerFinder } from "../lib/finder";
-import { documentText } from "@note/editor-document";
+import { OutlineFrame, documentText } from "@note/editor-document";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -259,35 +259,38 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
              the wiki, and reading a page is what fetches it. -->
         <p v-else-if="fetching && !source.trim()" :class="note">Fetching this page from the wiki…</p>
         <p v-else-if="!source.trim()" :class="note">This page is empty on the wiki.</p>
-        <ScrollArea v-else class="min-h-0 flex-1">
-            <div ref="bodyEl" class="pb-12">
-                <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
-                <!-- Under the page and lined up with it: the same `note-measured` column the body
+        <!-- The outline only in a tab of its own: an embedded page is a box in somebody else's. -->
+        <OutlineFrame v-else :source="ctx.mode === 'full' ? source : ''">
+            <ScrollArea class="min-h-0 flex-1">
+                <div ref="bodyEl" class="pb-12">
+                    <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
+                    <!-- Under the page and lined up with it: the same `note-measured` column the body
                      is drawn in, because a rule that stops short of the text above it reads as a
                      rule belonging to something else. -->
-                <p
-                    v-if="chips.length > 0"
-                    class="note-measured mt-8 flex flex-wrap gap-[0.35rem] border-t border-border pt-3"
-                >
-                    <template v-for="chip in chips" :key="chip.name">
-                        <!-- A button rather than a styled span when there is somewhere to go, so it is
+                    <p
+                        v-if="chips.length > 0"
+                        class="note-measured mt-8 flex flex-wrap gap-[0.35rem] border-t border-border pt-3"
+                    >
+                        <template v-for="chip in chips" :key="chip.name">
+                            <!-- A button rather than a styled span when there is somewhere to go, so it is
                              reachable by keyboard and announced as the control it is. -->
-                        <button
-                            v-if="chip.containerId"
-                            type="button"
-                            class="cursor-pointer rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground hover:border-foreground/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                            @click="open(chip.containerId)"
-                        >
-                            {{ chip.name }}
-                        </button>
-                        <span
-                            v-else
-                            class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
-                            >{{ chip.name }}</span
-                        >
-                    </template>
-                </p>
-            </div>
-        </ScrollArea>
+                            <button
+                                v-if="chip.containerId"
+                                type="button"
+                                class="cursor-pointer rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground hover:border-foreground/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                                @click="open(chip.containerId)"
+                            >
+                                {{ chip.name }}
+                            </button>
+                            <span
+                                v-else
+                                class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
+                                >{{ chip.name }}</span
+                            >
+                        </template>
+                    </p>
+                </div>
+            </ScrollArea>
+        </OutlineFrame>
     </div>
 </template>

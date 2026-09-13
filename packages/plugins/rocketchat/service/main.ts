@@ -89,7 +89,7 @@ const service = definePluginService({
     logger,
     onReady: async (identity, client) => {
         logger.info(`connected to the platform as ${identity.pluginId}`);
-        const running = (mirror ??= new ChatMirror({ client, logger }));
+        const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));
         // Before the sockets, not after: each connection reconciles its own server as it comes up
         // (ADR 0069), and a pass here as well would be the same listing twice on every start.
         if (realtimeEnabled) {
@@ -104,7 +104,7 @@ const service = definePluginService({
         }
         const container = await client.getContainer(event.containerId).catch(() => undefined);
         if (container?.type === "rocketchat-server") {
-            mirror ??= new ChatMirror({ client, logger });
+            mirror ??= new ChatMirror({ client, logger, firstPages: true });
             await mirror.syncServer(container.id);
             lastFullPass.set(container.id, Date.now());
             // An address or a credential that has just changed is a socket that has to be rebuilt.
@@ -130,17 +130,17 @@ function ensureRealtime(client: typeof service.client): ChatRealtime {
         client,
         logger,
         onRoom: async (serverId, roomId, hints) => {
-            const running = (mirror ??= new ChatMirror({ client, logger }));
+            const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));
             await running.syncOneRoom(serverId, roomId, hints);
         },
         onPresence: async (serverId, username, status) => {
-            const running = (mirror ??= new ChatMirror({ client, logger }));
+            const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));
             await running.applyPresence(serverId, username, status);
         },
         onResumed: async (serverId) => {
             // Everything that happened while the socket was down is gone — DDP has no replay — so a
             // connection begins with the pass it replaces.
-            const running = (mirror ??= new ChatMirror({ client, logger }));
+            const running = (mirror ??= new ChatMirror({ client, logger, firstPages: true }));
             await running.syncServer(serverId);
             lastFullPass.set(serverId, Date.now());
         }
@@ -218,6 +218,36 @@ async function roomContainer(serverId: string, upstreamRoomId: string): Promise<
         }
     }
     return undefined;
+}
+
+/**
+ * How long an action that has already reached RocketChat waits to see itself mirrored.
+ *
+ * The read-back is a courtesy — it is what puts a sent message where it was typed rather than at the
+ * next socket event — and the action has succeeded whether or not it finishes. It queues behind
+ * whatever else is reading this server, which can be a page of history waiting on the rate limiter,
+ * so it is given a few seconds and then left to finish on its own.
+ */
+const echoWaitMs = 5_000;
+
+/**
+ * Reads back the **one room** an action just wrote to.
+ *
+ * It was a pass over the whole account — a `chat.syncMessages` per opened room — so sending one message
+ * in an account with a dozen rooms open was a dozen requests against a limit of ten a minute, and the
+ * 429 that came back failed a send that had already gone out. A failure here is logged and nothing
+ * more, for the same reason.
+ */
+async function echo(serverId: string, room: Container): Promise<void> {
+    const channelId = textAt(room, "channelId");
+    if (!channelId) {
+        return;
+    }
+    mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
+    const reading = mirror.syncOneRoom(serverId, channelId).catch((error: unknown) => {
+        logger.warn(`could not read back what was just written to ${room.title}`, error);
+    });
+    await Promise.race([reading, new Promise((resolve) => setTimeout(resolve, echoWaitMs).unref())]);
 }
 
 /** A file the browser has already put in the platform: an attachment, or a rendered export (D13). */
@@ -399,7 +429,7 @@ const rpc = serveRpc({
                 throw new Error("A message can only be mirrored by room and message id");
             }
             const server = await serverOf(envelope.containerId);
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             const containerId = await mirror.storeOne(server.id, roomId, messageId);
             // Absent means it has gone upstream since the search, or that this account is not in that
             // room. The platform turns both into "no longer available", which is what the person who
@@ -468,8 +498,7 @@ const rpc = serveRpc({
             }
             // Straight back for the message that was just posted, so it appears where it was typed
             // rather than up to a poll interval later.
-            mirror ??= new ChatMirror({ client: service.client, logger });
-            await mirror.syncServer(server.id);
+            await echo(server.id, channel);
             // And *which* container it became, for a caller that wants to point at it afterwards —
             // the calendar's guest list says "Invited at 09:12" and opens the message. Undefined is a
             // fine answer: the send happened either way, and the mirror may simply not have it yet.
@@ -502,7 +531,7 @@ const rpc = serveRpc({
             } finally {
                 await source.close();
             }
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             await mirror.syncServer(server.id);
 
             // The room the mirror has just made (or already had), found by the upstream id it keeps.
@@ -551,7 +580,7 @@ const rpc = serveRpc({
             } finally {
                 await source.close();
             }
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             await mirror.syncServer(server.id);
             return { roomId, containerId: await roomContainer(server.id, roomId) };
         },
@@ -603,7 +632,7 @@ const rpc = serveRpc({
             } finally {
                 await source.close();
             }
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             await mirror.syncServer(server.id);
             return { roomId, containerId: await roomContainer(server.id, roomId) };
         },
@@ -633,8 +662,10 @@ const rpc = serveRpc({
             } finally {
                 await source.close();
             }
-            mirror ??= new ChatMirror({ client: service.client, logger });
-            await mirror.syncServer(server.id);
+            const room = message.parentId ? await service.client.getContainer(message.parentId) : undefined;
+            if (room) {
+                await echo(server.id, room);
+            }
             return { reacted: true };
         },
 
@@ -677,8 +708,9 @@ const rpc = serveRpc({
             }
             // Back at once, so the transcript shows the new text where the old one was rather than at
             // the next poll — the same reason `send` syncs.
-            mirror ??= new ChatMirror({ client: service.client, logger });
-            await mirror.syncServer(server.id);
+            if (room) {
+                await echo(server.id, room);
+            }
             return { edited: true };
         },
 
@@ -695,7 +727,7 @@ const rpc = serveRpc({
                 throw new Error("history must be called on a channel");
             }
             const server = await serverOf(room.id);
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             return mirror.loadHistory(server.id, room.id);
         },
 
@@ -753,7 +785,7 @@ const rpc = serveRpc({
                 return { message: `${room.title} is already being fetched` };
             }
             const server = await serverOf(room.id);
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             const running = mirror;
 
             // No notification at the end of it. Since ADR 0053 nothing puts a line in somebody's
@@ -789,7 +821,7 @@ const rpc = serveRpc({
         /** "Check now", from any of this plugin's views. */
         refresh: async (envelope: PluginRpcEnvelope) => {
             const server = await serverOf(envelope.containerId);
-            mirror ??= new ChatMirror({ client: service.client, logger });
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             await mirror.syncServer(server.id);
             return { refreshed: true, message: "Checked RocketChat for new messages" };
         },
@@ -848,7 +880,7 @@ logger.info(`listening for platform calls on ${port}`);
  * this safe to have: the socket is an optimisation, never the only way news arrives.
  */
 async function tick(): Promise<void> {
-    const running = (mirror ??= new ChatMirror({ client: service.client, logger }));
+    const running = (mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true }));
     if (!realtimeEnabled) {
         await running.syncAll();
         return;

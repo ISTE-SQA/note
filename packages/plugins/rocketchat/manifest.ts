@@ -188,9 +188,9 @@ export const manifest = {
                         type: "integer",
                         title: "Messages per page of history",
                         description:
-                            "How much is fetched when a room is opened, and each time you scroll " +
-                            "further back into it.",
-                        default: 50
+                            "How much is fetched when a room is first mirrored, and each time you " +
+                            "scroll further back into it.",
+                        default: 100
                     }
                 }
             },

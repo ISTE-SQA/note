@@ -238,9 +238,33 @@ export interface MirrorDeps {
     logger: Logger;
     /** Injected so the mirror can be tested against a fake server. */
     connect?: (settings: ReturnType<typeof readSettings>) => ChatSource;
+    /**
+     * Whether a pass also fetches the newest page of every room nobody has opened yet, in the
+     * background, one room at a time. The service turns it on; tests that are about something else
+     * leave it off, so a pass stays the one thing they are measuring.
+     */
+    firstPages?: boolean;
 }
 
+/**
+ * How long a room whose last message has not moved goes without being asked what changed in it.
+ *
+ * Edits and reactions leave a room's last message where it was, so "nothing new was said" is not
+ * "nothing changed". The socket carries both while it is up; this is how long one made while it was
+ * down can go unseen.
+ */
+const rereadQuietRoomMs = 60 * 60_000;
+
 export class ChatMirror {
+    /**
+     * Which rooms a pass has read, and what their last message was when it did.
+     *
+     * In memory, not on the container: writing it there would be a revision per room per pass on a
+     * container this service listens to. A restarted service simply reads every room once.
+     */
+    private readonly lastRead = new Map<string, { lastAt: string | undefined; at: number }>();
+    /** Rooms whose first page is already queued, so two passes do not queue it twice. */
+    private readonly queued = new Set<string>();
     /** One pass per server at a time; see the mail mirror, where the overlapping-pass bug was found. */
     private readonly running = new Map<string, Promise<void>>();
     /**
@@ -473,15 +497,38 @@ export class ChatMirror {
 
             /** Everybody who said something in this pass, so their faces can be fetched once at the end. */
             const speakers = new Set<string>();
+            const listed: { room: ChatRoom; container: Container }[] = [];
+            // Every room's row first, and its messages after. The row carries what the rail sorts by,
+            // and it used to be written room by room between message reads — so one room's read
+            // failing ended the pass there, and every room after it kept a stale `lastAt` and sat in
+            // the wrong place in the rail until some later pass happened to get further.
             for (const room of rooms) {
                 const section = await this.ensureSection(serverId, groupOf(room), sections);
-                const container = await this.ensureRoom(room, section, existing.get(room.id));
-                await this.syncRoom(source, room, container, settings.recent, speakers, server);
+                listed.push({ room, container: await this.ensureRoom(room, section, existing.get(room.id)) });
                 // The other side of a direct message, whether or not they have said anything that is
                 // mirrored: the rail draws their face and their status, and both come from here.
                 for (const member of room.kind === "d" ? (room.members ?? []) : []) {
                     speakers.add(member);
                 }
+            }
+            for (const { room, container } of listed) {
+                if (!this.worthReading(room, container)) {
+                    continue;
+                }
+                try {
+                    await this.syncRoom(source, room, container, settings.recent, speakers, server);
+                } catch (error) {
+                    // One room refusing — a 429 that outlasted its retries, a room this account was
+                    // just removed from — is that room's problem. Its mark has not moved, so the next
+                    // pass asks the same question again.
+                    this.deps.logger.warn(`could not read new messages in ${room.name}`, error);
+                }
+            }
+            if (this.deps.firstPages) {
+                this.queueFirstPages(
+                    serverId,
+                    listed.map((entry) => entry.container)
+                );
             }
 
             // Asked of the session rather than read off the config: a token account has no username
@@ -704,6 +751,62 @@ export class ChatMirror {
             await this.deps.client.updateContainer(container.id, {
                 config: { ...configOf(container), lastSync: history.mark }
             });
+        }
+        this.lastRead.set(container.id, { lastAt: room.lastAt, at: Date.now() });
+    }
+
+    /**
+     * Whether a pass should ask a room what has changed in it.
+     *
+     * Not when the listing says its last message is the one it was the last time this service read it,
+     * and that was recently. That is most rooms on most passes, and asking each of them anyway was a
+     * `chat.syncMessages` per opened room per pass against a limit of ten a minute. A room nobody has
+     * opened is not read here at all; see {@link queueFirstPages}.
+     */
+    private worthReading(room: ChatRoom, container: Container): boolean {
+        if (!textAt(container, "lastSync")) {
+            return false;
+        }
+        const last = this.lastRead.get(container.id);
+        return !last || last.lastAt !== room.lastAt || Date.now() - last.at >= rereadQuietRoomMs;
+    }
+
+    /**
+     * The newest page of every room that has none yet, queued behind the pass (§7.7, ADR 0154).
+     *
+     * One room per turn of the queue rather than one job for all of them, so a reader opening a room or
+     * sending a message waits for one page and not for forty. Newest room first, because that is the
+     * order a person looks at them in. A room somebody opened in the meantime already has its page, and
+     * is left alone: fetching "the first page" of a room with a cursor would fetch an older one.
+     */
+    private queueFirstPages(serverId: string, rooms: Container[]): void {
+        const waiting = rooms
+            .filter((room) => !textAt(room, "lastSync") && !this.queued.has(room.id))
+            .sort((left, right) => (textAt(right, "lastAt") ?? "").localeCompare(textAt(left, "lastAt") ?? ""));
+        for (const room of waiting) {
+            this.queued.add(room.id);
+            void this.serialize(serverId, async () => {
+                const current = await this.deps.client.getContainer(room.id).catch(() => undefined);
+                if (!current || textAt(current, "lastSync")) {
+                    return;
+                }
+                await this.readHistory(serverId, room.id);
+            })
+                .catch((error: unknown) => {
+                    this.deps.logger.warn(`could not fetch the first page of ${room.title}`, error);
+                })
+                .finally(() => this.queued.delete(room.id));
+        }
+    }
+
+    /** Resolves once nothing is queued for this server — including work queued while waiting. */
+    async idle(serverId: string): Promise<void> {
+        for (;;) {
+            const tail = this.chain.get(serverId);
+            await tail;
+            if (this.chain.get(serverId) === tail) {
+                return;
+            }
         }
     }
 
@@ -942,10 +1045,12 @@ export class ChatMirror {
             await this.deps.client.updateContainer(container.id, { config: patch });
 
             const avatars = await this.syncAvatars(source, server, speakers);
-            // The same question as on a sync pass, and asked of the same session: reading a room is
-            // where most people first appear, so it is also where "you" is first written on one.
+            // Asked of the same session as a pass: reading a room is where most people first appear, so
+            // it is also where "you" is first written on one. Only people not here yet — every room
+            // gets a page now, and a `users.info` per speaker per page is the rate limit spent on
+            // statuses the next pass refreshes anyway.
             const self = await source.whoami().catch(() => settings.username);
-            await this.syncPeople(source, server, speakers, avatars, self);
+            await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: true });
             return { added, reachedStart, oldest };
         } finally {
             await source.close();
@@ -1224,7 +1329,17 @@ export class ChatMirror {
         // `users.info` is one request per person, so a caller that runs on every incoming message
         // asks only about the ones it has never seen; a scheduled pass asks about everybody, which is
         // what keeps a status from going stale.
-        const asking = options.onlyNew ? [...wanted].filter((username) => !existing.has(username)) : [...wanted];
+        // "New" includes somebody whose face has only just been fetched: a person made before their
+        // avatar was known would otherwise carry no picture until a full pass rewrote them.
+        const asking = options.onlyNew
+            ? [...wanted].filter((username) => {
+                  const person = existing.get(username);
+                  return (
+                      !person ||
+                      (avatars[username] !== undefined && textAt(person, "avatarBlobId") !== avatars[username])
+                  );
+              })
+            : [...wanted];
         if (asking.length === 0) {
             return;
         }

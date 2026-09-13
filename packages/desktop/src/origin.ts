@@ -225,6 +225,19 @@ const probeWhenOfflineMs = 7_000;
 const probePath = "/api/health";
 
 /**
+ * And the deadline for asking a plugin's service to do something (`POST /api/plugins/:id/rpc`).
+ *
+ * The platform does not answer one of these until the service has finished, and a service's work is
+ * somebody else's server: a page of a chat room's history is a hundred messages written one by one,
+ * behind that chat server's rate limiter. So a healthy server routinely says nothing for longer than
+ * {@link firstByteMs}, and treating that silence as absence told somebody reading a slow room that they
+ * were offline. Just over the platform's own two-minute wait for a service (`registry.ts`), so that the
+ * platform's error is what arrives rather than this proxy's guess.
+ */
+const pluginRpcMs = 130_000;
+const pluginRpcPath = /^\/api\/plugins\/[^/]+\/rpc$/;
+
+/**
  * How long a session stays usable with no server to prove it against (ADR 0045).
  *
  * The number is the whole of the decision, so here is the reasoning. Online, this app signs itself
@@ -1540,7 +1553,10 @@ export class LocalOrigin {
         if (url.pathname === probePath) {
             return this.impatient() ? probeWhenOfflineMs : probeMs;
         }
-        return this.impatient() ? firstByteAfterFailureMs : firstByteMs;
+        if (this.impatient()) {
+            return firstByteAfterFailureMs;
+        }
+        return pluginRpcPath.test(url.pathname) ? pluginRpcMs : firstByteMs;
     }
 
     /** When the server last answered this proxy, and when it last could not be reached. */

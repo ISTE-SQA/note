@@ -192,3 +192,4 @@ Nothing outstanding.
 | [0150](0150-the-gateway-was-fixed-so-the-retry-goes.md)                    | The gateway was fixed, so the retry goes                                                                 | accepted   |
 | [0151](0151-a-notification-reaches-the-operating-system.md)                | A notification reaches the operating system                                                              | accepted   |
 | [0152](0152-a-plugins-version-is-its-build.md)                             | A plugin's version is its build, and nobody asks for an upgrade                                          | accepted   |
+| [0154](0154-every-room-gets-its-newest-page.md)                            | Every room gets its newest page, behind the chat server's rate limiter                                   | accepted   |

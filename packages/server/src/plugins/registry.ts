@@ -36,11 +36,15 @@ import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } f
 const manifestMaxBytes = 512 * 1024;
 const manifestTimeoutMs = 10_000;
 /**
- * How long the platform waits for a plugin service to carry out an action. Ten seconds is generous for
- * an SMTP send and short enough that a hung service surfaces as an error rather than as a browser
- * request that never returns.
+ * How long the platform waits for a plugin service to carry out an action.
+ *
+ * It was ten seconds, which is generous for an SMTP send and far too short for fetching a page of
+ * somebody else's chat: a hundred messages, each a container and a body, plus the attachments, behind
+ * whatever the upstream's rate limiter makes the service wait for. The action finished and the reply
+ * went nowhere, because the platform had already answered 500. Two minutes still surfaces a hung service
+ * as an error, and matches the longest upstream call a service makes (an upload).
  */
-const rpcTimeoutMs = 10_000;
+const rpcTimeoutMs = 120_000;
 
 /**
  * Service tokens live in their own namespace so that a bearer header can be routed to the right

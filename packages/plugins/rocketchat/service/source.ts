@@ -394,7 +394,7 @@ export function missingCredential(settings: ChatAccountSettings): string | undef
 /** Reads a server container's `config` plus its secrets into settings, applying the defaults. */
 export function readSettings(config: Record<string, unknown>, secrets: Record<string, string>): ChatAccountSettings {
     const text = (key: string): string => (typeof config[key] === "string" ? config[key] : "");
-    const recent = typeof config.recent === "number" ? config.recent : 50;
+    const recent = typeof config.recent === "number" ? config.recent : 100;
     return {
         // A trailing slash turns every request path into a double slash, which RocketChat answers
         // with a redirect the fetch refuses to follow.

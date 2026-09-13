@@ -2,6 +2,21 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-13, RocketChat: rate limits, a page for every room, and slow RPCs not read as offline (ADR 0154).**
+
+- **The REST client waits out RocketChat's limiter** (10 calls/min per endpoint by default) instead of
+  throwing on 429. A pass writes every room's row first, skips a room whose last message has not moved
+  (in memory, up to an hour), and a room that fails is logged and skipped. `send`/`edit`/`react` read
+  back only their own room, for at most 5 s, and never fail the action.
+- **Every room gets its newest 100 messages in the background**, newest room first (`firstPages`).
+  Default page size is 100. §7.7 amended.
+- **Plugin RPC waits 120 s on the platform** (was 10 s) and **130 s in the desktop proxy** before it
+  counts as the server being gone. **The desktop half reaches installed apps only with the next
+  installer** — it has not been built or published.
+- **Not verified live against a busy account.** The dev RocketChat has too few rooms to reach the limit;
+  the behaviour is covered by `test/ratelimit.test.ts` and new cases in `test/mirror.test.ts`. An
+  account whose rooms were stale reorders on the next full pass (at most 15 min with the socket up).
+
 **2026-09-13, calendar: `.ics` import, event priority, and "Before an event" reminders (ADR 0153).**
 
 - **Import.** The calendar toolbar has an **Import** button (`lib/import.ts`). It is repeatable: events

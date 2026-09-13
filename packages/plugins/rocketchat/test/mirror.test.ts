@@ -843,6 +843,99 @@ describe("mirroring a chat server", () => {
 
         expect((await open(platform, mirror, server)).reachedStart).toBe(true);
     });
+
+    /**
+     * ADR 0154. A 429 in one room used to end the pass there, so every room listed after it kept the
+     * `lastAt` it had — and the rail, which sorts by it, stayed wrong for as long as the limit bit.
+     */
+    it("reads the rest of the rooms, and moves every room's last message, when one room refuses", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const busy: ChatRoom = { ...GENERAL, id: "BUSY", name: "busy" };
+        const quiet: ChatRoom = { ...GENERAL, id: "QUIET", name: "quiet" };
+        const fake = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")], [busy, quiet]);
+        const readRooms: string[] = [];
+        const source: ChatSource = {
+            ...fake.source,
+            fetchSince: async (room, limit, since) => {
+                if (since && room.id === "BUSY") {
+                    throw new Error("RocketChat answered 429 for chat.syncMessages");
+                }
+                if (since) {
+                    readRooms.push(room.id);
+                }
+                return fake.source.fetchSince(room, limit, since);
+            }
+        };
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server, "busy");
+        await open(platform, mirror, server, "quiet");
+
+        busy.lastAt = "2026-08-02T09:00:00.000Z";
+        quiet.lastAt = "2026-08-02T10:00:00.000Z";
+        await expect(mirror.syncServer(server.id)).resolves.toBeUndefined();
+
+        expect(readRooms).toEqual(["QUIET"]);
+        const lastAt = (title: string) =>
+            (ofType(platform, "rocketchat-channel").find((room) => room.title === title)!.config as { lastAt?: string })
+                .lastAt;
+        expect(lastAt("busy")).toBe("2026-08-02T09:00:00.000Z");
+        expect(lastAt("quiet")).toBe("2026-08-02T10:00:00.000Z");
+    });
+
+    it("does not ask a room what changed while its last message has not moved", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const room: ChatRoom = { ...GENERAL };
+        const { source, asked } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")], [room]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        await mirror.syncServer(server.id);
+        await mirror.syncServer(server.id);
+        expect(asked).toEqual([undefined, "2026-08-01T10:00:00.000Z"]);
+
+        room.lastAt = "2026-08-01T11:00:00.000Z";
+        await mirror.syncServer(server.id);
+        expect(asked).toEqual([undefined, "2026-08-01T10:00:00.000Z", "2026-08-01T10:00:00.000Z"]);
+    });
+
+    it("fetches the newest page of every room nobody has opened, newest room first, when asked to", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const older: ChatRoom = { ...GENERAL, id: "OLDER", name: "older", lastAt: "2026-08-01T08:00:00.000Z" };
+        const newer: ChatRoom = { ...GENERAL, id: "NEWER", name: "newer", lastAt: "2026-08-01T12:00:00.000Z" };
+        const fake = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")], [older, newer]);
+        const order: string[] = [];
+        const source: ChatSource = {
+            ...fake.source,
+            fetchSince: async (room, limit, since) => {
+                if (!since) {
+                    order.push(room.id);
+                }
+                return fake.source.fetchSince(room, limit, since);
+            }
+        };
+        const mirror = new ChatMirror({
+            client: platform.client,
+            logger: silent,
+            connect: () => source,
+            firstPages: true
+        });
+
+        await mirror.syncServer(server.id);
+        // A second pass while the first pages are still queued must not queue them again.
+        await mirror.syncServer(server.id);
+        await mirror.idle(server.id);
+
+        expect(order).toEqual(["NEWER", "OLDER"]);
+        for (const room of ofType(platform, "rocketchat-channel")) {
+            expect((room.config as { lastSync?: string }).lastSync).toBe("2026-08-01T10:00:00.000Z");
+        }
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(2);
+    });
 });
 
 /**

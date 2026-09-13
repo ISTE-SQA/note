@@ -90,7 +90,7 @@ describe("the realtime socket", () => {
         expect(socketUrl("https://chat.example.com/")).toBe("wss://chat.example.com/websocket");
     });
 
-    it("says what RocketChat's own clients say: connect, resume, three subscriptions", async () => {
+    it("says what RocketChat's own clients say: connect, resume, four subscriptions", async () => {
         const { wire, connection, resumed } = await connected();
 
         expect(wire.sent[0]).toMatchObject({ msg: "connect", version: "1", support: ["1"] });
@@ -101,7 +101,15 @@ describe("the realtime socket", () => {
         expect(subs.map((frame) => frame.params)).toEqual([
             ["__my_messages__", false],
             ["u1/subscriptions-changed", false],
-            ["u1/rooms-changed", false]
+            ["u1/rooms-changed", false],
+            ["user-status", false]
+        ]);
+        expect(subs[3]).toMatchObject({ name: "stream-notify-logged" });
+        // A signed-in socket counts as the person being there. Nobody has said they are, so the
+        // first thing after the login is that they are not.
+        expect(wire.sent.filter((frame) => frame.msg === "method").map((frame) => frame.method)).toEqual([
+            "login",
+            "UserPresence:away"
         ]);
         // One subscription for every room this account is in, which is what makes a busy account
         // cost one socket rather than ninety.
@@ -126,7 +134,65 @@ describe("the realtime socket", () => {
             }
         });
 
-        expect(events).toEqual([{ kind: "message", roomId: "GENERAL" }]);
+        // When it was posted travels with it, converted out of EJSON: the rail sorts rooms by it.
+        expect(events).toEqual([{ kind: "message", roomId: "GENERAL", at: "2026-08-25T23:26:52.166Z" }]);
+        connection.stop();
+    });
+
+    it("carries a room's last message off the rooms stream", async () => {
+        const { wire, connection, events } = await connected();
+
+        wire.deliver({
+            msg: "changed",
+            collection: "stream-notify-user",
+            fields: {
+                eventName: "u1/rooms-changed",
+                args: ["updated", { _id: "GENERAL", name: "general", lm: { $date: 1787700412166 } }]
+            }
+        });
+
+        expect(events).toEqual([{ kind: "room", roomId: "GENERAL", at: "2026-08-25T23:26:52.166Z" }]);
+        connection.stop();
+    });
+
+    it("turns a status frame into a person and a word", async () => {
+        const { wire, connection, events } = await connected();
+
+        for (const [username, code] of [
+            ["anna", 1],
+            ["ben", 2],
+            ["chris", 3],
+            ["dora", 0],
+            ["eve", 7]
+        ] as const) {
+            wire.deliver({
+                msg: "changed",
+                collection: "stream-notify-logged",
+                fields: { eventName: "user-status", args: [["uid", username, code, "", username, []]] }
+            });
+        }
+
+        expect(events).toEqual([
+            { kind: "presence", username: "anna", status: "online" },
+            { kind: "presence", username: "ben", status: "away" },
+            { kind: "presence", username: "chris", status: "busy" },
+            { kind: "presence", username: "dora", status: "offline" },
+            // A number this client does not know is not a word to show anybody.
+            { kind: "presence", username: "eve", status: "offline" }
+        ]);
+        connection.stop();
+    });
+
+    it("says a change of presence at once, and only a change", async () => {
+        const { wire, connection } = await connected();
+        const methods = (): unknown[] =>
+            wire.sent.filter((frame) => frame.msg === "method").map((frame) => frame.method);
+
+        connection.setPresence("online");
+        connection.setPresence("online");
+        connection.setPresence("away");
+
+        expect(methods()).toEqual(["login", "UserPresence:away", "UserPresence:online", "UserPresence:away"]);
         connection.stop();
     });
 

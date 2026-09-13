@@ -1,6 +1,7 @@
 import { sameConfig } from "@note/plugin-sdk-server";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
+import type { RoomHints } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/lib/outbound.js";
 import { embedQuotes } from "../src/lib/quote.js";
@@ -189,10 +190,10 @@ export function roomOf(container: Container): ChatRoom {
         parentRoomId: textAt(container, "parentRoomId"),
         topic: textAt(container, "topic") ?? "",
         unread: typeof config.unread === "number" ? config.unread : 0,
-        // Not mirrored onto the container: it changes on every message and would be a revision, and a
-        // write that wakes every browser watching the tree, for a number only an upstream search sorts
-        // by. It is read from the listing where it is needed, and is honestly unknown here.
-        lastAt: undefined
+        // Mirrored since the rail began sorting by it. It changes once per message, which is also
+        // when the room gains a child and its unread count moves, so the revision it costs arrives
+        // alongside two the room was already paying for.
+        lastAt: textAt(container, "lastAt")
     };
 }
 
@@ -297,11 +298,11 @@ export class ChatMirror {
      * A room with no container is the one event that costs a whole pass. Which section it belongs
      * under, what it is called and whether it is a discussion are things only a listing knows.
      */
-    async syncOneRoom(serverId: string, roomId: string, hints: { unread?: number } = {}): Promise<void> {
+    async syncOneRoom(serverId: string, roomId: string, hints: RoomHints = {}): Promise<void> {
         return this.serialize(serverId, () => this.readOneRoom(serverId, roomId, hints));
     }
 
-    private async readOneRoom(serverId: string, roomId: string, hints: { unread?: number }): Promise<void> {
+    private async readOneRoom(serverId: string, roomId: string, hints: RoomHints): Promise<void> {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
@@ -314,7 +315,7 @@ export class ChatMirror {
             return;
         }
 
-        const container = await this.applyUnread(room, hints.unread);
+        const container = await this.applyHints(room, hints);
         if (!textAt(container, "lastSync")) {
             // Nobody has opened this room, so there is no window to extend — §7.7's rule, and it holds
             // however the news arrived. The unread count above is the whole of what a room like this
@@ -338,18 +339,86 @@ export class ChatMirror {
     }
 
     /**
-     * The unread count an event carried, written straight through.
+     * The unread count and the time of the newest message an event carried, written straight through.
      *
-     * The only fact realtime writes without asking upstream first, and it is free: the count is in the
-     * frame. Guarded, because this is a container the service also listens to — an update per event
-     * for a number that has not moved is the self-triggering loop the wiki mirror was caught in.
+     * The only facts realtime writes without asking upstream first, and they are free: both are in the
+     * frame. The time is written for rooms nobody has opened too, because the rail sorts every room by
+     * it and an unopened room is exactly the one that would otherwise sit where it was.
+     *
+     * Guarded, because this is a container the service also listens to — an update per event for a
+     * number that has not moved is the self-triggering loop the wiki mirror was caught in. The time
+     * only ever moves forward: an edit to last week's message arrives with last week's stamp.
      */
-    private async applyUnread(room: Container, unread: number | undefined): Promise<Container> {
+    private async applyHints(room: Container, hints: RoomHints): Promise<Container> {
         const config = configOf(room);
-        if (unread === undefined || config.unread === unread) {
+        const patch: Record<string, unknown> = {};
+        if (hints.unread !== undefined && config.unread !== hints.unread) {
+            patch.unread = hints.unread;
+        }
+        const known = typeof config.lastAt === "string" ? config.lastAt : "";
+        if (hints.lastAt && hints.lastAt > known) {
+            patch.lastAt = hints.lastAt;
+        }
+        if (Object.keys(patch).length === 0) {
             return room;
         }
-        return this.deps.client.updateContainer(room.id, { config: { ...config, unread } });
+        return this.deps.client.updateContainer(room.id, { config: { ...config, ...patch } });
+    }
+
+    /**
+     * Somebody's status, as the server just announced it (`user-status`, ADR 0069's socket).
+     *
+     * Only for a person already in the people folder. The stream carries every account on the server,
+     * and a company's RocketChat is thousands of people this account has never spoken to — making a
+     * container for each would be mirroring a directory nobody asked for.
+     */
+    async applyPresence(serverId: string, username: string, status: string): Promise<void> {
+        const personId = await this.personId(serverId, username);
+        if (!personId) {
+            return;
+        }
+        const person = await this.deps.client.getContainer(personId).catch(() => undefined);
+        if (!person) {
+            this.people.delete(serverId);
+            return;
+        }
+        const config = configOf(person);
+        if (config.status === status) {
+            return;
+        }
+        await this.deps.client.updateContainer(person.id, { config: { ...config, status } });
+    }
+
+    /** `serverId → username → person container`, and when it was read. */
+    private readonly people = new Map<string, { at: number; ids: Map<string, string> }>();
+
+    /**
+     * Which container a handle is, from a listing kept for a minute.
+     *
+     * A miss re-reads the folder only once the listing is a minute old: on a big server almost every
+     * status change is somebody who is not in it, and a listing per miss would be a request per
+     * stranger per status change.
+     */
+    private async personId(serverId: string, username: string): Promise<string | undefined> {
+        const cached = this.people.get(serverId);
+        const found = cached?.ids.get(username);
+        if (found || (cached && Date.now() - cached.at < 60_000)) {
+            return found;
+        }
+        const ids = new Map<string, string>();
+        for await (const child of this.deps.client.iterateChildren(serverId)) {
+            if (child.type !== "rocketchat-people") {
+                continue;
+            }
+            for await (const person of this.deps.client.iterateChildren(child.id)) {
+                const handle = textAt(person, "username");
+                if (handle) {
+                    ids.set(handle, person.id);
+                }
+            }
+        }
+        this.people.set(serverId, { at: Date.now(), ids });
+        return ids.get(username);
     }
 
     async syncServer(serverId: string): Promise<void> {
@@ -408,6 +477,11 @@ export class ChatMirror {
                 const section = await this.ensureSection(serverId, groupOf(room), sections);
                 const container = await this.ensureRoom(room, section, existing.get(room.id));
                 await this.syncRoom(source, room, container, settings.recent, speakers, server);
+                // The other side of a direct message, whether or not they have said anything that is
+                // mirrored: the rail draws their face and their status, and both come from here.
+                for (const member of room.kind === "d" ? (room.members ?? []) : []) {
+                    speakers.add(member);
+                }
             }
 
             // Asked of the session rather than read off the config: a token account has no username
@@ -516,7 +590,13 @@ export class ChatMirror {
             group: groupOf(room),
             ...(room.parentRoomId ? { parentRoomId: room.parentRoomId } : {}),
             ...(room.topic ? { topic: room.topic } : {}),
-            unread: room.unread
+            unread: room.unread,
+            // What the rail sorts by, and — for a direct message — whose face and how many people it
+            // draws (`src/lib/rooms.ts`, `RoomFace.vue`). A realtime hint may have written a newer
+            // time since this listing was read; the next listing agrees with it.
+            ...(room.lastAt ? { lastAt: room.lastAt } : {}),
+            ...(room.kind === "d" && room.members?.length ? { members: room.members } : {}),
+            ...(room.memberCount ? { memberCount: room.memberCount } : {})
         };
         if (!existing) {
             return this.deps.client.createContainer({

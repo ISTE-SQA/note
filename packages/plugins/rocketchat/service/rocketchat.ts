@@ -60,12 +60,19 @@ interface RawSubscription {
     open?: boolean;
     /** When the last message in the room was posted. RocketChat's own sidebar sorts by it. */
     lm?: string;
+    /** When this account joined the room, which is the last thing that happened in one nobody has spoken in. */
+    ts?: string;
     _updatedAt?: string;
 }
 
 interface RawRoom {
     _id: string;
     topic?: string;
+    /** The room's last message. Subscriptions carry it only sometimes; the room always does. */
+    lm?: string;
+    /** The handles in a direct message, this account's among them. Absent or empty for a channel. */
+    usernames?: string[];
+    usersCount?: number;
 }
 
 interface RawMessage {
@@ -240,27 +247,35 @@ export class RocketChatSource implements ChatSource {
     async listRooms(): Promise<ChatRoom[]> {
         const [subscriptions, rooms] = await Promise.all([
             this.call<{ update?: RawSubscription[] }>("subscriptions.get"),
-            // Topics only. A failure here costs a subtitle, so it is not worth failing the pass for.
+            // Topics, the last message and who is in a direct message. A failure here costs a subtitle,
+            // an order and some faces, so it is not worth failing the pass for.
             this.call<{ update?: RawRoom[] }>("rooms.get").catch(() => ({}) as { update?: RawRoom[] })
         ]);
-        const topics = new Map((rooms.update ?? []).map((room) => [room._id, room.topic ?? ""]));
+        const byId = new Map((rooms.update ?? []).map((room) => [room._id, room]));
 
         return (
             (subscriptions.update ?? [])
                 // A conversation the user has closed is not on their sidebar, and mirroring it would put
                 // it back — in the tree, where they cannot close it again.
                 .filter((subscription) => subscription.open !== false)
-                .map((subscription) => ({
-                    id: subscription.rid,
-                    name: subscription.fname || subscription.name || subscription.rid,
-                    kind: subscription.t ?? "c",
-                    parentRoomId: subscription.prid,
-                    topic: topics.get(subscription.rid) ?? "",
-                    unread: typeof subscription.unread === "number" ? subscription.unread : 0,
-                    // `_updatedAt` as the fallback: a room whose only event is somebody joining has no
-                    // `lm`, and reading that as "never" would sort it below rooms that are deader.
-                    lastAt: subscription.lm ?? subscription._updatedAt
-                }))
+                .map((subscription) => {
+                    const room = byId.get(subscription.rid);
+                    return {
+                        id: subscription.rid,
+                        name: subscription.fname || subscription.name || subscription.rid,
+                        kind: subscription.t ?? "c",
+                        parentRoomId: subscription.prid,
+                        topic: room?.topic ?? "",
+                        unread: typeof subscription.unread === "number" ? subscription.unread : 0,
+                        // The room's `lm` first: a subscription carries one only sometimes. Then when this
+                        // account joined, for a room nobody has spoken in — reading that as "never" would
+                        // sort it below rooms that are deader. Not the subscription's `_updatedAt`, which
+                        // moves every time the room is *read* and would reorder the rail on a click.
+                        lastAt: room?.lm ?? subscription.lm ?? subscription.ts ?? subscription._updatedAt,
+                        ...(subscription.t === "d" && room?.usernames?.length ? { members: room.usernames } : {}),
+                        ...(typeof room?.usersCount === "number" ? { memberCount: room.usersCount } : {})
+                    };
+                })
         );
     }
 

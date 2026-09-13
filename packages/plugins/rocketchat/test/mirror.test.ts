@@ -372,6 +372,92 @@ describe("mirroring a chat server", () => {
         expect((rooms.get("Nik")!.config as { unread: number }).unread).toBe(3);
     });
 
+    it("keeps what the rail sorts and draws by: the last message, and who is in a direct message", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource(
+            [],
+            [
+                { ...GENERAL, memberCount: 5 },
+                {
+                    id: "D1",
+                    name: "Ben Okafor",
+                    kind: "d",
+                    parentRoomId: undefined,
+                    topic: "",
+                    unread: 0,
+                    lastAt: "2026-08-02T09:00:00.000Z",
+                    members: ["anna", "ben"],
+                    memberCount: 2
+                },
+                {
+                    id: "D2",
+                    name: "Ben Okafor, Chris Lindqvist",
+                    kind: "d",
+                    parentRoomId: undefined,
+                    topic: "",
+                    unread: 0,
+                    lastAt: undefined,
+                    members: ["anna", "ben", "chris"],
+                    memberCount: 3
+                }
+            ]
+        );
+
+        await mirrorFor(platform, source).syncServer(server.id);
+
+        const rooms = new Map(ofType(platform, "rocketchat-channel").map((room) => [room.title, room.config]));
+        expect(rooms.get("general")).toMatchObject({ lastAt: "2026-08-01T10:00:00.000Z", memberCount: 5 });
+        expect(rooms.get("general")).not.toHaveProperty("members");
+        expect(rooms.get("Ben Okafor")).toMatchObject({
+            lastAt: "2026-08-02T09:00:00.000Z",
+            members: ["anna", "ben"],
+            memberCount: 2
+        });
+        expect(rooms.get("Ben Okafor, Chris Lindqvist")).toMatchObject({ members: ["anna", "ben", "chris"] });
+        expect(rooms.get("Ben Okafor, Chris Lindqvist")).not.toHaveProperty("lastAt");
+        // Somebody this account has only ever had a direct message with, and never heard from in a
+        // room, is still somebody whose face and status the rail draws.
+        const people = ofType(platform, "rocketchat-user").map(
+            (person) => (person.config as { username: string }).username
+        );
+        expect(people).toEqual(expect.arrayContaining(["ben", "chris"]));
+    });
+
+    it("moves a room's last message forward on a realtime hint, and never back", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const lastAt = (): unknown => (ofType(platform, "rocketchat-channel")[0]!.config as { lastAt?: string }).lastAt;
+
+        await mirror.syncOneRoom(server.id, "GENERAL", { lastAt: "2026-08-03T08:00:00.000Z" });
+        expect(lastAt()).toBe("2026-08-03T08:00:00.000Z");
+
+        // An edit to an old message arrives with the old message's time.
+        await mirror.syncOneRoom(server.id, "GENERAL", { lastAt: "2026-07-01T08:00:00.000Z" });
+        expect(lastAt()).toBe("2026-08-03T08:00:00.000Z");
+    });
+
+    it("writes a status the socket announced onto the person, and ignores a stranger", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const anna = (): Container =>
+            ofType(platform, "rocketchat-user").find((person) => person.config?.username === "anna")!;
+        expect(anna().config).toMatchObject({ status: "online" });
+        const people = ofType(platform, "rocketchat-user").length;
+
+        await mirror.applyPresence(server.id, "anna", "away");
+        await mirror.applyPresence(server.id, "somebody-else", "online");
+
+        expect(anna().config).toMatchObject({ status: "away" });
+        expect(ofType(platform, "rocketchat-user")).toHaveLength(people);
+    });
+
     it("moves a room mirrored before the sections existed, rather than making a second one", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);

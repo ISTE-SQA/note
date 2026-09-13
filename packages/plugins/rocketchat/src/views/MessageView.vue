@@ -2,7 +2,7 @@
 import MessageBody from "../components/MessageBody.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
 import ReactionMark from "../components/ReactionMark.vue";
-import { fullLabel, readAvatars, readMessage, speakerName } from "../lib/config";
+import { fullLabel, readAvatars, readMessage, speakerName, stampLabel } from "../lib/config";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -66,10 +66,23 @@ onMounted(async () => {
             </span>
         </div>
         <div class="min-w-0 flex-1">
-            <p class="mt-1 flex items-baseline gap-[0.4rem]">
-                <span class="font-semibold">{{ speakerName(info) }}</span>
-                <span v-if="info.username" class="text-[0.75rem] text-muted-foreground">&#64;{{ info.username }}</span>
-                <span class="text-[0.75rem] text-muted-foreground tabular-nums">{{ fullLabel(info.at) }}</span>
+            <!--
+                `flex-wrap`, and nothing inside it breaks. A quote is often a card a third of a message
+                wide, and this line used to be one row that could not wrap as a whole — so each piece
+                wrapped *inside itself* instead: the date on one line and "7:35:49 PM" under it, "in" above
+                the room's name, with half the card empty to the right. Now a piece that does not fit
+                moves down whole, and the stamp is the short one a chat uses (the full one is its tip).
+            -->
+            <p class="mt-1 flex flex-wrap items-baseline gap-x-[0.4rem]">
+                <span class="font-semibold whitespace-nowrap">{{ speakerName(info) }}</span>
+                <span v-if="info.username" class="text-[0.75rem] whitespace-nowrap text-muted-foreground"
+                    >&#64;{{ info.username }}</span
+                >
+                <span
+                    class="text-[0.75rem] whitespace-nowrap text-muted-foreground tabular-nums"
+                    :data-tip="fullLabel(info.at)"
+                    >{{ stampLabel(info.at) }}</span
+                >
                 <!--
                     No top margin, unlike the same button under a transcript row, and that is the
                     whole of a real report: "the profile picture alignment is a bit different in the
@@ -81,7 +94,7 @@ onMounted(async () => {
                 -->
                 <button
                     v-if="room"
-                    class="inline-flex cursor-pointer items-center gap-[0.3rem] rounded-md border-0 bg-none px-[0.4rem] py-[0.1rem] text-[0.8125rem] text-primary hover:bg-accent"
+                    class="inline-flex cursor-pointer items-center gap-[0.3rem] rounded-md border-0 bg-none px-[0.4rem] py-[0.1rem] text-[0.8125rem] whitespace-nowrap text-primary hover:bg-accent"
                     type="button"
                     :data-tip="`Open ${room.title}`"
                     @click="ctx.ui.open(room!.id)"

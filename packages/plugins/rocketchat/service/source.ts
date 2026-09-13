@@ -26,14 +26,24 @@ export interface ChatRoom {
     /** How many messages this account has not read. What the rail's badge shows. */
     unread: number;
     /**
-     * When something was last said here, as the subscription reports it. Undefined for a room nobody
-     * has spoken in.
+     * When something was last said here, as the room reports it. Undefined for a room nobody has
+     * spoken in.
      *
-     * Read for one reason: an upstream search has to pick which rooms to ask (ADR 0062), RocketChat's
-     * `chat.search` is per room, and "the ones that are alive" is the only ordering that makes eight
-     * requests worth more than eighty. It costs nothing — the subscription listing already carries it.
+     * Read for two things. The rail sorts each section by it, most recent first, which is the order
+     * RocketChat's own sidebar uses and the one a person looking for "the conversation I was just in"
+     * expects. And an upstream search has to pick which rooms to ask (ADR 0062): `chat.search` is per
+     * room, and "the ones that are alive" is the only ordering that makes eight requests worth more
+     * than eighty.
      */
     lastAt: string | undefined;
+    /**
+     * Who is in a direct message, by handle, this account included — as RocketChat lists them.
+     * Absent for every other kind of room: a channel's membership is a directory, and the rail only
+     * needs faces for the rooms that *are* people.
+     */
+    members?: string[];
+    /** How many people the room has, as the server counts them. What a group message shows instead of a face. */
+    memberCount?: number;
 }
 
 /**

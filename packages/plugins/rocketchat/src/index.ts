@@ -8,10 +8,11 @@ import MessageView from "./views/MessageView.vue";
 import UserView from "./views/UserView.vue";
 import { readMessage, readRoom, speakerName } from "./lib/config";
 import { searchContacts, sendInvitation } from "./lib/contacts";
+import { startPresence } from "./lib/presence";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import { everyChild } from "@note/plugin-api";
-import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type { ContainerContext, ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
 
@@ -314,9 +315,22 @@ const person: ContainerTypeImpl = {
     }
 };
 
+let stopPresence: (() => void) | undefined;
+
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [server, group, channel, message, draft, people, person]
+    containerTypes: [server, group, channel, message, draft, people, person],
+    /**
+     * From the moment the shell loads, not from the first chat opened: whether this person looks
+     * present to their colleagues depends on Note being open, not on which tab is (`lib/presence.ts`).
+     */
+    activate(ctx: PluginContext): void {
+        stopPresence = startPresence(ctx);
+    },
+    deactivate(): void {
+        stopPresence?.();
+        stopPresence = undefined;
+    }
 };
 
 export default plugin;

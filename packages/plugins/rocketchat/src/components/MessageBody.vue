@@ -125,13 +125,18 @@ const hasText = computed(() => props.body.trim().length > 0);
  * ordinary case, not a failure: a message may quote a document, a drawing, or a message from another
  * room, and every one of those still wants the shell's caption naming where it came from.
  */
-async function quotesThisRoom(containerId: string): Promise<boolean> {
-    if (!props.container.parentId) {
-        return false;
-    }
+async function quotesThisRoom(containerId: string, element: HTMLElement): Promise<boolean> {
     // A quote of something the reader may not open is an ordinary state of a shared room, and
     // `maybeContainer` is how that is asked without a 404 (ADR 0059).
     const target = await maybeContainer(props.ctx.containers, containerId);
+    if (target?.type === "rocketchat-message") {
+        // Any quoted message, from this room or another: a line of speech rather than a page, so
+        // the card is sized to what it says (`style.css`) instead of the embed measure's 32rem.
+        element.dataset.chatMessageEmbed = "";
+    }
+    if (!props.container.parentId) {
+        return false;
+    }
     return target?.type === "rocketchat-message" && target.parentId === props.container.parentId;
 }
 
@@ -167,7 +172,7 @@ async function embed(
     element: HTMLElement,
     options?: { mode?: RenderMode; readonly?: boolean }
 ): Promise<() => void> {
-    if (!(await quotesThisRoom(containerId))) {
+    if (!(await quotesThisRoom(containerId, element))) {
         return props.ctx.ui.embed(containerId, element, options);
     }
 

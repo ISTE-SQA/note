@@ -133,6 +133,10 @@ function ensureRealtime(client: typeof service.client): ChatRealtime {
             const running = (mirror ??= new ChatMirror({ client, logger }));
             await running.syncOneRoom(serverId, roomId, hints);
         },
+        onPresence: async (serverId, username, status) => {
+            const running = (mirror ??= new ChatMirror({ client, logger }));
+            await running.applyPresence(serverId, username, status);
+        },
         onResumed: async (serverId) => {
             // Everything that happened while the socket was down is gone — DDP has no replay — so a
             // connection begins with the pass it replaces.
@@ -788,6 +792,46 @@ const rpc = serveRpc({
             mirror ??= new ChatMirror({ client: service.client, logger });
             await mirror.syncServer(server.id);
             return { refreshed: true, message: "Checked RocketChat for new messages" };
+        },
+
+        /**
+         * A browser saying somebody is — or is no longer — at the keyboard, called on the server.
+         *
+         * What the rest of the server sees this account as follows it (`realtime.ts`): online while a
+         * window says so, away once none has for a couple of minutes. Not in the manifest, so it costs
+         * `edit` and the agent has no way to reach it: being "here" is a claim about a person.
+         */
+        presence: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { active?: boolean; client?: string };
+            const server = await service.client.getContainer(envelope.containerId);
+            if (server.type !== "rocketchat-server") {
+                throw new Error("presence must be called on a server");
+            }
+            if (!realtimeEnabled) {
+                return { presence: "unknown" };
+            }
+            const client = typeof payload.client === "string" && payload.client ? payload.client : "anonymous";
+            return { presence: ensureRealtime(service.client).setActive(server.id, client, payload.active === true) };
+        },
+
+        /**
+         * "Anna is typing…" for the other people in a room, called on the room.
+         *
+         * Best effort and never queued: an indicator that arrives late says something untrue. The
+         * composer repeats it every few seconds while the text keeps changing and says "stopped" when
+         * it does, which is what RocketChat's own clients do.
+         */
+        typing: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { on?: boolean; threadId?: string };
+            const room = await service.client.getContainer(envelope.containerId);
+            const channelId = textAt(room, "channelId");
+            if (room.type !== "rocketchat-channel" || !channelId) {
+                throw new Error("typing must be called on a room");
+            }
+            const server = await serverOf(room.id);
+            const sent =
+                realtime?.typing(server.id, channelId, payload.on === true, payload.threadId || undefined) ?? false;
+            return { sent };
         }
     }
 });

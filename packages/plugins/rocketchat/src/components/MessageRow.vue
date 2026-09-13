@@ -129,6 +129,20 @@ function openPerson(event: MouseEvent): void {
         anchor: { x: box.x, y: box.y, width: box.width, height: box.height }
     });
 }
+/**
+ * A click on the face or the name opens a card; it does not *focus* the button it landed on.
+ *
+ * It used to, and the button then kept that focus underneath the card — so the next bare modifier
+ * key, Shift for a capital letter or Win+Shift+S for a screenshot, made Chromium promote it to
+ * `:focus-visible` and draw the blue ring around somebody's name: "my username has a weird bluish
+ * border". Chromium re-reads that heuristic on an element that already has focus
+ * (`focus-visible-turns-on-with-a-modifier`). Keeping the pointer from moving focus is the whole fix;
+ * Tab still reaches the button, and a keyboard user still gets the ring they need.
+ */
+function keepFocusWhereItWas(event: MouseEvent): void {
+    event.preventDefault();
+}
+
 const replyLabel = computed(() => `${props.info.replyCount} ${props.info.replyCount === 1 ? "reply" : "replies"}`);
 
 /**
@@ -376,6 +390,7 @@ const GLYPH = "size-[15px]";
                     :aria-label="person ? `Open ${name}` : undefined"
                     :data-tip="person ? name : undefined"
                     data-testid="message-avatar"
+                    @mousedown="keepFocusWhereItWas"
                     @click="openPerson"
                 >
                     <span aria-hidden="true">{{ initialsOf(info.authorName, info.username) }}</span>
@@ -409,6 +424,7 @@ const GLYPH = "size-[15px]";
                     class="bg-transparent p-0 font-semibold"
                     :class="person && 'cursor-pointer hover:underline'"
                     data-testid="message-author"
+                    @mousedown="keepFocusWhereItWas"
                     @click="openPerson"
                     >{{ name }}</component
                 >

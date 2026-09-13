@@ -526,7 +526,14 @@ async function attach(container: Container): Promise<void> {
     await opened.ready;
     handle.value = opened;
     unwatch?.();
-    unwatch = opened.doc.subscribe(() => (revision.value += 1));
+    unwatch = opened.doc.subscribe((batch) => {
+        revision.value += 1;
+        // Only what was typed *here*. The same draft is synced from other windows and written by the
+        // agent, and neither of those is this person typing in this room.
+        if ((batch as { by?: string } | undefined)?.by === "local") {
+            typed();
+        }
+    });
     revision.value += 1;
 }
 
@@ -717,7 +724,64 @@ async function releaseDraft(): Promise<void> {
     }
 }
 
+/* --- telling the room somebody is typing ------------------------------------------------------ */
+
+/**
+ * "Niklas is typing…" for everybody else in the room, the way RocketChat's own clients say it.
+ *
+ * Said when the text changes, repeated every few seconds while it keeps changing — the other clients
+ * forget an indicator nobody renews — and taken back when it stops, when the box is emptied, when the
+ * message goes and when the box goes. Aimed at the room and thread it was *said* in, because by the
+ * time it is taken back the box may be showing another one.
+ *
+ * A correction is not typing a new message, and a reader with `view` cannot write here at all.
+ */
+const TYPING_REPEAT_MS = 4000;
+const TYPING_IDLE_MS = 5000;
+let typingIn: { roomId: string; threadId?: string } | undefined;
+let typingSaid = 0;
+let typingIdle: ReturnType<typeof setTimeout> | undefined;
+
+function sayTyping(target: { roomId: string; threadId?: string }, on: boolean): void {
+    void props.ctx
+        .rpc({
+            containerId: target.roomId,
+            action: "typing",
+            payload: { on, ...(target.threadId ? { threadId: target.threadId } : {}) }
+        })
+        .catch(() => undefined);
+}
+
+function typed(): void {
+    if (correcting.value || props.ctx.permission.value === "view" || !text().trim()) {
+        stopTyping();
+        return;
+    }
+    const target = { roomId: props.roomId, ...(props.threadId ? { threadId: props.threadId } : {}) };
+    if (typingIn && (typingIn.roomId !== target.roomId || typingIn.threadId !== target.threadId)) {
+        stopTyping();
+    }
+    if (!typingIn || Date.now() - typingSaid >= TYPING_REPEAT_MS) {
+        typingIn = target;
+        typingSaid = Date.now();
+        sayTyping(target, true);
+    }
+    clearTimeout(typingIdle);
+    typingIdle = setTimeout(stopTyping, TYPING_IDLE_MS);
+}
+
+function stopTyping(): void {
+    clearTimeout(typingIdle);
+    typingIdle = undefined;
+    if (typingIn) {
+        sayTyping(typingIn, false);
+        typingIn = undefined;
+        typingSaid = 0;
+    }
+}
+
 onBeforeUnmount(() => {
+    stopTyping();
     release?.();
     clearTimeout(pendingLoad);
     if (scheduled !== undefined) {
@@ -741,6 +805,8 @@ async function send(typed?: string): Promise<void> {
         await sendCorrection(body);
         return;
     }
+    // The message itself is what the others see next; an indicator still up beside it says "more".
+    stopTyping();
     sending.value = true;
     failure.value = "";
     const current = draft.value;

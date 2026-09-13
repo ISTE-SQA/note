@@ -44,14 +44,28 @@ export interface DdpSocket {
 
 export type DdpSocketFactory = (url: string) => DdpSocket;
 
-/** What happened upstream, reduced to the only thing the mirror needs: which room to go and ask. */
+/** What happened upstream, reduced to what the mirror needs: which room to go and ask, or whose status moved. */
 export type DdpEvent =
-    /** A message was posted, edited or deleted in this room. */
-    | { kind: "message"; roomId: string }
+    /** A message was posted, edited or deleted in this room. `at` is when it was posted. */
+    | { kind: "message"; roomId: string; at?: string }
     /** This account's subscription to a room changed — its unread count, or the room itself arriving. */
     | { kind: "subscription"; roomId: string; unread?: number }
-    /** The room itself changed: renamed, re-topiced, archived. */
-    | { kind: "room"; roomId: string };
+    /** The room itself changed: renamed, re-topiced, archived, or a new last message. */
+    | { kind: "room"; roomId: string; at?: string }
+    /** Somebody on the server went online, away, busy or offline. */
+    | { kind: "presence"; username: string; status: "online" | "away" | "busy" | "offline" };
+
+/**
+ * How this account's own socket counts towards its status.
+ *
+ * RocketChat keeps a status per signed-in connection and shows a person as the best of them, so this
+ * is only ever "here" or "not at the keyboard". `busy` is a choice somebody makes, and `offline` would
+ * be a socket that is not open.
+ */
+export type Presence = "online" | "away";
+
+/** RocketChat's `user-status` numbers (`STATUS_MAP` in its presence service). Anything else is offline. */
+const STATUSES = ["offline", "online", "away", "busy"] as const;
 
 export interface DdpOptions {
     /** The server's HTTP address. The socket URL is derived from it — see {@link socketUrl}. */
@@ -123,6 +137,21 @@ function numberAt(value: unknown, key: string): number | undefined {
     return typeof found === "number" ? found : undefined;
 }
 
+/** A date off a frame, as ISO: Meteor's `{ $date: <ms> }`, or a string that already is one. */
+function dateAt(value: unknown, key: string): string | undefined {
+    if (typeof value !== "object" || value === null) {
+        return undefined;
+    }
+    const found = (value as Record<string, unknown>)[key];
+    const millis =
+        typeof found === "string"
+            ? Date.parse(found)
+            : typeof found === "object" && found !== null && typeof (found as Ejson).$date === "number"
+              ? ((found as Ejson).$date as number)
+              : Number.NaN;
+    return Number.isFinite(millis) ? new Date(millis).toISOString() : undefined;
+}
+
 /**
  * One server's socket, kept open for as long as the service runs.
  *
@@ -138,6 +167,10 @@ export class DdpConnection {
     private nextId = 0;
     /** The id of the `login` call in flight, so a `result` frame is read as the login's answer. */
     private loginId: string | undefined;
+    /** What this socket tells the server about the person, re-sent on every connection. */
+    private presence: Presence = "away";
+    /** Method calls waiting for their `result`, by id, so a refusal can be said with its name. */
+    private readonly calls = new Map<string, string>();
     /** Cleared on every frame; a socket that says nothing for long enough gets pinged. */
     private pingTimer: ReturnType<typeof setTimeout> | undefined;
     private pongTimer: ReturnType<typeof setTimeout> | undefined;
@@ -154,6 +187,39 @@ export class DdpConnection {
     /** True between "subscribed" and the socket closing. What the poll asks before skipping a pass. */
     get connected(): boolean {
         return this.live;
+    }
+
+    /**
+     * Whether the person behind this account is here, as far as this socket is concerned.
+     *
+     * Held, and said again after every login: RocketChat forgets a connection's status with the
+     * connection, and a fresh one starts out `online`. Saying it at once while connected; otherwise
+     * the next login says it.
+     */
+    setPresence(presence: Presence): void {
+        if (presence === this.presence) {
+            return;
+        }
+        this.presence = presence;
+        if (this.live) {
+            this.call(`UserPresence:${presence}`, []);
+        }
+    }
+
+    /**
+     * A DDP method call, fired and not awaited. `false` when there is no signed-in socket to send it on.
+     *
+     * Nothing this is used for is worth waiting on — a status, a typing indicator — and a refusal is
+     * logged under the method's name when its `result` comes back, which is all anybody could do with it.
+     */
+    call(method: string, params: unknown[]): boolean {
+        if (!this.live) {
+            return false;
+        }
+        const id = this.id();
+        this.calls.set(id, method);
+        this.send({ msg: "method", method, id, params });
+        return true;
     }
 
     /** Runs until {@link stop}. Never rejects: a failed attempt is a backoff, not an error to raise. */
@@ -275,6 +341,8 @@ export class DdpConnection {
                 this.pongTimer = undefined;
                 return established;
             case "connected":
+                // Calls from a previous connection will never be answered on this one.
+                this.calls.clear();
                 this.loginId = this.id();
                 this.send({ msg: "method", method: "login", id: this.loginId, params: [{ resume: session.token }] });
                 return established;
@@ -283,6 +351,13 @@ export class DdpConnection {
                 return established;
             case "result": {
                 if (frame.id !== this.loginId) {
+                    const method = frame.id ? this.calls.get(frame.id) : undefined;
+                    if (method && frame.id) {
+                        this.calls.delete(frame.id);
+                        if (frame.error) {
+                            this.options.logger.warn(`RocketChat refused ${method}: ${describe(frame.error)}`);
+                        }
+                    }
                     return established;
                 }
                 if (frame.error) {
@@ -293,6 +368,9 @@ export class DdpConnection {
                 }
                 this.subscribe(session.userId);
                 this.live = true;
+                // The login made this connection count as the person being here. Unless a browser has
+                // said so, they are not — see `realtime.ts` — and that is said before anything else.
+                this.call(`UserPresence:${this.presence}`, []);
                 this.options.onResumed();
                 return true;
             }
@@ -324,16 +402,38 @@ export class DdpConnection {
                 params: [`${userId}/${stream}`, false]
             });
         }
+        // Everybody's status as it changes — what the dots beside faces and direct messages are drawn
+        // from. Without it a status was only as fresh as the last full pass, a quarter of an hour.
+        this.send({
+            msg: "sub",
+            id: this.id(),
+            name: "stream-notify-logged",
+            params: ["user-status", false]
+        });
     }
 
-    /** A `changed` frame from one of the three streams, reduced to a room id. */
+    /** A `changed` frame from one of the four streams, reduced to a room id or a person's status. */
     private route(frame: DdpFrame): void {
         const args = frame.fields?.args ?? [];
         if (frame.collection === "stream-room-messages") {
-            // `args[0]` is the whole message; `rid` is the only field read.
+            // `args[0]` is the whole message; `rid` and when it was posted are all that is read.
             const roomId = stringAt(args[0], "rid");
             if (roomId) {
-                this.options.onEvent({ kind: "message", roomId });
+                const at = dateAt(args[0], "ts");
+                this.options.onEvent({ kind: "message", roomId, ...(at ? { at } : {}) });
+            }
+            return;
+        }
+        if (frame.collection === "stream-notify-logged") {
+            // `[userId, username, status, statusText, name, roles]`, with the status as a number.
+            const record = args[0];
+            if (frame.fields?.eventName !== "user-status" || !Array.isArray(record)) {
+                return;
+            }
+            const [, username, code] = record as [unknown, unknown, unknown];
+            if (typeof username === "string" && username) {
+                const status = (typeof code === "number" && STATUSES[code]) || "offline";
+                this.options.onEvent({ kind: "presence", username, status });
             }
             return;
         }
@@ -353,7 +453,9 @@ export class DdpConnection {
             this.options.onEvent({ kind: "subscription", roomId, ...(unread === undefined ? {} : { unread }) });
             return;
         }
-        this.options.onEvent({ kind: "room", roomId });
+        // A new message moves the room's `lm`, which is what the rail sorts by.
+        const at = dateAt(record, "lm");
+        this.options.onEvent({ kind: "room", roomId, ...(at ? { at } : {}) });
     }
 
     private send(frame: Record<string, unknown>): void {

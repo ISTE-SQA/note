@@ -66,7 +66,7 @@ export function sectionsOf(groups: GroupedRooms[], options: { filter?: string; o
             .flatMap((entry) => entry.rooms)
             .filter((room) => !needle || room.title.toLowerCase().includes(needle))
             .map((container) => ({ container, info: readRoom(container) }))
-            .sort(byName);
+            .sort(byActivity);
         if (rooms.length > 0) {
             sections.push({ group, title, icon, rooms });
         }
@@ -75,13 +75,20 @@ export function sectionsOf(groups: GroupedRooms[], options: { filter?: string; o
 }
 
 /**
- * Alphabetical, and not by recent activity.
+ * The room where something was said most recently first — RocketChat's own default order.
  *
- * RocketChat's own default is activity, which needs a last-message timestamp per room on every pass
- * — and a list whose rows move while you are reading it is the reason its own users turn that off.
- * The unread badge is what says "something happened here"; the order stays where you left it.
+ * It was alphabetical, on the argument that rows moving under the reader is worse than having to look
+ * for them. In use the opposite held: the conversation somebody wants is overwhelmingly the one that
+ * just moved, and in a list of forty that is a scroll, every time. The mirror keeps `lastAt` on each
+ * room (from the listing, and from the socket as messages arrive), so this costs nothing to compute.
+ *
+ * ISO strings compare as times. A room the mirror has no time for goes to the bottom, and ties —
+ * two rooms nobody has spoken in — fall back to the name so the order is at least stable.
  */
-function byName(left: RoomRow, right: RoomRow): number {
+export function byActivity(left: RoomRow, right: RoomRow): number {
+    if (left.info.lastAt !== right.info.lastAt) {
+        return left.info.lastAt < right.info.lastAt ? 1 : -1;
+    }
     return left.container.title.localeCompare(right.container.title, undefined, { sensitivity: "base" });
 }
 

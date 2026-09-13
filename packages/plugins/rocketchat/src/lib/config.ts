@@ -40,6 +40,12 @@ export interface RoomInfo {
     lastSync: string;
     /** The mirror has the oldest message there is: scrolling up has nothing left to ask for. */
     reachedStart: boolean;
+    /** When something was last said here, as ISO — what the rail sorts by. Empty when nobody knows. */
+    lastAt: string;
+    /** Who is in a direct message, by handle, this account included. Empty for every other room. */
+    members: string[];
+    /** How many people the room has. Zero when the mirror has not said. */
+    memberCount: number;
 }
 
 function config(container: Container): Record<string, unknown> {
@@ -81,8 +87,34 @@ export function readRoom(container: Container): RoomInfo {
         unread: count(raw, "unread"),
         parentRoomId: text(raw, "parentRoomId"),
         lastSync: text(raw, "lastSync"),
-        reachedStart: raw.reachedStart === true
+        reachedStart: raw.reachedStart === true,
+        lastAt: text(raw, "lastAt"),
+        members: Array.isArray(raw.members)
+            ? raw.members.filter((member): member is string => typeof member === "string")
+            : [],
+        memberCount: count(raw, "memberCount")
     };
+}
+
+/**
+ * When a message was sent, in the room a quote or a search hit has for it: the clock for today, and
+ * the date with the clock otherwise — never the seconds. The full stamp is its tooltip.
+ */
+export function stampLabel(iso: string): string {
+    const date = new Date(iso);
+    if (!iso || Number.isNaN(date.getTime())) {
+        return "";
+    }
+    if (date.toDateString() === new Date().toDateString()) {
+        return timeLabel(iso);
+    }
+    return date.toLocaleString(undefined, {
+        day: "numeric",
+        month: "short",
+        year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
 }
 
 /** `username → blobId` for the faces the mirror has fetched. Reached through the server container. */

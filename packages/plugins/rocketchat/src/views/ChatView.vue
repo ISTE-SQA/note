@@ -4,9 +4,10 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
 import Conversation from "./Conversation.vue";
 import NewChannelDialog from "../components/NewChannelDialog.vue";
-import RoomMark from "../components/RoomMark.vue";
+import RoomFace from "../components/RoomFace.vue";
+import { readAvatars, readSelf } from "../lib/config";
 import { registerNavigator } from "../lib/navigators";
-import { sectionsOf, unreadIn, type GroupedRooms } from "../lib/rooms";
+import { sectionsOf, unreadIn, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { settles } from "@note/ui/lib/reveal";
@@ -171,6 +172,90 @@ const railPx = computed(() => clampWidth(railWidth.value));
 const showing = computed(() => (canSplit.value ? selected.value : undefined));
 const anyRooms = computed(() => groups.value.some((group) => group.rooms.length > 0));
 
+/**
+ * The server container, for the faces: the mirror keeps `username → blob` on it. It is this view's own
+ * container when this is the server, and is fetched when this is one of its sections.
+ */
+const parentServer = shallowRef<Container>();
+const serverContainer = computed(() => (isSection.value ? parentServer.value : props.ctx.container.value));
+const avatars = computed(() => readAvatars(serverContainer.value));
+const self = computed(() => readSelf(serverContainer.value));
+
+/** `username → the person`, from the server's people folder: the name and the status beside a face. */
+const people = shallowRef(new Map<string, { status: string; name: string }>());
+/** Which folder that was, so a status changing in it redraws the dots. */
+const peopleFolder = ref("");
+
+async function loadPeople(): Promise<void> {
+    const id = serverId.value;
+    if (!id) {
+        return;
+    }
+    try {
+        if (isSection.value) {
+            parentServer.value = await props.ctx.containers.get(id);
+        }
+        const children = await props.ctx.containers.children(id, { limit: 20 });
+        const folder = children.items.find((entry) => entry.type === "rocketchat-people");
+        peopleFolder.value = folder?.id ?? "";
+        if (!folder) {
+            people.value = new Map();
+            return;
+        }
+        const page = await props.ctx.containers.children(folder.id, { limit: 500 });
+        const found = new Map<string, { status: string; name: string }>();
+        for (const person of page.items) {
+            const config = (person.config as Record<string, unknown> | null) ?? {};
+            if (typeof config.username === "string" && config.username) {
+                found.set(config.username, {
+                    status: typeof config.status === "string" ? config.status : "offline",
+                    name: typeof config.name === "string" ? config.name : person.title
+                });
+            }
+        }
+        people.value = found;
+    } catch {
+        // A room without a face is still a room with a name. Nothing here is worth an error line.
+    }
+}
+
+/**
+ * What {@link RoomFace} draws for one row.
+ *
+ * The other people in a direct message are its members less this account. A room mirrored before the
+ * members were has none yet — until the next full pass — and for a one-to-one conversation the
+ * person is then found by name instead, since RocketChat names the room after them.
+ */
+function faceOf(row: RoomRow): InstanceType<typeof RoomFace>["$props"] {
+    const base = { kind: row.info.kind, discussion: Boolean(row.info.parentRoomId) };
+    if (row.info.kind !== "d") {
+        return base;
+    }
+    let others = row.info.members.filter((member) => member !== self.value);
+    if (others.length === 0 && row.info.members.length > 0) {
+        // A conversation with yourself: the face is your own.
+        others = row.info.members;
+    }
+    if (others.length === 0) {
+        const byName = [...people.value].find(([, person]) => person.name === row.container.title)?.[0];
+        others = byName ? [byName] : [];
+    }
+    if (others.length > 1) {
+        const anyoneHere = others.some((member) => people.value.get(member)?.status === "online");
+        return { ...base, others, count: row.info.memberCount, ...(anyoneHere ? { status: "online" } : {}) };
+    }
+    const handle = others[0] ?? "";
+    const blobId = avatars.value[handle];
+    const person = people.value.get(handle);
+    return {
+        ...base,
+        others: handle ? [handle] : [],
+        name: person?.name ?? row.container.title,
+        avatarUrl: blobId && serverContainer.value ? props.ctx.blobs.contentUrl(blobId, serverContainer.value.id) : "",
+        ...(person ? { status: person.status } : {})
+    };
+}
+
 async function load(): Promise<void> {
     failure.value = "";
     try {
@@ -317,8 +402,16 @@ function nudge(by: number): void {
     railWidth.value = clampWidth(railPx.value + by);
 }
 
+/** A burst of status changes — a pass refreshing everybody — is one re-read of the people. */
+let peopleSoon: ReturnType<typeof setTimeout> | undefined;
+function peopleChanged(): void {
+    clearTimeout(peopleSoon);
+    peopleSoon = setTimeout(() => void loadPeople(), 250);
+}
+
 onMounted(() => {
     void load();
+    void loadPeople();
     const stop = props.ctx.containers.onChanged((event) => {
         // A new room, a renamed one, a changed unread count: all of them arrive as a change under
         // this server or one of its sections.
@@ -328,7 +421,17 @@ onMounted(() => {
         if (known) {
             void load();
         }
+        // A status moving, a person arriving, or — for a section, whose server is fetched rather than
+        // handed in — a new face on the server.
+        if (
+            (peopleFolder.value && event.parentId === peopleFolder.value) ||
+            (!peopleFolder.value && event.parentId === serverId.value) ||
+            (isSection.value && event.containerId === serverId.value)
+        ) {
+            peopleChanged();
+        }
     });
+    props.ctx.onDispose(() => clearTimeout(peopleSoon));
     props.ctx.onDispose(stop);
 
     // The pane's own width, not the window's: this view is as often half a screen as all of it.
@@ -550,11 +653,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                                 @click="openRoom(row.container)"
                                 @dragstart="startChatDrag($event, row.container.id, row.container.title)"
                             >
-                                <RoomMark
-                                    class="inline-flex w-4 flex-none items-center justify-center text-muted-foreground"
-                                    :kind="row.info.kind"
-                                    :discussion="Boolean(row.info.parentRoomId)"
-                                />
+                                <RoomFace v-bind="faceOf(row)" />
                                 <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
                                     row.container.title
                                 }}</span>

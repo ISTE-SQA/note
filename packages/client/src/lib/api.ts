@@ -577,6 +577,11 @@ export class ApiClient {
     /**
      * Exchanges the refresh cookie for a new session. Returns undefined when there is no usable
      * session, which is the normal case on a cold load for a signed-out visitor — not an error.
+     *
+     * **Throws when nobody answered.** A network error or a 5xx says nothing about the cookie, and
+     * this used to clear the session for those too: a page loaded during a blip showed the sign-in
+     * screen to somebody whose session was fine, and a socket reconnecting on a dead network went to
+     * `closed`, which the rest of the shell reads as signed out.
      */
     async refresh(): Promise<AuthResult | undefined> {
         this.refreshInFlight ??= this.doRefresh().finally(() => {
@@ -593,9 +598,13 @@ export class ApiClient {
             });
             this.setSession(result);
             return result;
-        } catch {
-            this.clearSession();
-            return undefined;
+        } catch (error) {
+            if (error instanceof ApiRequestError && error.status >= 400 && error.status < 500) {
+                // The server looked at the cookie and refused it: the session really is gone.
+                this.clearSession();
+                return undefined;
+            }
+            throw error;
         }
     }
 

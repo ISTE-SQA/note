@@ -222,7 +222,16 @@ export class Connection {
 
     async connect(): Promise<void> {
         this.closedByUs = false;
-        const token = await api.validToken();
+        let token: string | undefined;
+        try {
+            token = await api.validToken();
+        } catch (error) {
+            // The refresh did not reach the server, which says nothing about the session. `closed` is
+            // what the shell reads as signed out, so this is a reconnection like any other.
+            logger.debug("could not refresh the token before connecting", error);
+            this.scheduleReconnect();
+            return;
+        }
         if (!token) {
             // No session: nothing to connect with. The router is already sending the user to login.
             this.state.value = "closed";
@@ -461,11 +470,18 @@ export class Connection {
                     logger.info("socket ready");
                     break;
                 case "reauthRequired":
-                    void api.validToken().then((token) => {
-                        if (token) {
-                            this.sendNow({ channel: "system", type: "reauth", accessToken: token });
-                        }
-                    });
+                    void api
+                        .validToken()
+                        .then((token) => {
+                            if (token) {
+                                this.sendNow({ channel: "system", type: "reauth", accessToken: token });
+                            }
+                        })
+                        .catch((error: unknown) => {
+                            // Nobody answered the refresh; the server closes the socket, and the
+                            // reconnection asks again.
+                            logger.debug("could not refresh the token the socket asked for", error);
+                        });
                     break;
                 case "response": {
                     const waiting = this.pending.get(message.replyTo);

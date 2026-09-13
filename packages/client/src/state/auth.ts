@@ -100,7 +100,7 @@ export function adoptSession(result: AuthResult): void {
  */
 export async function restoreSession(): Promise<void> {
     restoring ??= (async () => {
-        const result = await api.refresh();
+        const result = await refreshPatiently();
         if (result) {
             adopt(result);
         } else {
@@ -108,6 +108,33 @@ export async function restoreSession(): Promise<void> {
         }
     })();
     return restoring;
+}
+
+/** How long a cold load keeps asking a server that does not answer before showing the sign-in page. */
+const restorePatienceMs = 30_000;
+
+/**
+ * `api.refresh`, asked again while the failure is the network's rather than the server's answer.
+ *
+ * The page itself just loaded, so a refresh that cannot reach the server is almost always a blip —
+ * and treating it as "signed out" sent a person with a perfectly good session to the sign-in page.
+ * Bounded, because a server that is really down for longer should still end somewhere a person can
+ * act; the sign-in page is that place, and signing in works once the server is back.
+ */
+async function refreshPatiently(): Promise<AuthResult | undefined> {
+    const giveUpAt = Date.now() + restorePatienceMs;
+    for (let delay = 500; ; delay = Math.min(delay * 2, 5000)) {
+        try {
+            return await api.refresh();
+        } catch (error) {
+            if (Date.now() + delay > giveUpAt) {
+                logger.warn("could not reach the server to restore the session", error);
+                return undefined;
+            }
+            logger.debug("the session refresh did not get through; asking again", error);
+            await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+    }
 }
 
 export async function login(email: string, password: string, totpCode?: string): Promise<void> {

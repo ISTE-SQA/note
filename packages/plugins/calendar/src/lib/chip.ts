@@ -86,9 +86,9 @@ export function chipClass(state: ChipState = {}): string {
         out.push("pointer-events-none cursor-default outline-1 outline-dashed -outline-offset-1");
         out.push(
             state.filled
-                ? "bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] text-primary-foreground " +
-                      "outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]"
-                : "bg-[color-mix(in_oklch,var(--primary)_20%,transparent)] text-foreground outline-primary"
+                ? "bg-[color-mix(in_oklch,var(--brand)_78%,transparent)] text-brand-foreground " +
+                      "outline-[color-mix(in_oklch,var(--brand-foreground)_70%,transparent)]"
+                : "bg-[color-mix(in_oklch,var(--brand)_20%,transparent)] text-foreground outline-brand"
         );
     } else if (state.cancelled) {
         /*
@@ -115,29 +115,31 @@ export function chipClass(state: ChipState = {}): string {
                 : "bg-transparent text-muted-foreground hover:bg-accent"
         );
     } else if (state.filled) {
-        // Deliberately unchanged under the pointer, as the rule this replaced was: the fill is what
-        // says "all day", and swapping it for the hover colour says the event stopped being one.
-        out.push("bg-primary text-primary-foreground hover:bg-primary");
+        /*
+         * In the theme's own colour (`--brand`), which is what the rest of the shell draws "this is
+         * yours, and it is here" in — the focus ring, a drop target, the unread badge. It was
+         * `--primary`, which in this palette is near-black in light and near-white in dark: a
+         * calendar of dark bars nobody would call coloured.
+         *
+         * Deliberately unchanged under the pointer: the fill is what says "all day", and swapping it
+         * for the hover colour says the event stopped being one. **Selected**, the fill itself
+         * deepens towards the text colour — a ring on a filled bar was a thin grey line that nobody
+         * could find, because any ring colour that reads on the fill is a colour the fill nearly is.
+         */
+        out.push(
+            state.selected
+                ? "bg-[color-mix(in_oklch,var(--brand)_62%,var(--foreground))] text-brand-foreground " +
+                      "hover:bg-[color-mix(in_oklch,var(--brand)_62%,var(--foreground))]"
+                : "bg-brand text-brand-foreground hover:bg-brand"
+        );
     } else {
         out.push(
             state.selected
-                ? "bg-accent text-accent-foreground hover:bg-accent"
+                ? "bg-[var(--brand-tint)] text-foreground ring-1 ring-inset ring-brand hover:bg-[var(--brand-tint)]"
                 : "bg-transparent text-foreground hover:bg-accent"
         );
     }
 
-    /*
-     * The open card's entry. A ring **inside** the chip, because the chip clips its own overflow and
-     * sits in a lane that clips too — an outline outside it would be cut off on exactly the bars that
-     * touch a week boundary. Never on a pending chip, whose dashed outline is the one thing it says.
-     */
-    if (state.selected && !state.pending) {
-        out.push(
-            state.filled
-                ? "ring-2 ring-inset ring-[color-mix(in_oklch,var(--primary-foreground)_75%,transparent)]"
-                : "ring-2 ring-inset ring-ring"
-        );
-    }
     return out.join(" ");
 }
 

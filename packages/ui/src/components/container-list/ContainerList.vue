@@ -68,6 +68,15 @@ const props = withDefaults(
         sortable?: boolean;
         /** Fixed, because the window is arithmetic rather than measurement. Matches the row below. */
         rowHeight?: number;
+        /**
+         * How many rows an unwindowed listing draws before it stops and says how many more there are.
+         *
+         * An embed has no viewport of its own, so it cannot window — but drawing every row of a
+         * folder of eight thousand things into somebody else's document is not an embed, it is the
+         * document disappearing under a listing. Past this many the footer says so and offers `openAll`,
+         * which is where the whole listing lives. Ignored when {@link windowed}.
+         */
+        limit?: number;
     }>(),
     {
         windowed: false,
@@ -78,7 +87,8 @@ const props = withDefaults(
         searchPlaceholder: "Search this list",
         searchable: true,
         sortable: true,
-        rowHeight: 38
+        rowHeight: 38,
+        limit: undefined
     }
 );
 
@@ -87,6 +97,8 @@ const emit = defineEmits<{
     /** The end is in view and there is more. The caller takes the next page. */
     more: [];
     retry: [];
+    /** An unwindowed listing reached its {@link limit}: open the container, where all of it is. */
+    openAll: [];
 }>();
 
 const query = defineModel<string>("query", { default: "" });
@@ -117,8 +129,22 @@ const range = computed(() =>
               count: props.items.length,
               overscan: OVERSCAN
           })
-        : { first: 0, last: props.items.length }
+        : { first: 0, last: capped.value ? props.limit! : props.items.length }
 );
+
+/** An unwindowed listing with more rows than it draws — in hand, or on the server. */
+const capped = computed(
+    () => !props.windowed && props.limit !== undefined && (props.items.length > props.limit || props.hasMore)
+);
+
+/**
+ * How many rows are past the cap, said only as precisely as it is known: while pages remain on the
+ * server the count in hand is a floor, and it says `+` rather than inventing a total.
+ */
+const beyond = computed(() => {
+    const rest = Math.max(0, props.items.length - (props.limit ?? props.items.length));
+    return props.hasMore ? `${rest}+ more` : `${rest} more`;
+});
 
 const visible = computed(() =>
     props.items.slice(range.value.first, range.value.last).map((item, offset) => ({
@@ -222,6 +248,11 @@ function onScroll(): void {
 }
 
 function reachAhead(): void {
+    // Only a window reaches ahead. Unwindowed, `range.last` is always the end of what is in hand, so
+    // this fired after every page and an embed quietly took the whole level whatever its caller asked.
+    if (!props.windowed) {
+        return;
+    }
     if (props.hasMore && !props.busy && range.value.last + REACH_AHEAD >= props.items.length) {
         emit("more");
     }
@@ -479,8 +510,21 @@ onBeforeUnmount(() => {
                     a window taller than the rows in it, a pointer that never entered the pane, a
                     listing already at the bottom when the last page landed.
                 -->
+                <!--
+                    An unwindowed listing that stopped at its cap says how much it left out and where
+                    the rest is, instead of loading it into somebody else's document.
+                -->
                 <div
-                    v-if="hasMore && status === 'ready'"
+                    v-if="capped && status === 'ready'"
+                    class="flex items-center justify-between gap-2 px-2 text-sm text-muted-foreground"
+                    data-testid="container-list-capped"
+                >
+                    <span class="tabular-nums">and {{ beyond }}</span>
+                    <Button variant="ghost" size="sm" type="button" @click="emit('openAll')">Open to see all</Button>
+                </div>
+
+                <div
+                    v-else-if="hasMore && status === 'ready'"
                     class="flex items-center justify-center gap-2 py-2 text-sm text-muted-foreground"
                     data-testid="container-list-more"
                 >

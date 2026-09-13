@@ -31,7 +31,7 @@ const props = defineProps<{ ctx: ContainerContext }>();
 
 const windowed = computed(() => props.ctx.mode === "full");
 
-const { items, status, query, sort, direction, busy, hasMore, loadMore, loadRest, reload, dispose } = usePagedChildren(
+const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) => loadChildPage(props.ctx, options),
     {
         onError: (error) => props.ctx.log.warn("could not list the directory's children", { error: String(error) }),
@@ -40,14 +40,18 @@ const { items, status, query, sort, direction, busy, hasMore, loadMore, loadRest
 );
 
 /**
- * An embed takes the whole listing, in the background.
+ * How many rows an embed draws before it says how many more there are and offers to open the rest.
  *
- * It has no height of its own — it is as tall as its content, inside somebody else's document — so
- * there is no window to fill and nothing to scroll to ask for more. The first page appears at once
- * and the rest follows, which is what an embed of a directory promises: all of it.
+ * An embed has no height of its own — it is as tall as its content, inside somebody else's document —
+ * so it cannot window. It used to take the whole listing instead, every page, which for a folder of a
+ * few thousand things put a few thousand rows into the document quoting it. The first page is still
+ * fetched whole, so the count under the rows is exact up to a page; the directory itself, opened, is
+ * where all of it is.
  */
-if (!windowed.value) {
-    void loadRest();
+const EMBED_ROWS = 50;
+
+function openAll(): void {
+    props.ctx.ui.open(props.ctx.containerId, { exact: true });
 }
 
 // --- staying live -------------------------------------------------------------------------------
@@ -117,12 +121,14 @@ function open(child: Container): void {
             :windowed="windowed"
             :has-more="hasMore"
             :busy="busy"
+            :limit="windowed ? undefined : EMBED_ROWS"
             search-placeholder="Search this directory"
             empty-title="Nothing in here yet"
             empty-hint="Directories hold other containers. Add one from the sidebar."
             @open="open"
             @more="loadMore"
             @retry="reload"
+            @open-all="openAll"
         >
             <!--
                 The shell's glyph for the child, not a shape of this plugin's own: a listing that drew

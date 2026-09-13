@@ -69,7 +69,7 @@ const held = computed(() => {
     return info.value.size > here ? `${here} of ${info.value.size} members · the rest is on the wiki` : members;
 });
 
-const { items, status, query, busy, hasMore, loadMore, loadRest, reload, dispose } = usePagedChildren(
+const { items, status, query, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
         props.ctx.containers
             .children(props.ctx.containerId, {
@@ -93,14 +93,21 @@ const { items, status, query, busy, hasMore, loadMore, loadRest, reload, dispose
  */
 const matches = computed(() => (hasMore.value ? undefined : items.value.length));
 
-// An embed has no window to fill — it is as tall as its content inside somebody else's document — so
-// it takes the whole category rather than the first page of it. The same rule the directory follows.
-if (!windowed.value) {
-    void loadRest();
-}
+/**
+ * How many members an embed draws before it says how many more there are and offers the category.
+ *
+ * An embed has no window to fill — it is as tall as its content inside somebody else's document — and
+ * it used to take the whole category for that reason, every page, into the document quoting it. The
+ * same rule the directory follows: one page fetched, a few dozen rows drawn, and the rest a click away.
+ */
+const EMBED_ROWS = 50;
 
 function open(containerId: string): void {
     props.ctx.ui.open(containerId);
+}
+
+function openAll(): void {
+    props.ctx.ui.open(props.ctx.containerId, { exact: true });
 }
 
 /**
@@ -244,11 +251,13 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
             :has-more="hasMore"
             :busy="busy"
             :searchable="false"
+            :limit="windowed ? undefined : EMBED_ROWS"
             empty-title="Nothing filed here is mirrored"
             empty-hint="The mirror keeps a window of the wiki, and none of this category's pages are in it. The category itself is on the wiki."
             @open="open($event.id)"
             @more="loadMore"
             @retry="reload"
+            @open-all="openAll"
         >
             <!--
                 What the wiki says this category is for, above what is in it. A description is read

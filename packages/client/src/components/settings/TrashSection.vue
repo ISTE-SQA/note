@@ -32,23 +32,75 @@ import { toast } from "vue-sonner";
 const entries = ref<TrashEntry[]>([]);
 const retentionDays = ref(7);
 const loading = ref(true);
+const loadingMore = ref(false);
 const busy = ref(false);
 const problem = ref<string | undefined>(undefined);
+/** Where the next page starts, or `null` when everything in the trash is on screen. */
+const cursor = ref<string | null>(null);
 
 const empty = computed(() => !loading.value && entries.value.length === 0);
 
+/** One request's worth. The route's own maximum is 200; a trash is rarely read past the first. */
+const pageSize = 100;
+
+/**
+ * Reads the trash from its newest entry until at least `wanted` entries are in hand or it ends.
+ *
+ * `wanted` is how many were on screen: restoring the 150th entry must not snap the list back to the
+ * first hundred and leave the reader hunting for where they were. Entries are keyed by container, and
+ * one already in hand is not added twice — a page boundary that moved under a delete must not draw a
+ * row twice.
+ */
+async function read(wanted: number): Promise<void> {
+    const collected: TrashEntry[] = [];
+    const seen = new Set<string>();
+    let after: string | undefined;
+    for (;;) {
+        const page = await api.trash({ limit: pageSize, ...(after ? { after } : {}) });
+        for (const entry of page.items) {
+            if (!seen.has(entry.container.id)) {
+                seen.add(entry.container.id);
+                collected.push(entry);
+            }
+        }
+        retentionDays.value = page.retentionDays;
+        cursor.value = page.nextCursor;
+        after = page.nextCursor ?? undefined;
+        if (!after || collected.length >= wanted) {
+            break;
+        }
+    }
+    entries.value = collected;
+}
+
 async function load(): Promise<void> {
-    loading.value = true;
     problem.value = undefined;
     try {
-        const page = await api.trash({ limit: 100 });
-        entries.value = page.items;
-        retentionDays.value = page.retentionDays;
+        await read(Math.max(pageSize, entries.value.length));
     } catch (error) {
         logger.warn("could not read the trash", error);
         problem.value = "Could not load the trash.";
     } finally {
         loading.value = false;
+    }
+}
+
+/** The next page, after what is on screen. */
+async function loadMore(): Promise<void> {
+    if (loadingMore.value || cursor.value === null) {
+        return;
+    }
+    loadingMore.value = true;
+    try {
+        const page = await api.trash({ limit: pageSize, after: cursor.value });
+        const held = new Set(entries.value.map((entry) => entry.container.id));
+        entries.value = [...entries.value, ...page.items.filter((entry) => !held.has(entry.container.id))];
+        cursor.value = page.nextCursor;
+    } catch (error) {
+        logger.warn("could not read more of the trash", error);
+        toast.error("Could not load more of the trash.");
+    } finally {
+        loadingMore.value = false;
     }
 }
 
@@ -100,7 +152,11 @@ async function purge(entry: TrashEntry): Promise<void> {
 async function emptyAll(): Promise<void> {
     const total = entries.value.reduce((sum, entry) => sum + 1 + entry.contained, 0);
     const agreed = await requestConfirmation("Empty the trash?", {
-        description: `${total} container${total === 1 ? "" : "s"} will be deleted permanently. This cannot be undone.`,
+        // Only what is on screen can be counted; with pages still unread the count is a floor, and says so.
+        description:
+            cursor.value === null
+                ? `${total} container${total === 1 ? "" : "s"} will be deleted permanently. This cannot be undone.`
+                : `Everything in the trash — more than ${total} containers — will be deleted permanently. This cannot be undone.`,
         confirmLabel: "Empty trash"
     });
     if (!agreed) {
@@ -196,6 +252,12 @@ onMounted(load);
                     </Button>
                 </li>
             </ul>
+
+            <div v-if="cursor !== null">
+                <Button variant="outline" :disabled="loadingMore" data-testid="trash-load-more" @click="loadMore">
+                    {{ loadingMore ? "Loading…" : "Load more" }}
+                </Button>
+            </div>
 
             <div>
                 <Button variant="destructive" :disabled="busy" data-testid="trash-empty-all" @click="emptyAll">

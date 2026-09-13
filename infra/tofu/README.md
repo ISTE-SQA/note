@@ -377,7 +377,14 @@ infra/tofu/scripts/constrained-ca.sh --context cluster6 --namespace note --secre
 ```
 
 and `tls_ca_secret_name = "note-ca"` issues the gateway's certificate from it through a namespaced
-Issuer. The script closes off every name type it was not given a name of — with only an IP, DNS is
+Issuer.
+
+**Do not give the CA a permitted IP if the desktop app has to connect.** Electron's BoringSSL cannot
+handle a permitted-IP name constraint, so an instance served on its address under an IP-constrained CA
+works in a browser and not in the app. cluster6 therefore moved on 2026-09-13 from the bare
+`192.0.2.12` to a name, `note.cluster6.internal` — which exists in no DNS, only in a hosts file —
+under a CA permitting `DNS:note.cluster6.internal` and excluding all of IPv4 and IPv6. The IP form
+below is kept because the configuration still supports it; it is the browser-only form. The script closes off every name type it was not given a name of — with only an IP, DNS is
 permitted under `invalid` alone and IPv6 is excluded — because a constraint on one type says nothing
 about another. The key goes into the Secret and nowhere else.
 

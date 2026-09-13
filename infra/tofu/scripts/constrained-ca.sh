@@ -22,7 +22,12 @@
 # ## What is permitted
 #
 # Exactly the names given: an IPv4 address is permitted as a /32, a DNS name permits itself and its
-# subdomains. The types a name was not given for are closed off too, because a constraint on one name
+# subdomains.
+#
+# **Give it a hostname, not an address, if the desktop app must connect.** Electron's BoringSSL cannot
+# handle a permitted-IP constraint, so a CA made with an address works in a browser and fails in the
+# app. That is why cluster6 is served as `note.cluster6.internal` (a hosts-file name) rather than on
+# its IP. The types a name was not given for are closed off too, because a constraint on one name
 # type says nothing about the others — a CA permitted only an IP would otherwise be free to sign any
 # DNS name at all:
 #

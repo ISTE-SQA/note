@@ -24,17 +24,38 @@ desktop change that has to reach installed apps is a `desktop: 1.0.7` bump first
 workstation's checkout. The gateway holds **`192.0.2.12`** and the API server keeps
 **`192.0.2.13`**, which is the pair that was swapped once before. The plan now refuses an address
 any Service holds, and the kubeconfig's API host, and both refusals were proved on this cluster
-before the apply. No DNS name yet (the user will add one later).
+before the apply.
 
-**TLS comes from a CA of the instance's own, `Note CA (192.0.2.12)`**, not from the cluster's
-`internal-ca-issuer`. It carries a critical name constraint permitting only `IP:192.0.2.12` (and
-DNS under `invalid`), so trusting it on a laptop cannot make that laptop accept a certificate for any
-other site, whoever holds the key — the shared cluster CA could. Made by
-`infra/tofu/scripts/constrained-ca.sh`, stored as Secret `note/note-ca`, issued through a namespaced
-Issuer (`tls_ca_secret_name`). SHA-1 thumbprint `6965BA482C84B42266730D931310C3B6A8A1F71B`, valid to
-2036-09-09; the certificate was handed to the user as `Downloads\note-ca.crt`. **Adding the hostname
-means a new CA** (`--replace`), and everyone re-trusting. The README's "Serving on an address" section
-has the evidence that Windows and Chromium enforce the constraint.
+**Since 2026-09-13 it is served as `https://note.cluster6.internal`**, still on `192.0.2.12`. That
+name is temporary, until a real hostname exists, and it is in **no DNS**: it exists only in the user's
+Windows hosts file, mapped to `.212`. The Gateway listeners and all three HTTPRoutes carry it,
+`PUBLIC_ORIGIN` is `https://note.cluster6.internal`, and no image tag changed (still `v1.0.2`). A
+request to the bare IP is refused: plain HTTP answers 404, and HTTPS fails the handshake with TLS
+alert 112 (`unrecognized_name`) and sends no certificate. HTTP to the name answers 301 to HTTPS.
+
+The reason is the desktop app. The instance used to be served on its address, under a CA that
+permitted `IP:192.0.2.12`, and **Electron's BoringSSL cannot handle a permitted-IP name
+constraint** — so the app could not connect where a browser could.
+
+**TLS comes from a CA of the instance's own, `Note CA (note.cluster6.internal)`**, never from the
+cluster's shared `internal-ca-issuer`. Its critical name constraint permits only
+`DNS:note.cluster6.internal`, excludes `IP:0.0.0.0/0` and all of IPv6, and permits no IP, so trusting
+it cannot make a laptop accept a certificate for any other site, whoever holds the key. Made by
+`infra/tofu/scripts/constrained-ca.sh … --replace note.cluster6.internal`, stored as Secret
+`note/note-ca`, issued through a namespaced Issuer (`tls_ca_secret_name`).
+
+- **SHA-1 thumbprint `61536D8F1728E71E3A3085123CF5EC9A25DFC78C`, valid to 2036-09-10.**
+- The user's copy is `C:\Users\nikla\Downloads\note-ca.crt`. It replaced the IP CA
+  (`6965BA48…`, which must be removed from any trust store it was added to).
+- Verified: the gateway serves `issuer=CN=Note CA (note.cluster6.internal)` with SAN
+  `DNS:note.cluster6.internal` (cert-manager reissued on its own; the Secret did not need deleting),
+  and `/api/health` answers 200 with `--resolve note.cluster6.internal:443:192.0.2.12` against the
+  new certificate.
+- **A real hostname later means a new CA** (`--replace`), and everyone trusting it again.
+
+Known and accepted: **pods cannot resolve the name**, so nothing in the cluster reaches the instance
+by it (exports already failed on the private CA, and no workaround was added); and **the desktop
+app's built-in VPN cannot be used with it**, because the tunnel asks the university DNS.
 
 **The OpenTofu state and `terraform.tfvars` exist only in that checkout** (`infra/tofu`, gitignored).
 There is no remote backend, and neither file is backed up. Lose the directory and the next apply
@@ -80,6 +101,7 @@ What is not working, or not known:
   Electron 44 with no verifier: a CA that permits one DNS name and excludes all IPs works, which is
   what `constrained-ca.sh --replace <hostname>` makes. Once cluster6 serves that name, revert
   `b748b72c8` (`src/tls/`), keep `system-ca.ts`, and have everyone re-trust the new CA.
+
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
   instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
   that trusts this one.

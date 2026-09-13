@@ -949,133 +949,126 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
         data-slot="mail-list"
     >
         <!--
-            The padding is the rows', not the scroller's. On a native div a scrollbar sits outside the
-            padding box and this made no difference; on the component the bar is positioned against the
-            root, so an inset here would leave it hanging in the middle of the gutter.
+            A column: the filter bar above, and the scroller under it. The bar used to be `sticky` inside
+            the scroller, which kept it in place but put the scrollbar beside it too — the bar ran from
+            the top of the pane, through the header, rather than along the rows it scrolls.
 
-            The gap before the separator is the same story: `.mail-pane[data-split] > .mail-list` used
-            to add it and would now be adding it to the wrong box.
+            `--note-head` is the height every top bar in the product is (the shell's `index.css` says
+            why), which is what makes this the *same* bar as the reader's beside it and the chat rail's
+            in the next pane; the border is the line those two already draw.
+
+            The padding is the rows', not the scroller's: the bar is positioned against the
+            `ScrollArea`'s root, so an inset on it would leave the bar hanging in the gutter.
         -->
-        <ScrollArea
-            class="mail-list min-w-0 flex-1"
+        <div
+            class="mail-list-column flex min-h-0 min-w-0 flex-1 flex-col"
             :style="reading ? { flex: `0 0 ${listPx}px` } : undefined"
-            @scroll.capture="onScroll"
         >
-            <div class="flex flex-col gap-3 px-5 pt-4 pb-8 text-[0.875rem] text-foreground" :class="reading && 'pr-3'">
-                <!--
-                    Pinned rather than scrolled away with the rows. It is a filter over the list under
-                    it, so it has to be reachable from wherever in that list somebody has got to; a
-                    search box you have to scroll back to the top to reach is a search box for the top
-                    of the list. `-mx-5 px-5` takes it back out to the full width of the scroller so
-                    the rows do not show through beside it, and the background is opaque for the same
-                    reason.
-
-                    `--note-head` is the height every top bar in the product is (the shell's
-                    `index.css` says why), and this one is `-mt-4` up over the scroller's own top
-                    padding so that it starts at the very top of the pane rather than sixteen pixels
-                    down — which is what makes it the *same* bar as the reader's beside it and the
-                    chat rail's in the next pane. The border is the line those two already drew: the
-                    strip used to stop at the reader's edge and continue as nothing, which reads as a
-                    line that broke rather than as a column that has no rule.
-                -->
-                <header
-                    class="sticky top-0 z-10 -mx-5 -mt-4 flex items-center gap-2 border-b border-border bg-background px-5 [block-size:var(--note-head,3.25rem)]"
+            <header
+                class="flex flex-none items-center gap-2 border-b border-border bg-background px-5 [block-size:var(--note-head,3.25rem)]"
+                :class="reading && 'pr-3'"
+            >
+                <Input
+                    v-model="filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                    type="search"
+                    placeholder="Search this folder"
+                    aria-label="Search this folder"
+                />
+                <span v-if="checkedLabel" class="text-[0.75rem] whitespace-nowrap text-muted-foreground"
+                    >checked {{ checkedLabel }}</span
                 >
-                    <Input
-                        v-model="filter"
-                        class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
-                        type="search"
-                        placeholder="Search this folder"
-                        aria-label="Search this folder"
-                    />
-                    <span v-if="checkedLabel" class="text-[0.75rem] whitespace-nowrap text-muted-foreground"
-                        >checked {{ checkedLabel }}</span
-                    >
-                    <Button
-                        :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
-                        variant="ghost"
-                        size="icon"
-                        type="button"
-                        :disabled="refreshing"
-                        :data-busy="refreshing || undefined"
-                        aria-label="Check for new mail now"
-                        data-tip="Check for new mail now — the server checks on its own every minute"
-                        @click="refresh"
-                    >
-                        <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
-                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                            <path
-                                d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
-                    </Button>
-                </header>
-
-                <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
-                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
-                <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
-                    Nothing mirrored here yet. The server checks every minute; the button checks now.
-                </p>
-                <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
-                    No thread matches “{{ filter }}”{{ filling ? ", so far — the folder is still loading" : "" }}.
-                </p>
-
-                <ul v-else class="mail-rows">
-                    <li v-for="row in drawn" :key="row.id">
-                        <button
-                            class="mail-row"
-                            type="button"
-                            draggable="true"
-                            :data-row="row.id"
-                            :data-unread="row.unread || undefined"
-                            :data-selected="row.container.id === reading || undefined"
-                            :aria-current="row.container.id === reading ? 'true' : undefined"
-                            @click="openThread(row)"
-                            @dragstart="startMailDrag($event, row.reference, row.subject)"
-                        >
-                            <MailAvatar :info="row.info" />
-
-                            <span class="mail-row-from">
-                                <!-- Said on the row, because a folder is where you go looking for the
-                                 reply you never finished. -->
-                                <span
-                                    v-if="row.draft"
-                                    class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
-                                    >Draft</span
-                                >
-                                {{ row.from }}
-                            </span>
-                            <span class="mail-row-subject">{{ row.subject }}</span>
-                            <span class="mail-row-preview">{{ row.preview }}</span>
-
-                            <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
-                         that shoves the time sideways from row to row. -->
-                            <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
-                            <span class="mail-row-when" :data-tip="row.fullWhen">{{ row.when }}</span>
-                        </button>
-                    </li>
-                </ul>
-
-                <!--
-                    A folder that is still arriving says so, at the end, where somebody who has
-                    scrolled to the bottom is looking. Without it a list that stopped early and a list
-                    that finished are the same picture — which is exactly how two hundred conversations
-                    passed for a whole mailbox.
-                -->
-                <p
-                    v-if="filling"
-                    class="px-[0.1rem] py-2 text-muted-foreground select-none"
-                    data-testid="mail-list-filling"
+                <Button
+                    :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    :disabled="refreshing"
+                    :data-busy="refreshing || undefined"
+                    aria-label="Check for new mail now"
+                    data-tip="Check for new mail now — the server checks on its own every minute"
+                    @click="refresh"
                 >
-                    Still loading this folder…
-                </p>
-            </div>
-        </ScrollArea>
+                    <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </Button>
+            </header>
+
+            <ScrollArea class="mail-list min-h-0 flex-1" @scroll.capture="onScroll">
+                <div
+                    class="flex flex-col gap-3 px-5 pt-3 pb-8 text-[0.875rem] text-foreground"
+                    :class="reading && 'pr-3'"
+                >
+                    <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
+                    <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground select-none">Loading…</p>
+                    <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
+                        Nothing mirrored here yet. The server checks every minute; the button checks now.
+                    </p>
+                    <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground select-none">
+                        No thread matches “{{ filter }}”{{ filling ? ", so far — the folder is still loading" : "" }}.
+                    </p>
+
+                    <ul v-else class="mail-rows">
+                        <li v-for="row in drawn" :key="row.id">
+                            <button
+                                class="mail-row"
+                                type="button"
+                                draggable="true"
+                                :data-row="row.id"
+                                :data-unread="row.unread || undefined"
+                                :data-selected="row.container.id === reading || undefined"
+                                :aria-current="row.container.id === reading ? 'true' : undefined"
+                                @click="openThread(row)"
+                                @dragstart="startMailDrag($event, row.reference, row.subject)"
+                            >
+                                <MailAvatar :info="row.info" />
+
+                                <span class="mail-row-from">
+                                    <!-- Said on the row, because a folder is where you go looking for the
+                                     reply you never finished. -->
+                                    <span
+                                        v-if="row.draft"
+                                        class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
+                                        >Draft</span
+                                    >
+                                    {{ row.from }}
+                                </span>
+                                <span class="mail-row-subject">{{ row.subject }}</span>
+                                <span class="mail-row-preview">{{ row.preview }}</span>
+
+                                <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
+                             that shoves the time sideways from row to row. -->
+                                <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
+                                <span class="mail-row-when" :data-tip="row.fullWhen">{{ row.when }}</span>
+                            </button>
+                        </li>
+                    </ul>
+
+                    <!--
+                        A folder that is still arriving says so, at the end, where somebody who has
+                        scrolled to the bottom is looking. Without it a list that stopped early and a list
+                        that finished are the same picture — which is exactly how two hundred conversations
+                        passed for a whole mailbox.
+                    -->
+                    <p
+                        v-if="filling"
+                        class="px-[0.1rem] py-2 text-muted-foreground select-none"
+                        data-testid="mail-list-filling"
+                    >
+                        Still loading this folder…
+                    </p>
+                </div>
+            </ScrollArea>
+        </div>
 
         <!-- The border between the two columns, and the handle that moves it. -->
         <div

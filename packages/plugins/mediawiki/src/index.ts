@@ -1,5 +1,6 @@
 import CategoryView from "./views/CategoryView.vue";
 import PageView from "./views/PageView.vue";
+import SiteView from "./views/SiteView.vue";
 import { findInPage, isPlaceInPage, markPage, showInPage } from "./lib/finder";
 import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { readCategory, readPage } from "./lib/config";
@@ -28,6 +29,10 @@ async function markdownOf(ctx: ContainerContext, containerId: string): Promise<s
 
 const site: ContainerTypeImpl = {
     type: "mediawiki-site",
+    /** The wiki's main page, the way the wiki opens (`SiteView`). The pages are the row's children. */
+    render(): Component {
+        return SiteView;
+    },
     async toText(ctx): Promise<string> {
         const children = await everyChild(ctx.containers, ctx.containerId);
         return [ctx.container.value.title, ...children.map((child) => child.title)].join("\n");
@@ -39,17 +44,35 @@ const site: ContainerTypeImpl = {
      * over every page anybody here has read. This is the second half, appended, for the wiki below
      * the window this instance mirrors.
      *
-     * A site is `structural`, so today it has no view and therefore no panel: this is reached from a
-     * *page* (below), and becomes the site's own the day a site is something you can open.
+     * A site opens onto its main page now, so this is the site's own panel as well as a page's.
      */
     searchUpstream,
+    /** The main page on screen, then the wiki — exactly a page's scope, because that is what is drawn. */
+    searchContext(ctx) {
+        return [{ containerId: ctx.containerId, label: ctx.container.value.title, answeredHere: true, upstream: true }];
+    },
+    async *search(ctx, request): AsyncGenerator<ContainerSearchHit> {
+        for (const hit of findInPage(ctx, request.query)) {
+            if (request.signal.aborted) {
+                return;
+            }
+            yield hit;
+        }
+    },
+    markHits(ctx, marks): void {
+        markPage(ctx, marks.hits, marks.active);
+    },
     /**
-     * Clicking one of those, which means fetching the page before there is anything to open.
+     * Clicking one of those: a place in the main page, or a page on the wiki that has to be fetched
+     * before there is anything to open.
      *
-     * Only upstream hits are answered here. A hit from the index names a container that already
-     * exists, and `false` sends the shell down the path it has always taken for a wiki page: open it.
+     * A hit from the index names a container that already exists, and `false` sends the shell down the
+     * path it has always taken for a wiki page: open it.
      */
     async reveal(ctx, hit): Promise<boolean> {
+        if (isPlaceInPage(hit.locator)) {
+            return showInPage(ctx, hit.locator);
+        }
         return isUpstream(hit.locator) ? revealUpstream(ctx, hit.locator) : false;
     }
 };

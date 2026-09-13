@@ -193,6 +193,14 @@ export interface WikiSource {
      * wiki's own, and anybody who has used the site knows it.
      */
     search(query: string, limit: number): Promise<WikiSearchHit[]>;
+    /**
+     * The wiki's **main page** — `siteinfo`'s `mainpage`, which is `MediaWiki:Mainpage` on the wiki
+     * and `Main Page` on one nobody configured — with any redirect followed, and no text.
+     *
+     * What a site opens onto. Undefined for a wiki whose main page does not exist. Optional so that a
+     * source which cannot say — a fake — leaves the site opening onto nothing rather than failing.
+     */
+    mainPage?(): Promise<WikiPageStub | undefined>;
     close(): Promise<void>;
 }
 

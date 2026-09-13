@@ -318,6 +318,33 @@ describe("the wiki mirror", () => {
         });
     });
 
+    it("records the main page on the site, and lists it even when the window does not reach it", async () => {
+        const platform = fakePlatform();
+        const site = platform.make({
+            type: "mediawiki-site",
+            title: "Wiki",
+            config: { url: "http://wiki.test", pages: 1 }
+        });
+        const wiki = fakeWiki([
+            { title: "Recent", pageId: 7, revisionId: 70, wikitext: "new" },
+            { title: "Main Page", pageId: 1, revisionId: 10, wikitext: "Welcome" }
+        ]);
+        const source: WikiSource = {
+            ...wiki.source,
+            async mainPage() {
+                return { pageId: 1, title: "Main Page", revisionId: 10, editedAt: "", redirect: false };
+            }
+        };
+
+        await new WikiMirror({ client: platform.client, logger, connect: () => source }).syncSite(site.id);
+
+        const main = pageNamed(platform, "Main Page");
+        expect(platform.containers.get(site.id)?.config).toMatchObject({ mainPageId: main.id });
+        expect(main.config).toMatchObject({ pageId: 1, revisionId: 0, latestRevisionId: 10 });
+        // A row, not a fetch: the text comes when somebody opens the site.
+        expect(wiki.fetched).toEqual([]);
+    });
+
     it("fetches one page when it is opened, and only that one", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);

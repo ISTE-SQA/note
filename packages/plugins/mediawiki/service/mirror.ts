@@ -421,6 +421,25 @@ export class WikiMirror {
                 this.deps.logger.info(`${site.title}: ${listed} new pages listed`);
             }
 
+            // The page the site opens onto (`SiteView`). Resolved on every pass because a wiki can
+            // change it, and made a row here when the listing's window did not reach it: a main page
+            // that is rarely edited is exactly the page a recency window leaves out. A failure keeps
+            // the one the last pass found — the site still opens, onto what it opened onto before.
+            const knownMainPage = configOf(site).mainPageId;
+            let mainPageId = typeof knownMainPage === "string" ? knownMainPage : undefined;
+            try {
+                const main = await source.mainPage?.();
+                if (main) {
+                    const row = await this.ensureRow(siteId, main, mirrored.get(main.pageId));
+                    mirrored.set(main.pageId, row);
+                    mainPageId = row.id;
+                } else if (source.mainPage) {
+                    mainPageId = undefined;
+                }
+            } catch (error) {
+                this.deps.logger.warn(`${site.title}: could not find the main page`, error);
+            }
+
             // After the pages, because a category is a folder of links to them and a link cannot be
             // made before the row it points at. Failing here must not lose the listing that already
             // succeeded: categories are an index over the mirror, and an index is the part of it
@@ -444,6 +463,7 @@ export class WikiMirror {
                 // the same reason as `redirects` above: a small map on the site, resolved by the
                 // page view, which already has the site container in hand.
                 categoryIds,
+                mainPageId: mainPageId ?? null,
                 lastCheckedAt: new Date().toISOString(),
                 pageCount: stubs.length
             };

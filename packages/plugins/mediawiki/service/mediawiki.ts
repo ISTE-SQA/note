@@ -64,6 +64,7 @@ interface ApiResponse {
         allcategories?: { "*"?: string; size?: number }[];
         categorymembers?: { pageid?: number; title?: string; type?: string }[];
         redirects?: { from: string; to: string }[];
+        general?: { mainpage?: string };
         tokens?: { logintoken?: string };
         userinfo?: { id?: number; name?: string };
     };
@@ -602,6 +603,39 @@ export class MediaWikiSource implements WikiSource {
                 Date.parse(right.editedAt || "0") - Date.parse(left.editedAt || "0") || right.pageId - left.pageId
         );
         return stubs.slice(0, limit);
+    }
+
+    /**
+     * The main page: its title from `siteinfo`, then that title resolved through `redirects` — a wiki
+     * whose `MediaWiki:Mainpage` names `Main Page`, which redirects to `Portal:Start`, opens on the
+     * portal, as the wiki itself does.
+     */
+    async mainPage(): Promise<WikiPageStub | undefined> {
+        await this.ensureLogin();
+        const info = await this.call({ action: "query", meta: "siteinfo", siprop: "general" });
+        const title = info.query?.general?.mainpage;
+        if (!title) {
+            return undefined;
+        }
+        const response = await this.call({
+            action: "query",
+            titles: title,
+            redirects: "1",
+            prop: "revisions",
+            rvprop: "ids|timestamp"
+        });
+        const page = pagesOf(response)[0];
+        const revision = page?.revisions?.[0];
+        if (!page || page.missing !== undefined || page.pageid === undefined || !page.title || !revision?.revid) {
+            return undefined;
+        }
+        return {
+            pageId: page.pageid,
+            title: page.title,
+            revisionId: revision.revid,
+            editedAt: revision.timestamp ?? "",
+            redirect: false
+        };
     }
 
     /**

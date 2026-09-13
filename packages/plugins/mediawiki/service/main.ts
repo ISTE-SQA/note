@@ -277,6 +277,19 @@ const rpc = serveRpc({
          */
         [toTextAction]: async (envelope: PluginRpcEnvelope) => {
             const container = await service.client.getContainer(envelope.containerId);
+            // A site is asked too, now that it opens onto its main page rather than being a folder the
+            // platform lists by itself: and what it answers is still what the platform's listing said,
+            // the site's name and the pages under it. The main page's words are that page's own row.
+            if (container.type === "mediawiki-site") {
+                const titles: string[] = [];
+                for await (const child of service.client.iterateChildren(container.id, { limit: 200 })) {
+                    if (titles.length >= maxCategoryMembers) {
+                        break;
+                    }
+                    titles.push(child.title);
+                }
+                return { text: [container.title, ...titles].join("\n") };
+            }
             const config = (container.config as Record<string, unknown> | null) ?? {};
             const description = typeof config.description === "string" ? config.description.trim() : "";
             const size = typeof config.size === "number" ? config.size : 0;

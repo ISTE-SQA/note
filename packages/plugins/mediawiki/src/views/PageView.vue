@@ -17,8 +17,16 @@ import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
  * (`service/markdown.ts`) — so this component loads it, hands it to `WikiBody` and gets out of the
  * way. The document is never edited from here: the wiki is upstream and this is a mirror, so the page
  * is read, copied from, and linked to, and that is all.
+ *
+ * **`page` is for the site**, which opens onto its main page (`SiteView`): the context is the site's,
+ * and the page drawn is another container. Without it the page is the container this view is mounted
+ * for. Everything below reads {@link subject} and never `ctx.container` for that reason.
  */
-const props = defineProps<{ ctx: ContainerContext }>();
+const props = defineProps<{ ctx: ContainerContext; page?: Container }>();
+/** Told when this view fetched its page, so a host holding the row (`SiteView`) can read it again. */
+const emit = defineEmits<{ changed: [] }>();
+
+const subject = computed(() => props.page ?? props.ctx.container.value);
 
 const source = ref("");
 const loading = ref(true);
@@ -30,7 +38,7 @@ const site = shallowRef<Container | undefined>(undefined);
 /** Sibling pages, so a link to `Export pipeline` can find the container mirroring it. */
 const siblings = shallowRef<Container[]>([]);
 
-const info = computed(() => readPage(props.ctx.container.value));
+const info = computed(() => readPage(subject.value));
 const externalUrl = computed(() => wikiUrl(site.value, info.value.wikiTitle));
 const base = computed(() => {
     const url = (site.value?.config as { url?: unknown } | null)?.url;
@@ -65,7 +73,7 @@ let unsubscribe: (() => void) | undefined;
 async function load(): Promise<void> {
     failure.value = "";
     try {
-        const handle = await props.ctx.document(props.ctx.containerId);
+        const handle = await props.ctx.document(subject.value.id);
         await handle.ready;
         const text = documentText(handle.doc);
         source.value = text.toString();
@@ -85,7 +93,7 @@ async function load(): Promise<void> {
 }
 
 async function loadNeighbours(): Promise<void> {
-    const parentId = props.ctx.container.value.parentId;
+    const parentId = subject.value.parentId;
     if (!parentId) {
         return;
     }
@@ -110,8 +118,9 @@ async function refresh(): Promise<void> {
     try {
         // No `permission` here on purpose: what this costs is the manifest's to say (`view`, for both
         // of this type's actions), and the platform reads it from there.
-        await props.ctx.rpc({ containerId: props.ctx.containerId, action: "refresh" });
+        await props.ctx.rpc({ containerId: subject.value.id, action: "refresh" });
         await Promise.all([load(), loadNeighbours()]);
+        emit("changed");
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -149,8 +158,9 @@ async function fetchIfMissing(): Promise<void> {
     }
     fetching.value = true;
     try {
-        await props.ctx.rpc({ containerId: props.ctx.containerId, action: "page" });
+        await props.ctx.rpc({ containerId: subject.value.id, action: "page" });
         await load();
+        emit("changed");
     } catch (error) {
         if (!source.value.trim()) {
             failure.value = error instanceof Error ? error.message : String(error);

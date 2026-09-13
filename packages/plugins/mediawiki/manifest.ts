@@ -92,7 +92,10 @@ mode, and not through any action here.`
             icon: "book-open",
             creatableIn: ["directory"],
             contains: ["mediawiki-page", "mediawiki-media", "mediawiki-categories"],
-            structural: true,
+            // Not `structural`, as `mediawiki-category` is not: a click opens the site onto the wiki's
+            // main page, the way the wiki itself opens, and the chevron expands the pages beside it.
+            // The mirror records which row that is (`mainPageId`) on every listing pass.
+            structural: false,
             referencable: true,
             copyable: false,
             requiresConfiguration: true,

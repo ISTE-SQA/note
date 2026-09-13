@@ -16,15 +16,20 @@ import { computed, ref, type ComputedRef, type Ref } from "vue";
  * composer with no view — an embed, a test mounting one on its own — keeps the height in an ordinary
  * `ref` and loses it, which is the right answer there.
  *
- * **What is dragged is the ceiling, and the box still grows into it.** The height a person chooses is
- * how big this box may *get*; it is as tall as what is in it up to that, exactly as it is under the
- * 12rem default. Requested 2026-09-04 ("these should automatically grow up to their max size when
- * needed"), and it replaces a floor and a ceiling at the same height — which pinned an empty box open
- * at whatever it was last dragged to, and made the drag a size rather than a limit.
+ * **What is dragged is the size, and it stays where it was let go.** Untouched, a composer grows with
+ * what is written up to 12rem. Dragged, it is the height it was dragged to — a floor and a ceiling at
+ * the same number — and what does not fit scrolls inside it, the way a resized text box does.
  *
- * A cap alone is invisible until enough has been typed to reach it, though, and a gesture that moves
- * nothing reads as broken. So the floor is applied **while the grip is held**: the box follows the
- * pointer through the drag and settles onto its content when it is let go.
+ * It was a ceiling only for a week (2026-09-04, "these should automatically grow up to their max size
+ * when needed"), with the floor applied only while the grip was held, and every transition of that
+ * was reported on 2026-09-13 as weird: a paste grew the box to a size nobody could see had been set,
+ * a box dragged taller than its text snapped back on release, and grabbing it again jumped straight
+ * to the invisible ceiling because the drag started from the stored number rather than the box.
+ *
+ * What that request was actually about — an empty box pinned open at the last size — is answered by
+ * {@link ComposerResize.reset} instead: a composer calls it when a message goes out, so the next one
+ * starts growing again, and a size somebody chose lasts exactly as long as the message they chose it
+ * for.
  */
 export interface ComposerResize {
     /** The chosen height in pixels, or 0 while nothing has been chosen. */
@@ -90,11 +95,8 @@ export function useComposerResize(
             return growing;
         }
         const px = `${height.value}px`;
-        // The floor only while the grip is held. See the note above: the chosen height is a ceiling,
-        // and the drag is the one moment where the box has to *be* it for the gesture to be legible.
-        return dragging.value
-            ? { "--note-composer-min": px, "--note-composer-max": px }
-            : { "--note-composer-max": px };
+        // The same during the drag and after it, so letting go changes nothing on screen.
+        return { "--note-composer-min": px, "--note-composer-max": px };
     });
 
     function grab(event: PointerEvent): void {
@@ -109,7 +111,9 @@ export function useComposerResize(
         // From the box that is on screen, whatever is drawing it. A composer nobody has typed in has
         // no editor in it yet — the room draws a placeholder until somebody engages — and starting
         // from the floor instead made the first pixel of the drag jump the box to the floor's height.
-        const start = height.value || measure()?.getBoundingClientRect().height || floor;
+        // Measured first, never the stored height: under growth the box can be shorter than what was
+        // chosen last time, and starting from that number jumped the box on the first pixel of a drag.
+        const start = measure()?.getBoundingClientRect().height || height.value || floor;
         // The ceiling is the window rather than the pane: a pane cannot be measured from here, and a
         // box taller than the screen is the one size that is certainly wrong.
         const ceiling = Math.max(floor, window.innerHeight - 120);

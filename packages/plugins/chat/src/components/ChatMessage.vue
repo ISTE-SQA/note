@@ -73,7 +73,13 @@ const isUser = computed(() => node.value.role === "user");
  * shows a grid and one that shows a wall of pipes. Falls back to the message's own text while the
  * page is being read, and for a turn that is still streaming and has no page yet.
  */
-const body = computed(() => messageBody(node.value.containerId) ?? node.value.content);
+/*
+ * `||` and not `??`: an **empty** page is not a reason to draw an empty bubble. A document read the
+ * instant after it was written can answer with nothing — a copy that has not caught up with it yet, a
+ * subscription answered before its text — and the cache keeps whatever it was told and never asks
+ * again. The message's own text is the same words, so falling back to it is never wrong.
+ */
+const body = computed(() => messageBody(node.value.containerId) || node.value.content);
 
 /**
  * Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1).

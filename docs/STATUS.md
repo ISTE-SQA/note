@@ -2,6 +2,12 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, exports no longer go through the public address** (ADR 0161). The render service loads the export page from a loopback proxy of its own —
+`/api` to `API_ORIGIN`, everything else to `RENDER_SHELL_ORIGIN` — so a hosts-file name and a private CA
+(cluster6) no longer break every export. OpenTofu sets `RENDER_SHELL_ORIGIN` to `note-client`'s Service.
+Unset, nothing changes. **Not on cluster6**: it needs a release tag (the renderer is an image) and an
+apply.
+
 **2026-09-15, steering, own-message notifications, desktop windows, and document editing for the
 agent.** Not deployed, no tag.
 
@@ -294,7 +300,8 @@ it cannot make a laptop accept a certificate for any other site, whoever holds t
 - **A real hostname later means a new CA** (`--replace`), and everyone trusting it again.
 
 Known and accepted: **pods cannot resolve the name**, so nothing in the cluster reaches the instance
-by it (exports already failed on the private CA, and no workaround was added); and **the desktop
+by it (exports failed on the private CA for this reason until ADR 0161 loaded the export page from
+loopback inside the renderer — not on cluster6 until a tag carrying it is applied); and **the desktop
 app's built-in VPN cannot be used with it**, because the tunnel asks the university DNS.
 
 **The OpenTofu state and `terraform.tfvars` exist only in that checkout** (`infra/tofu`, gitignored).
@@ -343,8 +350,8 @@ What is not working, or not known:
   `b748b72c8` (`src/tls/`), keep `system-ca.ts`, and have everyone re-trust the new CA.
 
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
-  instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
-  that trusts this one.
+  instance's CA. That was a known cost of a private CA. Fixed by ADR 0161 (`RENDER_SHELL_ORIGIN`, a
+  loopback origin in the renderer), which reaches cluster6 only with a new render image and an apply.
 - **Every browser and desktop app needs `note-ca.crt` trusted** before the shell loads — that CA, and
   never `cluster6-internal-ca`.
 - **No backups** (`enable_backups = false`, the user's call). The Barman Cloud plugin is not installed.

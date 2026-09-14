@@ -2,6 +2,7 @@ import { chromium, type Browser } from "playwright";
 import type { Config } from "./config.js";
 import { safeUrl, type Logger } from "./logger.js";
 import { PDF, PNG, type RenderJobDetails } from "./platform.js";
+import { pageUrl } from "./shell-proxy.js";
 
 /**
  * The browser (D13, ADR 0006). One Chromium for the life of the process — launching one costs the
@@ -21,7 +22,9 @@ export class Renderer {
 
     constructor(
         private readonly config: Config,
-        private readonly log: Logger
+        private readonly log: Logger,
+        /** The loopback {@link ShellProxy} origin to load pages from instead of the job's own (ADR 0161). */
+        private readonly pageOrigin?: string
     ) {}
 
     async render(details: RenderJobDetails): Promise<Uint8Array> {
@@ -47,8 +50,9 @@ export class Renderer {
             this.log.warn({ jobId: details.jobId, err: error }, "the export page raised an error");
         });
 
+        const url = this.pageOrigin ? pageUrl(details.url, this.pageOrigin) : details.url;
         try {
-            const response = await page.goto(details.url, {
+            const response = await page.goto(url, {
                 waitUntil: "domcontentloaded",
                 timeout: this.config.RENDER_TIMEOUT_MS
             });
@@ -128,7 +132,7 @@ export class Renderer {
             if (error instanceof RenderRefusal) {
                 throw error;
             }
-            this.log.warn({ jobId: details.jobId, url: safeUrl(details.url), err: error }, "a render failed");
+            this.log.warn({ jobId: details.jobId, url: safeUrl(url), err: error }, "a render failed");
             throw error;
         } finally {
             // The context, not the browser: closing it disposes the page, its storage and the token

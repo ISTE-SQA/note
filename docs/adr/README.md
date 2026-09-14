@@ -197,3 +197,4 @@ Nothing outstanding.
 | [0156](0156-a-name-match-is-a-tier-not-a-weight.md)                        | A name match is a tier, not a weight                                                                     | accepted   |
 | [0157](0157-a-file-is-opened-as-itself.md)                                 | A file is opened as itself, and an open is not captured into the view it came from                       | accepted   |
 | [0158](0158-what-a-row-does-not-say-still-reaches-the-copy.md)             | What a row does not say still reaches the copy                                                           | accepted   |
+| [0161](0161-the-export-page-is-loaded-from-loopback.md)                    | The export page is loaded from loopback, not from the public address                                     | accepted   |

@@ -9,6 +9,8 @@ import { everyChild } from "@note/plugin-api";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { registerShelf } from "../lib/shelves";
+import { carriesFiles } from "../lib/files";
+import { importBibtexFiles } from "../lib/import";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { copyText } from "@note/ui/lib/clipboard";
 
@@ -160,6 +162,50 @@ async function toggleAdding(force?: boolean): Promise<void> {
     }
     await nextTick();
     importBox.value?.focus();
+}
+
+// --- a .bib file from the desktop -----------------------------------------------------------------
+
+/**
+ * Whether a file is being dragged over the list.
+ *
+ * The shelf takes a `.bib` without the box being open first: somebody holding an export from JabRef or
+ * Zotero already knows what they want, and Add → drop is a click that asks them nothing. The box
+ * accepts the same drop, through the same `importBibtexFiles`, for whoever has it open anyway.
+ */
+const dropping = ref(false);
+
+function onDragOver(event: DragEvent): void {
+    if (!canEdit.value || !carriesFiles(event.dataTransfer)) {
+        return;
+    }
+    // `types` says "Files" and nothing about which: a PDF is refused on drop, with a toast naming it,
+    // rather than by a cursor that says no and does not say why.
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer!.dropEffect = "copy";
+    dropping.value = true;
+}
+
+function onDragLeave(event: DragEvent): void {
+    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+        dropping.value = false;
+    }
+}
+
+async function onDrop(event: DragEvent): Promise<void> {
+    dropping.value = false;
+    if (!canEdit.value || !carriesFiles(event.dataTransfer)) {
+        return;
+    }
+    // Both: without `preventDefault` the browser opens the file in place of the application, and the
+    // shell around this view has drop handlers of its own.
+    event.preventDefault();
+    event.stopPropagation();
+    const ids = await importBibtexFiles(props.ctx, [...(event.dataTransfer?.files ?? [])], props.ctx.containerId);
+    if (ids.length > 0) {
+        created(ids);
+    }
 }
 
 function created(ids: string[]): void {
@@ -363,10 +409,20 @@ const chip =
             The width is the column's and the padding is the content's: padding on a `ScrollArea`
             would inset the bar as well as the rows.
         -->
+        <!--
+            The drop target for a `.bib` is this column and not the pane: the source beside it is
+            another container's view, whose own drop attaches a PDF, and its events bubble out
+            through this element's parent.
+        -->
         <div
             class="flex min-h-0 min-w-0 flex-1 flex-col"
+            :class="dropping && 'outline-2 -outline-offset-4 outline-primary outline-dashed'"
             :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
             data-slot="library-column"
+            :data-dropping="dropping || undefined"
+            @dragover="onDragOver"
+            @dragleave="onDragLeave"
+            @drop="onDrop"
         >
             <!--
                 Outside the scroller. It filters the list under it, so it has to be reachable from
@@ -424,10 +480,11 @@ const chip =
                         ref="importBox"
                         :ctx="ctx"
                         dense
+                        closable
                         class="max-w-[44rem] flex-none"
                         :create-in="ctx.containerId"
                         @created="created"
-                        @keydown.esc="toggleAdding(false)"
+                        @close="toggleAdding(false)"
                     />
 
                     <!--
@@ -493,7 +550,8 @@ const chip =
                             >
                                 Add a source
                             </button>
-                            and a DOI, an arXiv id, an ISBN, a link or a BibTeX entry becomes one here.
+                            and a DOI, an arXiv id, an ISBN, a link or a BibTeX entry becomes one here — or drop a .bib
+                            file on this list.
                         </template>
                     </p>
                     <p v-else-if="shown.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">

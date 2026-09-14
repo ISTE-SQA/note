@@ -5,7 +5,8 @@ import LiteratureView from "./views/LiteratureView.vue";
 import { describeRow, sortRows } from "./lib/library.js";
 import { isSourceLocator, searchLibrary } from "./lib/find.js";
 import { shelfFor } from "./lib/shelves.js";
-import { formatCitation, parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./lib/model.js";
+import { formatCitation, readSource, sourceToText, toBibtex } from "./lib/model.js";
+import { createFromBibtex, type FromBibtexInput, type FromBibtexResult } from "./lib/import.js";
 import "./style.css";
 import { bibtexArgs, manifest } from "../manifest.js";
 import {
@@ -104,30 +105,12 @@ const literature: ContainerTypeImpl = {
              * — the agent, once §5.4's schemas are wired (M10), and a workflow after that.
              *
              * `skipFirst` exists for exactly one caller: the source view, which has already applied
-             * the first entry to *itself* and wants the rest beside it.
+             * the first entry to *itself* and wants the rest beside it. `skipDuplicates` is for a
+             * library, where the same export dropped twice should top the shelf up rather than double
+             * it — `lib/import.ts` says what counts as the same.
              */
-            async invoke(args, ctx): Promise<{ ids: string[] }> {
-                const input = (args ?? {}) as { bibtex?: unknown; parentId?: unknown; skipFirst?: unknown };
-                if (typeof input.bibtex !== "string" || !input.bibtex.trim()) {
-                    throw new Error("literature.fromBibtex needs BibTeX text.");
-                }
-                const parentId =
-                    typeof input.parentId === "string" ? input.parentId : (ctx.container.value.parentId ?? null);
-
-                const parsed = parseSources(input.bibtex);
-                const wanted = input.skipFirst === true ? parsed.slice(1) : parsed;
-                const ids: string[] = [];
-
-                for (const entry of wanted) {
-                    const container = await ctx.containers.create({
-                        type: "literature",
-                        parentId,
-                        title: entry.title || entry.source.citationKey || "Untitled source",
-                        config: sourceConfig(entry.source)
-                    });
-                    ids.push(container.id);
-                }
-                return { ids };
+            async invoke(args, ctx): Promise<FromBibtexResult> {
+                return createFromBibtex((args ?? {}) as FromBibtexInput, ctx);
             }
         }
     ],

@@ -25,6 +25,11 @@ export const bibtexArgs = {
         skipFirst: {
             type: "boolean",
             description: "Ignores the first entry — for a caller that has already applied it to itself."
+        },
+        skipDuplicates: {
+            type: "boolean",
+            description:
+                "Skips entries whose citation key or DOI is already a source in the parent, or earlier in the text."
         }
     }
 } as const;

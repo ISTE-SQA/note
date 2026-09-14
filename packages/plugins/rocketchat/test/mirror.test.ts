@@ -18,6 +18,8 @@ function fakePlatform() {
     /** Every container this platform was asked to write, in order — see the "leaves a person alone" test. */
     const written: string[] = [];
     const content = new Map<string, string>();
+    /** Every trigger this platform was told about, so a test can check who was announced. */
+    const triggers: { triggerId: string; payload: Record<string, unknown> }[] = [];
 
     const make = (input: Record<string, unknown>): Container => {
         const id = `c${++nextId}`;
@@ -97,10 +99,13 @@ function fakePlatform() {
         },
         async uploadBlob() {
             return { id: `b${++nextId}` } as never;
+        },
+        async fireTrigger(request: { triggerId: string; payload: Record<string, unknown> }) {
+            triggers.push({ triggerId: request.triggerId, payload: request.payload });
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, make, written };
+    return { client, containers, content, make, written, triggers };
 }
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
@@ -1261,6 +1266,39 @@ describe("fetching a whole room", () => {
             "Just said this"
         ]);
         expect([...platform.content.values()]).toContain("Just said this");
+    });
+
+    it("stores what the account said and reacted itself, and announces only other people", async () => {
+        // A message you wrote — here or in any other RocketChat client — is not news to you, and a
+        // workflow that notifies on new messages must not tell you about your own.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "ben" })];
+        const { source } = fakeSource(messages);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        messages.push(
+            message("m2", "2026-08-01T10:05:00.000Z", "Mine"),
+            message("m3", "2026-08-01T10:06:00.000Z", "Ben's", { username: "ben" })
+        );
+        messages[0] = message("m1", "2026-08-01T10:00:00.000Z", "Morning", {
+            username: "ben",
+            updatedAt: "2026-08-01T10:07:00.000Z",
+            reactions: [{ emoji: ":+1:", usernames: ["anna", "chris"] }]
+        });
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual([
+            "Morning",
+            "Mine",
+            "Ben's"
+        ]);
+        expect(platform.triggers.map((entry) => [entry.triggerId, entry.payload.from])).toEqual([
+            ["rocketchat.reaction", "chris"],
+            ["rocketchat.message", "ben"]
+        ]);
     });
 
     it("writes the unread count an event carried, for a room nobody has opened", async () => {

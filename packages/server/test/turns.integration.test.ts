@@ -617,6 +617,152 @@ describe("stopping a turn that is waiting on a question", () => {
     });
 });
 
+/** A scripted provider that lets a test do something while a round is being asked for. */
+class HookedProvider extends ScriptedProvider {
+    constructor(
+        script: Script,
+        private readonly before: (round: number) => Promise<void>
+    ) {
+        super(script);
+    }
+
+    override async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+        await this.before(this.seen.length);
+        yield* super.stream(request);
+    }
+}
+
+describe("steering a turn while it runs", () => {
+    it("reads a message written mid-turn at the next round, where it arrived", async () => {
+        // The reported wish: "I want to be able to send messages even while the agent is working,
+        // these should act as steering." The round that was about to be the answer becomes
+        // narration, and the model is asked again with the message in front of it.
+        const chat = await chats.create(owner.id, {});
+        // Filled in once the services exist; the provider is built first because they are built from it.
+        const services: { turns?: AgentTurns } = {};
+        const steerId = uuidv7();
+        const provider = new HookedProvider(
+            [{ text: "Here is a draft." }, { text: "Here it is, shorter." }],
+            async (round) => {
+                if (round === 0) {
+                    await services.turns!.steer({
+                        userId: owner.id,
+                        chatId: chat.containerId,
+                        userNodeId: steerId,
+                        agentNodeId: uuidv7(),
+                        parentId: null,
+                        text: "make it shorter",
+                        context: []
+                    });
+                }
+            }
+        );
+        const built = instance(provider);
+        const turns = built.turns;
+        services.turns = turns;
+        const events: AgentEvent[] = [];
+        turns.onEvent = (_user, _chat, _node, event) => events.push(event);
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "write a summary",
+            context: []
+        });
+        await settled(built.jobs, chat.containerId);
+
+        const node = await transcript(chat.containerId);
+        expect(node.content).toBe("Here it is, shorter.");
+        expect(node.steps).toEqual([
+            { kind: "said", text: "Here is a draft." },
+            { kind: "steer", id: steerId, text: "make it shorter" }
+        ]);
+        expect(provider.seen, "one more round, not a second turn").toHaveLength(2);
+        expect(provider.seen[1]!.messages.at(-1)).toEqual({ role: "user", content: "make it shorter" });
+        expect(events.some((event) => event.kind === "tool" && event.step.kind === "steer")).toBe(true);
+        // A later turn is told what the answer was shaped by.
+        expect((await chats.activePath(chat.containerId)).map((entry) => entry.role)).toEqual(["user", "agent"]);
+    });
+
+    it("asks what was written as the next turn when the turn stops before reading it", async () => {
+        const chat = await chats.create(owner.id, {});
+        const provider = new ScriptedProvider([
+            {
+                calls: [
+                    {
+                        id: "call_steer_park",
+                        name: "create_container",
+                        arguments: JSON.stringify({ parentId: rootId, type: "directory", title: `${prefix} steer` })
+                    }
+                ]
+            },
+            { text: "Named it Trip instead." }
+        ]);
+        const { turns, jobs } = instance(provider);
+        const agentNodeId = uuidv7();
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId,
+            parentId: null,
+            text: "make a folder",
+            context: []
+        });
+        await jobs.idle();
+        expect((await transcript(chat.containerId)).status, "parked on the question").toBe("awaiting");
+
+        const steerId = uuidv7();
+        await turns.steer({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: steerId,
+            agentNodeId: uuidv7(),
+            parentId: agentNodeId,
+            text: "no, call it Trip",
+            context: []
+        });
+        await turns.abort(owner.id, chat.containerId);
+        await settled(jobs, chat.containerId);
+
+        const path = await chats.activePath(chat.containerId);
+        expect(path.map((entry) => [entry.role, entry.status])).toEqual([
+            ["user", "done"],
+            ["agent", "aborted"],
+            ["user", "done"],
+            ["agent", "done"]
+        ]);
+        expect(path[2]!.id, "under the id the window drew it with").toBe(steerId);
+        expect(path[2]!.content).toBe("no, call it Trip");
+        expect(path[3]!.content).toBe("Named it Trip instead.");
+    });
+
+    it("starts a turn with it when no turn is running", async () => {
+        const chat = await chats.create(owner.id, {});
+        const { turns, jobs } = instance(new ScriptedProvider([{ text: "Hello." }]));
+        const steerId = uuidv7();
+
+        await turns.steer({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: steerId,
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "hi",
+            context: []
+        });
+        await settled(jobs, chat.containerId);
+
+        const path = await chats.activePath(chat.containerId);
+        expect(path.map((entry) => entry.id)[0]).toBe(steerId);
+        expect(path.at(-1)!.content).toBe("Hello.");
+    });
+});
+
 describe("one turn per chat, not per user", () => {
     it("refuses a second turn in the same conversation and allows one in another", async () => {
         const one = await chats.create(owner.id, {});

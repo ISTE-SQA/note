@@ -2,6 +2,7 @@
 import ApprovalRow from "./ApprovalRow.vue";
 import EmbedChip from "./EmbedChip.vue";
 import SaidStep from "./SaidStep.vue";
+import SteerStep from "./SteerStep.vue";
 import ThinkingStep from "./ThinkingStep.vue";
 import ToolStep from "./ToolStep.vue";
 import { Button } from "@note/ui/button";
@@ -345,6 +346,12 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
                     v-else-if="entry.kind === 'said'"
                     :step="entry"
                     :embed="embed"
+                    :first="index === 0"
+                    :last="lastRow && index === thinkingSteps.length - 1"
+                />
+                <SteerStep
+                    v-else-if="entry.kind === 'steer'"
+                    :step="entry"
                     :first="index === 0"
                     :last="lastRow && index === thinkingSteps.length - 1"
                 />

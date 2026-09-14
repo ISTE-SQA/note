@@ -232,7 +232,26 @@ export function buildMessages(
     for (const node of path) {
         if (node.role === "user") {
             messages.push({ role: "user", content: node.content });
-        } else if (node.content.trim()) {
+            continue;
+        }
+        /*
+         * What the person wrote while this answer was being produced (the `steer` step). It is part
+         * of what was asked — the answer was shaped by it — so a later turn that did not see it would
+         * be reading an answer to a question it was only half told. Folded into the prompt it
+         * followed, rather than sent as more user messages, because the narration between them is not
+         * replayed and two user messages in a row is what a strict chat template refuses.
+         */
+        const steered = node.steps.flatMap((step) => (step.kind === "steer" && step.text.trim() ? [step.text] : []));
+        const prompt = messages.at(-1);
+        if (steered.length > 0 && prompt?.role === "user") {
+            messages[messages.length - 1] = {
+                ...prompt,
+                content: [prompt.content, ...steered.map((text) => `Added while you were working: ${text}`)].join(
+                    "\n\n"
+                )
+            };
+        }
+        if (node.content.trim()) {
             messages.push({ role: "assistant", content: node.content });
         }
     }

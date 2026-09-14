@@ -11,7 +11,8 @@ import { approvalsFor } from "../lib/approvals.js";
 import { loadMessageBodies } from "../lib/message-documents.js";
 import { platform } from "../lib/context.js";
 import type { ViewStateApi } from "@note/plugin-api";
-import { ChevronDown, GitBranch } from "@lucide/vue";
+import { MarkdownView } from "@note/editor-document/render";
+import { ChevronDown, Clock, GitBranch } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -254,6 +255,25 @@ defineExpose({ focusComposer });
                         @switch-version="session.switchVersion"
                         @finalize="session.finalize"
                     />
+
+                    <!-- Written while the turn runs and not read by it yet. It moves onto the rail
+                         when the agent reads it, or becomes the next prompt if the turn ends first. -->
+                    <div
+                        v-for="entry in session.steering.value"
+                        :key="entry.id"
+                        class="flex flex-col items-end gap-1"
+                        data-testid="chat-steer-pending"
+                    >
+                        <div
+                            class="max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground opacity-70"
+                        >
+                            <MarkdownView :source="entry.text" />
+                        </div>
+                        <div class="flex items-center gap-1 text-xs text-muted-foreground">
+                            <Clock class="size-3" />
+                            The agent reads this at its next step
+                        </div>
+                    </div>
                 </div>
             </ScrollArea>
         </div>

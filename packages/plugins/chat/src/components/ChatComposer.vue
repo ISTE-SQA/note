@@ -29,7 +29,10 @@ import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from 
  */
 const props = withDefaults(
     defineProps<{
-        /** A turn is running: the send button becomes the stop button. */
+        /**
+         * A turn is running: a stop button appears beside send, and what is sent steers the turn
+         * rather than starting another (the `steer` step).
+         */
         busy: boolean;
         /**
          * Sending is not possible *yet* — a draft's first message is fetching the container it will
@@ -134,9 +137,18 @@ const refuses = computed(() => offline.value && props.requiresServer);
 /** The shell mounts what a reference in a half-written prompt names. */
 const embed = platform().ui.embed;
 
+/**
+ * What the empty box invites. While a turn runs the box is still open — anything sent is handed to
+ * the agent at its next step — and saying so is what makes typing into it a deliberate act rather
+ * than a surprise.
+ */
+const invitation = computed(
+    () => props.placeholder ?? (props.busy ? "Tell the agent something while it works…" : "Ask about your containers…")
+);
+
 function submit(): void {
     const body = text.value.trim();
-    if (!body || props.busy || props.pending || refuses.value) {
+    if (!body || props.pending || refuses.value) {
         return;
     }
     text.value = "";
@@ -234,7 +246,7 @@ watch(
             <NoteEditor
                 ref="box"
                 v-model="text"
-                :placeholder="placeholder ?? 'Ask about your containers…'"
+                :placeholder="invitation"
                 :embed="embed"
                 :extensions="extensions"
                 class="note-composer text-sm"
@@ -277,8 +289,11 @@ watch(
                     what makes pressing it an informed act rather than a surprise: the message waits in
                     the transcript, marked, and goes when the connection does.
                 -->
+                <!-- Beside Stop rather than replaced by it while a turn runs: a message sent then is
+                     steering, and hiding the button would say the box does nothing. Only once there is
+                     something to send, so the running state's primary control is still Stop. -->
                 <Button
-                    v-else
+                    v-if="!busy || !empty"
                     size="icon-sm"
                     aria-label="Send"
                     :disabled="empty || pending || refuses"

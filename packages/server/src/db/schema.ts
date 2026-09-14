@@ -1038,6 +1038,14 @@ export const chatTurns = pgTable(
          */
         cancelled: boolean("cancelled").notNull().default(false),
         finalizing: boolean("finalizing").notNull().default(false),
+        /**
+         * What the person wrote while the turn was running, not yet read by it (`{ id, text }[]`).
+         *
+         * A column for the reason the two controls above are: the frame may arrive at an instance that
+         * is not carrying the turn. Appended by the socket, taken by the turn at a round boundary, and
+         * whatever is still here when the turn settles becomes the next turn (`turns.ts`).
+         */
+        steering: jsonb("steering").$type<{ id: string; text: string }[]>().notNull().default([]),
         startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
         createdAt,
         updatedAt

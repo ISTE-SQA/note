@@ -1,4 +1,12 @@
-import type { AgentEvent, ApprovalAnswer, ApprovalRequest, ClientAgentApprove, ClientAgentSend } from "@note/protocol";
+import type {
+    AgentEvent,
+    ApprovalAnswer,
+    ApprovalRequest,
+    ClientAgentApprove,
+    ClientAgentSend,
+    ClientAgentSteer
+} from "@note/protocol";
+import { randomUUID } from "node:crypto";
 import type { ApprovalService } from "../agent/approvals.js";
 import type { AgentTurns } from "../agent/turns.js";
 import { AppError } from "../http/errors.js";
@@ -108,6 +116,33 @@ export class AgentHub {
             // attach itself to.
             const detail = error instanceof AppError ? error.message : "The agent could not start this turn";
             this.log.warn({ err: error, chatId: message.chatId }, "an agent turn could not start");
+            this.fail(connection, detail);
+        }
+    }
+
+    /**
+     * Something written while a turn runs (see `AgentTurns.steer`), which starts a turn of its own
+     * when the one it was meant for has already settled.
+     */
+    async steer(connection: Connection, message: ClientAgentSteer): Promise<void> {
+        if (connection.principal.scope) {
+            this.fail(connection, "This session may only read");
+            return;
+        }
+        try {
+            await this.turns.steer({
+                userId: connection.principal.userId,
+                chatId: message.chatId,
+                userNodeId: message.id,
+                agentNodeId: randomUUID(),
+                parentId: message.parentId,
+                text: message.text,
+                model: message.model,
+                context: message.context
+            });
+        } catch (error) {
+            const detail = error instanceof AppError ? error.message : "The agent could not take this message";
+            this.log.warn({ err: error, chatId: message.chatId }, "a message for a running turn was refused");
             this.fail(connection, detail);
         }
     }

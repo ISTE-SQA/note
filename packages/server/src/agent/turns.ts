@@ -1,5 +1,6 @@
 import type { AgentEvent, ChatNode, ChatNodeStatus, ChatStep } from "@note/protocol";
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import type { Database } from "../db/index.js";
 import { chatTurns, type ChatTurnRow } from "../db/schema.js";
 import { conflict } from "../http/errors.js";
@@ -246,7 +247,9 @@ export class AgentTurns {
                     signal: controller.signal,
                     // Read from the row rather than from a flag on this object: the button may have
                     // been pressed in a browser attached to another instance.
-                    finalizing: () => this.finalizeRequested.has(turn.id)
+                    finalizing: () => this.finalizeRequested.has(turn.id),
+                    // The row, always: the message may have arrived at another instance.
+                    steering: () => this.takeSteering(turn.id)
                 },
                 emit,
                 async (next) => {
@@ -304,6 +307,73 @@ export class AgentTurns {
                 .set({ finalizing: true, updatedAt: new Date() })
                 .where(eq(chatTurns.id, turn.id));
         }
+    }
+
+    /**
+     * Something the person wrote while a turn was running: steering (the `steer` step).
+     *
+     * Queued on the turn's row, which the turn reads at its next round boundary. **There may be no
+     * turn**: the one it was written for can settle between the key press and this frame, and then
+     * what was written is simply the next prompt — so it starts one, with the request's own ids.
+     * The second queue attempt covers the one race left: a turn — usually the follow-up of the one
+     * that just settled — starting between the two, which `send` refuses as a conflict.
+     *
+     * A parked turn takes it too, and reads it when it is answered; a stopped one hands it on as the
+     * next turn when it settles.
+     */
+    async steer(request: TurnRequest): Promise<void> {
+        if (await this.queueSteering(request)) {
+            return;
+        }
+        try {
+            await this.send(request);
+        } catch (error) {
+            if (await this.queueSteering(request)) {
+                return;
+            }
+            throw error;
+        }
+    }
+
+    /** Appends to the running turn's queue, answering whether there was a turn to append to. */
+    private async queueSteering(request: TurnRequest): Promise<boolean> {
+        const entry = JSON.stringify([{ id: request.userNodeId, text: request.text }]);
+        const [queued] = await this.deps.db
+            .update(chatTurns)
+            .set({ steering: sql`${chatTurns.steering} || ${entry}::jsonb`, updatedAt: new Date() })
+            .where(and(eq(chatTurns.chatId, request.chatId), eq(chatTurns.userId, request.userId)))
+            .returning({ id: chatTurns.id });
+        return queued !== undefined;
+    }
+
+    /**
+     * Takes the queue, leaving it empty.
+     *
+     * A plain read first, because this runs at every round boundary of every turn and the queue is
+     * nearly always empty; the lock is only taken when there is something to hand over, and it is what
+     * stops a message appended in the same instant from being emptied without having been read.
+     */
+    private async takeSteering(turnId: string): Promise<{ id: string; text: string }[]> {
+        const [row] = await this.deps.db
+            .select({ steering: chatTurns.steering })
+            .from(chatTurns)
+            .where(eq(chatTurns.id, turnId))
+            .limit(1);
+        if (!row || row.steering.length === 0) {
+            return [];
+        }
+        return this.deps.db.transaction(async (tx) => {
+            const [locked] = await tx
+                .select({ steering: chatTurns.steering })
+                .from(chatTurns)
+                .where(eq(chatTurns.id, turnId))
+                .for("update");
+            if (!locked || locked.steering.length === 0) {
+                return [];
+            }
+            await tx.update(chatTurns).set({ steering: [] }).where(eq(chatTurns.id, turnId));
+            return locked.steering;
+        });
     }
 
     /**
@@ -418,7 +488,12 @@ export class AgentTurns {
         if (turn.awaitingApprovalId) {
             await this.deps.approvals.withdraw(turn.awaitingApprovalId);
         }
-        await this.deps.db.delete(chatTurns).where(eq(chatTurns.id, turn.id));
+        // The queue comes back with the delete, so a message appended up to the last instant is either
+        // in it or finds no row and starts a turn of its own (`steer`) — never neither.
+        const [gone] = await this.deps.db
+            .delete(chatTurns)
+            .where(eq(chatTurns.id, turn.id))
+            .returning({ steering: chatTurns.steering });
         this.onEvent(
             turn.userId,
             turn.chatId,
@@ -428,6 +503,35 @@ export class AgentTurns {
         // The transcript is indexed text like anything else (§3.6), so a chat is findable by what was
         // said in it. Scheduled rather than written: the index job is debounced per container.
         await this.deps.search.schedule(turn.chatId);
+
+        const unread = gone?.steering ?? [];
+        if (unread.length > 0) {
+            await this.followUp(turn, unread);
+        }
+    }
+
+    /**
+     * What was written during a turn that ended before reading it, asked as the next turn.
+     *
+     * Lost is the one thing it must not be: the person pressed Enter and watched it appear. Stopping
+     * the turn is included on purpose — "stop, do this instead" is the most ordinary steering there
+     * is. The prompt's node takes the first message's id, which is the id the window drew it under.
+     */
+    private async followUp(turn: ChatTurnRow, unread: { id: string; text: string }[]): Promise<void> {
+        try {
+            await this.send({
+                userId: turn.userId,
+                chatId: turn.chatId,
+                userNodeId: unread[0]!.id,
+                agentNodeId: randomUUID(),
+                parentId: turn.id,
+                text: unread.map((entry) => entry.text).join("\n\n"),
+                model: turn.model,
+                context: await this.contextOf(turn)
+            });
+        } catch (error) {
+            this.deps.log.warn({ err: error, chatId: turn.chatId }, "could not ask what was written during a turn");
+        }
     }
 
     private async contextOf(turn: ChatTurnRow): Promise<string[]> {

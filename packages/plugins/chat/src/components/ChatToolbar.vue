@@ -118,7 +118,12 @@ async function chooseChatFolder(): Promise<void> {
 </script>
 
 <template>
-    <div class="absolute top-1 right-1 z-10 flex items-center gap-0.5" data-testid="chat-toolbar">
+    <!--
+        A row of its own at the top of the pane, not a layer over it. It floated (`absolute`, top right)
+        over a transcript that reserved a strip for it with padding — but padding scrolls, so every
+        message went underneath the buttons on its way up (reported 2026-09-15).
+    -->
+    <div class="flex shrink-0 items-center justify-end gap-0.5 px-1 pt-1" data-testid="chat-toolbar">
         <Button
             data-tip="New chat"
             variant="ghost"

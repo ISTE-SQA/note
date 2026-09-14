@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, Settings → Storage replaces Settings → Offline** (ADR 0163). Merged into `main`, and the
+dev database is migrated. Not deployed or released.
+
+- **Server:** migration `0002_storage_usage.sql` is the first migration added after 1.0.0 rather than
+  folded into the baseline. It adds `storage_usage` (counts per owner × type × trashed),
+  `storage_usage_delta` (appended by triggers on `container`, `crdt_update`, `crdt_snapshot` and
+  `blob_reference`) and `storage_recount`, then backfills. `StorageService` folds deltas every minute
+  and recounts five accounts per tick, each once a day. `GET /api/storage` answers the caller's own
+  figures.
+- **Desktop:** `note:offline` carries an optional `storage` field (`LocalStore.held()` plus the index's
+  types, cached 30 s). **Needs a desktop release**; until then the section says the app cannot break
+  its copy down.
+- **Client:** the section is shown in browsers too. Server chart and table; on desktop, a local chart
+  and the old offline controls below it.
+- **Verified:** migration and backfill applied to a copy of the dev database (`note_storage`; totals
+  equal the raw sums to the byte). 13 storage integration tests pass, and 163 tests across the
+  write-path suites pass with the triggers in place. Desktop and client unit tests pass. A Playwright
+  probe against a throwaway server (8086) and preview (4247) checked light, dark, desktop-stubbed and
+  browser rendering. `npm run check`, `test:e2e` and `test:offline` were **not** run: the shared dev
+  database has not been migrated, so they would test main's schema.
+- **Merge hazard:** another branch adding `0002_*` would collide. Renumber, and keep this entry's
+  journal `when` above every earlier one.
+
 **2026-09-15, drafts sync with the server, and mail can be deleted** (ADR 0164). Branch
 `mail-drafts-and-actions`, not merged, not deployed.
 

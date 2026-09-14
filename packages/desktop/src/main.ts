@@ -12,6 +12,7 @@ import { Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey, type Sealer } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
+import { byType, type LocalStorageReport } from "./store/usage.js";
 import { Outbox } from "./store/outbox.js";
 import { url } from "@note/protocol";
 import { Backfill, type BackfillProgress } from "./store/backfill.js";
@@ -1244,7 +1245,51 @@ function registerHandlers(): void {
         return { ok: true, items: outbox.visible(), count: outbox.count() };
     });
 
-    ipcMain.handle("note:offline", (_event, next: unknown) => {
+    /**
+     * What the copy holds by container type (ADR 0163), at most once every half minute.
+     *
+     * The settings panel polls `note:offline` every two seconds, and this is a scan of the store plus
+     * a lookup of every container id in the index — tens of milliseconds on a large copy, which is
+     * nothing once and a steady drain every two seconds. A breakdown half a minute old is as true as
+     * a storage figure needs to be. Keyed by the store, so a change of account never shows the last
+     * account's numbers.
+     */
+    let measured: { store: LocalStore; at: number; report: LocalStorageReport } | undefined;
+    let measuring: Promise<LocalStorageReport | undefined> | undefined;
+    const measureStorage = (): Promise<LocalStorageReport | undefined> => {
+        const current = store;
+        if (!current) {
+            return Promise.resolve(undefined);
+        }
+        if (measured?.store === current && Date.now() - measured.at < 30_000) {
+            return Promise.resolve(measured.report);
+        }
+        measuring ??= (async () => {
+            try {
+                const held = current.held();
+                const ids = held.containers.map((container) => container.containerId);
+                const rows =
+                    database && ids.length > 0
+                        ? await database.query<{ id: string; type: string }>(
+                              "select id::text as id, type from container where id = any($1::uuid[])",
+                              [ids]
+                          )
+                        : [];
+                const report = byType(held, new Map(rows.map((row) => [row.id, row.type])));
+                measured = { store: current, at: Date.now(), report };
+                return report;
+            } catch (error) {
+                // Absent, which the panel says as "cannot say" — never a breakdown of zeroes.
+                log.warn({ err: error }, "could not break the local copy down by type");
+                return undefined;
+            } finally {
+                measuring = undefined;
+            }
+        })();
+        return measuring;
+    };
+
+    ipcMain.handle("note:offline", async (_event, next: unknown) => {
         if (next !== undefined) {
             const policy = parsePolicy(next);
             if (!policy) {
@@ -1300,7 +1345,10 @@ function registerHandlers(): void {
             // And the *other* code check: the shell's own. It is reported here rather than through
             // `note:info`, which is asked once, because this is the answer a panel polls — and where
             // the shell comes from is a thing that moves during a launch, not a fact about it.
-            shell: shellSource?.report() ?? null
+            shell: shellSource?.report() ?? null,
+            // What that copy holds by container type (ADR 0163), for Settings → Storage. Absent when it
+            // could not be measured, which the panel says rather than drawing zeroes.
+            storage: await measureStorage()
         };
     });
 

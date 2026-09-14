@@ -38,6 +38,8 @@ import { ContainerService } from "../containers/service.js";
 import { SecretStore } from "../containers/secrets.js";
 import { TreeService } from "../containers/tree.js";
 import { TrashService } from "../containers/trash.js";
+import { registerStorageRoutes } from "../storage/routes.js";
+import { StorageService } from "../storage/service.js";
 import { ChangeFeed } from "../containers/changes.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
@@ -372,6 +374,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     server.decorate("trash", trash);
+    // What each account stores (ADR 0163). The counting is done by triggers; this reads and folds it.
+    const storageUsage = new StorageService({ db, jobs, log: server.log });
+    server.decorate("storage", storageUsage);
     const changes = new ChangeFeed(db, acl, config.CHANGE_SETTLE_SECONDS);
     server.decorate("changes", changes);
     /*
@@ -540,6 +545,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // keyed job off an unreferenced interval, so several instances produce one sweep and a test run
     // is never held open by it.
     trash.start();
+    // Folding the storage deltas into each account's counts, on the same keyed-interval shape.
+    storageUsage.start();
     const stopIndexing = searchService.start();
     // A container's text is derived from its content, so the moment the content settles the derivation
     // is stale. The same hook already schedules the index; this drops what the index is about to
@@ -691,6 +698,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerExportRoutes(server);
     await registerShellRoutes(server);
     await registerInstanceRoutes(server);
+    await registerStorageRoutes(server);
     await registerTokenRoutes(server);
     await registerReleaseRoutes(server);
     await registerPluginRoutes(server);

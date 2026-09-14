@@ -646,8 +646,9 @@ const options = [
 
 <template>
     <div class="flex flex-col gap-6">
+        <!-- A part of Settings → Storage since ADR 0163, so a sub-heading rather than a page title. -->
         <div>
-            <h2 class="text-lg font-semibold">Offline copy</h2>
+            <h3 class="text-base font-semibold">Offline copy</h3>
             <p class="text-sm text-muted-foreground">
                 What this machine keeps, so that it still works when the server does not.
             </p>

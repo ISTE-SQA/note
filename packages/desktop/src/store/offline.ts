@@ -381,6 +381,11 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // typed before has no cached answer. It has an index of its own instead (ADR 0044).
     search: "app",
 
+    // --- storage ------------------------------------------------------------------------------
+    // A measurement of the server, taken now. A stored answer would be yesterday's number presented
+    // as today's, and the settings section says what this machine holds from the app instead.
+    storage: needsServer,
+
     // --- personal access tokens ---------------------------------------------------------------
     tokens: needsServer,
     tokenCreate: needsServer,

@@ -15,6 +15,13 @@
       "when": 1789423352457,
       "tag": "0001_chat_turn_steering",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1789428349163,
+      "tag": "0002_storage_usage",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,7 @@ import AccountSection from "@/components/settings/AccountSection.vue";
 import AdminSection from "@/components/settings/AdminSection.vue";
 import DownloadsSection from "@/components/settings/DownloadsSection.vue";
 import GeneralSection from "@/components/settings/GeneralSection.vue";
-import OfflineSection from "@/components/settings/OfflineSection.vue";
+import StorageSection from "@/components/settings/StorageSection.vue";
 import VpnSection from "@/components/settings/VpnSection.vue";
 import NotificationsSection from "@/components/settings/NotificationsSection.vue";
 import PluginsSection from "@/components/settings/PluginsSection.vue";
@@ -46,7 +46,9 @@ const allSections: SectionEntry[] = [
     { key: "general", label: "General", icon: Settings, component: GeneralSection },
     { key: "notifications", label: "Notifications", icon: Bell, component: NotificationsSection },
     { key: "trash", label: "Trash", icon: Trash2, component: TrashSection },
-    { key: "offline", label: "Offline", icon: HardDrive, component: OfflineSection, desktopOnly: true },
+    // Everywhere, not only in the desktop app (ADR 0163): what an account stores on the server is a
+    // question a browser can ask too. The offline copy's controls inside it are still desktop-only.
+    { key: "storage", label: "Storage", icon: HardDrive, component: StorageSection },
     { key: "vpn", label: "VPN", icon: Network, component: VpnSection, desktopOnly: true },
     { key: "downloads", label: "Desktop app", icon: MonitorDown, component: DownloadsSection },
     { key: "account", label: "Account", icon: User, component: AccountSection },

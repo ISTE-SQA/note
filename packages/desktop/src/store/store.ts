@@ -2,6 +2,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Sealer } from "./crypto.js";
+import type { HeldByContainer, LocalHeld } from "./usage.js";
 import type { Logger } from "../logger.js";
 
 /**
@@ -341,6 +342,72 @@ export class LocalStore {
         const row = this.statement("select coalesce(sum(bytes), 0) as bytes, count(*) as rows from response").get() as
             { bytes: number; rows: number } | undefined;
         return { bytes: row?.bytes ?? 0, rows: row?.rows ?? 0 };
+    }
+
+    /**
+     * {@link size}, broken down by the container each row belongs to (ADR 0163).
+     *
+     * A row names its container in one of three places, and each is a fixed offset: an answer under
+     * `/api/containers/<id>/…`, a document under `crdt:<kind>:<id>` or its log, and a file under
+     * `/api/blobs/<blob>/content?containerId=<id>` (see {@link blobsFor}). Anything else — a listing
+     * across containers, the account, a plugin's bundle — belongs to none, and is counted as such
+     * rather than dropped, so the parts add up to the total.
+     *
+     * One pass over the table, grouped in SQLite. It is a scan, which is why the caller caches it.
+     */
+    held(): LocalHeld {
+        const rows = this.statement(
+            `
+            select kind, container_id, count(*) as rows, coalesce(sum(bytes), 0) as bytes from (
+                select bytes,
+                    case
+                        when path glob '/api/plugins/*/assets/*' then 'code'
+                        when path >= '${blobPrefix}' and path < '${ceiling(blobPrefix)}'
+                             and instr(path, 'containerId=') > 0 then 'file'
+                        else 'document'
+                    end as kind,
+                    case
+                        when path glob '/api/containers/????????-????-????-????-????????????*' then substr(path, 17, 36)
+                        when path glob 'crdt:content:*' then substr(path, 14, 36)
+                        when path glob 'crdt:tree:*' then substr(path, 11, 36)
+                        when path glob 'crdt-log:content:*' then substr(path, 18, 36)
+                        when path glob 'crdt-log:tree:*' then substr(path, 15, 36)
+                        when path >= '${blobPrefix}' and path < '${ceiling(blobPrefix)}'
+                             and instr(path, 'containerId=') > 0
+                            then substr(path, instr(path, 'containerId=') + 12, 36)
+                    end as container_id
+                from response
+            )
+            group by kind, container_id
+        `
+        ).all() as { kind: "code" | "file" | "document"; container_id: string | null; rows: number; bytes: number }[];
+
+        const byContainer = new Map<string, HeldByContainer>();
+        const held: LocalHeld = { containers: [], code: { rows: 0, bytes: 0 }, other: { rows: 0, bytes: 0 } };
+        for (const row of rows) {
+            if (row.kind === "code") {
+                held.code.rows += row.rows;
+                held.code.bytes += row.bytes;
+                continue;
+            }
+            if (row.container_id === null) {
+                held.other.rows += row.rows;
+                held.other.bytes += row.bytes;
+                continue;
+            }
+            const entry =
+                byContainer.get(row.container_id) ??
+                byContainer
+                    .set(row.container_id, { containerId: row.container_id, documentBytes: 0, fileBytes: 0 })
+                    .get(row.container_id)!;
+            if (row.kind === "file") {
+                entry.fileBytes += row.bytes;
+            } else {
+                entry.documentBytes += row.bytes;
+            }
+        }
+        held.containers = [...byContainer.values()];
+        return held;
     }
 
     /**

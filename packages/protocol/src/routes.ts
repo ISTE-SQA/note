@@ -191,6 +191,7 @@ export const routes = {
     pluginUserSettingsUpdate: { method: "PATCH", pattern: "/api/plugins/:id/user-settings", actor: "user" },
     search: { method: "GET", pattern: "/api/search", actor: "user" },
     socket: { method: "GET", pattern: "/api/ws", actor: "public" },
+    storage: { method: "GET", pattern: "/api/storage", actor: "user" },
     tokenCreate: { method: "POST", pattern: "/api/tokens", actor: "user" },
     tokenDelete: { method: "DELETE", pattern: "/api/tokens/:id", actor: "user" },
     tokens: { method: "GET", pattern: "/api/tokens", actor: "user" },

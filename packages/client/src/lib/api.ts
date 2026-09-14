@@ -1,4 +1,5 @@
 import type {
+    AccountStorage,
     AdminUser,
     AdminUserUpdate,
     AgentModelsResponse,
@@ -754,6 +755,13 @@ export class ApiClient {
         }
         const suffix = query.size > 0 ? `?${query.toString()}` : "";
         return this.request<TrashPage>(`${url("containerTrash")}${suffix}`);
+    }
+
+    // --- storage (ADR 0163) -------------------------------------------------------------------
+
+    /** What this account stores on the server, by container type. Measured now, never from a copy. */
+    async storage(): Promise<AccountStorage> {
+        return this.request<AccountStorage>(url("storage"));
     }
 
     /** Deletes one trash entry for good. There is no undo, and the caller has confirmed. */

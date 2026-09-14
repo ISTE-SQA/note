@@ -49,6 +49,11 @@ export interface JobPayloads {
      * sweep rather than one each, and a sweep that is already queued does not need a second.
      */
     trash: Record<string, never>;
+    /**
+     * Storage accounting (ADR 0163): fold the triggers' deltas into the per-account counts, and recount
+     * a few accounts from scratch. Keyed, so several instances ticking produce one fold.
+     */
+    storage: Record<string, never>;
 }
 
 export type JobName = keyof JobPayloads;

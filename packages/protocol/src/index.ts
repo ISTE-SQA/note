@@ -12,6 +12,7 @@ export * from "./notifications.js";
 export * from "./plugins.js";
 export * from "./releases.js";
 export * from "./risk.js";
+export * from "./storage.js";
 export * from "./sync.js";
 export * from "./tokens.js";
 export * from "./frames.js";

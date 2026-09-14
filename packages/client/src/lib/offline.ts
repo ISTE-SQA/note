@@ -178,6 +178,24 @@ export interface OfflineState {
      * came from, so an absence here means the app could not say and the panel says exactly that.
      */
     shell?: ShellReport;
+
+    /**
+     * What the copy holds by container type (ADR 0163), or absent in an app older than the field — in
+     * which case the Storage section has `usage` and says it cannot break it down.
+     */
+    storage?: LocalStorageReport;
+}
+
+/** The local half of Settings → Storage. The same shape `packages/desktop/src/store/usage.ts` declares. */
+export interface LocalStorageReport {
+    types: { type: string; containers: number; documentBytes: number; fileBytes: number }[];
+    /** Held for containers this machine's index has no row for yet. */
+    unplaced: { containers: number; documentBytes: number; fileBytes: number };
+    /** Plugin bundles, which draw every container and belong to none. */
+    code: { rows: number; bytes: number };
+    /** Answers that span containers: listings, the account, the plugin registry. */
+    other: { rows: number; bytes: number };
+    measuredAt: string;
 }
 
 /** One thing waiting to be sent (ADR 0043). */
@@ -307,7 +325,9 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
             // be. A field is not plumbed through until something *reads it back out* of the state:
             // see `copy-plumbing.test.ts`, which is that check rather than another comment.
             ...(answer.files && { files: answer.files }),
-            ...(answer.shell && { shell: answer.shell })
+            ...(answer.shell && { shell: answer.shell }),
+            // And the breakdown by type (ADR 0163), under the same rule and checked the same way.
+            ...(answer.storage && { storage: answer.storage })
         };
         return undefined;
     } catch (error) {

@@ -54,6 +54,8 @@ declare module "fastify" {
         treeService: TreeService;
         /** The trash, its listing and the sweep that ends it (ADR 0123). */
         trash: TrashService;
+        /** What an account stores, by container type (ADR 0163). */
+        storage: StorageService;
         /** What changed since a watermark, over the instance's own clock (ADR 0124). */
         changes: ChangeFeed;
         /** Containers, pushed to open sockets (ADR 0137). */

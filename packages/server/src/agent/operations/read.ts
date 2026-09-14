@@ -302,10 +302,17 @@ export function readOperations(deps: OperationDeps): Operation[] {
 
                 const text = projection.text;
                 const clipped = text.length > maxTextChars;
+                // A markdown body read as text has lost its markup — headings, links and every embed —
+                // so it is not something to edit from, and saying so is what stops a model rewriting a
+                // page out of it (see `documents.ts`).
+                const markdown = projection.source === "document" && (await deps.content.writable(container.type));
                 return {
                     summary: `${container.title || "(untitled)"} — ${text.length} chars`,
                     detail:
                         `# ${container.title} (${container.type})\n\n` +
+                        (markdown
+                            ? "(Plain text: markup, links and embeds are not shown. To change this document, read its source with read_document and edit it with edit_document.)\n\n"
+                            : "") +
                         text.slice(0, maxTextChars) +
                         (clipped || projection.truncated ? "\n\n[…truncated]" : ""),
                     value: {

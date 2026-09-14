@@ -1,3 +1,4 @@
+import { documentOperations } from "./documents.js";
 import { offeredActions, offeredCapabilities, pluginOperations } from "./plugins.js";
 import { readOperations } from "./read.js";
 import { OperationRegistry, type Operation, type OperationDeps } from "./registry.js";
@@ -36,6 +37,7 @@ export async function buildRegistry(deps: OperationDeps): Promise<OperationRegis
         ...readOperations(deps),
         ...skillOperations(deps),
         ...writeOperations(deps),
+        ...documentOperations(deps),
         ...workflowOperations(deps),
         ...upstreamOperations(deps),
         ...pluginOperations(deps)

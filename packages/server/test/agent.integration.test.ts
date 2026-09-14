@@ -669,6 +669,109 @@ describe("the tools", () => {
         expect(outcome.detail).not.toContain("no text came back");
         expect(outcome.detail).not.toContain("service may be down");
     });
+
+    /**
+     * ADR 0159. The reported failure: asked to change an embed's mode, the agent "can't see the embed
+     * syntax in the read output" — `read_container` is the plain-text projection — and its only way to
+     * change a line was to rewrite the whole page from that text.
+     */
+    it("reads a document's source with its embeds named, and changes one line of it in place", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const target = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Packing list",
+            icon: null,
+            config: null
+        });
+        const page = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Trip",
+            icon: null,
+            config: null
+        });
+        const source = `# Trip\n\nSee below.\n\n!embed[${target.id}]{mode=link}\n\n- tent\n- stove`;
+        await app.server.contentWriter.apply(page.id, source, "replace");
+        const registry = await buildRegistry(toolDeps());
+
+        const plain = await registry.get("read_container")!.run(asUser(owner.id), { containerId: page.id });
+        expect(plain.detail, "the text projection has no embed in it").not.toContain("!embed[");
+        expect(plain.detail, "and says where the source is").toContain("read_document");
+
+        const read = await registry.get("read_document")!.run(asUser(owner.id), { containerId: page.id });
+        expect(read.detail).toContain(`5│ !embed[${target.id}]{mode=link}`);
+        expect(read.detail).toContain(`line 5: !embed[${target.id}]{mode=link} — "Packing list" (document)`);
+
+        const edited = await registry.get("edit_document")!.run(asUser(owner.id), {
+            containerId: page.id,
+            edits: [{ find: "{mode=link}", replace: "{mode=embed}" }]
+        });
+        expect(edited.detail).toContain(`5│ !embed[${target.id}]{mode=embed}`);
+        const stored = async (): Promise<string> =>
+            (await toolDeps().crdt.document(page.id, "content")).getText("content").toString();
+        expect(await stored()).toBe(source.replace("{mode=link}", "{mode=embed}"));
+
+        // Ambiguous, and nothing changes.
+        await expect(
+            registry.get("edit_document")!.run(asUser(owner.id), {
+                containerId: page.id,
+                edits: [
+                    { find: "See below.", replace: "Everything:" },
+                    { find: "- ", replace: "* " }
+                ]
+            })
+        ).rejects.toThrow(/Edit 2 of 2: the text to find occurs 2 times/);
+        expect(await stored()).toContain("See below.");
+    });
+
+    it("writes a link rather than a reference into a document, and will not edit one in", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const target = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Gear [2026]",
+            icon: null,
+            config: null
+        });
+        const registry = await buildRegistry(toolDeps());
+        const made = await registry.get("create_container")!.run(asUser(owner.id), {
+            parentId: root.id,
+            type: "document",
+            title: "Links, not chips",
+            fields: { content: `See !embed[${target.id}]{mode=link} first.` }
+        });
+        const pageId = (made.value as { containerId: string }).containerId;
+        const stored = async (): Promise<string> =>
+            (await toolDeps().crdt.document(pageId, "content")).getText("content").toString();
+        expect(await stored()).toBe(`See [Gear \\[2026\\]](/c/${target.id}) first.`);
+
+        await expect(
+            registry.get("edit_document")!.run(asUser(owner.id), {
+                containerId: pageId,
+                edits: [{ find: `[Gear \\[2026\\]](/c/${target.id})`, replace: `!embed[${target.id}]{mode=link}` }]
+            })
+        ).rejects.toThrow(/no reference chips/);
+    });
+
+    it("refuses to edit a document the user may only read", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const page = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Not yours to change",
+            icon: null,
+            config: null
+        });
+        await app.server.contentWriter.apply(page.id, "Keep this.", "replace");
+        const registry = await buildRegistry(toolDeps());
+        await expect(
+            registry.get("edit_document")!.run(asUser(stranger.id), {
+                containerId: page.id,
+                edits: [{ find: "Keep", replace: "Lose" }]
+            })
+        ).rejects.toThrow();
+    });
 });
 
 /**

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage, type Tray } from "electron";
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "./clock.js";
@@ -33,6 +33,8 @@ import { Updater } from "./updater.js";
 import { appUserModelId, NativeNotifications, type NativeNotificationRequest } from "./notifications.js";
 import { forgetContainer as forgetOne } from "./store/forget.js";
 import { createWindow, preloadPath } from "./window.js";
+import { createTray, trayIconPath } from "./tray.js";
+import type { WindowBounds } from "./session.js";
 import { tunnelBinary } from "./vpn/binary.js";
 import { VpnRoute } from "./vpn/tunnel.js";
 import type { VpnMode, VpnSettings } from "./vpn/settings.js";
@@ -91,7 +93,26 @@ let origin: LocalOrigin | undefined;
 let running: RunningOrigin | undefined;
 let session: Session | undefined;
 let shellSource: ShellSource | undefined;
-let window: BrowserWindow | undefined;
+/**
+ * Every application window, in the order they were opened.
+ *
+ * There can be several (Ctrl+M), and each is its own renderer with its own socket and its own shell —
+ * so anything this process has to say about the app as a whole is said to all of them.
+ */
+const windows = new Set<BrowserWindow>();
+/** The window that last had focus, which is what "the window" means to a toast or a second launch. */
+let focused: BrowserWindow | undefined;
+/**
+ * Whether the app is on its way out, as opposed to a window merely being closed.
+ *
+ * Closing the last window hides it rather than destroying it, so the app keeps hearing the server in
+ * the background. That must never stand in front of a real quit — the tray's, the updater's, the
+ * operating system's at logout, or Playwright's `app.close()` — which would otherwise be a quit that
+ * silently leaves a hidden window and a process behind it.
+ */
+let quitting = false;
+/** The notification area's icon. Absent where the platform would not have one; see `tray.ts`. */
+let tray: Tray | undefined;
 let store: LocalStore | undefined;
 let gateway: SyncGateway | undefined;
 let updater: Updater | undefined;
@@ -161,7 +182,7 @@ async function start(): Promise<void> {
         session,
         ...(tunnel && { binary: tunnel }),
         log,
-        onChange: () => window?.webContents.send("note:vpn-changed")
+        onChange: () => broadcast("note:vpn-changed")
     });
 
     shellSource = new ShellSource({
@@ -180,7 +201,7 @@ async function start(): Promise<void> {
         session,
         origin,
         log,
-        onChange: (state) => window?.webContents.send("note:update-changed", state)
+        onChange: (state) => broadcast("note:update-changed", state)
     });
     updater.start();
 
@@ -198,8 +219,9 @@ async function start(): Promise<void> {
         reveal,
         // The shell's own id, back where the row is. What "open it" means belongs to the window: it
         // knows what the notification was about, and it is where every rule about *whether* a
-        // container can be opened already lives.
-        onActivate: (id) => window?.webContents.send("note:notification-activated", id)
+        // container can be opened already lives. Only the window `reveal` just brought forward: every
+        // window opening the same container at once is not what a click asked for.
+        onActivate: (id) => primaryWindow()?.webContents.send("note:notification-activated", id)
     });
 
     watchPower();
@@ -270,7 +292,14 @@ async function start(): Promise<void> {
     running = await origin.start();
 
     registerHandlers();
-    open();
+    // Before the first window can be closed, because whether closing it hides or quits depends on it.
+    tray = createTray(trayIconPath(app.isPackaged, process.resourcesPath), {
+        log,
+        onOpen: reveal,
+        onNewWindow: () => newWindow(),
+        onQuit: () => app.quit()
+    });
+    openWindow();
 }
 
 /** Where one account's copy lives: its own directory, so that opening one never touches another. */
@@ -417,7 +446,7 @@ function openCopy(account: { id: string; email: string }): void {
         // The window's socket ends in this process, so it is open whether or not there is a
         // server and the shell cannot tell the difference from where it stands. This is the only
         // way it ever finds out.
-        onChange: (online) => window?.webContents.send("note:server-changed", online),
+        onChange: (online) => broadcast("note:server-changed", online),
         // The live half of ADR 0124: a container deleted while this app is running leaves the copy
         // now, rather than at whatever full pass next happens to notice it is gone.
         onContainerGone: (containerId) => forgetContainer(containerId),
@@ -524,7 +553,7 @@ function openCopy(account: { id: string; email: string }): void {
         // does with no network.
         token: () => gateway?.token,
         store,
-        onChange: () => window?.webContents.send("note:outbox-changed")
+        onChange: () => broadcast("note:outbox-changed")
     });
     courier.start();
     // Something may have been waiting since the last time this machine was on. Tried once at
@@ -706,9 +735,20 @@ function closeCopy(): Promise<void> | undefined {
     return closing;
 }
 
-function open(): void {
+/** How far a new window sits from the one it was opened from, so it is visibly a second window. */
+const cascadeOffset = 32;
+
+/**
+ * Opens an application window.
+ *
+ * The first one goes back where the app was left. One opened *from* another window cascades from
+ * that window instead, and is never born maximised because the saved state was: two maximised windows
+ * stacked exactly on top of each other look like one window and a shortcut that did nothing. Both
+ * write their place down as they move, so the last one moved is where the next launch opens.
+ */
+function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
     if (!running || !session) {
-        return;
+        return undefined;
     }
     // Captured, because the callback below outlives this narrowing: `session` is a module-level
     // `let` that a sign-out can clear, and a closure over it is not narrowed by the guard above.
@@ -720,35 +760,136 @@ function open(): void {
     if (!session.serverUrl()) {
         url.pathname = "/__setup";
     }
-    window = createWindow({
+    // Where it was last, and where to write the next one. Part of the same report as the workspaces:
+    // the app did not remember anything about how it had been left.
+    const bounds: WindowBounds | undefined = from && !from.isDestroyed() ? cascade(from) : held.windowBounds();
+    const window = createWindow({
         url: url.toString(),
         secret: running.secret,
         titleBarHeight,
         preload: preloadPath(),
         development,
-        // Where it was last, and where to write the next one. Part of the same report as the
-        // workspaces: the app did not remember anything about how it had been left.
-        ...(held.windowBounds() && { bounds: held.windowBounds() }),
-        onBounds: (bounds) => held.rememberWindowBounds(bounds)
+        ...(bounds && { bounds }),
+        onBounds: (next) => held.rememberWindowBounds(next),
+        onNewWindow: (source) => newWindow(source)
+    });
+    windows.add(window);
+    focused = window;
+
+    window.on("focus", () => {
+        focused = window;
+    });
+    window.on("close", (event) => closeOrHide(window, event));
+    /*
+     * A hidden window is the app running in the background, and its socket is what hears the server.
+     * Chromium throttles the timers of a page nobody can see — down to once a minute after a while —
+     * which is a heartbeat that misses its deadline and a reconnection that waits a minute to try.
+     * So a hidden window is not throttled, and a visible one goes back to the ordinary rules.
+     */
+    window.on("hide", () => {
+        if (!window.isDestroyed()) {
+            window.webContents.setBackgroundThrottling(false);
+        }
+    });
+    window.on("show", () => {
+        if (!window.isDestroyed()) {
+            window.webContents.setBackgroundThrottling(true);
+        }
     });
     window.on("closed", () => {
-        window = undefined;
-        // Toasts outlive the window that asked for them, and a click on one of those would raise a
-        // window that no longer exists and address a shell that is not running.
-        notifications?.dismissAll();
+        windows.delete(window);
+        if (focused === window) {
+            focused = undefined;
+        }
+        if (windows.size === 0) {
+            // Toasts outlive the window that asked for them, and a click on one of those would raise a
+            // window that no longer exists and address a shell that is not running. Only the last
+            // window: while any is left, even a hidden one, a click still has somewhere to go.
+            notifications?.dismissAll();
+        }
     });
+    return window;
+}
+
+/** A place beside `from`, at its size, and not maximised. See {@link openWindow}. */
+function cascade(from: BrowserWindow): WindowBounds {
+    const { x, y, width, height } = from.getNormalBounds();
+    return { x: x + cascadeOffset, y: y + cascadeOffset, width, height };
+}
+
+/**
+ * "New window", from the shortcut or the tray.
+ *
+ * From the tray with nothing on screen, the hidden window **is** the new window: it is shown rather
+ * than joined by a second one, because a second hidden renderer would be a second socket forwarding
+ * every notification for no one to see.
+ */
+function newWindow(from?: BrowserWindow): void {
+    const visible = [...windows].filter((window) => !window.isDestroyed() && window.isVisible());
+    if (visible.length === 0 && windows.size > 0) {
+        reveal();
+        return;
+    }
+    openWindow(from ?? primaryWindow())?.focus();
+}
+
+/**
+ * Closing a window: destroyed normally, hidden when it is the one keeping the app alive.
+ *
+ * The last window is the renderer whose socket delivers notifications (ADR 0053), so destroying it
+ * would make "running in the background" a process that hears nothing. Hidden, it keeps its socket,
+ * its shell and its place, and the tray, a second launch or a toast brings it back as it was.
+ *
+ * Not when the app is quitting — see {@link quitting} — and not when there is no tray: an app with no
+ * window and no icon is a process nobody can find, which is the concern `window-all-closed` states.
+ */
+function closeOrHide(window: BrowserWindow, event: Electron.Event): void {
+    if (quitting || !tray) {
+        return;
+    }
+    const others = [...windows].some((other) => other !== window && !other.isDestroyed());
+    if (others) {
+        return;
+    }
+    event.preventDefault();
+    // Out of full screen first: on macOS hiding a full-screen window leaves an empty black Space behind.
+    if (window.isFullScreen()) {
+        window.setFullScreen(false);
+    }
+    window.hide();
+}
+
+/** The window a toast, a second launch or a dialog means: the last one focused, else any. */
+function primaryWindow(): BrowserWindow | undefined {
+    if (focused && !focused.isDestroyed() && windows.has(focused)) {
+        return focused;
+    }
+    const live = [...windows].filter((window) => !window.isDestroyed());
+    return live.find((window) => window.isVisible()) ?? live[0];
+}
+
+/** Says something about the app as a whole to every window, each of which is its own shell. */
+function broadcast(channel: string, ...args: unknown[]): void {
+    for (const window of windows) {
+        if (!window.isDestroyed()) {
+            window.webContents.send(channel, ...args);
+        }
+    }
 }
 
 /**
  * Brings the window to the front, from a place that is not a click in the window.
  *
- * The two callers are the operating system's: a second launch of an application that is already
- * running, and a click on one of its notifications. Both mean "show me the thing", and a window that
- * is minimised, behind another application, or on another workspace has to be dealt with in three
- * steps rather than one — `focus` alone does nothing to a minimised window on any platform.
+ * The callers are the operating system's: a second launch of an application that is already running,
+ * a click on one of its notifications, and the tray. All mean "show me the thing", and a window that
+ * is minimised, hidden in the background, behind another application or on another workspace has to
+ * be dealt with in three steps rather than one — `focus` alone does nothing to a minimised window on
+ * any platform. With no window at all there is nothing to bring forward, so one is opened.
  */
 function reveal(): void {
+    const window = primaryWindow();
     if (!window) {
+        openWindow();
         return;
     }
     if (window.isMinimized()) {
@@ -756,6 +897,7 @@ function reveal(): void {
     }
     window.show();
     window.focus();
+    focused = window;
 }
 
 /**
@@ -788,6 +930,15 @@ function saveVpn(input: Record<string, unknown>): { ok: boolean; message?: strin
     return session.setVpn(settings, carried);
 }
 
+/** Whether a window is showing the first-run page rather than the shell. */
+function onSetupPage(window: BrowserWindow): boolean {
+    try {
+        return new URL(window.webContents.getURL()).pathname === "/__setup";
+    } catch {
+        return false;
+    }
+}
+
 /** An address on this machine, where plaintext costs nothing because nothing is on a wire. */
 function loopback(hostname: string): boolean {
     const host = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
@@ -805,7 +956,7 @@ function loopback(hostname: string): boolean {
  * Cancel is the default button and the escape route, because the safe answer to a question nobody
  * asked is no.
  */
-async function confirmServerChange(from: string, to: string): Promise<boolean> {
+async function confirmServerChange(from: string, to: string, parent: BrowserWindow | undefined): Promise<boolean> {
     const options = {
         type: "warning" as const,
         buttons: ["Cancel", "Connect"],
@@ -819,6 +970,8 @@ async function confirmServerChange(from: string, to: string): Promise<boolean> {
             `from whichever server it is connected to, so a server you did not choose can replace the app ` +
             `itself. Connecting also deletes the copy of ${from} kept on this machine.`
     };
+    // On the window that asked, so the question sits on the page it is about rather than another one.
+    const window = parent && !parent.isDestroyed() ? parent : primaryWindow();
     const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
     return response === 1;
 }
@@ -830,7 +983,8 @@ function registerHandlers(): void {
         event.returnValue = systemClock();
     });
 
-    ipcMain.handle("note:configure", async (_event, value: unknown) => {
+    ipcMain.handle("note:configure", async (event, value: unknown) => {
+        const asking = BrowserWindow.fromWebContents(event.sender) ?? undefined;
         // Two shapes, because the first-run page grew a second half: a bare address, or an address
         // together with the VPN that is the only way to reach it (ADR 0048).
         const request =
@@ -863,7 +1017,7 @@ function registerHandlers(): void {
         // using it, and the dialog is what tells them so.
         const configured = session?.serverUrl();
         if (configured && configured !== url.origin) {
-            if (!(await confirmServerChange(configured, url.origin))) {
+            if (!(await confirmServerChange(configured, url.origin, asking))) {
                 log.warn({ from: configured, to: url.origin }, "a server change was refused at the dialog");
                 return { ok: false, message: "The app is still connected to its original server." };
             }
@@ -927,9 +1081,17 @@ function registerHandlers(): void {
         // list of what it may dial is built from the address that was just saved.
         await vpn?.refresh();
         await shellSource?.refresh();
-        // The window is showing the setup page; the shell is a navigation away, on the same origin.
-        if (window && running) {
-            await window.loadURL(running.url);
+        // The window is showing the setup page; the shell is a navigation away, on the same origin. So
+        // is every other window still on it — one opened before the question was answered is asking
+        // a question that no longer exists.
+        if (running) {
+            const shell = running.url;
+            await Promise.all(
+                [...windows]
+                    .filter((window) => !window.isDestroyed())
+                    .filter((window) => window === asking || onSetupPage(window))
+                    .map((window) => window.loadURL(shell))
+            );
         }
         return { ok: true };
     });
@@ -1164,6 +1326,9 @@ function registerHandlers(): void {
             // Noted before it happens: an installer is now waiting for this process to exit, and the
             // last thing it should meet is a quit this app is holding open for a checkpoint.
             installing = true;
+            // And nothing may hide instead of closing. On macOS the updater closes every window
+            // *before* `before-quit` is emitted, so the flag that event sets would arrive too late.
+            quitting = true;
             updater.install();
             return updater.current();
         }
@@ -1208,10 +1373,12 @@ function registerHandlers(): void {
      * one previous, so leaving it on is a decision somebody can make without it being a decision
      * about their disk.
      */
-    ipcMain.on("note:theme", (_event, dark: unknown) => {
+    ipcMain.on("note:theme", (event, dark: unknown) => {
         // Windows and Linux only: on macOS the traffic lights are the system's own and follow the
-        // system appearance, and there is nothing to set.
-        if (process.platform === "darwin" || !window) {
+        // system appearance, and there is nothing to set. The buttons of the window whose shell said
+        // so: each window has its own shell, and they change theme one at a time.
+        const window = BrowserWindow.fromWebContents(event.sender);
+        if (process.platform === "darwin" || !window || window.isDestroyed()) {
             return;
         }
         window.setTitleBarOverlay({
@@ -1254,8 +1421,17 @@ function registerHandlers(): void {
     });
 }
 
+// Launching the app again is also the way back to a hidden window where the tray is not drawn.
 app.on("second-instance", () => {
     reveal();
+});
+
+/**
+ * The start of a real quit, whoever asked for it. Only a flag: the teardown stays on `will-quit` (see
+ * the comment there), because this event can still be cancelled.
+ */
+app.on("before-quit", () => {
+    quitting = true;
 });
 
 /**
@@ -1267,20 +1443,35 @@ app.on("second-instance", () => {
 function watchPower(): void {
     powerMonitor.on("resume", () => gateway?.serverAnswered());
     powerMonitor.on("unlock-screen", () => gateway?.serverAnswered());
+    // The machine is shutting down (Linux, macOS). Windows' logout does not pass through `before-quit`
+    // either, and closes each window with `session-end` first — both are quits, and a hidden window
+    // must not be what a shutdown waits on.
+    powerMonitor.on("shutdown", () => {
+        quitting = true;
+    });
 }
+
+app.on("browser-window-created", (_event, window) => {
+    window.on("session-end", () => {
+        quitting = true;
+    });
+});
 
 app.on("window-all-closed", () => {
     // macOS keeps the application running with no windows; everywhere else closing the window is
     // quitting, and a background process nobody asked for is a process nobody can find.
+    //
+    // With a tray the last window hides rather than closes (`closeOrHide`), so this is reached only on
+    // the way out, where quitting again is harmless. Without one it is still what closing the window
+    // means, for the same reason: the tray is the only thing that makes a windowless app findable.
     if (process.platform !== "darwin") {
         app.quit();
     }
 });
 
 app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-        open();
-    }
+    // A click on the Dock icon: bring back the window, hidden or not, or open one if there is none.
+    reveal();
 });
 
 /**

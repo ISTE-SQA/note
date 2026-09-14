@@ -559,7 +559,9 @@ test.describe("the document editor", () => {
         await admin.api.dispose();
 
         await createDocument(page, notes);
-        await type(page, `!embed[${sectionId}]{mode=link}\nafter\n`);
+        // Inserted whole, not typed: typing `[` and `{` gets them closed by the editor.
+        await focusEditor(page);
+        await page.keyboard.insertText(`!embed[${sectionId}]{mode=link}\nafter\n`);
         const badge = shown(page).getByTestId("document-reference-link").first();
         await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toContainText(heading);

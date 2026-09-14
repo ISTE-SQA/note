@@ -2,6 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, steering, own-message notifications, desktop windows, and document editing for the
+agent.** Not deployed, no tag.
+
+- **RocketChat** never announces what the account itself wrote or reacted, from any client.
+- **Desktop 1.0.9** (bumped and built, `dist/desktop/Note Setup 1.0.9.exe`, **not published**): several
+  windows (Ctrl/Cmd+M), and a tray so closing the last window keeps the app running for notifications.
+  Unverified on screen — Electron cannot open a window on this box.
+- **Agent** (ADR 0160): a message sent while a turn runs steers it (`chat_turn.steering`, migration
+  `0001`); a tool row appears as soon as the model names the tool; reopening a chat mid-turn re-reads the
+  transcript. The empty-prompt-bubble fix (fall back to the node's own text) is reasoned, not reproduced.
+- **Documents** (ADR 0159): `read_document` / `edit_document` give the agent the markdown source and
+  exact find/replace edits; documents no longer create `{mode=link}` references, and old ones draw as
+  plain links. Evaluated against the real model on the tree before and after, one run each:
+  replacing an embed with a link — before aborted at 15 min with no edit (15 calls), after passed in
+  50 s (4 calls); three small changes — before aborted at 15 min with no edit (16 calls), after passed
+  in 33 s (4 calls), rest of the page byte-identical in both.
+- **Literature**: the add box closes (X, Escape), and a dropped `.bib` imports every entry in it.
+- **Chat**: the toolbar is a row above the transcript instead of floating over it.
+
+Run: the touched unit/integration suites and the changed document e2e tests (4 passed). The full
+`npm run check` was not run this session.
+
 **2026-09-13 (evening), search ranks names first, and a sweep for the PDF-embed family of bugs.** Not
 deployed, and no desktop version bumped.
 

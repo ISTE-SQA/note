@@ -199,3 +199,4 @@ Nothing outstanding.
 | [0158](0158-what-a-row-does-not-say-still-reaches-the-copy.md)             | What a row does not say still reaches the copy                                                           | accepted   |
 | [0161](0161-the-export-page-is-loaded-from-loopback.md)                    | The export page is loaded from loopback, not from the public address                                     | accepted   |
 | [0162](0162-a-mail-writes-in-what-html-can-show.md)                        | A mail writes in what HTML can show                                                                      | accepted   |
+| [0164](0164-drafts-and-deletion-reach-the-server.md)                       | Drafts and deletion reach the server                                                                     | accepted   |

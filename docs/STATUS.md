@@ -2,6 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, drafts sync with the server, and mail can be deleted** (ADR 0164). Branch
+`mail-drafts-and-actions`, not merged, not deployed.
+
+- **Drafts**: the server's `\Drafts` mailbox is the drafts folder, both ways. Drafts from other clients
+  mirror as `mail-draft` (by `Message-ID`; a newer save updates, a vanished one is removed); the composer
+  saves to the server 3 s after typing stops and on close; send/discard removes the server copy. On the
+  first pass, drafts earlier versions mirrored as mail are removed once and come back as drafts, and a
+  path-less Drafts folder of ours is folded into the server's.
+- **Delete / Junk / Not junk** beside Reply, **Empty** in Trash's and Junk's header. Server first, then
+  local removal; Trash and Junk mail keeps conversations of its own. All five RPCs are unreachable by
+  the assistant (`manifests.test.ts`).
+- **Verified**: mail unit tests (the own-save guard checked by putting the bug back), and a script
+  running the real mirror + `ImapMailProvider` against GreenMail — Outlook-style draft in, two saves
+  here leaving one server copy, re-save elsewhere, discard, Trash, Empty, junk and back.
+- **Not verified in a browser**: the buttons, the Empty header button, and the composer's autosave. Not
+  tried against Exchange; special-use detection there is imapflow's.
+
 **2026-09-15, a mail writes tables and pictures into its body** (ADR 0162). Not deployed.
 
 - An embedded **table** in a mail draft goes out as an inline-styled `<table>` where it stood, and a

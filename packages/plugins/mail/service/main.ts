@@ -248,6 +248,40 @@ async function readAttachments(
 }
 
 /**
+ * Delete, Junk and Not junk, on one mail or a whole conversation (ADR 0164).
+ *
+ * The container the platform checked is the one named, and every mail moved is that one or inside it.
+ * The moving is the mirror's, under the account's lock: a pass filing into a conversation while it is
+ * being emptied is how a thread keeps a mail it has lost.
+ */
+async function moveMail(envelope: PluginRpcEnvelope, to: "trash" | "junk" | "inbox"): Promise<{ moved: number }> {
+    const target = await service.client.getContainer(envelope.containerId);
+    if (target.type !== "mail-message" && target.type !== "mail-thread") {
+        throw new Error("Only a mail or a conversation can be moved");
+    }
+    const messages: Container[] = [];
+    if (target.type === "mail-message") {
+        messages.push(target);
+    } else {
+        for await (const child of service.client.iterateChildren(target.id)) {
+            if (child.type === "mail-message") {
+                messages.push(child);
+            }
+        }
+    }
+    const folder = await ancestorOfType(target, "mail-folder");
+    const account = await ancestorOfType(folder, "mail-account");
+    const fallback = configOf(folder).path;
+    mirror ??= new MailMirror({ client: service.client, logger });
+    const moved = await mirror.moveMail(account.id, messages, to, typeof fallback === "string" ? fallback : undefined);
+    // Where it went is mirrored now rather than in a minute: whoever pressed Delete may open Trash next.
+    void mirror.syncAccount(account.id).catch((error: unknown) => {
+        logger.warn(`could not mirror ${account.title} after moving mail`, error);
+    });
+    return { moved };
+}
+
+/**
  * A name for an image fetched out of a mail body.
  *
  * The last path segment when the URL has one worth reading, and the content type's extension when it
@@ -285,6 +319,17 @@ const service = definePluginService({
         // An unsent mail appearing or leaving, wherever in the account it is: the drafts folder lists
         // every one of them, and it is kept by these events rather than by a walk (`drafts.ts`).
         await mirror.drafts.follow(event);
+
+        // A draft sent or thrown away here is taken out of the server's drafts mailbox too (ADR 0164).
+        if (event.change === "deleted") {
+            const gone = await client.getContainer(event.containerId).catch(() => undefined);
+            if (gone?.type === "mail-draft") {
+                await mirror.discardDraft(gone).catch((error: unknown) => {
+                    logger.warn(`could not remove the draft ${gone.id} from the server`, error);
+                });
+            }
+            return;
+        }
 
         // An account that was just created or reconfigured is worth reading immediately: the person
         // who typed the password is watching the sidebar for a folder to appear.
@@ -1019,6 +1064,45 @@ const rpc = serveRpc({
                 await mirror.syncAccount(accountId);
             }
             return { refreshed: true };
+        },
+
+        /**
+         * The composer's copy of a draft, saved into the server's drafts mailbox (ADR 0164).
+         *
+         * Called on the account, which is what the platform has checked this person may edit — so the
+         * draft named in the payload has to be inside it, or a crafted call could save somebody else's
+         * draft through this account.
+         */
+        saveDraft: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { draftId?: unknown; markdown?: unknown };
+            if (typeof payload.draftId !== "string" || typeof payload.markdown !== "string") {
+                throw new Error("saveDraft needs a draft and its text");
+            }
+            const draft = await service.client.getContainer(payload.draftId);
+            const account = await ancestorOfType(draft, "mail-account");
+            if (account.id !== envelope.containerId) {
+                throw new Error("That draft is not in this account");
+            }
+            mirror ??= new MailMirror({ client: service.client, logger });
+            return await mirror.saveDraft(account.id, draft.id, payload.markdown);
+        },
+
+        /** Delete: to Trash, or for good when it is already there (ADR 0164). */
+        trash: (envelope: PluginRpcEnvelope) => moveMail(envelope, "trash"),
+        /** Junk: into the account's Junk folder. */
+        junk: (envelope: PluginRpcEnvelope) => moveMail(envelope, "junk"),
+        /** Not junk: out of Junk, back to the Inbox. */
+        notJunk: (envelope: PluginRpcEnvelope) => moveMail(envelope, "inbox"),
+
+        /** Empty Trash, or Junk: everything in it deleted from the server for good (ADR 0164). */
+        emptyFolder: async (envelope: PluginRpcEnvelope) => {
+            const folder = await service.client.getContainer(envelope.containerId);
+            if (folder.type !== "mail-folder") {
+                throw new Error("Only a folder can be emptied");
+            }
+            const account = await ancestorOfType(folder, "mail-account");
+            mirror ??= new MailMirror({ client: service.client, logger });
+            return { emptied: await mirror.emptyMailbox(account.id, folder) };
         }
     }
 });

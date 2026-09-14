@@ -103,6 +103,11 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
             uidValidity: state.uidValidity,
             modseq: String(state.modseq)
         }),
+        moveMessages: async () => undefined,
+        deleteMessages: async () => undefined,
+        emptyFolder: async () => undefined,
+        saveDraft: async () => ({ uid: undefined }),
+        removeDraft: async () => undefined,
         close: async () => undefined
     };
     return { provider, asked, flagged, pages, state };
@@ -161,6 +166,49 @@ function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFo
             ),
             uidValidity: 1
         }),
+        /** A move lands at the end of the destination under a uid of its own, as it does on a server. */
+        moveMessages: async (path, uids, destination) => {
+            const from = state.get(path) ?? [];
+            const into = state.get(destination) ?? [];
+            let next = Math.max(0, ...into.map((entry) => entry.uid));
+            for (const entry of from.filter((candidate) => uids.includes(candidate.uid))) {
+                into.push({ ...entry, uid: (next += 1) });
+            }
+            state.set(
+                path,
+                from.filter((entry) => !uids.includes(entry.uid))
+            );
+            state.set(destination, into);
+        },
+        deleteMessages: async (path, uids) => {
+            state.set(
+                path,
+                (state.get(path) ?? []).filter((entry) => !uids.includes(entry.uid))
+            );
+        },
+        emptyFolder: async (path) => {
+            state.set(path, []);
+        },
+        /** Appended under a new uid, and every older copy with the same `Message-ID` gone — a server's save. */
+        saveDraft: async (path, draft) => {
+            const box = state.get(path) ?? [];
+            const uid = Math.max(0, ...box.map((entry) => entry.uid)) + 1;
+            state.set(path, [
+                ...box.filter((entry) => entry.messageId !== draft.messageId),
+                message(uid, draft.subject, {
+                    messageId: draft.messageId,
+                    markdown: draft.markdown,
+                    to: draft.to.map((address) => ({ name: "", address }))
+                })
+            ]);
+            return { uid };
+        },
+        removeDraft: async (path, messageId) => {
+            state.set(
+                path,
+                (state.get(path) ?? []).filter((entry) => entry.messageId !== messageId)
+            );
+        },
         close: async () => undefined
     };
     return { provider, state };
@@ -931,5 +979,304 @@ describe("storing one message on demand", () => {
         // The cursor and the "nothing older" mark both went with the old uids, so the folder is
         // walked again rather than being trusted from a mailbox that no longer exists.
         expect(report.folders).toBe(1);
+    });
+});
+
+/**
+ * The server's drafts mailbox, both ways (ADR 0164).
+ *
+ * The rule under every test here is that a draft is its `Message-ID` and not its uid: every save on
+ * every client is a new uid, and the one thing that must never happen is a save being read back as a
+ * second draft.
+ */
+describe("the server's drafts mailbox", () => {
+    const draftFolders = (platform: ReturnType<typeof fakePlatform>) =>
+        ofType(platform, "mail-folder").filter((folder) => (folder.config as { role?: string }).role === "drafts");
+
+    function withDrafts(drafts: MailMessage[], inbox: MailMessage[] = []) {
+        return fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: inbox },
+            { path: "Drafts", specialUse: "drafts", messages: drafts }
+        ]);
+    }
+
+    it("mirrors a draft saved elsewhere as a draft, in the conversation it answers", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = withDrafts(
+            [
+                message(1, "Re: Lunch?", {
+                    messageId: "<d1@note.test>",
+                    inReplyTo: "<1@note.test>",
+                    references: ["<1@note.test>"],
+                    markdown: "Yes, one o'clock"
+                }),
+                message(2, "Plan", { messageId: "<d2@note.test>", markdown: "A first go" })
+            ],
+            [message(1, "Lunch?")]
+        );
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const folders = draftFolders(platform);
+        const thread = ofType(platform, "mail-thread")[0]!;
+        const drafts = ofType(platform, "mail-draft");
+        expect(folders).toHaveLength(1);
+        expect(ofType(platform, "mail-message")).toHaveLength(1);
+        expect(drafts).toHaveLength(2);
+        const reply = drafts.find((draft) => draft.title === "Re: Lunch?")!;
+        const plan = drafts.find((draft) => draft.title === "Plan")!;
+        expect(reply.parentId).toBe(thread.id);
+        expect(plan.parentId).toBe(folders[0]!.id);
+        expect(platform.content.get(plan.id)).toBe("A first go");
+        expect(plan.config).toMatchObject({
+            to: ["alice@note.test"],
+            messageId: "<d2@note.test>",
+            upstream: { path: "Drafts", uid: 2 }
+        });
+        // Listed in the drafts folder, which is how the next pass finds it again.
+        expect(ofType(platform, "link").map((link) => link.linkTo)).toContain(reply.id);
+
+        await mirror.syncAccount(account.id);
+        expect(ofType(platform, "mail-draft")).toHaveLength(2);
+    });
+
+    it("takes somebody's newer save of a draft, and lets go of one sent from another client", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = withDrafts([
+            message(1, "Note", { messageId: "<d1@note.test>" }),
+            message(2, "Plan", { messageId: "<d2@note.test>", markdown: "A first go" })
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        state.set("Drafts", [message(3, "Plan, revised", { messageId: "<d2@note.test>", markdown: "A second go" })]);
+        await mirror.syncAccount(account.id);
+
+        const drafts = ofType(platform, "mail-draft");
+        expect(drafts).toHaveLength(1);
+        expect(platform.content.get(drafts[0]!.id)).toBe("A second go");
+        expect(drafts[0]!.config).toMatchObject({ subject: "Plan, revised", upstream: { path: "Drafts", uid: 3 } });
+    });
+
+    it("saves a draft written here to the server, and never reads its own save back as a second one", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = withDrafts([]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const draft = platform.make({
+            type: "mail-draft",
+            parentId: draftFolders(platform)[0]!.id,
+            title: "Hello",
+            config: { to: ["bob@note.test"], cc: [], subject: "Hello", draft: true }
+        });
+
+        expect(await mirror.saveDraft(account.id, draft.id, "First words")).toEqual({ saved: true });
+        const { messageId } = platform.containers.get(draft.id)!.config as { messageId: string };
+        expect(state.get("Drafts")!.map((entry) => [entry.messageId, entry.markdown])).toEqual([
+            [messageId, "First words"]
+        ]);
+
+        await mirror.saveDraft(account.id, draft.id, "Second words");
+        expect(state.get("Drafts")!.map((entry) => entry.markdown)).toEqual(["Second words"]);
+        expect(platform.containers.get(draft.id)!.config).toMatchObject({ messageId, upstream: { uid: 2 } });
+
+        await mirror.syncAccount(account.id);
+        expect(ofType(platform, "mail-draft")).toHaveLength(1);
+        // Recognised by its uid as this side's own save, so the body here was never written over.
+        expect(platform.content.has(draft.id)).toBe(false);
+    });
+
+    it("takes the server's copy out when the draft is sent or thrown away here", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = withDrafts([]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const draft = platform.make({
+            type: "mail-draft",
+            parentId: draftFolders(platform)[0]!.id,
+            title: "Hello",
+            config: { to: [], cc: [], subject: "Hello", draft: true }
+        });
+        await mirror.saveDraft(account.id, draft.id, "Words");
+
+        await platform.client.deleteContainer(draft.id);
+        await mirror.discardDraft(platform.containers.get(draft.id)!);
+        expect(state.get("Drafts")).toEqual([]);
+    });
+
+    it("saves nothing for an account whose server has no drafts mailbox", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeMailbox([{ path: "INBOX", specialUse: "inbox", messages: [] }]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const draft = platform.make({
+            type: "mail-draft",
+            parentId: draftFolders(platform)[0]!.id,
+            title: "Hello",
+            config: { draft: true }
+        });
+
+        expect(await mirror.saveDraft(account.id, draft.id, "Words")).toEqual({ saved: false });
+        expect([...state.keys()]).toEqual(["INBOX"]);
+    });
+
+    it("folds a drafts folder of ours into the server's once the server's is known", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const ours = platform.make({
+            type: "mail-folder",
+            parentId: account.id,
+            title: "Drafts",
+            config: { role: "drafts" }
+        });
+        const draft = platform.make({ type: "mail-draft", parentId: ours.id, title: "Unfinished", config: {} });
+        const { provider } = withDrafts([]);
+        await mirrorFor(platform, provider).syncAccount(account.id);
+
+        const folders = draftFolders(platform);
+        expect(folders).toHaveLength(1);
+        expect((folders[0]!.config as { path?: string }).path).toBe("Drafts");
+        expect(platform.containers.get(draft.id)!.parentId).toBe(folders[0]!.id);
+    });
+
+    it("takes out drafts an earlier version mirrored as mail, and brings them back as drafts", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = withDrafts([message(1, "Half written", { messageId: "<d1@note.test>" })]);
+        const mirror = mirrorFor(platform, provider);
+        // What an earlier version left: the draft filed as a received mail, in a conversation of the folder.
+        const folder = platform.make({
+            type: "mail-folder",
+            parentId: account.id,
+            title: "Drafts",
+            config: { path: "Drafts", role: "drafts", lastUid: 1 }
+        });
+        const thread = platform.make({
+            type: "mail-thread",
+            parentId: folder.id,
+            title: "Half written",
+            config: { threadKey: "<d1@note.test>" }
+        });
+        platform.make({
+            type: "mail-message",
+            parentId: thread.id,
+            title: "Half written",
+            config: { uid: 1, path: "Drafts", messageId: "<d1@note.test>" }
+        });
+
+        await mirror.syncAccount(account.id);
+        expect(ofType(platform, "mail-message")).toHaveLength(0);
+        expect(ofType(platform, "mail-thread")).toHaveLength(0);
+        expect(ofType(platform, "mail-draft").map((draft) => draft.title)).toEqual(["Half written"]);
+    });
+});
+
+/** Delete, Junk, Not junk and Empty: moved on the server first, then here (ADR 0164). */
+describe("deleting mail and filing it as junk", () => {
+    function mailbox() {
+        return fakeMailbox([
+            {
+                path: "INBOX",
+                specialUse: "inbox",
+                messages: [
+                    message(1, "Hello"),
+                    message(2, "Re: Hello", { inReplyTo: "<1@note.test>", references: ["<1@note.test>"] })
+                ]
+            },
+            { path: "Trash", specialUse: "trash", messages: [] },
+            {
+                path: "Junk",
+                specialUse: "junk",
+                messages: [message(1, "You have won", { messageId: "<won@spam.test>" })]
+            }
+        ]);
+    }
+
+    const folderAt = (platform: ReturnType<typeof fakePlatform>, path: string) =>
+        ofType(platform, "mail-folder").find((folder) => (folder.config as { path?: string }).path === path)!;
+    const titled = (platform: ReturnType<typeof fakePlatform>, title: string) =>
+        ofType(platform, "mail-message").find((entry) => entry.title === title)!;
+
+    it("moves a mail to Trash, out of its conversation here, and into a conversation of Trash's own", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = mailbox();
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        expect(await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash")).toBe(1);
+        expect(state.get("INBOX")!.map((entry) => entry.subject)).toEqual(["Hello"]);
+        expect(state.get("Trash")!.map((entry) => entry.subject)).toEqual(["Re: Hello"]);
+        expect(ofType(platform, "mail-message").map((entry) => entry.title)).toEqual(["Hello", "You have won"]);
+
+        // The next pass files it from Trash — and not back into the conversation it was deleted from.
+        await mirror.syncAccount(account.id);
+        const trashed = titled(platform, "Re: Hello");
+        expect(platform.containers.get(trashed.parentId!)!.parentId).toBe(folderAt(platform, "Trash").id);
+        expect(titled(platform, "Hello").parentId).not.toBe(trashed.parentId);
+    });
+
+    it("deletes for good what is already in Trash, and the conversation it leaves empty", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = mailbox();
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash");
+        await mirror.syncAccount(account.id);
+
+        expect(await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash")).toBe(1);
+        expect(state.get("Trash")).toEqual([]);
+        const trash = folderAt(platform, "Trash");
+        expect(ofType(platform, "mail-thread").filter((thread) => thread.parentId === trash.id)).toEqual([]);
+    });
+
+    it("files a mail as junk, and moves one out of Junk back to the Inbox", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = mailbox();
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        expect(await mirror.moveMail(account.id, [titled(platform, "You have won")], "inbox")).toBe(1);
+        expect(state.get("Junk")).toEqual([]);
+        expect(state.get("INBOX")!.map((entry) => entry.subject)).toContain("You have won");
+        // Not junk means out of Junk; a mail already somewhere else is left where it is.
+        expect(await mirror.moveMail(account.id, [titled(platform, "Hello")], "inbox")).toBe(0);
+
+        expect(await mirror.moveMail(account.id, [titled(platform, "Hello")], "junk")).toBe(1);
+        expect(state.get("Junk")!.map((entry) => entry.subject)).toEqual(["Hello"]);
+    });
+
+    it("empties Trash on the server and here", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = mailbox();
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash");
+        await mirror.syncAccount(account.id);
+
+        expect(await mirror.emptyMailbox(account.id, folderAt(platform, "Trash"))).toBe(1);
+        expect(state.get("Trash")).toEqual([]);
+        expect(ofType(platform, "mail-message").map((entry) => entry.title)).toEqual(["Hello", "You have won"]);
+    });
+
+    it("empties nothing but Trash and Junk", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = mailbox();
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        await expect(mirror.emptyMailbox(account.id, folderAt(platform, "INBOX"))).rejects.toThrow(
+            "Only Trash and Junk"
+        );
+        expect(state.get("INBOX")).toHaveLength(2);
     });
 });

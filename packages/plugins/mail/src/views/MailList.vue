@@ -9,6 +9,7 @@ import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
 import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
+import { roleOf, type FolderRole } from "../lib/folders";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -91,6 +92,37 @@ const checkedAt = ref<number>();
 
 /** The folder being listed: the one the account view handed over, or the one this view is. */
 const folderId = computed(() => props.folderId ?? props.ctx.containerId);
+
+/** Trash and Junk are emptied from their own header (ADR 0164); which folder this is, once read. */
+const folderRole = ref<FolderRole>();
+watch(
+    folderId,
+    async (id) => {
+        folderRole.value = await props.ctx.containers.get(id).then(roleOf, () => undefined);
+    },
+    { immediate: true }
+);
+const emptying = ref(false);
+
+async function emptyFolder(): Promise<void> {
+    const name = folderRole.value === "junk" ? "Junk" : "Trash";
+    const sure = await props.ctx.ui.confirm(`Empty ${name}?`, {
+        description: `Every mail in ${name} is deleted from the server for good. This cannot be undone.`,
+        confirmLabel: "Empty"
+    });
+    if (!sure) {
+        return;
+    }
+    emptying.value = true;
+    try {
+        await props.ctx.rpc({ containerId: folderId.value, action: "emptyFolder" });
+        await load();
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        emptying.value = false;
+    }
+}
 
 /**
  * What this view is *doing* — what was typed into the filter, which conversation is open beside the
@@ -983,6 +1015,16 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                 />
                 <span v-if="checkedLabel" class="text-[0.75rem] whitespace-nowrap text-muted-foreground"
                     >checked {{ checkedLabel }}</span
+                >
+                <Button
+                    v-if="(folderRole === 'trash' || folderRole === 'junk') && ctx.permission.value !== 'view'"
+                    class="flex-none"
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    :disabled="emptying"
+                    @click="emptyFolder"
+                    >Empty</Button
                 >
                 <Button
                     :class="[BUSY, 'size-8 flex-none text-muted-foreground']"

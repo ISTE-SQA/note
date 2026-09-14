@@ -490,11 +490,12 @@ leave the building — including a read receipt.
 - **Text:** the listing — who wrote, when, the subject.
 - **Assistant may create:** no. Folders arrive by mirroring.
 
-| Operation                                | Class | What it does                                                                      |
-| ---------------------------------------- | ----- | --------------------------------------------------------------------------------- |
-| `list_children`                          | 🟢    | Pages the folder. A folder with 40 000 mails lists a window, not the whole thing. |
-| `create_container` (a `mail-draft` here) | 🔵    | Starts a new draft in this folder.                                                |
-| `search_upstream`                        | 🔵    | The same IMAP search, narrowed to **this mailbox** — the folder's own path.       |
+| Operation                                | Class | What it does                                                                                                        |
+| ---------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------- |
+| `list_children`                          | 🟢    | Pages the folder. A folder with 40 000 mails lists a window, not the whole thing.                                   |
+| `create_container` (a `mail-draft` here) | 🔵    | Starts a new draft in this folder.                                                                                  |
+| `search_upstream`                        | 🔵    | The same IMAP search, narrowed to **this mailbox** — the folder's own path.                                         |
+| `emptyFolder` (action)                   | 🔴    | Empties Trash or Junk **on the server**, for good (ADR 0164). A person presses Empty; there is no operation for it. |
 
 ### `mail-thread`, `mail-message`
 
@@ -503,28 +504,30 @@ leave the building — including a read receipt.
   service at all.
 - **Assistant may create:** no. A message exists because it arrived.
 
-| Operation             | Class | What it does                                                                                                                                                                                                              |
-| --------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read_container`      | 🟢    | The body. On a thread, every message in order.                                                                                                                                                                            |
-| `rename_container`    | 🟡    | Changes the subject **shown here**, not on the server. Always asks, because it makes a local copy disagree with the original.                                                                                             |
-| `move_container`      | 🟡    | Files it elsewhere in your tree. Does not move it on the server.                                                                                                                                                          |
-| `delete_container`    | 🟡    | Trashes the local copy. Does **not** delete it from the mailbox, and a mailbox that resets its `UIDVALIDITY` re-reads and brings it back.                                                                                 |
-| `read` (action)       | 🔴    | Marks the message **seen on the IMAP server**. A push wearing a read's name. No assistant task needs it, and "forty mails marked read while looking something up" is invisible until you go looking for one you remember. |
-| `loadImages` (action) | 🔴    | Fetches the message's remote images from whatever hosts the sender named — servers you never connected to, each of which learns the mail was opened. The one fetch in the product that is a signal to a stranger.         |
-| attachments           | 🟢    | They are `file` containers under the message; read as files, subject to the same safe/unsafe rules.                                                                                                                       |
+| Operation                              | Class | What it does                                                                                                                                                                                                              |
+| -------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_container`                       | 🟢    | The body. On a thread, every message in order.                                                                                                                                                                            |
+| `rename_container`                     | 🟡    | Changes the subject **shown here**, not on the server. Always asks, because it makes a local copy disagree with the original.                                                                                             |
+| `move_container`                       | 🟡    | Files it elsewhere in your tree. Does not move it on the server.                                                                                                                                                          |
+| `delete_container`                     | 🟡    | Trashes the local copy. Does **not** delete it from the mailbox, and a mailbox that resets its `UIDVALIDITY` re-reads and brings it back.                                                                                 |
+| `read` (action)                        | 🔴    | Marks the message **seen on the IMAP server**. A push wearing a read's name. No assistant task needs it, and "forty mails marked read while looking something up" is invisible until you go looking for one you remember. |
+| `loadImages` (action)                  | 🔴    | Fetches the message's remote images from whatever hosts the sender named — servers you never connected to, each of which learns the mail was opened. The one fetch in the product that is a signal to a stranger.         |
+| `trash` / `junk` / `notJunk` (actions) | 🔴    | Moves the mail to Trash, to Junk, or out of Junk **on the server** (ADR 0164); Delete in Trash deletes it for good. A person presses the button. `delete_container` still only removes the local copy.                    |
+| attachments                            | 🟢    | They are `file` containers under the message; read as files, subject to the same safe/unsafe rules.                                                                                                                       |
 
 ### `mail-draft` — an unsent mail
 
 - **Text:** the draft body as markdown.
 - **Assistant may create:** **yes.** This is the drafting half of §8's promise.
 
-| Operation                                    | Class | What it does                                                                                                                                                                                                                                                                   |
-| -------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `create_container`                           | 🔵    | Makes a draft with a subject, a body and, through `agentSchema`, **recipients** — `to` and `cc`. A draft with no addressee is one a person has to re-address by hand, at which point they may as well have written it. There is no `bcc`, here or anywhere else in the plugin. |
-| `edit_container`                             | 🔵    | Rewrites or appends the body; patches subject and recipients.                                                                                                                                                                                                                  |
-| `send` (action)                              | 🔴    | Puts the message on the SMTP server. The single hardest limit in the product. There is no dialog, no mode and no argument that reaches it — a person presses send.                                                                                                             |
-| `sendInvitation` / `contacts.sendInvitation` | 🔴    | Mails an iMIP invitation. Same rule; the fact that a calendar asked for it changes nothing.                                                                                                                                                                                    |
-| `contacts.search` (capability)               | 🟢    | Who this account has corresponded with, from what is mirrored. A local read of your own mail — it contacts nobody.                                                                                                                                                             |
+| Operation                                    | Class | What it does                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_container`                           | 🔵    | Makes a draft with a subject, a body and, through `agentSchema`, **recipients** — `to` and `cc`. A draft with no addressee is one a person has to re-address by hand, at which point they may as well have written it. There is no `bcc`, here or anywhere else in the plugin.                       |
+| `edit_container`                             | 🔵    | Rewrites or appends the body; patches subject and recipients.                                                                                                                                                                                                                                        |
+| `send` (action)                              | 🔴    | Puts the message on the SMTP server. The single hardest limit in the product. There is no dialog, no mode and no argument that reaches it — a person presses send.                                                                                                                                   |
+| `saveDraft` (action)                         | 🔴    | Saves the draft into the server's Drafts mailbox, where every other mail client shows it (ADR 0164). The composer does it as a person types. A draft the assistant writes reaches the server only once somebody edits it in the composer; a draft saved in another client arrives here by mirroring. |
+| `sendInvitation` / `contacts.sendInvitation` | 🔴    | Mails an iMIP invitation. Same rule; the fact that a calendar asked for it changes nothing.                                                                                                                                                                                                          |
+| `contacts.search` (capability)               | 🟢    | Who this account has corresponded with, from what is mirrored. A local read of your own mail — it contacts nobody.                                                                                                                                                                                   |
 
 ---
 

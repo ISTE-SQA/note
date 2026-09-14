@@ -270,7 +270,37 @@ export interface MailProvider {
      * mail they clicked has gone.
      */
     fetchOne(path: string, uid: number): Promise<MailMessage | undefined>;
+    /**
+     * Moves mail to another mailbox on the server — what Delete (to Trash), Junk and Not junk are
+     * (ADR 0164). By uid, for the reason {@link markSeen} is.
+     */
+    moveMessages(path: string, uids: number[], destination: string): Promise<void>;
+    /** Deletes mail for good: flagged `\Deleted` and expunged. Delete in Trash. */
+    deleteMessages(path: string, uids: number[]): Promise<void>;
+    /** Every message in a mailbox deleted for good — Empty Trash. */
+    emptyFolder(path: string): Promise<void>;
+    /**
+     * A draft saved into the drafts mailbox (ADR 0164): appended `\Draft`, then every older copy with
+     * the same `Message-ID` removed. Appending first, so there is never a moment with no copy at all.
+     *
+     * IMAP cannot change a message, so this is how every client saves a draft, and why the uid that
+     * comes back is new every time while the `Message-ID` stays.
+     */
+    saveDraft(path: string, draft: OutgoingDraft): Promise<{ uid: number | undefined }>;
+    /** Every copy of a draft taken out of the drafts mailbox — it was sent, or thrown away. */
+    removeDraft(path: string, messageId: string): Promise<void>;
     close(): Promise<void>;
+}
+
+/** A draft as the drafts mailbox holds it. The body is markdown, rendered the way a sent mail is. */
+export interface OutgoingDraft {
+    messageId: string;
+    to: string[];
+    cc: string[];
+    subject: string;
+    markdown: string;
+    inReplyTo?: string | undefined;
+    references?: string[] | undefined;
 }
 
 /**

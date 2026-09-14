@@ -515,7 +515,7 @@ function escapeHtml(text: string): string {
 const CELL_STYLE = "border:1px solid #d0d7de;padding:4px 8px;vertical-align:top";
 
 /**
- * The grid as a `<table>` for the body of a mail (ADR 0162).
+ * The grid as a `<table>` for the body of a mail (ADR 0165).
  *
  * Inline styles and nothing else, because a mail client strips stylesheets and classes; borders are
  * spelled out on every cell because `border-collapse` on the table is the one thing Outlook honours.

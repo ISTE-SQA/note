@@ -6,7 +6,7 @@ const ID = "019ffb2e-afd1-7187-83a9-4b06ab5f6911";
 
 /**
  * `astToHtml`'s `embed` option: the one seam a mail uses to write a container into its body where it
- * stood (ADR 0162). Without it, nothing may change — the clipboard's round-trip form depends on it.
+ * stood (ADR 0165). Without it, nothing may change — the clipboard's round-trip form depends on it.
  */
 describe("what an embed becomes in html", () => {
     it("is the clipboard's placeholder when nobody says otherwise", () => {

@@ -412,6 +412,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         content: contentWriter,
         text: textProjection,
         users: authService,
+        home: (userId) => chatService.home(userId),
+        shared: async (containerId) =>
+            (await acl.listGrants(containerId)).length > 0 || (await acl.listInheritedGrants(containerId)).length > 0,
         log: server.log
     });
     server.decorate("agentMemory", memory);

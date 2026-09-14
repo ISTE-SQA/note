@@ -225,7 +225,7 @@ describe("which format an embed leaves as", () => {
 });
 
 /**
- * What a mail writes into its body instead of attaching (ADR 0162).
+ * What a mail writes into its body instead of attaching (ADR 0165).
  *
  * A table in a mail used to be a render job and a PDF at the bottom; a pasted screenshot was a render
  * job too, for bytes the platform already had. The type now answers `messagePartFor` and the embed is

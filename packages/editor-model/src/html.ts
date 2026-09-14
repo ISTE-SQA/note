@@ -19,7 +19,7 @@ import { encodeWidth, readWidth } from "./options.js";
 export interface HtmlOptions {
     /**
      * What an embed becomes, told whether it stood on a line of its own. Omitted means the clipboard's
-     * `<span data-note-embed>`; a mail being sent writes the container itself in, or nothing (ADR 0162).
+     * `<span data-note-embed>`; a mail being sent writes the container itself in, or nothing (ADR 0165).
      */
     embed?(ref: EmbedRef, block: boolean): string;
 }

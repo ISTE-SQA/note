@@ -273,6 +273,25 @@ describe("a chat is a container", () => {
         expect((await authService.settingsOf(owner.id)).defaultChatFolderId).toBe(container.parentId);
     });
 
+    it("adopts the Chats folder already in the tree rather than making a second one", async () => {
+        // What a choice that never reached the server left behind: a Chats folder, and no pointer.
+        const rootId = (await containers.ensureUserRoot(owner.id)).id;
+        const chatsFolders = async () =>
+            (await containers.children(owner.id, rootId, { limit: 500, includeDeleted: false })).items.filter(
+                (item) => item.type === "directory" && item.title === "Chats"
+            );
+        const before = await chatsFolders();
+        expect(before.length).toBeGreaterThan(0);
+        await authService.updateSettings(owner.id, { defaultChatFolderId: null });
+
+        const chat = await chats.create(owner.id, {});
+        const parentId = (await containers.get(owner.id, chat.containerId)).parentId;
+
+        expect(before.map((folder) => folder.id)).toContain(parentId);
+        expect((await chatsFolders()).length).toBe(before.length);
+        expect((await authService.settingsOf(owner.id)).defaultChatFolderId).toBe(parentId);
+    });
+
     it("goes where the caller asked, whatever the preference says", async () => {
         const chosen = await containers.create(owner.id, {
             type: "directory",

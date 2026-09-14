@@ -202,14 +202,20 @@ export class ChatService {
 
     /**
      * Where a chat with no place of its own goes: the user's chosen folder, or one made on first use.
+     * The memory document is made here too (ADR 0165), which is why this is not private.
      *
      * The pointer is checked rather than trusted on every use. A folder can be trashed, handed to
      * somebody else, or stop being a folder, and each of those turns "the default" into an id that
      * would fail the create with something the user cannot act on. So a pointer that no longer
      * resolves is treated as absent — a fresh folder is made and the pointer moves to it — and the
      * chat the user asked for still happens.
+     *
+     * Before making one, the `Chats` folder already at the top of their tree is adopted. An absent
+     * pointer is not proof there is no folder: a choice that never reached the server (the chat plugin
+     * shipped without declaring the preference) and a pointer at a folder since trashed both leave one
+     * behind, and making another beside it is the "second Chats folder" nobody can explain.
      */
-    private async home(userId: string): Promise<{ id: string }> {
+    async home(userId: string): Promise<{ id: string }> {
         const settings = await this.users.settingsOf(userId);
         const chosen = settings.defaultChatFolderId;
         if (chosen) {
@@ -220,6 +226,24 @@ export class ChatService {
         }
 
         const root = await this.containers.ensureUserRoot(userId);
+        const [existing] = await this.db
+            .select({ id: containers.id })
+            .from(containers)
+            .where(
+                and(
+                    eq(containers.parentId, root.id),
+                    eq(containers.type, chatHomeType),
+                    eq(containers.title, chatHomeTitle),
+                    isNull(containers.deletedAt)
+                )
+            )
+            .orderBy(containers.createdAt)
+            .limit(1);
+        if (existing) {
+            await this.users.updateSettings(userId, { defaultChatFolderId: existing.id });
+            return existing;
+        }
+
         const made = await this.containers.create(userId, {
             type: chatHomeType,
             parentId: root.id,

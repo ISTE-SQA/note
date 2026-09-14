@@ -627,7 +627,7 @@ const rpc = serveRpc({
                 references?: string[];
                 /** File containers to send along — what a forward carries. */
                 attachmentIds?: string[];
-                /** The body as HTML, with tables and pictures written in (ADR 0162). */
+                /** The body as HTML, with tables and pictures written in (ADR 0165). */
                 html?: string;
                 /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
                 inline?: { id?: unknown; cid?: unknown }[];

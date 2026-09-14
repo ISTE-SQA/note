@@ -105,7 +105,7 @@ export interface OutgoingMail {
     markdown: string;
     /**
      * The HTML body, when the sender already has one — a draft whose tables and pictures were written
-     * into it (ADR 0162). The provider wraps it; omitted means it is rendered from `markdown`.
+     * into it (ADR 0165). The provider wraps it; omitted means it is rendered from `markdown`.
      */
     html?: string | undefined;
     /**

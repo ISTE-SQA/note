@@ -14,7 +14,7 @@ import type { ContainerSearchProvider } from "./search.js";
  */
 /**
  * A container **written into the body** of a message that is leaving the product, rather than attached
- * to it (ADR 0162).
+ * to it (ADR 0165).
  *
  * `html` is a fragment for a mail client, so it carries its own inline `style` and nothing else — no
  * class, no stylesheet, no script, no URL into this instance. `text` stands in the same place in the
@@ -298,7 +298,7 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      */
     toExportBytes?(ctx: ContainerContext, mimeType: string, view: ExportView): Promise<Blob>;
     /**
-     * **This container as part of a message body**, where the destination can carry one (ADR 0162).
+     * **This container as part of a message body**, where the destination can carry one (ADR 0165).
      *
      * A mail is HTML, and some containers already are something HTML has: a table is a `<table>`, a
      * picture is an `<img>`. Exporting those meant a render job in the render service's browser and a

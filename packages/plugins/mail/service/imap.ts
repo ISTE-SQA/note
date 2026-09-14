@@ -634,7 +634,7 @@ export class ImapMailProvider implements MailProvider {
      *
      * What is deliberately *not* here: turning embeds into anything. The composer does that — a table
      * or a picture arrives already written into `html`, its pictures as attachments with a `cid`, and
-     * everything else as an exported file (ADR 0162).
+     * everything else as an exported file (ADR 0165).
      */
     async send(message: OutgoingMail): Promise<SentMail> {
         const from = this.settings.address || this.settings.username;

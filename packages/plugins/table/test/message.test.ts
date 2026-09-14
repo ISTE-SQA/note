@@ -3,7 +3,7 @@ import { LoroDoc } from "loro-crdt";
 import { describe, expect, it } from "vitest";
 
 /**
- * A table written into the body of a mail (ADR 0162).
+ * A table written into the body of a mail (ADR 0165).
  *
  * What goes out is markup somebody else's client draws, so the tests are about the two ways that goes
  * wrong: a cell's text read as markup, and a layout that depends on a stylesheet the client stripped.

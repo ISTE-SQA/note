@@ -2,6 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, a mail writes tables and pictures into its body** (ADR 0162). Not deployed.
+
+- An embedded **table** in a mail draft goes out as an inline-styled `<table>` where it stood, and a
+  pasted **PNG/JPEG/GIF/WebP** as an inline `cid:` image. Neither starts an export job, so a mail with
+  only those sends with the render service down. Everything else still exports and attaches; a format
+  chosen on the card still wins; RocketChat is unchanged (it does not pass `inline`).
+- New seam: `ContainerTypeImpl.toMessage` / `ctx.exports.messagePartFor`, and `astToHtml(ast, { embed })`.
+- **Verified by sending**: the real `exportEmbeds` → `ImapMailProvider.send` → GreenMail, read back with
+  `imaplib` — `multipart/related`, the `cid` resolves, `thead`, escaped cells, no PDF part.
+- **Not verified in a browser**: the client's `messagePartFor` dispatch, `table.toMessage` reading its
+  document from a detached context, and `MailDraft`'s payload. The main stack was running e2e, so no
+  second stack was brought up for it.
+
 **2026-09-15, exports no longer go through the public address** (ADR 0161). The render service loads the export page from a loopback proxy of its own —
 `/api` to `API_ORIGIN`, everything else to `RENDER_SHELL_ORIGIN` — so a hosts-file name and a private CA
 (cluster6) no longer break every export. OpenTofu sets `RENDER_SHELL_ORIGIN` to `note-client`'s Service.

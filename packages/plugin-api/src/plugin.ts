@@ -13,6 +13,29 @@ import type { ContainerSearchProvider } from "./search.js";
  * is this file, and a plugin that compiles against it keeps working when the shell is rewritten.
  */
 /**
+ * A container **written into the body** of a message that is leaving the product, rather than attached
+ * to it (ADR 0162).
+ *
+ * `html` is a fragment for a mail client, so it carries its own inline `style` and nothing else — no
+ * class, no stylesheet, no script, no URL into this instance. `text` stands in the same place in the
+ * plain-text alternative. A picture the fragment shows is named by `cid:` and listed in `files`, and
+ * the sender attaches those bytes under that `Content-ID`.
+ */
+export interface MessagePart {
+    html: string;
+    text: string;
+    files?: MessagePartFile[];
+}
+
+/** A blob of the container's own that its {@link MessagePart} refers to as `cid:<cid>`. */
+export interface MessagePartFile {
+    cid: string;
+    blobId: string;
+    filename: string;
+    contentType: string;
+}
+
+/**
  * The page's offer to a type that is making its own bytes: *I can draw you first, if that helps.*
  *
  * It exists because there are two ways to have a file that is not a photograph. A calendar event
@@ -274,6 +297,20 @@ export interface ContainerTypeImpl extends ContainerSearchProvider, ContainerNav
      * does not need a picture never calls it and never pays for one.
      */
     toExportBytes?(ctx: ContainerContext, mimeType: string, view: ExportView): Promise<Blob>;
+    /**
+     * **This container as part of a message body**, where the destination can carry one (ADR 0162).
+     *
+     * A mail is HTML, and some containers already are something HTML has: a table is a `<table>`, a
+     * picture is an `<img>`. Exporting those meant a render job in the render service's browser and a
+     * PDF or a file at the bottom of the mail, where the reader wanted the table in the sentence it
+     * was written into. A type that answers here is written in place instead; one that answers
+     * `undefined`, or implements nothing, is exported and attached exactly as before.
+     *
+     * Runs in the sending tab, not on the export page: it is a read of the container's own data, and
+     * nothing about it needs a browser that is not already open. Only a composer asks — see
+     * `exportEmbeds`' `inline` — so D13's "an export must work with nobody watching" is untouched.
+     */
+    toMessage?(ctx: ContainerContext): Promise<MessagePart | undefined>;
     actions?: ContainerAction[];
     capabilities?: Capability[];
 }

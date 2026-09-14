@@ -25,6 +25,15 @@ function expectsReader(ctx: Parameters<NonNullable<ContainerTypeImpl["search"]>>
     return ctx.mode === "full" && config !== undefined && isPdf(config.contentType);
 }
 
+const INLINE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+/** Wider than any mail client's reading pane; the picture scales down from here. */
+const MAX_INLINE_WIDTH = 640;
+
+function escapeAttribute(value: string): string {
+    return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 const file: ContainerTypeImpl = {
     type: "file",
 
@@ -176,6 +185,29 @@ const file: ContainerTypeImpl = {
      */
     async toExportable(): Promise<Component> {
         return FileExport;
+    },
+
+    /**
+     * A picture is shown where it was embedded, in a mail, rather than attached below it (ADR 0162).
+     *
+     * Only the raster types every mail client draws. An SVG is a document that can carry script and
+     * half the clients refuse it; a PDF or a zip is not a picture. Those answer nothing and are
+     * attached as themselves, exactly as before.
+     */
+    async toMessage(ctx) {
+        const config = readFileConfig(ctx.container.value);
+        if (!config || !INLINE_IMAGE_TYPES.has(config.contentType)) {
+            return undefined;
+        }
+        const cid = `${ctx.containerId}@note`;
+        // `width` as well as `max-width`, because Outlook ignores the CSS and draws a screenshot at its
+        // full pixel width otherwise.
+        const width = config.width ? ` width="${Math.min(config.width, MAX_INLINE_WIDTH)}"` : "";
+        return {
+            html: `<img src="cid:${cid}" alt="${escapeAttribute(config.filename)}"${width} style="max-width:100%;height:auto">`,
+            text: "",
+            files: [{ cid, blobId: config.blobId, filename: config.filename, contentType: config.contentType }]
+        };
     },
 
     actions: [

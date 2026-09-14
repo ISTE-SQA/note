@@ -1,5 +1,5 @@
-import { findEmbeds, stripWidths } from "@note/editor-model";
-import type { ContainerContext } from "@note/plugin-api";
+import { astToHtml, findEmbeds, stripWidths, toAst, type EmbedRef } from "@note/editor-model";
+import type { ContainerContext, MessagePart } from "@note/plugin-api";
 import {
     acceptableExport,
     defaultExportOffers,
@@ -70,11 +70,18 @@ export interface OutboundAttachment {
     blobId: string;
     /** The `file` container holding it, when the caller asked for one. */
     fileId?: string;
+    /** Set on a picture {@link Outbound.html} shows in place, as `cid:<cid>` — not an attachment. */
+    cid?: string;
 }
 
 export interface Outbound {
     /** The markdown to send: every embed replaced by a link to what it pointed at. */
     text: string;
+    /**
+     * The body as HTML, with every container that can be written in written in where it stood. Only
+     * when the caller asked for {@link ExportOptions.inline}.
+     */
+    html?: string;
     /** One per embed, in the order they appeared. Empty when the draft had only references. */
     attachments: OutboundAttachment[];
 }
@@ -114,6 +121,16 @@ export interface ExportOptions {
      * hands the blob id straight to RocketChat's upload.
      */
     asFiles?: boolean;
+    /**
+     * **Write containers into the body where the type can** (ADR 0162), and report it as
+     * {@link Outbound.html}.
+     *
+     * Mail says yes: its body is HTML, and a table is a `<table>` and a picture an `<img>` — so those
+     * are written where they stood and never touch the render service. RocketChat says nothing, since
+     * a room draws neither, and gets exactly what it got before. A format chosen on the card is a
+     * request for a file and still wins.
+     */
+    inline?: boolean;
     /** Called before each render, so a composer can say which one it is waiting on. */
     onProgress?(label: string): void;
 }
@@ -229,8 +246,66 @@ async function offerFor(
 }
 
 /**
+ * Which of these embeds their own types will write into a message body. Asked all at once, and a type
+ * that cannot be asked is simply attached — one unreachable plugin must not stop a mail.
+ */
+async function messageParts(ctx: ContainerContext, refs: readonly EmbedRef[]): Promise<Map<string, MessagePart>> {
+    const ids = [...new Set(refs.filter((ref) => ref.mode === "embed" && !ref.exportAs).map((ref) => ref.containerId))];
+    const found = new Map<string, MessagePart>();
+    await Promise.all(
+        ids.map(async (id) => {
+            try {
+                const part = await ctx.exports.messagePartFor(id);
+                if (part) {
+                    found.set(id, part);
+                }
+            } catch {
+                // Attached as it would have been before any type could answer this.
+            }
+        })
+    );
+    return found;
+}
+
+function escapeHtml(text: string): string {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+type Bytes = Awaited<ReturnType<ContainerContext["blobs"]["bytes"]>>;
+
+/** Stores one outgoing file against the sender, as a `file` container when the caller asked for one. */
+async function storeOutbound(
+    ctx: ContainerContext,
+    options: ExportOptions,
+    bytes: Bytes,
+    filename: string,
+    contentType: string
+): Promise<OutboundAttachment> {
+    const file = new File([bytes], filename, { type: contentType });
+    if (options.asFiles) {
+        // A container of its own, because that is what an attachment is everywhere else in this
+        // product — and because the sending service is given ids and reads the bytes itself.
+        const holder = await ctx.containers.create({
+            type: "file",
+            parentId: options.storeIn,
+            title: filename
+        });
+        const stored = await ctx.blobs.upload(holder.id, file, { role: "outbound" });
+        await ctx.containers.update(holder.id, {
+            config: { blobId: stored.id, filename, contentType, size: bytes.byteLength }
+        });
+        return { containerId: holder.id, fileId: holder.id, blobId: stored.id, filename, contentType };
+    }
+    // The platform deduplicates by digest, so the picture exists once however many times it is
+    // sent, whichever container it is reached through.
+    const stored = await ctx.blobs.upload(options.storeIn, file, { role: "outbound" });
+    return { containerId: options.storeIn, blobId: stored.id, filename, contentType };
+}
+
+/**
  * Turns a draft into what actually goes out: the text with links in place of embeds, and one rendered
- * file per embed.
+ * file per embed — or, for a caller that asks for {@link ExportOptions.inline}, an HTML body with the
+ * containers that can be written in written in, and a file only for the rest.
  *
  * Pure functions cannot do this — a title is a request, a render is a job, and an upload is bytes —
  * so this is the async half, and the syntax conversion each integration needs on top of it stays in
@@ -241,6 +316,15 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     const rejects = options.rejects ?? [];
     const labels = await labelEmbeds(ctx, markdown);
     const embeds = findEmbeds(markdown);
+    const parts = options.inline
+        ? await messageParts(
+              ctx,
+              embeds.map((embed) => embed.ref)
+          )
+        : new Map<string, MessagePart>();
+    // A format chosen on the card is a request for a file, so it is never written in.
+    const inlined = (ref: EmbedRef): MessagePart | undefined =>
+        ref.mode === "embed" && !ref.exportAs ? parts.get(ref.containerId) : undefined;
 
     let text = markdown;
     // From the end, so each replacement leaves every earlier offset valid.
@@ -248,8 +332,9 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
         const label = labels.get(embed.ref.containerId) ?? { title: "A page in Note", url: "" };
         // An embed goes out as its attachment and leaves nothing behind in the text: the picture is
         // directly below the words, and a filename repeated as a caption is a caption for a reader who
-        // can already see the file. A reference is a word in a sentence, so it stays a word.
-        const replacement = embed.ref.mode === "embed" ? "" : label.title;
+        // can already see the file. A reference is a word in a sentence, so it stays a word. One that
+        // is written into the body leaves its plain-text form in the plain-text body.
+        const replacement = embed.ref.mode === "embed" ? (inlined(embed.ref)?.text ?? "") : label.title;
         text = `${text.slice(0, embed.from)}${replacement}${text.slice(embed.to)}`;
     }
     // A line that held nothing but an embed is now an empty line; two of them in a row are a gap in
@@ -260,58 +345,54 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     // punctuation under a photograph — the same reason nothing else about this instance travels.
     text = stripWidths(text);
 
+    // The same source, drawn by the same projection the service would have used, with each embed
+    // replaced at the node it is: written in, its title for a reference, or nothing for an attachment.
+    const html = options.inline
+        ? astToHtml(toAst(markdown), {
+              embed: (ref, block) => {
+                  if (ref.mode !== "embed") {
+                      const title = escapeHtml(labels.get(ref.containerId)?.title ?? "A page in Note");
+                      return block ? `<p>${title}</p>` : title;
+                  }
+                  return inlined(ref)?.html ?? "";
+              }
+          })
+        : undefined;
+
     const attachments: OutboundAttachment[] = [];
+    const sentCids = new Set<string>();
     for (const embed of embeds) {
         if (embed.ref.mode !== "embed") {
             continue;
         }
         const containerId = embed.ref.containerId;
         const title = labels.get(containerId)?.title ?? "Attachment";
+
+        const part = inlined(embed.ref);
+        if (part) {
+            // No render: the part names bytes its container already has. The same picture embedded
+            // twice is one part, which the body points at twice.
+            for (const file of part.files ?? []) {
+                if (sentCids.has(file.cid)) {
+                    continue;
+                }
+                sentCids.add(file.cid);
+                options.onProgress?.(title);
+                const bytes = await ctx.blobs.bytes(file.blobId, containerId);
+                const stored = await storeOutbound(ctx, options, bytes, file.filename, file.contentType);
+                attachments.push({ ...stored, cid: file.cid });
+            }
+            continue;
+        }
+
         const offer = await offerFor(ctx, containerId, accepts, rejects, embed.ref.exportAs);
         const filename = exportFilename(title, offer);
         options.onProgress?.(title);
 
         const rendered = await ctx.exports.render(containerId, { mimeType: offer.mimeType });
         const bytes = await ctx.blobs.bytes(rendered.blobId, containerId);
-        const file = new File([bytes], filename, { type: rendered.contentType });
-
-        if (options.asFiles) {
-            // A container of its own, because that is what an attachment is everywhere else in this
-            // product — and because the sending service is given ids and reads the bytes itself.
-            const holder = await ctx.containers.create({
-                type: "file",
-                parentId: options.storeIn,
-                title: filename
-            });
-            const stored = await ctx.blobs.upload(holder.id, file, { role: "outbound" });
-            await ctx.containers.update(holder.id, {
-                config: {
-                    blobId: stored.id,
-                    filename,
-                    contentType: rendered.contentType,
-                    size: bytes.byteLength
-                }
-            });
-            attachments.push({
-                containerId: holder.id,
-                fileId: holder.id,
-                blobId: stored.id,
-                filename,
-                contentType: rendered.contentType
-            });
-            continue;
-        }
-
-        // The platform deduplicates by digest, so the picture exists once however many times it is
-        // sent, whichever container it is reached through.
-        const stored = await ctx.blobs.upload(options.storeIn, file, { role: "outbound" });
-        attachments.push({
-            containerId: options.storeIn,
-            blobId: stored.id,
-            filename,
-            contentType: rendered.contentType
-        });
+        attachments.push(await storeOutbound(ctx, options, bytes, filename, rendered.contentType));
     }
 
-    return { text, attachments };
+    return html === undefined ? { text, attachments } : { text, html, attachments };
 }

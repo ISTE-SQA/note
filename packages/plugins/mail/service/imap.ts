@@ -540,8 +540,9 @@ export class ImapMailProvider implements MailProvider {
      * would invite somebody to send it a second time — so it is logged by the caller and the send
      * stands.
      *
-     * What is deliberately *not* here: inlined CSS, embedded images, and embeds converted to
-     * attachments. Those are the export pipeline's job (D13) and are carried forward.
+     * What is deliberately *not* here: turning embeds into anything. The composer does that — a table
+     * or a picture arrives already written into `html`, its pictures as attachments with a `cid`, and
+     * everything else as an exported file (ADR 0162).
      */
     async send(message: OutgoingMail): Promise<SentMail> {
         const from = this.settings.address || this.settings.username;
@@ -555,7 +556,7 @@ export class ImapMailProvider implements MailProvider {
             cc: message.cc.length > 0 ? message.cc : undefined,
             subject: message.subject,
             text: message.markdown,
-            html: htmlOf(message.markdown),
+            html: htmlOf(message.markdown, message.html),
             messageId,
             // Nodemailer builds the alternative part and the `method=` parameter from this; a
             // hand-assembled one is how invitations end up unreadable in exactly one client.
@@ -567,7 +568,9 @@ export class ImapMailProvider implements MailProvider {
             attachments: message.attachments?.map((attachment) => ({
                 filename: attachment.filename,
                 contentType: attachment.contentType,
-                content: Buffer.from(attachment.content)
+                content: Buffer.from(attachment.content),
+                // Named by the body, so shown in it: nodemailer puts these in a `multipart/related`.
+                ...(attachment.cid ? { cid: attachment.cid, contentDisposition: "inline" as const } : {})
             }))
         })
             .compile()
@@ -654,8 +657,8 @@ export class ImapMailProvider implements MailProvider {
  * classes and disagree about nearly everything else; producing less is producing something more
  * likely to arrive looking as it left.
  */
-function htmlOf(markdown: string): string {
-    const body = astToHtml(toAst(markdown));
+function htmlOf(markdown: string, html?: string): string {
+    const body = html ?? astToHtml(toAst(markdown));
     return `<!doctype html><html><body style="font-family:sans-serif;font-size:14px;line-height:1.5">${body}</body></html>`;
 }
 

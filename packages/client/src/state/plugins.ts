@@ -824,6 +824,26 @@ const exportApi: ExportApi = {
         }
     },
 
+    /** The container as part of a message body, asked of its own type in the same detached way. */
+    async messagePartFor(containerId) {
+        const container = await ensureContainer(containerId);
+        const registration = containerTypeFor(container.type);
+        if (!registration?.impl.toMessage) {
+            return undefined;
+        }
+        const context = createContainerContext({
+            pluginId: registration.pluginId,
+            containerId,
+            mode: "embed",
+            root: document.createElement("div").attachShadow({ mode: "open" })
+        });
+        try {
+            return await registration.impl.toMessage(context.ctx);
+        } finally {
+            context.dispose();
+        }
+    },
+
     async render(containerId, options = {}) {
         const deadline = Date.now() + (options.timeoutMs ?? EXPORT_TIMEOUT_MS);
         let job = await api.createExport(containerId, options.mimeType ?? DEFAULT_EXPORT_MIME_TYPE);

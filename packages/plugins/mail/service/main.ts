@@ -201,7 +201,11 @@ async function mayAttach(container: Container, envelope: PluginRpcEnvelope): Pro
  * their file to whoever asked (security audit 2026-09-07, M2). The same shape was already closed
  * once in `loadImages`, which intersects with the message's own HTML for the same reason.
  */
-async function readAttachments(ids: string[], envelope: PluginRpcEnvelope): Promise<MailAttachment[]> {
+async function readAttachments(
+    ids: string[],
+    envelope: PluginRpcEnvelope,
+    cids: ReadonlyMap<string, string> = new Map()
+): Promise<MailAttachment[]> {
     const attachments: MailAttachment[] = [];
     for (const id of ids.slice(0, MAX_ATTACHMENTS)) {
         try {
@@ -227,7 +231,8 @@ async function readAttachments(ids: string[], envelope: PluginRpcEnvelope): Prom
             attachments.push({
                 filename: typeof config.filename === "string" ? config.filename : container.title,
                 contentType: typeof config.contentType === "string" ? config.contentType : "application/octet-stream",
-                content: new Uint8Array(await response.arrayBuffer())
+                content: new Uint8Array(await response.arrayBuffer()),
+                ...(cids.has(id) ? { cid: cids.get(id) } : {})
             });
         } catch (error) {
             if (error instanceof RefusedAttachment) {
@@ -577,7 +582,14 @@ const rpc = serveRpc({
                 references?: string[];
                 /** File containers to send along — what a forward carries. */
                 attachmentIds?: string[];
+                /** The body as HTML, with tables and pictures written in (ADR 0162). */
+                html?: string;
+                /** File containers the HTML shows by `cid:`. Read under the same rule as an attachment. */
+                inline?: { id?: unknown; cid?: unknown }[];
             };
+            const inline = (Array.isArray(payload.inline) ? payload.inline : []).flatMap((part) =>
+                typeof part?.id === "string" && typeof part.cid === "string" ? [{ id: part.id, cid: part.cid }] : []
+            );
             // The container the action is *about* is the account, and the platform has already
             // checked that this user may edit it. Resolving the settings here rather than trusting
             // anything in the payload is what stops a crafted call from sending through somebody
@@ -596,9 +608,14 @@ const rpc = serveRpc({
                     cc: payload.cc ?? [],
                     subject: payload.subject ?? "",
                     markdown: payload.markdown ?? "",
+                    html: typeof payload.html === "string" ? payload.html : undefined,
                     inReplyTo: payload.inReplyTo,
                     references: payload.references,
-                    attachments: await readAttachments(payload.attachmentIds ?? [], envelope)
+                    attachments: await readAttachments(
+                        [...(payload.attachmentIds ?? []), ...inline.map((part) => part.id)],
+                        envelope,
+                        new Map(inline.map((part) => [part.id, part.cid]))
+                    )
                 });
             } finally {
                 await provider.close();

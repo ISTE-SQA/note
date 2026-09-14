@@ -35,8 +35,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * all work here exactly as they do on a page, because they are the editor's and not the document
  * plugin's (`editor/containers.ts`).
  *
- * **What a mail cannot carry is exported rather than dropped.** An embed is not text; on the way out
- * the platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
+ * **What a mail can show is written in; what it cannot is exported rather than dropped.** A table is a
+ * `<table>` and a picture an `<img>`, so those types write themselves into the HTML body where they
+ * stood, and nothing is rendered for them (ADR 0162). Any other embed is not text; on the way out the
+ * platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
  * the record of what was sent — and it is the container type's own best answer rather than a picture,
  * because this composer accepts every MIME type: an event leaves as an appointment, a file as itself,
  * a page as a print. The ⋯ menu on any card overrides that per embed, while it is still a draft.
@@ -281,13 +283,17 @@ async function send(): Promise<void> {
         // where it belongs and, more to the point, a container this plugin's service may read: the
         // send handler is given ids and fetches the bytes server-side rather than making this browser
         // upload a forwarded attachment twice (ADR 0010).
+        // A table or a picture is written into the body where it stands, which needs no export at all;
+        // everything else is exported and attached (ADR 0162).
         const outbound = await exportEmbeds(props.ctx, markdown, {
             storeIn: props.draft.id,
             accepts: ACCEPTS,
             asFiles: true,
+            inline: true,
             onProgress: (label) => (progress.value = `Preparing ${label}…`)
         });
-        progress.value = outbound.attachments.length > 0 ? "Sending with attachments…" : "Sending…";
+        const attached = outbound.attachments.filter((attachment) => !attachment.cid);
+        progress.value = attached.length > 0 ? "Sending with attachments…" : "Sending…";
 
         await props.ctx.rpc({
             containerId: account.id,
@@ -297,10 +303,11 @@ async function send(): Promise<void> {
                 cc: parseAddresses(ccField.value),
                 subject: subjectField.value,
                 markdown: outbound.text,
-                attachmentIds: [
-                    ...fields.value.attachmentIds,
-                    ...outbound.attachments.map((attachment) => attachment.containerId)
-                ],
+                html: outbound.html,
+                attachmentIds: [...fields.value.attachmentIds, ...attached.map((attachment) => attachment.containerId)],
+                inline: outbound.attachments.flatMap((attachment) =>
+                    attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
+                ),
                 // A forward starts a conversation with somebody who was not in this one, so it carries
                 // no threading headers; a reply carries the id of what it answers so their client
                 // groups it.

@@ -13,6 +13,7 @@ import type {
 } from "@note/protocol";
 import type { LoroDoc } from "loro-crdt";
 import type { Component, Ref } from "vue";
+import type { MessagePart } from "./plugin.js";
 
 /**
  * The platform surface a plugin sees. Two scopes:
@@ -286,6 +287,14 @@ export interface ExportApi {
      * so here is better than a job that fails a minute later in another process.
      */
     formatsFor(containerId: string): Promise<ExportOffer[]>;
+
+    /**
+     * `containerId` written into a message body, when its type can be (`ContainerTypeImpl.toMessage`).
+     *
+     * `undefined` means "attach me instead": the type has no such form, or its plugin is not installed.
+     * Answered in this tab, like {@link formatsFor}, and never a job.
+     */
+    messagePartFor(containerId: string): Promise<MessagePart | undefined>;
 
     /**
      * Exports `containerId` and resolves once the file is stored, with the blob to reach it by.

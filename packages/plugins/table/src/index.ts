@@ -1,6 +1,6 @@
 import TableExport from "./views/TableExport.vue";
 import TableView from "./views/TableView.vue";
-import { addColumn, addRow, fillFromCells, gridToText, readGrid } from "./lib/model.js";
+import { addColumn, addRow, fillFromCells, gridToHtml, gridToPlainText, gridToText, readGrid } from "./lib/model.js";
 import { gridFor } from "./lib/grids.js";
 import { findInGrid, isCellRange, searchTable, type CellRange } from "./lib/find.js";
 import "./style.css";
@@ -125,6 +125,17 @@ const table: ContainerTypeImpl = {
 
     async toExportable(): Promise<Component> {
         return TableExport;
+    },
+
+    /**
+     * In a mail, a table is a `<table>` where it was embedded — never a PDF of one at the bottom
+     * (ADR 0162). The grid is plain data, so this needs no view and no render service.
+     */
+    async toMessage(ctx) {
+        const handle = await ctx.document(ctx.containerId);
+        await handle.ready;
+        const grid = readGrid(handle.doc);
+        return { html: gridToHtml(grid), text: gridToPlainText(grid) };
     },
 
     /**

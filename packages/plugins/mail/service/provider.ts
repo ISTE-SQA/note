@@ -104,6 +104,11 @@ export interface OutgoingMail {
     /** Markdown, rendered to mail-safe HTML by the provider (§7.6). */
     markdown: string;
     /**
+     * The HTML body, when the sender already has one — a draft whose tables and pictures were written
+     * into it (ADR 0162). The provider wraps it; omitted means it is rendered from `markdown`.
+     */
+    html?: string | undefined;
+    /**
      * Files that go out with it — what a forward carries. Read from the platform by the service, not
      * uploaded by the browser: the bytes are already stored, and sending a mail should not mean
      * shipping its attachments up the wire a second time from the machine that is only asking.

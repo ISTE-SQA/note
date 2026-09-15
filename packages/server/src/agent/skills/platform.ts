@@ -66,6 +66,14 @@ wire would otherwise have to carry from nowhere. A port that a wire feeds needs 
 Every step also has an \`after\` input and a \`done\` output. They carry no value; they are for putting
 two steps in an order when neither feeds the other.
 
+\`analyze\` and \`agent\` also have a \`failed\` output. A model that is loading or busy is asked up to
+three times, and if it still fails, \`failed\` fires with what went wrong and nothing else on that step
+does. Wired, the run carries on down it; unwired, the run ends there. When the user would rather hear
+about something than lose it — "notify me unless it is spam" — wire \`failed\` into the notify step's
+\`after\` beside the branch's arm. **Not into its \`body\` too:** a port whose only wire did not fire
+skips the step, so that notification would then arrive only when the model failed. To say *why* it
+failed, give the failure its own notify step with \`failed\` wired into that one's \`body\`.
+
 ## Three things that look right and are not
 
 - **\`analyze\` gets its output ports from its \`schema\`, not from its prompt.** Ask for a field in the

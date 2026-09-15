@@ -218,8 +218,46 @@ describe("a node's shape follows its configuration", () => {
             }),
             ctx
         );
-        expect(shape.outputs.map((entry) => entry.id)).toEqual(["summary", "urgent", "result", "done"]);
+        expect(shape.outputs.map((entry) => entry.id)).toEqual(["summary", "urgent", "result", "failed", "done"]);
         expect(shape.outputs.find((entry) => entry.id === "urgent")?.type).toBe("boolean");
+    });
+
+    it("gives both model steps a failure port, and no other step one", () => {
+        // ADR 0166: a model failing is ordinary, so it gets a path; anything else failing is a bug.
+        const analyze = shapeOf(node("n", "analyze", { schema: { type: "object", properties: { failed: {} } } }), ctx);
+        expect(analyze.outputs.filter((entry) => entry.id === "failed")).toHaveLength(1);
+        expect(analyze.outputs.find((entry) => entry.id === "failed")?.type).toBe("text");
+        const agent = shapeOf(node("n", "agent", { task: "tidy" }), ctx);
+        expect(agent.outputs.map((entry) => entry.id)).toEqual(["answer", "failed", "done"]);
+        const branch = shapeOf(node("n", "branch", { condition: "value" }), ctx);
+        expect(branch.outputs.some((entry) => entry.id === "failed")).toBe(false);
+    });
+
+    it("lets a model step's failure be wired into the step a branch also reaches", () => {
+        // The production graph: notify unless spam — and notify anyway when the model cannot say.
+        const graph = {
+            enabled: true,
+            nodes: [
+                node("t", "trigger", { trigger: "mail.received" }),
+                node("a", "analyze", { schema: { type: "object", properties: { summary: { type: "string" } } } }),
+                node("b", "branch", { condition: 'value == "SKIP"' }),
+                node("n", "notify", {})
+            ],
+            edges: [
+                { id: "e1", from: "t", fromPort: "text", to: "a", toPort: "text" },
+                { id: "e2", from: "a", fromPort: "summary", to: "b", toPort: "value" },
+                { id: "e3", from: "b", fromPort: "else", to: "n", toPort: "after" },
+                { id: "e4", from: "a", fromPort: "failed", to: "n", toPort: "after" }
+            ]
+        };
+        const planned = plan(graph, ctx);
+        expect(planned.problems.filter((problem) => problem.edgeId)).toEqual([]);
+        expect(
+            planned.nodes
+                .get("n")
+                ?.incoming.get("after")
+                ?.map((edge) => edge.id)
+        ).toEqual(["e3", "e4"]);
     });
 
     it("asks for a shape when the analyze node has none", () => {

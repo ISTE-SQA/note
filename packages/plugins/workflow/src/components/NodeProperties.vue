@@ -486,6 +486,10 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                     @update:model-value="commitSchema(String($event ?? ''))"
                 />
                 <p v-if="schemaProblem" class="text-destructive text-xs">{{ schemaProblem }}</p>
+                <p class="text-muted-foreground text-xs" data-testid="workflow-model-failure-hint">
+                    A model that is slow to load or busy is asked up to three times. If it still fails, “Failed” fires
+                    with what went wrong — wire it to a step to hear about it, instead of the run ending there.
+                </p>
             </section>
 
             <!-- The agent step: a task, and the authority it may do it with (ADR 0055). -->
@@ -502,6 +506,10 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 <p class="text-muted-foreground text-xs">
                     It works out the steps itself, calling the same operations the assistant has. Wire something into
                     “Material” to give it the text to work on.
+                </p>
+                <p class="text-muted-foreground text-xs">
+                    If the model fails before the agent has changed anything, it is asked up to three times. A failure
+                    it cannot get past fires “Failed” — wire it to a step to hear about it.
                 </p>
 
                 <Label class="text-xs" for="workflow-agent-model">Model</Label>

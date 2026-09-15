@@ -132,3 +132,23 @@ export const donePort: WorkflowPort = {
     required: false,
     description: "Fires once this node has finished."
 };
+
+/**
+ * The port a model step fires **instead of** its others when it has failed for good (ADR 0166).
+ *
+ * A model is the one step whose failure is ordinary rather than a bug — a deployment loading, a
+ * gateway busy — and before this a failed model step ended the run, so "notify me about this mail
+ * unless it is spam" became "tell me nothing" whenever the model was down. Wire this somewhere and
+ * the run carries on down that path; leave it unwired and a failure still ends the run.
+ *
+ * It carries the error as `text`, so it can go straight into a notification's body as well as into
+ * an `after`. Only `analyze` and `agent` have it: every other step failing *is* a bug worth stopping
+ * for, and a port on every card would say otherwise.
+ */
+export const failedPort: WorkflowPort = {
+    id: "failed",
+    label: "Failed",
+    type: "text",
+    required: false,
+    description: "Fires, with what went wrong, when this step still fails after its retries."
+};

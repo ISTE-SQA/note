@@ -1,4 +1,4 @@
-import type { Blob } from "@note/protocol";
+import type { Blob, ContainerExportDeclaration, PluginRpcEnvelope } from "@note/protocol";
 import { eq, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -528,5 +528,152 @@ describe("the render token", () => {
             headers: auth(token)
         });
         expect(response.statusCode).toBe(403);
+    });
+});
+
+/**
+ * **An export made without a browser** (ADR 0171): the stored blob, or the plugin's service — and the
+ * render service only for the rest, or when the service does not answer.
+ *
+ * Both seams are stubbed on the running app. The type registry is told what two invented types
+ * declare, so the suite does not depend on which plugins the development database has installed; the
+ * plugin registry's `callBackend` stands in for the service, recording what it was asked.
+ */
+describe("an export made without a browser", () => {
+    const fileType = "export-test-file";
+    const eventType = "export-test-event";
+    const declarations: Record<string, ContainerExportDeclaration[]> = {
+        [fileType]: [{ from: "blob", configKey: "blobId" }],
+        [eventType]: [{ from: "service", mimeType: "text/calendar" }]
+    };
+    const calls: PluginRpcEnvelope[] = [];
+    let answer: (envelope: PluginRpcEnvelope) => Promise<unknown> = async () => undefined;
+
+    beforeAll(() => {
+        const types = app.server.containerTypes;
+        const describeType = types.describeType.bind(types);
+        types.describeType = async (type: string) =>
+            declarations[type]
+                ? {
+                      ...(await describeType("directory")),
+                      type,
+                      pluginId: "dev.note.export-test",
+                      exports: declarations[type]
+                  }
+                : describeType(type);
+        app.server.pluginRegistry.callBackend = async (_pluginId: string, envelope: PluginRpcEnvelope) => {
+            calls.push(envelope);
+            return answer(envelope);
+        };
+    });
+
+    async function insert(type: string, title: string, config: Record<string, unknown> = {}): Promise<string> {
+        const id = uuidv7();
+        sortKey += 1;
+        await db.insert(containers).values({
+            id,
+            type,
+            pluginId: "dev.note.export-test",
+            parentId: rootId,
+            rootId,
+            sortKey: `a${sortKey}`,
+            title,
+            ownerId: owner.id,
+            config
+        });
+        return id;
+    }
+
+    /** A blob this container holds as its content, verified, as an upload leaves it. */
+    async function upload(containerId: string, contentType: string): Promise<string> {
+        const blob = await app.server.blobService.store(
+            new TextEncoder().encode(`bytes of ${containerId}`),
+            contentType,
+            {
+                containerId,
+                role: "content",
+                uploadedBy: owner.id
+            }
+        );
+        await db.update(blobReferences).set({ verified: true }).where(eq(blobReferences.blobId, blob.id));
+        return blob.id;
+    }
+
+    it("hands back a file's own blob at once, and writes no second reference to it", async () => {
+        const fileId = await insert(fileType, "screenshot.png");
+        const blobId = await upload(fileId, "image/png");
+        await db.update(containers).set({ config: { blobId } }).where(eq(containers.id, fileId));
+
+        const job = (await requestExport(fileId, owner.token, "image/png")).json();
+        expect(job.status).toBe("done");
+        expect(job.blobId).toBe(blobId);
+        const references = await db.select().from(blobReferences).where(eq(blobReferences.blobId, blobId));
+        expect(references.map((reference) => reference.role)).toEqual(["content"]);
+
+        // Any other format is a conversion, which only a render can make.
+        const printed = (await requestExport(fileId, owner.token, "application/pdf")).json();
+        expect(printed.status).toBe("queued");
+        expect(printed.blobId).toBeNull();
+    });
+
+    it("does not hand out a blob the container only names", async () => {
+        const other = await insert(fileType, "somebody else's.png");
+        const theirs = await upload(other, "image/png");
+        const fileId = await insert(fileType, "claims.png", { blobId: theirs });
+
+        const job = (await requestExport(fileId, owner.token, "image/png")).json();
+        expect(job.status).toBe("queued");
+        expect(job.blobId).toBeNull();
+    });
+
+    it("has the plugin's service write the file, as the person who asked", async () => {
+        calls.length = 0;
+        const ics = "BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nEND:VCALENDAR\r\n";
+        answer = async () => ({ data: Buffer.from(ics).toString("base64") });
+        const eventId = await insert(eventType, "Standup");
+
+        const created = (await requestExport(eventId, owner.token, "text/calendar")).json();
+        await app.server.jobs.idle();
+
+        const job = await app.server.exportService.get(owner.id, created.id);
+        expect(job.status).toBe("done");
+        const [blob] = await db.select().from(blobs).where(eq(blobs.id, job.blobId!));
+        expect(blob?.contentType).toBe("text/calendar");
+        expect(blob?.size).toBe(Buffer.byteLength(ics));
+
+        expect(calls).toHaveLength(1);
+        expect(calls[0]).toMatchObject({
+            containerId: eventId,
+            containerType: eventType,
+            userId: owner.id,
+            action: "container.export",
+            permission: "view",
+            payload: { mimeType: "text/calendar", requestedBy: { email: owner.email } }
+        });
+    });
+
+    it("hands the job to the render service when the service does not answer", async () => {
+        answer = async () => {
+            throw new Error("The dev.note.export-test service did not answer");
+        };
+        const eventId = await insert(eventType, "Retro");
+
+        const created = (await requestExport(eventId, owner.token, "text/calendar")).json();
+        await app.server.jobs.idle();
+
+        const job = await app.server.exportService.get(owner.id, created.id);
+        expect(job.status).toBe("queued");
+        // Still collectable the render service's way — which is where the page's `toExportBytes` runs.
+        const details = await collect(created.id);
+        expect(details.mimeType).toBe("text/calendar");
+    });
+
+    it("renders what no declaration covers, as before", async () => {
+        calls.length = 0;
+        const eventId = await insert(eventType, "Planning");
+        const job = (await requestExport(eventId, owner.token, "application/pdf")).json();
+        await app.server.jobs.idle();
+        expect(job.status).toBe("queued");
+        expect(calls).toHaveLength(0);
     });
 });

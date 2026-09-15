@@ -1,4 +1,7 @@
-import { serveTextProjection, type Logger } from "@note/plugin-sdk-server";
+import { serveTextProjection, type Logger, type TextProjectionService } from "@note/plugin-sdk-server";
+import { TEXT_CALENDAR, containerExportRequestSchema, exportAction } from "@note/protocol";
+import type { Container } from "@note/protocol";
+import { eventAsIcs, type ExportReader } from "../src/lib/export.js";
 import { eventToText, formatWhen, readEvent } from "../src/lib/model.js";
 import { startReminders } from "./reminders.js";
 
@@ -54,11 +57,39 @@ if (process.env.CALENDAR_TIMEZONE) {
 /** How many entries a calendar's own projection lists before it says there are more. */
 const maxEntries = 60;
 
-const service = serveTextProjection({
+const service: TextProjectionService = serveTextProjection({
     pluginId: "dev.note.calendar",
     env: "CALENDAR",
     defaultPort: 4317,
     logger,
+    handlers: {
+        /**
+         * An event as iCalendar (ADR 0171), written here rather than on a page in the render service's
+         * browser. `eventAsIcs` is the page's own function; what this supplies is how a service reads
+         * an event's parts — its children through the platform, its notes as their text projection.
+         */
+        async [exportAction](envelope) {
+            const request = containerExportRequestSchema.parse(envelope.payload);
+            if (envelope.containerType !== "calendar-event" || request.mimeType !== TEXT_CALENDAR) {
+                throw new Error(`the calendar writes events as ${TEXT_CALENDAR}, not ${request.mimeType}`);
+            }
+            const client = service.client;
+            const read: ExportReader = {
+                async children(containerId) {
+                    const all: Container[] = [];
+                    for await (const child of client.iterateChildren(containerId)) {
+                        all.push(child);
+                    }
+                    return all;
+                },
+                notes: async (containerId) =>
+                    (await client.getContainerText(containerId).catch(() => undefined))?.text ?? ""
+            };
+            const container = await client.getContainer(envelope.containerId);
+            const ics = await eventAsIcs(container, read, request.requestedBy);
+            return { data: Buffer.from(ics, "utf8").toString("base64") };
+        }
+    },
     async project({ containerId, containerType, ticket, client }) {
         if (containerType === "calendar-event") {
             const container = await client.getContainer(containerId);

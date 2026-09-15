@@ -5,7 +5,7 @@ import { containers, plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { manifestOf } from "../plugins/registry.js";
-import type { CapabilityDeclaration, ContainerAction } from "@note/protocol";
+import type { CapabilityDeclaration, ContainerAction, ContainerExportDeclaration } from "@note/protocol";
 
 /**
  * What container types exist, and where each may be created (Note.md §2.3).
@@ -134,6 +134,11 @@ export interface ContainerTypeDescriptor {
      */
     capabilities: CapabilityDeclaration[];
     /**
+     * The exports this type makes without a browser — its stored blob, or its plugin's service (ADR
+     * 0171). Empty for the built-in floor and for any type that declares none: those are rendered.
+     */
+    exports: ContainerExportDeclaration[];
+    /**
      * JSON Schemas for what the **agent** may write when it creates or edits one of these (§5.4).
      *
      * This is the agent's only door into a type's own content and configuration, and what a schema
@@ -176,7 +181,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
-        capabilities: []
+        capabilities: [],
+        exports: []
     },
     {
         type: "chat",
@@ -212,7 +218,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
-        capabilities: []
+        capabilities: [],
+        exports: []
     },
     {
         type: "document.section",
@@ -248,7 +255,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
-        capabilities: []
+        capabilities: [],
+        exports: []
     },
     {
         type: "document.code",
@@ -285,7 +293,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
-        capabilities: []
+        capabilities: [],
+        exports: []
     },
     {
         /**
@@ -320,7 +329,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
-        capabilities: []
+        capabilities: [],
+        exports: []
     },
     {
         type: "link",
@@ -347,7 +357,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         openCapture: false,
         textSummarisesChildren: false,
         actions: [],
-        capabilities: []
+        capabilities: [],
+        exports: []
     }
 ];
 
@@ -437,6 +448,7 @@ export class ContainerTypeRegistry {
                     secrets: declared.secrets,
                     actions: declared.actions,
                     capabilities: declared.capabilities,
+                    exports: declared.exports,
                     agentSchema: declared.agentSchema
                 });
             }

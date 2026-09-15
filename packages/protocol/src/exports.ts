@@ -16,10 +16,11 @@ import { idSchema } from "./ids.js";
  * plausible shape.
  *
  * Both go through one job, one permission check and one blob, because the reason D13 made this a job
- * rather than a response is unchanged: an export must work with nobody watching. A plugin-produced
- * export therefore still happens on the export page in the render service's browser (`toExportBytes`)
- * rather than in the tab that asked, so a workflow that mails a report and an agent that exports a
- * diagram reach the same door as a person pressing a button.
+ * rather than a response is unchanged: an export must work with nobody watching. **Where** the type's
+ * answer is computed is the type's manifest's to say (ADR 0171): the stored blob itself, the plugin's
+ * own service (`container.export`), or — for what only a browser can lay out, and as the fallback for
+ * a service that does not answer — the export page in the render service (`toExportBytes`). Never the
+ * tab that asked, so a workflow and a person pressing a button reach the same door.
  *
  * What a type can produce is **a question, not a constant** — `ContainerTypeImpl.exportFormats()` is
  * a function per container. A file's answer is its own content type, which is not knowable until
@@ -107,6 +108,34 @@ export const exportOfferSchema = z.object({
 });
 
 export type ExportOffer = z.infer<typeof exportOfferSchema>;
+
+/**
+ * The action a plugin's service answers to write an export it declared (`{ from: "service" }` in its
+ * manifest, ADR 0171). Called by the platform as the person who asked, with `permission: "view"`.
+ */
+export const exportAction = "container.export";
+
+export const containerExportRequestSchema = z.object({
+    /** What to write — one of the types the manifest declared. */
+    mimeType: mimeTypeSchema,
+    /**
+     * Who asked, as a page would read `ctx.platform.user`. The envelope carries only an id, and an
+     * export can depend on the reader: an appointment of ours is organised by us.
+     */
+    requestedBy: z.object({ displayName: z.string(), email: z.string() })
+});
+
+export type ContainerExportRequest = z.infer<typeof containerExportRequestSchema>;
+
+export const containerExportAnswerSchema = z.object({
+    /**
+     * The file, base64. The RPC door is JSON both ways; the formats a service writes are text a few
+     * kilobytes long, and anything large is either already a blob (`{ from: "blob" }`) or a render.
+     */
+    data: z.string().min(1)
+});
+
+export type ContainerExportAnswer = z.infer<typeof containerExportAnswerSchema>;
 
 /**
  * What a type that declares nothing offers: a print and a picture of its `toExportable`.

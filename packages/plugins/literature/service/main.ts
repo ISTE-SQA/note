@@ -1,7 +1,7 @@
-import { readSource, sourceToText } from "../src/lib/model.js";
+import { readSource, sourceToText, toBibtex } from "../src/lib/model.js";
 import { attachPdf } from "./attach.js";
 import { lookup, searchByTitle, type LookupDeps } from "./sources.js";
-import type { PluginRpcEnvelope } from "@note/protocol";
+import { TEXT_BIBTEX, containerExportRequestSchema, exportAction, type PluginRpcEnvelope } from "@note/protocol";
 import { PluginServiceClient, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
 
 /**
@@ -91,6 +91,19 @@ const rpc = serveRpc({
                 .then((answer) => answer.text)
                 .catch(() => "");
             return { text: comment.trim() ? `${record}\n\nComment:\n${comment.trim()}` : record };
+        },
+        /**
+         * A source as BibTeX (ADR 0171) — the `toBibtex` the page's `toExportBytes` calls, from the
+         * container's own config, with no browser in between.
+         */
+        [exportAction]: async (envelope: PluginRpcEnvelope) => {
+            const request = containerExportRequestSchema.parse(envelope.payload);
+            if (envelope.containerType !== "literature" || request.mimeType !== TEXT_BIBTEX) {
+                throw new Error(`literature writes a source as ${TEXT_BIBTEX}, not ${request.mimeType}`);
+            }
+            const container = await client.getContainer(envelope.containerId);
+            const bibtex = toBibtex(readSource(container.config, container.title), container.title);
+            return { data: Buffer.from(bibtex, "utf8").toString("base64") };
         },
         /**
          * One action. `query` is whatever was pasted — a DOI, an arXiv id, an ISBN, a URL, or a

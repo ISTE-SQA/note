@@ -107,6 +107,8 @@ export const manifest = {
             // embed, as opposed to BibTeX's `note` field, which goes out in the `.bib` file.
             contains: ["file", "document"],
             structural: false,
+            // Its BibTeX is written by the service (ADR 0171), with the `toBibtex` the page uses.
+            exports: [{ from: "service", mimeType: "application/x-bibtex" }],
             // Cited from the document that is about it — this is the type referencing exists for.
             referencable: true,
             copyable: true,

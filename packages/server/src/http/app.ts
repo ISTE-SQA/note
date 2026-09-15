@@ -198,7 +198,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         allowed: () => instanceSettingsService.read().then((settings) => settings.upstreamSearch),
         log: server.log
     });
-    const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
+    const exportService = new ExportService(
+        db,
+        acl,
+        blobService,
+        jobs,
+        config,
+        server.log,
+        containerTypes,
+        pluginRegistry
+    );
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
     const authService = new AuthService(db, config, server.log);

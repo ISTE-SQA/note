@@ -204,3 +204,4 @@ Nothing outstanding.
 | [0167](0167-a-notification-comes-from-a-workflow-and-is-muted-per-workflow.md) | A notification comes from a workflow, and is muted per workflow                                          | accepted   |
 | [0169](0169-the-top-of-the-tree-comes-first.md)                                | The top of the tree comes first, and a connected copy is still a copy                                    | accepted   |
 | [0170](0170-the-shell-loads-the-tree-on-demand-again.md)                       | The shell loads the tree on demand again                                                                 | accepted   |
+| [0171](0171-an-export-is-made-by-the-cheapest-thing-that-can-make-it.md)       | An export is made by the cheapest thing that can make it                                                 | accepted   |

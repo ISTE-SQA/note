@@ -329,6 +329,45 @@ describe("text that summarises a subtree", () => {
 });
 
 /**
+ * **Exports made without a browser** (ADR 0171).
+ *
+ * The same trap as a summarising text: a `{ from: "service" }` export on a plugin with no service is a
+ * call that can never succeed, so every such export would take the slow way round through the render
+ * service and nothing would say why. And the inventory is written down, because each entry is a claim
+ * that a page's `toExportBytes` has a server-side twin that writes the same file.
+ */
+describe("exports made without a browser", () => {
+    const declared = Object.entries(manifests).flatMap(([name, manifest]) =>
+        manifest.containerTypes.flatMap((raw) => {
+            const type = containerTypeManifestSchema.parse(raw);
+            return type.exports.map((entry) => ({ name, manifest, type: type.type, entry }));
+        })
+    );
+
+    it("are exactly the stored file, an event's iCalendar and a source's BibTeX", () => {
+        const described = declared.map(({ name, type, entry }) =>
+            entry.from === "blob" ? `${name}.${type}: blob ${entry.configKey}` : `${name}.${type}: ${entry.mimeType}`
+        );
+        expect(described.sort()).toEqual([
+            "calendar.calendar-event: text/calendar",
+            "file.file: blob blobId",
+            "literature.literature: application/x-bibtex"
+        ]);
+    });
+
+    it("come from a service only where the plugin has one", () => {
+        for (const { name, manifest, type, entry } of declared) {
+            if (entry.from === "service") {
+                expect(
+                    manifest.backend?.baseUrl,
+                    `${name}.${type} declares a service export but ${name} has no service to write it`
+                ).toBeTruthy();
+            }
+        }
+    });
+});
+
+/**
  * The pages the first-party plugins teach the agent from (ADR 0093).
  *
  * A skill fails **silently**: a body naming a step that has been renamed produces a graph the writer

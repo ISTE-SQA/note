@@ -1,24 +1,40 @@
-import { type ExportJob } from "@note/protocol";
-import { eq } from "drizzle-orm";
+import {
+    containerExportAnswerSchema,
+    exportAction,
+    idSchema,
+    mimeMatches,
+    type ContainerExportRequest,
+    type ExportJob
+} from "@note/protocol";
+import { and, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { signRenderToken } from "../auth/tokens.js";
 import type { BlobService } from "../blobs/service.js";
 import type { Config } from "../config.js";
 import type { AclService } from "../containers/acl.js";
+import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { Database } from "../db/index.js";
-import { exportJobs, users, type ExportJobRow } from "../db/schema.js";
+import { blobReferences, blobs, containers, exportJobs, users, type ExportJobRow } from "../db/schema.js";
 import { badRequest, internal, notFound } from "../http/errors.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
+import type { PluginRegistry } from "../plugins/registry.js";
 
 /**
- * Export rendering (Note.md D13). The platform never renders anything itself: it records the request,
- * queues it, and the render service — a separate process holding a headless Chromium — loads the
- * container's exportable projection (§5) and hands back a file.
+ * Exports (Note.md D13, ADR 0006, ADR 0171). The platform records the request, answers the permission
+ * question once, and then has the file made by **the cheapest thing that can make it**:
  *
- * The permission question is answered here, once, when the job is created. The render service then
- * drives its browser with a token scoped to that one container and to reads only, so the render is
- * never able to see more than the person who asked for it could.
+ * 1. **The bytes already stored.** A type that declares `{ from: "blob" }` — a `file` — is exported
+ *    in its own content type by handing back the blob it holds. Nothing runs and nothing is copied.
+ * 2. **The plugin's service.** A type that declares `{ from: "service", mimeType }` has its service
+ *    write the file (`container.export`) — an event's iCalendar, a citation's BibTeX.
+ * 3. **The render service**, a separate process holding a headless Chromium, which loads the
+ *    container's exportable projection (§5) and photographs, prints, or runs the page's
+ *    `toExportBytes`. Everything else, and anything the service could not answer.
+ *
+ * The render service then drives its browser with a token scoped to that one container and to reads
+ * only, so a render is never able to see more than the person who asked for it could; a service is
+ * called with that person's id and reaches only what its own manifest declares (ADR 0010).
  */
 export class ExportService {
     constructor(
@@ -27,16 +43,44 @@ export class ExportService {
         private readonly blobs: BlobService,
         private readonly jobs: Jobs,
         private readonly config: Config,
-        private readonly log: Logger
-    ) {}
+        private readonly log: Logger,
+        private readonly types: Pick<ContainerTypeRegistry, "describeType">,
+        private readonly plugins: Pick<PluginRegistry, "callBackend">
+    ) {
+        jobs.register("export.service", ({ exportJobId }) => this.produce(exportJobId));
+    }
 
     async create(userId: string, containerId: string, mimeType: string): Promise<ExportJob> {
         // The whole of the access-control decision for this export, taken here and recorded by the
-        // row's `requested_by`. Everything downstream — the render token, the browser session it
-        // drives — descends from this one check (CLAUDE.md §4.2).
+        // row's `requested_by`. Everything downstream — the render token, the service call — descends
+        // from this one check (CLAUDE.md §4.2).
         await this.acl.require(userId, containerId, "view");
 
         const id = uuidv7();
+        const route = await this.routeFor(containerId, mimeType);
+        if (route.kind === "stored") {
+            // Done before it was queued: the export is a blob this container already references, so
+            // there is no job to run and no second reference to write — which is also why a file sent
+            // as itself can never be traced back to itself as "the thing it was exported from".
+            const [row] = await this.db
+                .insert(exportJobs)
+                .values({
+                    id,
+                    containerId,
+                    requestedBy: userId,
+                    mimeType,
+                    status: "done",
+                    blobId: route.blobId,
+                    finishedAt: new Date()
+                })
+                .returning();
+            if (!row) {
+                throw internal("Could not record the export request");
+            }
+            this.log.info({ exportJobId: id, containerId, mimeType, blobId: route.blobId }, "exported a stored blob");
+            return toDto(row);
+        }
+
         const [row] = await this.db
             .insert(exportJobs)
             .values({ id, containerId, requestedBy: userId, mimeType, status: "queued" })
@@ -45,11 +89,11 @@ export class ExportService {
             throw internal("Could not record the export request");
         }
 
-        // No handler for `export` is registered in this process: the render service consumes it, and
-        // an API instance that quietly rendered would need a Chromium of its own (ADR 0006). A queue
-        // nobody is listening to leaves the job `queued`, which is exactly what it is.
-        await this.jobs.enqueue("export", { exportJobId: id });
-        this.log.info({ exportJobId: id, containerId, mimeType }, "queued an export");
+        // `export` has no handler in this process: the render service consumes it, and an API instance
+        // that quietly rendered would need a Chromium of its own (ADR 0006). `export.service` does —
+        // it is one HTTP call to the plugin's service.
+        await this.jobs.enqueue(route.kind === "service" ? "export.service" : "export", { exportJobId: id });
+        this.log.info({ exportJobId: id, containerId, mimeType, via: route.kind }, "queued an export");
         return toDto(row);
     }
 
@@ -114,8 +158,8 @@ export class ExportService {
     }
 
     /**
-     * The render came back with bytes. They are stored like any other bytes (ADR 0005) — the render
-     * service has no S3 credentials and never touches the bucket — and referenced from the container
+     * The render or the service came back with bytes. They are stored like any other bytes (ADR 0005)
+     * — neither producer has S3 credentials or touches the bucket — and referenced from the container
      * that was exported, so the orphan collector counts them and a deleted container takes its
      * exports with it.
      */
@@ -140,7 +184,7 @@ export class ExportService {
             error: null,
             finishedAt: new Date()
         });
-        this.log.info({ exportJobId: jobId, blobId: blob.id, size: bytes.byteLength }, "export rendered");
+        this.log.info({ exportJobId: jobId, blobId: blob.id, size: bytes.byteLength }, "export produced");
         return toDto(updated);
     }
 
@@ -154,6 +198,140 @@ export class ExportService {
         });
         this.log.warn({ exportJobId: jobId, reason: error }, "export failed");
         return toDto(row);
+    }
+
+    /**
+     * The `export.service` job: one call to the plugin's service, and the render service if that
+     * call does not end in a file.
+     *
+     * **Any** failure hands the job on rather than failing it — a service that is down, has no token,
+     * predates the action, or answered with nothing. The page's `toExportBytes` still exists for every
+     * type that declares a service export, so the render service can always make the same file the
+     * slow way, and "the calendar service was restarting" is not a reason for somebody's mail to go
+     * without its appointment.
+     */
+    private async produce(jobId: string): Promise<void> {
+        const row = await this.row(jobId);
+        if (row.status !== "queued") {
+            return;
+        }
+        const requestedBy = row.requestedBy;
+        if (!requestedBy) {
+            await this.fail(jobId, "The account that requested this export no longer exists");
+            return;
+        }
+        // Again, for the reason `renderDetails` gives: a grant can be revoked while a job waits.
+        try {
+            await this.acl.require(requestedBy, row.containerId, "view");
+        } catch {
+            await this.fail(jobId, "The container is no longer available to the account that asked");
+            return;
+        }
+
+        const route = await this.routeFor(row.containerId, row.mimeType);
+        if (route.kind !== "service") {
+            // The manifest changed under a queued job. Whatever it says now, a browser can make it.
+            await this.jobs.enqueue("export", { exportJobId: jobId });
+            return;
+        }
+
+        const [user] = await this.db
+            .select({ displayName: users.displayName, email: users.email })
+            .from(users)
+            .where(eq(users.id, requestedBy))
+            .limit(1);
+        const request: ContainerExportRequest = {
+            mimeType: row.mimeType,
+            // What a page reads as `ctx.platform.user`: an appointment of ours is organised by us, and
+            // the envelope carries only an id.
+            requestedBy: { displayName: user?.displayName ?? "", email: user?.email ?? "" }
+        };
+
+        await this.mark(jobId, { status: "running" });
+        try {
+            const answer = containerExportAnswerSchema.parse(
+                await this.plugins.callBackend(route.pluginId, {
+                    containerId: row.containerId,
+                    containerType: route.containerType,
+                    userId: requestedBy,
+                    action: exportAction,
+                    permission: "view",
+                    payload: request
+                })
+            );
+            const bytes = new Uint8Array(Buffer.from(answer.data, "base64"));
+            if (bytes.byteLength === 0) {
+                throw new Error("the service answered with an empty file");
+            }
+            await this.complete(jobId, bytes);
+        } catch (error) {
+            this.log.warn(
+                { err: error, exportJobId: jobId, pluginId: route.pluginId, mimeType: row.mimeType },
+                "the plugin's service did not make the export; handing it to the render service"
+            );
+            await this.mark(jobId, { status: "queued" });
+            await this.jobs.enqueue("export", { exportJobId: jobId });
+        }
+    }
+
+    /** Which producer this export goes to — the first declaration of the type's that fits. */
+    private async routeFor(containerId: string, mimeType: string): Promise<ExportRoute> {
+        const [container] = await this.db
+            .select({ type: containers.type, config: containers.config })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!container) {
+            return { kind: "render" };
+        }
+        let descriptor;
+        try {
+            descriptor = await this.types.describeType(container.type);
+        } catch {
+            // A type nobody provides any more. The export page will say so, in the job's error.
+            return { kind: "render" };
+        }
+
+        for (const declared of descriptor.exports) {
+            if (declared.from === "blob") {
+                const config = (container.config as Record<string, unknown> | null) ?? {};
+                const blobId = config[declared.configKey];
+                if (typeof blobId === "string" && (await this.holds(containerId, blobId, mimeType))) {
+                    return { kind: "stored", blobId };
+                }
+            } else if (mimeMatches(mimeType, declared.mimeType)) {
+                return { kind: "service", pluginId: descriptor.pluginId, containerType: container.type };
+            }
+        }
+        return { kind: "render" };
+    }
+
+    /**
+     * Whether this container references this blob, verified and ready, **in exactly this type**.
+     *
+     * All three, because `config` is written by whoever may edit the container: a blob id there that
+     * the container does not reference is a way to have the platform hand out somebody else's bytes,
+     * and one of another type is a request for a conversion — a PNG asked of a JPEG — that only a
+     * render can answer.
+     */
+    private async holds(containerId: string, blobId: string, mimeType: string): Promise<boolean> {
+        if (!idSchema.safeParse(blobId).success) {
+            return false;
+        }
+        const [row] = await this.db
+            .select({ contentType: blobs.contentType })
+            .from(blobReferences)
+            .innerJoin(blobs, eq(blobs.id, blobReferences.blobId))
+            .where(
+                and(
+                    eq(blobReferences.containerId, containerId),
+                    eq(blobReferences.blobId, blobId),
+                    eq(blobReferences.verified, true),
+                    eq(blobs.status, "ready")
+                )
+            )
+            .limit(1);
+        return row !== undefined && row.contentType.toLowerCase() === mimeType.toLowerCase();
     }
 
     private async row(jobId: string): Promise<ExportJobRow> {
@@ -176,6 +354,11 @@ export class ExportService {
         return row;
     }
 }
+
+type ExportRoute =
+    | { kind: "stored"; blobId: string }
+    | { kind: "service"; pluginId: string; containerType: string }
+    | { kind: "render" };
 
 /** Everything the render service is told about a job. Never leaves the internal routes. */
 export interface RenderJobDetails {

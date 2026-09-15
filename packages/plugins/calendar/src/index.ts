@@ -16,7 +16,7 @@ import {
     refile,
     type Period
 } from "./lib/periods.js";
-import { findEventInText, looksLikeIcs, parseIcs, writeIcs, type ParsedEvent } from "./lib/ics.js";
+import { findEventInText, looksLikeIcs, parseIcs, type ParsedEvent } from "./lib/ics.js";
 import {
     addDays,
     compareEvents,
@@ -32,7 +32,8 @@ import {
     readEvent,
     type EventFields
 } from "./lib/model.js";
-import { exceptionsOf } from "./lib/exceptions.js";
+import { readerOf } from "./lib/exceptions.js";
+import { eventAsIcs } from "./lib/export.js";
 import { overrideFields } from "./lib/series.js";
 import "./style.css";
 import { applyResponseArgs, createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
@@ -659,39 +660,10 @@ const event: ContainerTypeImpl = {
      * they were invited to with a published copy that has no `ATTENDEE` line and therefore no them.
      */
     async toExportBytes(ctx): Promise<Blob> {
-        const entry = toEntry(ctx.container.value);
-        const notes = entry.fields.notesId ? await proseText(ctx, entry.fields.notesId) : "";
-        const user = ctx.platform.user;
-        const organizer = entry.fields.organizer ?? { name: user.displayName, address: user.email };
-
-        /*
-         * **A series goes out with its exceptions in it** (ADR 0119), which is the difference between
-         * an export that is true and one that is confidently wrong. A weekly meeting with one
-         * occurrence moved, written as its rule alone, tells the reader's calendar the meeting is on
-         * the Thursday — on a day everybody involved knows it is on the Friday — and nothing at
-         * either end can detect that, because the file is well-formed and says something definite.
-         *
-         * **An exception exported on its own is exported as an appointment**, with its own id for a
-         * `UID` and no `RECURRENCE-ID`. This is `PUBLISH`: "here is an appointment", which is what
-         * dropping one occurrence into a message means. The alternative — a component that says it
-         * replaces an occurrence of a series the reader has never been sent — is a fragment, and what
-         * clients do with an orphan `RECURRENCE-ID` ranges from ignoring it to filing an appointment
-         * at the *original* time. Neither is what the sender meant.
-         */
-        const exceptions = entry.fields.recurrence ? await exceptionsOf(ctx, ctx.containerId) : [];
-        const fields = entry.fields.recurrenceId ? { ...entry.fields, recurrenceId: "" } : entry.fields;
-
-        const ics = writeIcs({
-            uid: fields.uid && !entry.fields.recurrenceId ? fields.uid : ctx.containerId,
-            title: entry.title || "Untitled event",
-            fields,
-            ...(notes.trim() ? { description: notes.trim() } : {}),
-            ...(organizer.address ? { organizer } : {}),
-            method: "PUBLISH",
-            sequence: fields.sequence,
-            ...(exceptions.length > 0 ? { overrides: exceptions } : {}),
-            now: new Date()
-        });
+        // The page's copy of an export the calendar service normally writes (ADR 0171): it runs on the
+        // render service's export page only when that service did not answer. One function for both
+        // (`lib/export.ts`), so the two cannot disagree about a series or an organiser.
+        const ics = await eventAsIcs(ctx.container.value, readerOf(ctx), ctx.platform.user);
         return new Blob([ics], { type: TEXT_CALENDAR });
     },
 

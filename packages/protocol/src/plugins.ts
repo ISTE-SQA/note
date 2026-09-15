@@ -122,6 +122,30 @@ export const containerActionSchema = z.object({
 
 export type ContainerAction = z.infer<typeof containerActionSchema>;
 
+/**
+ * One export a type makes **without a browser** (ADR 0171) — see `containerTypeManifestSchema.exports`.
+ *
+ * Declared, not answered by `exportFormats`, because the server has to route the job and has never
+ * loaded a plugin's bundle: what a type *offers* stays a question the page answers per container;
+ * which producer makes each file is a fact about the type the server can read.
+ */
+export const containerExportDeclarationSchema = z.discriminatedUnion("from", [
+    z.object({
+        /** The export in the blob's own content type is that blob. */
+        from: z.literal("blob"),
+        /** The `config` key naming the blob. It must also be referenced by the container, verified. */
+        configKey: z.string().min(1).max(120)
+    }),
+    z.object({
+        /** The plugin's service writes it, answering `container.export`. */
+        from: z.literal("service"),
+        /** What it writes. A pattern (`image/*`) is allowed and matched like an `accepts` entry. */
+        mimeType: z.string().min(3).max(255)
+    })
+]);
+
+export type ContainerExportDeclaration = z.infer<typeof containerExportDeclarationSchema>;
+
 export const containerTypeManifestSchema = z.object({
     type: z
         .string()
@@ -383,7 +407,25 @@ export const containerTypeManifestSchema = z.object({
         .optional(),
     capabilities: z.array(capabilityDeclarationSchema).default([]),
     /** Context-menu items for containers of this type; see {@link containerActionSchema}. */
-    actions: z.array(containerActionSchema).default([])
+    actions: z.array(containerActionSchema).default([]),
+    /**
+     * The exports of this type that are made **without a browser** (ADR 0171), in the order to try.
+     *
+     * An export used to be a job for the render service in every case, including the ones whose
+     * bytes were never a picture: an event's iCalendar was written by a function on a page loaded in
+     * headless Chromium, and a file's own bytes were read back out of the store by one. This is where a
+     * type says it does not need that:
+     *
+     * - `{ from: "blob", configKey }` — the export in the blob's own type *is* the blob `config[configKey]`
+     *   names. The platform answers with it at once: no job, no copy, no second reference.
+     * - `{ from: "service", mimeType }` — the plugin's own service writes it, answering
+     *   `container.export`. A service that is not there or does not answer hands the job on to the
+     *   render service, where the page's `toExportBytes` still runs.
+     *
+     * Everything not declared here goes to the render service as it always did — a picture or a print
+     * of `toExportable`, or a format only a browser can lay out.
+     */
+    exports: z.array(containerExportDeclarationSchema).default([])
 });
 
 export type ContainerTypeManifest = z.infer<typeof containerTypeManifestSchema>;

@@ -24,6 +24,11 @@ export interface JobPayloads {
     /** Render an export. Consumed by the render service, never by the API process. */
     export: { exportJobId: string };
     /**
+     * Have the owning plugin's service write an export (ADR 0171). Consumed by the API, which hands the
+     * job on to `export` — the render service — when the service does not answer.
+     */
+    "export.service": { exportJobId: string };
+    /**
      * Walk a workflow run until it finishes or parks (ADR 0037).
      *
      * Not keyed: a run is enqueued once when it starts and again on every answer that unparks it, and

@@ -389,6 +389,8 @@ is no such event, there is nothing to apply.`
              */
             contains: ["document", "calendar-event"],
             structural: false,
+            // Its iCalendar is written by the service (ADR 0171), with the `eventAsIcs` the page uses.
+            exports: [{ from: "service", mimeType: "text/calendar" }],
             // An event is a natural thing to link to from the document that is about it.
             referencable: true,
             copyable: true,

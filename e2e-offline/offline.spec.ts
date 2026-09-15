@@ -877,7 +877,8 @@ test("says nothing about the offline policy until this machine has said it", asy
     await expect(tree).toBeVisible({ timeout: 30_000 });
 
     await page.getByTestId("rail-settings").click();
-    await page.getByRole("dialog").getByRole("button", { name: "Offline" }).click();
+    // Settings → Storage since ADR 0163; the offline choices sit under its "On this machine" part.
+    await page.getByRole("dialog").getByRole("button", { name: "Storage" }).click();
 
     // The three choices are drawn — and none of them is claimed, because nothing has been said yet.
     await expect(page.getByTestId("offline-all")).toBeVisible();

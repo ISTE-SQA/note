@@ -77,26 +77,7 @@ export const syncContainersSinceSchema = z.object({
      * Optional, and absent means no: a client that has never heard of this asks for what it always
      * asked for, and the server sends what it always sent.
      */
-    blobs: z.boolean().optional(),
-    /**
-     * **These ones first, please** (ADR 0141).
-     *
-     * A shell that reads containers out of its copy cannot draw anything until the rows it needs have
-     * arrived — and the rows it needs at first paint are a handful: the containers behind the tabs
-     * being restored. Without this it waits for the *whole* copy, because a row it has not seen is
-     * indistinguishable from one that has not arrived yet, and on a large account the one it wants
-     * may be in the seventh page of ten.
-     *
-     * So the client names them and the server answers them in the first frame, before the scan it
-     * then goes on to do. It is a **hint about order, not about content**: every one of these ids is
-     * in the copy anyway, each is resolved through the same ACL as every other row, and one that
-     * names a container this reader may not see is simply not sent. A client that has never heard of
-     * this gets exactly what it always got, one page later.
-     *
-     * Capped, because it is a list a client chooses the length of and the server pays for: a first
-     * paint that needs more than this many containers is not a first paint.
-     */
-    want: z.array(idSchema).max(64).optional()
+    blobs: z.boolean().optional()
 });
 
 export const presenceUpdateSchema = z.object({
@@ -187,14 +168,9 @@ export const syncContainersSchema = z.object({
     /** Documents whose content moved, so a peer knows which snapshots to ask for (ADR 0124). */
     documents: z.array(z.object({ containerId: idSchema, kind: z.enum(["content", "tree"]) })),
     /**
-     * Which of these containers embed which others (ADR 0142).
-     *
-     * Carried so that a client knows a page's embeds before it has rendered the page — and therefore
-     * which plugin bundles to start and which documents to subscribe to, one wave earlier. It is a
-     * hint and nothing depends on it: embeds are still discovered by rendering, and a stale edge
-     * costs a wasted subscribe where a missing one costs nothing.
-     *
-     * Empty rather than absent when there is nothing to say, so a receiver has one shape to read.
+     * Which of these containers embed which others (ADR 0142) — **always empty since ADR 0170**, which
+     * took away the only reader. Kept on the wire because installed desktop apps parse frames with a
+     * schema that requires it.
      */
     references: z.array(containerReferenceSchema),
     /**

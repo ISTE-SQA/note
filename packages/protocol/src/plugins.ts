@@ -170,27 +170,6 @@ export const containerTypeManifestSchema = z.object({
      */
     iconPaths: z.array(z.string().min(1).max(2000)).max(12).optional(),
     /**
-     * Whether a container of this type should have the documents it **embeds** fetched before it is
-     * rendered (ADR 0142).
-     *
-     * `"none"`, the default, leaves an embed's content to be fetched when it is drawn — right for a
-     * type whose embeds are usually below the fold. `"all"` is right for a page that shows its embeds
-     * immediately, where the alternative is a second wave of requests after the first paint.
-     *
-     * **Declared here rather than in plugin code, and that is the point.** A client reads the
-     * manifest from the registry listing *before* it imports any bundle, so this is known at the
-     * moment the container is opened. A runtime declaration could only be read after the plugin had
-     * been imported and activated — which is precisely the moment the prefetch exists to get ahead
-     * of, so it would help the second document opened and never the first.
-     *
-     * **There is deliberately no "first N".** `container_reference.placement` is null throughout the
-     * product and is opaque to the platform by design, so nothing outside a plugin knows which embed
-     * comes first; a count without an order would mean "the first N in id order", which is not a
-     * sentence about anything the person is waiting for. If it is wanted, the honest route is for
-     * plugins to start writing a sort key into `placement`.
-     */
-    prefetchEmbeds: z.enum(["none", "all"]).default("none"),
-    /**
      * Parent types a container of this type may live under — where it may be **created**, and equally
      * where it may be **moved**. `"*"` means anywhere the user may edit; an empty list means the type
      * is never placed by hand and is only created by its own plugin.

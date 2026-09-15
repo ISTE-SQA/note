@@ -1,5 +1,4 @@
 import { createServer, type Server } from "node:http";
-import { createServer as createTcpServer, type Server as TcpServer, type Socket as TcpSocket } from "node:net";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
@@ -14,7 +13,6 @@ import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 import { SyncGateway } from "../src/sync/gateway.js";
-import type { Container } from "@note/protocol";
 import { tempDir } from "./harness/tmp.js";
 
 /**
@@ -58,10 +56,6 @@ class FakeServer {
     readonly rejected: string[] = [];
     /** Every token this server has been said hello with, in order. */
     readonly tokensSeen: string[] = [];
-    /** The `since` of every `containersSince` this server was asked, in order. */
-    readonly copiesAsked: number[] = [];
-    /** When set, a copy request is answered at once: nothing new, this watermark, `complete`. */
-    copyWatermark: number | undefined;
     /**
      * The only token this server accepts, if it is fussy.
      *
@@ -122,24 +116,6 @@ class FakeServer {
                             pluginRegistryVersion: 1
                         })
                     );
-                    return;
-                }
-                if (message.type === "containersSince") {
-                    const since = (message as { since?: number }).since ?? 0;
-                    this.copiesAsked.push(since);
-                    if (this.copyWatermark !== undefined) {
-                        socket.send(
-                            JSON.stringify({
-                                channel: "sync",
-                                type: "containers",
-                                rows: [],
-                                removed: [],
-                                documents: [],
-                                watermark: Math.max(since, this.copyWatermark),
-                                complete: true
-                            })
-                        );
-                    }
                     return;
                 }
                 if (message.type === "subscribe" && message.containerId) {
@@ -515,226 +491,5 @@ describe("talking to the server", () => {
         socket.send(JSON.stringify({ channel: "system", type: "ping" }));
         await pong;
         socket.close();
-    });
-});
-
-/**
- * Drawing the sidebar from the copy while the server is still being dialled.
- *
- * **The desktop app puts two handshakes between the shell and the server**, and the second cannot
- * start until the first has finished: this process signs in upstream with whatever token a window
- * last said hello with, so the dial begins in the window's `hello` handler. A window asks for the
- * copy a microtask later, and used to be told nothing at all until that dial resolved — so a machine
- * holding the whole workspace on disk still drew its sidebar at the speed of the network, on every
- * launch, and measured slower than a browser tab against the same server.
- *
- * What made it a wait was `complete` and nothing else. These two say the rows may go early and the
- * word may not, and that a dial which then fails still ends in a `complete` rather than a window
- * waiting for ever.
- */
-describe("answering a window from the copy while the dial is in flight", () => {
-    const rows: Container[] = [
-        {
-            id: "01a00000-0000-7000-8000-0000000000f1",
-            type: "directory",
-            pluginId: "directory",
-            parentId: null,
-            sortKey: "a0",
-            title: "Kept on this machine",
-            icon: null,
-            color: null,
-            ownerId: "01a00000-0000-7000-8000-0000000000aa",
-            config: null,
-            linkTo: null,
-            hasChildren: false,
-            permission: "edit",
-            createdAt: "2026-09-01T10:00:00.000Z",
-            updatedAt: "2026-09-01T10:00:00.000Z",
-            deletedAt: null
-        }
-    ];
-
-    /** Rebuilds the gateway with a copy behind it. `afterEach` closes whatever these name. */
-    async function withCopy(): Promise<void> {
-        gateway.close();
-        await origin.stop();
-        gateway = new SyncGateway({
-            session,
-            documents,
-            log,
-            containers: {
-                since: () => 42,
-                apply: async () => {},
-                held: async () => rows
-            }
-        });
-        const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
-        origin = new LocalOrigin({ session, shell, log, store, gateway });
-        running = await origin.start();
-    }
-
-    it("sends the rows at once, and withholds `complete` for the server", async () => {
-        // A listener that accepts the connection and never speaks, so the dial stays in flight for
-        // the whole test rather than resolving underneath it.
-        const accepted: TcpSocket[] = [];
-        const silent: TcpServer = createTcpServer((connection) => accepted.push(connection));
-        await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
-        const port = (silent.address() as { port: number }).port;
-        session.setServerUrl(`http://127.0.0.1:${port}`);
-        await withCopy();
-
-        try {
-            const socket = await openWindow();
-            const answer = nextJson(socket, (message) => message.type === "containers");
-            socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
-            const frame = await answer;
-
-            // The rows the sidebar needs, out of the copy, without waiting for the handshake.
-            expect((frame.rows as Container[]).map((row) => row.id)).toEqual([rows[0]!.id]);
-            // And not the word that means "this is everything the account can read", which this
-            // machine cannot say: the request is still open for the server.
-            expect(frame.complete).toBe(false);
-            // Nor any claim about how current it is — the window never goes backwards from a
-            // watermark, and this one is about to be superseded.
-            expect(frame.watermark).toBe(0);
-            socket.close();
-        } finally {
-            // `close()` waits for open sockets and the gateway's dial is still sitting there
-            // unanswered — which is the whole point of this listener — so the connections go first
-            // or this hangs for ever instead of failing.
-            for (const connection of accepted) {
-                connection.destroy();
-            }
-            await new Promise<void>((resolve) => silent.close(() => resolve()));
-        }
-    });
-
-    it("follows it with a complete answer when the dial turns out to fail", async () => {
-        // Refused in a millisecond, which is what "there is no server" looks like from here.
-        session.setServerUrl("http://127.0.0.1:1");
-        await withCopy();
-
-        const socket = await openWindow();
-        // The provisional answer first, then the final one. Without the second, a window that drew
-        // from the copy and then lost the dial would wait for a `complete` nobody was going to send.
-        const settled = nextJson(socket, (message) => message.type === "containers" && message.complete === true);
-        socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
-        const frame = await settled;
-
-        expect((frame.rows as Container[]).map((row) => row.id)).toEqual([rows[0]!.id]);
-        // The copy's own mark this time: with no server coming, this is the whole of the answer.
-        expect(frame.watermark).toBe(42);
-        socket.close();
-    });
-});
-
-/**
- * Drawing from the copy on a machine that is already connected (ADR 0169).
- *
- * A window's store starts empty and asks from `0`. Sent upstream as it was, that is the ACL-scoped
- * scan — the whole workspace again, on every reload, while the same rows are on this disk.
- */
-describe("answering a window from the copy while connected", () => {
-    const rows: Container[] = [
-        {
-            id: "01a00000-0000-7000-8000-0000000000f2",
-            type: "directory",
-            pluginId: "directory",
-            parentId: null,
-            sortKey: "a0",
-            title: "Already on this machine",
-            icon: null,
-            color: null,
-            ownerId: "01a00000-0000-7000-8000-0000000000aa",
-            config: null,
-            linkTo: null,
-            hasChildren: false,
-            permission: "edit",
-            createdAt: "2026-09-01T10:00:00.000Z",
-            updatedAt: "2026-09-01T10:00:00.000Z",
-            deletedAt: null
-        }
-    ];
-
-    /** `FakeServer` welcomes everybody as `"u"`, so a copy that says `"u"` is this account's. */
-    async function connectedWithCopy(server: FakeServer, account: string): Promise<void> {
-        session.setServerUrl(`http://127.0.0.1:${server.port}`);
-        await server.start();
-        gateway.close();
-        await origin.stop();
-        gateway = new SyncGateway({
-            session,
-            documents,
-            log,
-            containers: {
-                since: () => 42,
-                account: () => account,
-                apply: async () => {},
-                held: async () => rows
-            }
-        });
-        const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
-        origin = new LocalOrigin({ session, shell, log, store, gateway });
-        running = await origin.start();
-    }
-
-    it("hands the window the copy, and asks the server only from where the copy stands", async () => {
-        const server = new FakeServer(await reservePort());
-        await connectedWithCopy(server, "u");
-        try {
-            const socket = await openWindow();
-            await until(() => gateway.online, "the app to be welcomed by the server");
-            server.copyWatermark = 43;
-
-            const answer = nextJson(
-                socket,
-                (message) => message.type === "containers" && (message.rows as unknown[]).length > 0
-            );
-            const level = nextJson(socket, (message) => message.type === "containers" && message.complete === true);
-            socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
-            const frame = await answer;
-            expect((frame.rows as Container[]).map((row) => row.id)).toEqual([rows[0]!.id]);
-            // Drawn from the disk and not called the whole answer: a copy is written behind the frames
-            // that fill it, so `complete` stays the server's word.
-            expect(frame.complete).toBe(false);
-            expect((await level).watermark).toBe(43);
-
-            await until(() => server.copiesAsked.length >= 2, "the window's question to reach the server");
-            // Never `0`: that is the scan, and the copy already holds what the scan would send.
-            expect(server.copiesAsked).toEqual([42, 42]);
-            socket.close();
-        } finally {
-            await server.stop();
-        }
-    });
-
-    it("uses no copy that belongs to another account, and asks from nothing", async () => {
-        const server = new FakeServer(await reservePort());
-        await connectedWithCopy(server, "somebody-else");
-        try {
-            const socket = await openWindow();
-            await until(() => gateway.online, "the app to be welcomed by the server");
-            let drawn = 0;
-            socket.on("message", (data: Buffer, isBinary: boolean) => {
-                if (isBinary) {
-                    return;
-                }
-                const message = JSON.parse(data.toString("utf8")) as { type?: string; rows?: unknown[] };
-                if (message.type === "containers" && (message.rows?.length ?? 0) > 0) {
-                    drawn += 1;
-                }
-            });
-
-            socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
-            await until(() => server.copiesAsked.length >= 2, "the window's question to reach the server");
-            // The window's own `0`, which the server answers for whoever it welcomed — the copy on
-            // this disk is somebody else's, and a feed from its watermark would never send this
-            // account its own rows.
-            expect(server.copiesAsked).toEqual([42, 0]);
-            expect(drawn).toBe(0);
-            socket.close();
-        } finally {
-            await server.stop();
-        }
     });
 });

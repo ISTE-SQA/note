@@ -658,9 +658,7 @@ export async function startHarness(): Promise<Harness> {
          * Left out, and it made this suite a different product twice over. The push is what fills
          * the copy with rows now — the shell no longer fetches a level, so nothing else does — so
          * without `apply` the copy held only what a walk had gone and got, and a fixture expanded
-         * while online was in no offline listing at all. And without `held` a window that reloads
-         * with no server has nowhere to read from: it asks for the copy, this process has it on
-         * disk, and nothing answers.
+         * while online was in no offline listing at all.
          */
         containers: {
             since: () => pushSince(store),
@@ -679,8 +677,7 @@ export async function startHarness(): Promise<Harness> {
                     // The whole copy, as `main.ts` does it — see `Projection.markEveryLevelListed`.
                     await projection.markEveryLevelListed();
                 }
-            },
-            held: async () => realModel.all()
+            }
         }
     });
 

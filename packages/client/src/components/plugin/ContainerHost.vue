@@ -8,8 +8,7 @@ import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import ContainerListing from "@/components/listing/ContainerListing.vue";
 import { describeType, isStructural } from "@/state/container-types";
-import { containerPresence, containersById, embedsOf } from "@/state/containers";
-import { documents } from "@/lib/document";
+import { containerPresence, containersById } from "@/state/containers";
 import { registerContainerInstance } from "@/state/container-instances";
 import {
     containerTypeFor,
@@ -18,7 +17,6 @@ import {
     declaringPluginFor,
     pluginEpoch,
     pluginFailureFor,
-    prefetchPolicyFor,
     prioritisePluginFor,
     pluginRegistryStatus,
     refreshPluginRegistry,
@@ -138,27 +136,6 @@ const coreView = computed(() => coreViewFor(container.value?.type, props.mode));
 const registration = computed(() => (coreView.value ? undefined : containerTypeFor(container.value?.type)));
 
 /**
- * How many embedded documents one container will fetch ahead of drawing them.
- *
- * A count rather than the byte budget ADR 0142 asks for, and the reason is worth stating: the size of
- * a snapshot is not known to this side until it has been fetched, and nothing on the wire reports it
- * beforehand. A budget in bytes needs the server to say how big each document is — until it does,
- * this bounds the damage by the only number available. A page showing more than this many embeds at
- * once is not one where a prefetch decides how it feels.
- */
-const prefetchLimit = 20;
-
-/**
- * Leases held only to keep prefetched documents alive until whatever draws them takes its own.
- *
- * Declared **above** the watcher that starts the prefetch, because that watcher is `immediate` and so
- * runs during `setup` — below it, this is still in its temporal dead zone when the first call reads
- * it, and every host on the page throws `Cannot access 'prefetched' before initialization` before it
- * has drawn anything.
- */
-let prefetched: { release: () => void }[] = [];
-
-/**
  * Says which plugin this pane is waiting for, so the registry loads that one first.
  *
  * The registry has no idea what is on screen — it loads what the server listed, in the order the
@@ -172,53 +149,10 @@ watch(
     () => (coreView.value ? undefined : container.value?.type),
     (type) => {
         prioritisePluginFor(type);
-        /*
-         * **And the plugins this page's embeds will need** (ADR 0142).
-         *
-         * The bundle an embed needs is usually the long pole, not its content: a document embedding a
-         * drawing waits for the excalidraw bundle, and nothing used to start fetching it until the
-         * document had been parsed and the embed discovered. The copy already carries both halves of
-         * the answer — which containers this one embeds, and what type each of them is — so the wait
-         * can begin at the same moment as the document's own.
-         *
-         * Costs nothing when it is wrong: a stale edge starts a bundle that is either already loaded
-         * or would have been loaded a moment later anyway.
-         */
-        for (const embedded of embedsOf(props.containerId)) {
-            prioritisePluginFor(embedded.type);
-        }
-        prefetchEmbeddedDocuments();
     },
     { immediate: true }
 );
 
-/**
- * Fetches the documents this container embeds, when its type says it draws them straight away.
- *
- * **The policy comes from the manifest, not from the plugin**, which is what makes it usable here:
- * the manifest is in the registry listing and is known before any bundle is imported, so a container
- * that has only just been opened can already act on it. A plugin's own opinion, expressed in code,
- * could only be read after the import it was meant to run alongside.
- *
- * The leases are held until this host goes away. An embed that then mounts opens its own, so the
- * document outlives the head start; one that never mounts — below the fold, or an edge the projection
- * had not caught up with — is released here and unsubscribed, costing one snapshot nobody read.
- */
-function prefetchEmbeddedDocuments(): void {
-    if (prefetched.length > 0 || prefetchPolicyFor(container.value?.type) !== "all") {
-        return;
-    }
-    for (const embedded of embedsOf(props.containerId).slice(0, prefetchLimit)) {
-        prefetched.push(documents.open(embedded.id));
-    }
-}
-
-function releasePrefetched(): void {
-    for (const lease of prefetched) {
-        lease.release();
-    }
-    prefetched = [];
-}
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
 const pending = computed(
     () =>
@@ -469,13 +403,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
     generation += 1;
     teardown();
-    releasePrefetched();
 });
 
 watch(containerId, () => {
     // A pane showing something else has no use for the last container's head start, and holding it
     // would keep a document subscribed for a page nobody is looking at.
-    releasePrefetched();
 });
 
 watch([containerId, () => props.mode, registration, epoch], () => {

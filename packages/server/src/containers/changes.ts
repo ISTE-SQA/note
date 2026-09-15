@@ -1,18 +1,11 @@
-import type { Changes, ContainerReference, FirstCopy } from "@note/protocol";
+import type { Changes, FirstCopy } from "@note/protocol";
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../db/index.js";
 
 /** What both a `Database` and a transaction handed to `db.transaction` can do. */
 type Executor = Pick<Database, "execute">;
 
-import {
-    aclGrants,
-    containerReferences,
-    containerRemovals,
-    containers,
-    crdtUpdates,
-    type ContainerRow
-} from "../db/schema.js";
+import { aclGrants, containerRemovals, containers, crdtUpdates, type ContainerRow } from "../db/schema.js";
 import { maxTreeDepth, type AclService } from "./acl.js";
 import { childCounts, toDto } from "./service.js";
 
@@ -440,11 +433,6 @@ export class ChangeFeed {
             this.db,
             page.map((row) => row.id)
         );
-        const visible = page.filter((row) => levels.has(row.id));
-        const references = await this.referencesAmong(
-            visible.map((row) => row.id),
-            readable
-        );
 
         return {
             /*
@@ -476,7 +464,9 @@ export class ChangeFeed {
              * frame and carries on, and the desktop walk ends only on a `null`. A short page is
              * therefore a page, not the end of one.
              */
-            references,
+            // Always empty since ADR 0170: nothing reads the embed edges any more. Still sent, because
+            // installed desktop apps validate this response with a schema that requires the field.
+            references: [],
             nextCursor: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
             /*
              * **The denominator, from the set this page was sliced out of.**
@@ -494,45 +484,6 @@ export class ChangeFeed {
             total: readable.length,
             now
         };
-    }
-
-    /**
-     * The embed edges among a page of containers (ADR 0142).
-     *
-     * **Both ends are checked.** The source is a row this reader is being sent, so it is readable by
-     * construction; the target is not, and an edge naming a container they may not read would say
-     * that container exists — the one distinction `AclService.require` refuses to make. `readable` is
-     * the reader's own set, already in hand and already the thing this page was sliced out of, so the
-     * check is a lookup rather than a second query.
-     *
-     * Embeds only. A link is already on the row it belongs to, as `linkTo`.
-     */
-    private async referencesAmong(
-        sourceIds: readonly string[],
-        readable: readonly string[]
-    ): Promise<ContainerReference[]> {
-        if (sourceIds.length === 0) {
-            return [];
-        }
-        const edges = await this.db.execute<{
-            source_container_id: string;
-            target_container_id: string;
-            placement: string | null;
-        }>(sql`
-            select reference.source_container_id, reference.target_container_id, reference.placement
-            from ${containerReferences} reference
-            where reference.mode = 'embed'
-              and reference.source_container_id = any(${sql.param(sourceIds)}::uuid[])
-        `);
-        const mayRead = new Set(readable);
-        return edges
-            .filter((edge) => mayRead.has(edge.target_container_id))
-            .map((edge) => ({
-                sourceContainerId: edge.source_container_id,
-                targetContainerId: edge.target_container_id,
-                mode: "embed" as const,
-                placement: edge.placement
-            }));
     }
 
     /**

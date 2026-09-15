@@ -45,20 +45,6 @@ const childIds = reactive(new Map<string, string[]>());
 /** Containers with no parent, as `GET /api/containers/roots` listed them: this account's own first. */
 const rootIds = ref<string[]>([]);
 
-/**
- * What each container embeds, as far as pushed frames reported it (ADR 0142).
- *
- * A hint about what is coming, not a fact anything renders from: embeds are discovered by rendering
- * the document that holds them, and this only lets the shell start an embedded plugin one wave earlier.
- * A missing edge costs nothing.
- */
-const embeds = reactive(new Map<string, string[]>());
-
-/** What this container embeds, best-effort and possibly empty. See {@link embeds}. */
-export function embedsOf(id: string): Container[] {
-    return resolve(embeds.get(id) ?? []);
-}
-
 /** Ids the user has opened in the sidebar. */
 export const expanded = reactive(new Set<string>());
 
@@ -914,14 +900,6 @@ function applyPushed(batch: SyncContainers): void {
             relink(row, previousParentId, known !== undefined);
         }
     }
-    for (const edge of batch.references ?? []) {
-        const held = embeds.get(edge.sourceContainerId);
-        if (!held) {
-            embeds.set(edge.sourceContainerId, [edge.targetContainerId]);
-        } else if (!held.includes(edge.targetContainerId)) {
-            held.push(edge.targetContainerId);
-        }
-    }
     for (const id of batch.removed) {
         // Not permission-filtered by the server, because there is no row left to check one against
         // (ADR 0125). A window acts on the ids it holds and ignores the rest.
@@ -1071,7 +1049,6 @@ export function resetContainers(): void {
     containersById.clear();
     childIds.clear();
     rootIds.value = [];
-    embeds.clear();
     expanded.clear();
     loadingChildren.clear();
     loadedChildren.clear();

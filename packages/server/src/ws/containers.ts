@@ -1,4 +1,4 @@
-import type { Container, ContainerReference, FirstCopy, SyncContainers } from "@note/protocol";
+import type { Container, FirstCopy, SyncContainers } from "@note/protocol";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 import type { ChangeFeed } from "../containers/changes.js";
 import type { ContainerService, ContainerChangeEvent } from "../containers/service.js";
@@ -91,7 +91,7 @@ export class ContainerPush {
      * stack copies up.
      */
     private readonly running = new WeakSet<Connection>();
-    private readonly waiting = new WeakMap<Connection, { since: number; blobs: boolean; want: readonly string[] }>();
+    private readonly waiting = new WeakMap<Connection, { since: number; blobs: boolean }>();
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -113,21 +113,21 @@ export class ContainerPush {
      * One at a time per connection, with the newest frame superseding whatever was waiting — see
      * {@link running}. Outside the chain is not outside a bound.
      */
-    async catchUp(connection: Connection, since: number, blobs = false, want: readonly string[] = []): Promise<void> {
+    async catchUp(connection: Connection, since: number, blobs = false): Promise<void> {
         if (this.running.has(connection)) {
-            this.waiting.set(connection, { since, blobs, want });
+            this.waiting.set(connection, { since, blobs });
             return;
         }
         this.running.add(connection);
         try {
-            await this.run(connection, since, blobs, want);
+            await this.run(connection, since, blobs);
             for (;;) {
                 const next = this.waiting.get(connection);
                 if (!next) {
                     return;
                 }
                 this.waiting.delete(connection);
-                await this.run(connection, next.since, next.blobs, next.want);
+                await this.run(connection, next.since, next.blobs);
             }
         } finally {
             this.running.delete(connection);
@@ -136,7 +136,7 @@ export class ContainerPush {
     }
 
     /** One catch-up, from the frame that asked for it. Bounded by {@link catchUp}, never called raw. */
-    private async run(connection: Connection, since: number, blobs: boolean, want: readonly string[]): Promise<void> {
+    private async run(connection: Connection, since: number, blobs: boolean): Promise<void> {
         const userId = connection.principal.userId;
         const started = Date.now();
         let sent: number;
@@ -154,9 +154,6 @@ export class ContainerPush {
             // then, and a tree with no root of its own stays a skeleton for ever. A new root's `rev`
             // is above any watermark, so the scan below — first copy or catch-up — carries it.
             await this.containers.ensureUserRoot(userId);
-            // Before the scan, and never instead of it: these rows are in the copy anyway, and this
-            // only decides that a client waiting to draw them does not wait for the rest first.
-            await this.pushWanted(connection, userId, want, since);
             if (since === 0) {
                 await this.pushTop(connection, userId);
             }
@@ -278,10 +275,6 @@ export class ContainerPush {
                 connection.sendRaw(
                     this.frame({
                         rows: batch,
-                        // On the first frame of the page rather than spread across its frames: the
-                        // edges are a hint (ADR 0142) and a receiver keyed by source id does not care
-                        // which frame carried them, so splitting them would be work for nothing.
-                        ...(index === 0 && { references: page.references }),
                         watermark,
                         // The denominator, on every frame of the copy — a receiver that joined late,
                         // or dropped and resumed, still knows the size of the job it is watching.
@@ -301,7 +294,6 @@ export class ContainerPush {
                 connection.sendRaw(
                     this.frame({
                         rows: [],
-                        references: page.references,
                         watermark,
                         ...(page.total !== undefined && { total: page.total }),
                         complete: last
@@ -332,7 +324,7 @@ export class ContainerPush {
      * the sidebar's top level is not whole until the last frame lands. On an account of 22,000
      * containers that was the four seconds somebody watched their folders appear in.
      *
-     * Ordering, never access, exactly as {@link pushWanted}: `roots` and `children` go through the same
+     * Ordering, never access: `roots` and `children` go through the same
      * ACL as every other read, and each row is sent again by the scan. `complete: false` and the
      * client's own watermark, because this is a prefix of the copy and not progress through it. And
      * best-effort: a failure here costs the head start and must not cost the copy.
@@ -357,47 +349,6 @@ export class ContainerPush {
             }
         } catch (error) {
             this.log.debug({ err: error, userId }, "could not send the top of the tree ahead of the copy");
-        }
-    }
-
-    /**
-     * The handful of containers a client said it needs to draw, sent ahead of the copy (ADR 0141).
-     *
-     * **Ordering, not access.** Each id goes through `containers.get`, which is the same ACL every
-     * other row goes through, so one naming a container this reader may not see is left out exactly
-     * as the scan would have left it out. Nothing here is sent that the copy would not have sent.
-     *
-     * `complete: false`, always: this is a prefix of the copy and not the copy. A client that treated
-     * it as the whole answer would conclude that everything else had been deleted.
-     */
-    private async pushWanted(
-        connection: Connection,
-        userId: string,
-        want: readonly string[],
-        since: number
-    ): Promise<void> {
-        if (want.length === 0) {
-            return;
-        }
-        const rows: Container[] = [];
-        for (const containerId of want) {
-            try {
-                rows.push(await this.containers.get(userId, containerId));
-            } catch {
-                // Not readable, or gone. The copy is the authority on both and will say so by not
-                // carrying it; there is nothing to report here.
-            }
-        }
-        if (rows.length > 0) {
-            /*
-             * **The client's own watermark back to it**, which is what `since` is.
-             *
-             * A receiver takes the watermark off every frame it applies, so any other number here
-             * would move it: a higher one would skip whatever the scan is about to send, and a lower
-             * one would undo progress a reconnecting client had already made. This frame is a
-             * shortcut through the copy, not progress through it.
-             */
-            connection.sendRaw(this.frame({ rows, watermark: since, complete: false }));
         }
     }
 
@@ -477,7 +428,6 @@ export class ContainerPush {
         rows: Container[];
         removed?: string[];
         documents?: { containerId: string; kind: "content" | "tree" }[];
-        references?: ContainerReference[];
         watermark: number;
         complete: boolean;
     }): SyncContainers {
@@ -487,7 +437,8 @@ export class ContainerPush {
             rows: parts.rows,
             removed: parts.removed ?? [],
             documents: parts.documents ?? [],
-            references: parts.references ?? [],
+            // Always empty since ADR 0170; the field stays because installed apps' schema requires it.
+            references: [],
             watermark: parts.watermark,
             complete: parts.complete
         };

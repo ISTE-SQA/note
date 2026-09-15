@@ -15,8 +15,10 @@ seven folders — and asked for loading on open with a spinner only after 200 ms
   Sign in, three container requests (roots, shares, home's children), no chevron changed on any of 15
   top-level rows over 3 s, no spinner on a normal expand, spinner at 240 ms on a listing delayed 900 ms.
 - The desktop main process still copies everything for offline; a desktop window reads through the
-  local origin. The gateway's answer to a _window's_ `containersSince` (ADR 0141/0169) is now unreached
-  and left in place.
+  local origin, which answers tree reads from the copy only when the server cannot be reached.
+- Removed as dead: the gateway's answer to a window's `containersSince` (a window's one is now dropped,
+  not forwarded), the `want` hint, and the embed edges in a first copy (`references` is always `[]`,
+  kept for installed apps' schema).
 - **Not run:** `test:e2e` (it takes over the running stack). Some e2e specs may still assert copy-era
   behaviour — 4cb319121 changed several for 0141.
 

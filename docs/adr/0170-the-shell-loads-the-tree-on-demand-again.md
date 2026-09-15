@@ -51,9 +51,12 @@ every listing the desktop answers from its copy and most on a good connection.
   `containersSince`; offline needs it. A desktop window's reads go to the local origin, which answers
   roots, children, by-id and batch from that copy, online and offline alike.
 - The server's top-of-tree prefix on a first copy (ADR 0169) still serves that copy.
-- The desktop gateway's handling of a _window's_ `containersSince` (ADR 0141's local answer, and ADR
-  0169's account-bound watermark) is no longer reached by the shell. It is left in place rather than
-  torn out in the same change, and is a candidate for removal.
+- **Removed with it**: the desktop gateway's answer to a _window's_ `containersSince` (ADR 0141's
+  local answer, ADR 0169's account-bound watermark), the `want` hint on `containersSince`, and the
+  embed edges a first copy carried (ADR 0142), which had no reader left. A window's `containersSince`
+  is now dropped rather than forwarded, so a shell cached from before this cannot have the server
+  scan the workspace onto the app's socket. `references` stays on the wire, always empty, because
+  installed desktop apps validate frames with a schema that requires it.
 
 ## Consequences
 

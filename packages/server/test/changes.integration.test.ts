@@ -504,67 +504,6 @@ describe("the first copy", () => {
         expect(ours.rows.map((row) => row.id)).toContain(mine.id);
     });
 
-    /**
-     * The embed graph, carried so a client can start a page's embeds before it has rendered the page
-     * (ADR 0142). What matters here is the end that is not readable by construction: the target.
-     */
-    describe("the embed edges it carries", () => {
-        it("names what a container embeds, so a reader knows before it renders", async () => {
-            const root = await service.ensureUserRoot(owner.id);
-            const page = await folder(root.id, "page");
-            const embedded = await folder(root.id, "embedded");
-            await db.execute(sql`
-                insert into container_reference (id, source_container_id, target_container_id, mode)
-                values (${uuidv7()}, ${page.id}, ${embedded.id}, 'embed')
-            `);
-
-            const copy = await feed.firstCopy(owner.id, undefined, 1000);
-            expect(copy.references).toContainEqual({
-                sourceContainerId: page.id,
-                targetContainerId: embedded.id,
-                mode: "embed",
-                placement: null
-            });
-        });
-
-        it("says nothing about an embed the reader may not read", async () => {
-            const ourRoot = await service.ensureUserRoot(owner.id);
-            const theirRoot = await service.ensureUserRoot(stranger.id);
-            const shared = await folder(ourRoot.id, "shared page");
-            await app.server.sharing.share(owner.id, shared.id, [{ subjectId: stranger.id, level: "view" }]);
-            const secret = await service.create(stranger.id, {
-                type: "directory",
-                parentId: theirRoot.id,
-                title: "not for us",
-                icon: null,
-                config: null
-            });
-            await db.execute(sql`
-                insert into container_reference (id, source_container_id, target_container_id, mode)
-                values (${uuidv7()}, ${shared.id}, ${secret.id}, 'embed')
-            `);
-
-            // The source is readable and the target is not. Sending the edge would say that the
-            // target exists, which is exactly the distinction `AclService.require` answers 404 to
-            // erase — the embed renders as the placeholder it has always rendered as instead.
-            const copy = await feed.firstCopy(owner.id, undefined, 1000);
-            expect(copy.references.map((edge) => edge.targetContainerId)).not.toContain(secret.id);
-        });
-
-        it("leaves links out, because a link is already on the row it belongs to", async () => {
-            const root = await service.ensureUserRoot(owner.id);
-            const from = await folder(root.id, "from");
-            const to = await folder(root.id, "to");
-            await db.execute(sql`
-                insert into container_reference (id, source_container_id, target_container_id, mode)
-                values (${uuidv7()}, ${from.id}, ${to.id}, 'link')
-            `);
-
-            const copy = await feed.firstCopy(owner.id, undefined, 1000);
-            expect(copy.references.map((edge) => edge.sourceContainerId)).not.toContain(from.id);
-        });
-    });
-
     it("agrees with the guard about every row it returns, and about the ones it leaves out", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const kept = await folder(root.id, "kept");

@@ -1,4 +1,5 @@
 import { ALL_EMOJI, EMOJI_SECTIONS, emojiFor, searchEmoji } from "../src/lib/emoji.js";
+import { emojiNamed } from "@note/editor-model";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -21,6 +22,25 @@ describe("the reaction table", () => {
     it("has no duplicates, which would be two buttons doing the same thing", () => {
         const names = ALL_EMOJI.map((emoji) => emoji.shortcode);
         expect(new Set(names).size).toBe(names.length);
+    });
+
+    // The picker's names were each accepted by a real RocketChat; the document dialect's table is
+    // JoyPixels' list. If the two ever disagree, `:shortcode:` in a document means something other
+    // than what a reaction does. Found three pictures the picker had guessed: `:calendar:` is 📆,
+    // `:train:` 🚋 and `:beach_umbrella:` ⛱️ in RocketChat's own set.
+    it("agrees with the document dialect's table about every name and character", () => {
+        // Accepted by the RocketChat it was checked against, and gone from emoji-toolkit 11.
+        const olderThanTheTable = new Set([":iphone:"]);
+        for (const emoji of ALL_EMOJI.filter((entry) => !olderThanTheTable.has(entry.shortcode))) {
+            const known = emojiNamed(emoji.shortcode);
+            expect(known, emoji.shortcode).toBeDefined();
+            expect(known!.char.replace(/️/g, ""), emoji.shortcode).toBe(emoji.char.replace(/️/g, ""));
+        }
+    });
+
+    it("draws a reaction the picker does not list", () => {
+        expect(emojiFor(":piñata:")?.char).toBe("🪅");
+        expect(emojiFor(":definitely_not_one:")).toBeUndefined();
     });
 
     it("puts the ones people press first", () => {

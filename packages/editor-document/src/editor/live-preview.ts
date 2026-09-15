@@ -4,6 +4,7 @@ import {
     CheckboxWidget,
     CodeBlockHeaderWidget,
     EmbedWidget,
+    EmojiWidget,
     ImageWidget,
     OrderedMarkWidget,
     RuleWidget,
@@ -21,7 +22,7 @@ import {
     StateField
 } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { decodeEmbed, safeUrl, widthTail } from "@note/editor-model";
+import { decodeEmbed, emojiNamed, safeUrl, widthTail } from "@note/editor-model";
 import type { SyntaxNodeRef } from "@lezer/common";
 
 /**
@@ -522,6 +523,20 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         if (!lineIsActive(state, node.from)) {
             const checked = state.doc.sliceString(node.from, node.to).toLowerCase().includes("x");
             out.solid(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(node.from, node.to));
+        }
+        return;
+    }
+
+    if (name === "Emoji") {
+        // The character everywhere but the line being edited, which shows the shortcode — you have to
+        // be able to see `:tada:` to change it to `:rocket:`.
+        const emoji = lineIsActive(state, node.from)
+            ? undefined
+            : emojiNamed(state.doc.sliceString(node.from, node.to));
+        if (emoji) {
+            out.solid(
+                Decoration.replace({ widget: new EmojiWidget(emoji.char, emoji.name) }).range(node.from, node.to)
+            );
         }
         return;
     }

@@ -93,6 +93,36 @@ export class BulletWidget extends WidgetType {
 }
 
 /**
+ * `:tada:` drawn as 🎉 while its line is not being edited — the same bargain as a heading's `##`.
+ * The shortcode stays in the document, because that is what RocketChat reads (`emoji.ts`).
+ */
+export class EmojiWidget extends WidgetType {
+    constructor(
+        private readonly char: string,
+        private readonly name: string
+    ) {
+        super();
+    }
+
+    override eq(other: EmojiWidget): boolean {
+        return other.char === this.char && other.name === this.name;
+    }
+
+    override toDOM(): HTMLElement {
+        const span = document.createElement("span");
+        span.className = "cm-note-emoji";
+        span.setAttribute("role", "img");
+        span.setAttribute("aria-label", this.name);
+        span.textContent = this.char;
+        return span;
+    }
+
+    override ignoreEvent(): boolean {
+        return false;
+    }
+}
+
+/**
  * The number an ordered list item is rendered with, which is not always the one it is written with.
  *
  * Markdown numbers a list from its first item and ignores the rest — `1.` on every line is idiomatic,

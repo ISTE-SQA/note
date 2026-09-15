@@ -1582,6 +1582,32 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * `:tada:` is the source — it is what a RocketChat composer sends — and 🎉 is what is drawn, except
+     * on the line being edited, which shows the shortcode like it shows a heading's `##`.
+     */
+    test("completes an emoji after a colon and draws it once the line is left", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Emoji ${Date.now()}`);
+
+        await type(page, "Shipped :tad");
+        const option = page.locator(".cm-tooltip-autocomplete li", { hasText: ":tada:" }).first();
+        await expect(option).toBeVisible();
+        await expect(option.locator(".cm-note-emoji-option")).toHaveText("🎉");
+        await page.keyboard.press("Enter");
+
+        const first = content(page).locator(".cm-line").first();
+        await expect(first).toHaveText("Shipped :tada:");
+        await expect(first.locator(".cm-note-emoji")).toHaveCount(0);
+
+        // A paragraph reveals whole (`active.ts`), so leaving it takes a blank line, not a line break.
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+        await page.keyboard.type("next");
+        await expect(first.locator(".cm-note-emoji")).toHaveText("🎉");
+        await expect(first).toHaveText("Shipped 🎉");
+    });
+
+    /**
      * **A refusal is an absence, and an absence is not final.**
      *
      * `/table` creates a container and writes the embed for it into the document in the same

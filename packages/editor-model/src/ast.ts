@@ -2,6 +2,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { isBlockLevelEmbed, parseMarkdown } from "./dialect.js";
 import type { EmbedRef } from "./embeds.js";
 import { embedRefFromNode } from "./embeds.js";
+import { emojiNamed } from "./emoji.js";
 import { decodeEntities } from "./entities.js";
 import { widthTail } from "./options.js";
 import { safeUrl } from "./urls.js";
@@ -32,6 +33,8 @@ export type Inline = Span &
         /** `width` is a percentage of the space the picture is offered — see `options.ts`. */
         | { kind: "image"; src: string; alt: string; title?: string; width?: number }
         | { kind: "embed"; ref: EmbedRef }
+        /** `:tada:` — `name` is the canonical one even when an alternate was written. */
+        | { kind: "emoji"; name: string; char: string }
         | { kind: "break" }
     );
 
@@ -303,6 +306,12 @@ function inlineFromNode(node: SyntaxNode, source: string): Inline | null {
         case "Embed": {
             const ref = embedRefFromNode(node, source);
             return ref ? { kind: "embed", ...span, ref } : null;
+        }
+        case "Emoji": {
+            const emoji = emojiNamed(source.slice(node.from, node.to));
+            return emoji
+                ? { kind: "emoji", ...span, name: emoji.name, char: emoji.char }
+                : { kind: "text", ...span, value: source.slice(node.from, node.to) };
         }
         case "HardBreak":
             return { kind: "break", ...span };

@@ -64,6 +64,11 @@ export function inlinesToText(inlines: readonly Inline[]): string {
             case "image":
                 text += inline.alt;
                 break;
+            // The character, not the name: a title reads `🚀 Launch`, and the agent is not handed
+            // punctuation to decode.
+            case "emoji":
+                text += inline.char;
+                break;
             case "break":
                 text += " ";
                 break;

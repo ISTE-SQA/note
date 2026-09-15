@@ -7,6 +7,7 @@ import {
 } from "@codemirror/autocomplete";
 import { Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
+import { emojiCompletions, emojiOptionGlyph } from "./emoji-complete.js";
 
 /**
  * Slash commands (§7.1), built on CodeMirror's completion machinery rather than a bespoke popup.
@@ -144,6 +145,15 @@ const slashTheme = EditorView.theme({
             whiteSpace: "nowrap"
         },
 
+        "& .cm-note-emoji-option": {
+            flex: "none",
+            alignSelf: "center",
+            inlineSize: "1.25rem",
+            textAlign: "center",
+            fontSize: "1.125rem",
+            lineHeight: 1
+        },
+
         "& .cm-completionDetail": {
             flex: "none",
             color: "var(--muted-foreground, #71717a)",
@@ -153,13 +163,20 @@ const slashTheme = EditorView.theme({
     }
 });
 
+/**
+ * The editor's one completion menu: slash commands, and `:emoji:` (`emoji-complete.ts`). One
+ * `autocompletion` for both, because two would be two configurations CodeMirror merges by taking
+ * whichever it met first.
+ */
 export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): Extension {
     return [
         autocompletion({
-            override: [(context) => complete(context, commands)],
+            override: [(context) => complete(context, commands), emojiCompletions],
             // The list is short and known; showing it the moment `/` is typed is the point.
             activateOnTyping: true,
-            icons: false
+            icons: false,
+            // Before the label, where an icon would be. Slash commands have none and draw nothing.
+            addToOptions: [{ render: emojiOptionGlyph, position: 20 }]
         }),
         /**
          * Tab takes the highlighted command, as Enter does.

@@ -132,6 +132,10 @@ function inlineToHtml(inline: Inline, embed: EmbedRenderer): string {
         }
         case "embed":
             return embed(inline.ref, false);
+        // The character: a mail client or a wiki has never heard of `:tada:`. Our own paste does not
+        // come through here — it carries the source (`fragment.ts`) — so the name is not lost.
+        case "emoji":
+            return escapeHtmlText(inline.char);
         case "break":
             return "<br>";
     }

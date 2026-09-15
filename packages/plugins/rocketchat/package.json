@@ -14,6 +14,7 @@
     },
     "devDependencies": {
         "@note/editor-document": "^1.0.0",
+        "@note/editor-model": "^1.0.0",
         "@note/plugin-api": "^1.0.0",
         "@note/ui": "^1.0.0",
         "@tailwindcss/vite": "^4.3.3",

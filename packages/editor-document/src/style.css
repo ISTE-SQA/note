@@ -597,6 +597,18 @@
     text-underline-offset: 0.15em;
 }
 
+/*
+ * An emoji in the editor and in rendered markdown. The colour-font stack is named because a shadow
+ * root's inherited `font-family` is the prose face, and a system that has an emoji font but does not
+ * list it as a fallback for that face draws a box.
+ */
+.cm-note-emoji,
+.note-emoji {
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif;
+    font-style: normal;
+    font-weight: normal;
+}
+
 /* Markup that is still visible — the active line. Dimmed so the eye keeps its place in the prose. */
 .cm-note-markup,
 .cm-note-url {

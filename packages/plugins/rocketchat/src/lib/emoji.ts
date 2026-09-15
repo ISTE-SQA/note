@@ -1,3 +1,5 @@
+import { emojiNamed } from "@note/editor-model";
+
 /**
  * The emoji a reaction can be, by the names RocketChat knows them by.
  *
@@ -129,7 +131,7 @@ export const EMOJI_SECTIONS: EmojiSection[] = [
             { shortcode: ":bar_chart:", char: "📊", keywords: "metrics data" },
             { shortcode: ":pushpin:", char: "📌", keywords: "pin important" },
             { shortcode: ":paperclip:", char: "📎", keywords: "attach file" },
-            { shortcode: ":calendar:", char: "📅", keywords: "date meeting schedule" },
+            { shortcode: ":calendar:", char: "📆", keywords: "date meeting schedule" },
             { shortcode: ":alarm_clock:", char: "⏰", keywords: "time reminder late" },
             { shortcode: ":hourglass:", char: "⌛", keywords: "waiting time" },
             { shortcode: ":mag:", char: "🔍", keywords: "search look find" },
@@ -228,12 +230,12 @@ export const EMOJI_SECTIONS: EmojiSection[] = [
         emoji: [
             { shortcode: ":airplane:", char: "✈️", keywords: "flight travel away" },
             { shortcode: ":red_car:", char: "🚗", keywords: "drive travel car" },
-            { shortcode: ":train:", char: "🚆", keywords: "travel commute" },
+            { shortcode: ":train:", char: "🚋", keywords: "travel commute" },
             { shortcode: ":bike:", char: "🚲", keywords: "cycle travel" },
             { shortcode: ":house:", char: "🏠", keywords: "home remote" },
             { shortcode: ":office:", char: "🏢", keywords: "work building" },
             { shortcode: ":hospital:", char: "🏥", keywords: "ill doctor" },
-            { shortcode: ":beach_umbrella:", char: "🏖️", keywords: "holiday leave" },
+            { shortcode: ":beach_umbrella:", char: "⛱️", keywords: "holiday leave" },
             { shortcode: ":soccer:", char: "⚽", keywords: "football sport" },
             { shortcode: ":basketball:", char: "🏀", keywords: "sport" },
             { shortcode: ":dart:", char: "🎯", keywords: "target goal aim" },
@@ -257,7 +259,14 @@ const BY_SHORTCODE = new Map(ALL_EMOJI.map((emoji) => [emoji.shortcode, emoji]))
  */
 export function emojiFor(shortcode: string): Emoji | undefined {
     const trimmed = shortcode.trim();
-    return BY_SHORTCODE.get(trimmed) ?? BY_SHORTCODE.get(`:${trimmed.replace(/^:|:$/g, "")}:`);
+    const listed = BY_SHORTCODE.get(trimmed) ?? BY_SHORTCODE.get(`:${trimmed.replace(/^:|:$/g, "")}:`);
+    if (listed) {
+        return listed;
+    }
+    // Somebody else's client can react with any of the several thousand; the document dialect's table
+    // is RocketChat's own list (`@note/editor-model`'s `emoji.ts`), so it draws those too.
+    const known = emojiNamed(trimmed);
+    return known ? { shortcode: `:${known.name}:`, char: known.char } : undefined;
 }
 
 /**

@@ -259,6 +259,12 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                 width: inline.ref.width,
                 label: options.embedLabel?.(inline.ref.containerId)
             });
+        case "emoji":
+            return h(
+                "span",
+                { key, class: "note-emoji", role: "img", "aria-label": inline.name, "data-tip": `:${inline.name}:` },
+                inline.char
+            );
         case "break":
             return h("br", { key });
     }

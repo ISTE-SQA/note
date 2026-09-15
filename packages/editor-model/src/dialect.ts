@@ -1,6 +1,7 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { MarkdownConfig, MarkdownExtension, MarkdownParser } from "@lezer/markdown";
 import { Autolink, parser, Strikethrough, TaskList } from "@lezer/markdown";
+import { EMOJI_NAME_LIMIT, matchShortcode } from "./emoji.js";
 import { matchOptions } from "./options.js";
 import { idSchema } from "@note/protocol";
 
@@ -10,8 +11,8 @@ import { idSchema } from "@note/protocol";
  * built here; a second dialect anywhere means the editor and the search index slowly disagree about
  * what a document says.
  *
- * Beyond GFM the dialect has exactly one addition, the embed, because every addition is a
- * compatibility commitment to documents already stored.
+ * Beyond GFM the dialect has two additions, the embed and the emoji shortcode, because every addition
+ * is a compatibility commitment to documents already stored.
  */
 
 /** `!embed[<containerId>]` with an optional `{key=value,…}` tail. */
@@ -98,6 +99,35 @@ export const Embed: MarkdownConfig = {
 };
 
 /**
+ * `:tada:` — an emoji by the name RocketChat gives it (`emoji.ts`).
+ *
+ * The dialect's second addition, and the one that costs nothing in compatibility: a shortcode is
+ * what RocketChat and GitHub already write, and a renderer that does not know it prints the name,
+ * which is still legible. Only names in the table parse, so `12:30:45` and `a::b` stay text.
+ *
+ * A leaf, with no children: the name is a word nobody edits a letter of, so the editor either shows
+ * the whole source (the line under the cursor) or the whole character.
+ */
+export const EmojiShortcode: MarkdownConfig = {
+    defineNodes: [{ name: "Emoji" }],
+    parseInline: [
+        {
+            name: "Emoji",
+            parse(cx, next, pos) {
+                if (next !== COLON) {
+                    return -1;
+                }
+                const window = cx.slice(pos, Math.min(cx.end, pos + EMOJI_NAME_LIMIT + 2));
+                const match = matchShortcode(window, 0);
+                return match ? cx.addElement(cx.elt("Emoji", pos, pos + match.to)) : -1;
+            }
+        }
+    ]
+};
+
+const COLON = 58;
+
+/**
  * Indented code is removed from the dialect.
  *
  * It is the one CommonMark block that has no syntax of its own — four spaces, which is also how a
@@ -128,8 +158,15 @@ const NoIndentedCode: MarkdownExtension = { remove: ["IndentedCode"] };
  * real one. Nothing here parses it, which is what makes that conversion the only path.
  */
 
-/** GFM minus indented code and tables, plus the embed. Subset it for a smaller surface (chat compose). */
-export const noteMarkdownExtensions: MarkdownExtension[] = [TaskList, Strikethrough, Autolink, Embed, NoIndentedCode];
+/** GFM minus indented code and tables, plus the embed and emoji. Subset it for a smaller surface (chat compose). */
+export const noteMarkdownExtensions: MarkdownExtension[] = [
+    TaskList,
+    Strikethrough,
+    Autolink,
+    Embed,
+    EmojiShortcode,
+    NoIndentedCode
+];
 
 export const noteMarkdownParser: MarkdownParser = parser.configure(noteMarkdownExtensions);
 

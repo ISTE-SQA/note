@@ -1,4 +1,4 @@
-import { astToHtml, toAst } from "@note/editor-model";
+import { astToHtml, replaceShortcodes, toAst } from "@note/editor-model";
 import { ImapFlow } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import { createTransport } from "nodemailer";
@@ -575,7 +575,8 @@ export class ImapMailProvider implements MailProvider {
             to: draft.to,
             cc: draft.cc.length > 0 ? draft.cc : undefined,
             subject: draft.subject,
-            text: draft.markdown,
+            // The HTML part draws `:tada:` as 🎉 through the projection; the plain part says the same.
+            text: replaceShortcodes(draft.markdown),
             html: htmlOf(draft.markdown),
             messageId: draft.messageId,
             inReplyTo: draft.inReplyTo,
@@ -648,7 +649,7 @@ export class ImapMailProvider implements MailProvider {
             to: message.to,
             cc: message.cc.length > 0 ? message.cc : undefined,
             subject: message.subject,
-            text: message.markdown,
+            text: replaceShortcodes(message.markdown),
             html: htmlOf(message.markdown, message.html),
             messageId,
             // Nodemailer builds the alternative part and the `method=` parameter from this; a

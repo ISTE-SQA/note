@@ -20,11 +20,9 @@ import type { Component } from "vue";
  * The glyph when nobody chose one — and, because {@link resolveIcon} answers the fallback for a name
  * it does not know, also when somebody chose one this browser's lucide build has never heard of.
  *
- * By `kind` rather than by `source`. Every notification in the product is currently attributed to
- * `shell`, workflows included: the runner emits through a *user* actor, and a user actor's source is
- * always the platform (see `NotificationService.authorise`), so `source` cannot tell a workflow from
- * a system notice while `kind` can. It is also the more durable question — `workflow.notify` will
- * still mean a workflow when a workflow can run under a service token.
+ * By `kind` rather than by `source`. The source has named the workflow only since ADR 0167, and a row
+ * stored before that says `shell` while its kind already said `workflow.notify` — so the kind is the
+ * question both generations of row answer the same way.
  */
 export function defaultIconName(notification: Pick<Notification, "kind">): string {
     return notification.kind.startsWith("workflow.") ? "workflow" : "bell";

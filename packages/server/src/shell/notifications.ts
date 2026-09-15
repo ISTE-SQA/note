@@ -1,47 +1,43 @@
-import type {
-    Notification,
-    NotificationEmitRequest,
-    NotificationListQuery,
-    NotificationListResponse,
-    NotificationMute
+import {
+    workflowNotificationSource,
+    type Notification,
+    type NotificationListQuery,
+    type NotificationListResponse,
+    type NotificationMute
 } from "@note/protocol";
-import { and, count, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import type { ServicePrincipal } from "../auth/principal.js";
 import type { AclService } from "../containers/acl.js";
 import type { Database } from "../db/index.js";
 import { notificationMutes, notifications, type NotificationRow } from "../db/schema.js";
-import { badRequest, forbidden, internal, notFound } from "../http/errors.js";
+import { internal, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Notifications (Note.md §9). Something emits one through the platform; the platform decides whether
- * the emitter may address that person about that container, deduplicates, persists, and hands the row
- * to whoever is listening on the `notify` channel.
+ * Notifications (Note.md §9): stored, listed, read, muted, and handed to whoever is listening on the
+ * `notify` channel.
  *
- * **In this product that "something" is a workflow's `notify` node and nothing else** (ADR 0053).
- * Nothing here enforces that — it is a rule about initiative, and no route shape expresses one — but
- * a second caller appearing in `packages/**` is a bug, not a feature.
- *
- * The interesting decision here is **who may notify whom**, because "send a message to a user id" is
- * otherwise a spam primitive available to any installed plugin:
- *
- * - A **plugin service** must name both a user and a container. The container must be one the plugin
- *   owns the type of (`resolveService`, the same rule as every other service route) *and* one the
- *   recipient can read. So a plugin can only tell someone about something they could already open —
- *   and since the title is written by the plugin, that also bounds what a notification can disclose.
- * - A **user token** may only ever notify itself. A browser plugin has no service token, and a
- *   notification it emits is attributed to `shell` rather than to the plugin, because a claim made
- *   from the browser is a claim the platform cannot check. (The consequence is honest and small: such
- *   a notification is muted by muting the shell, not the plugin.)
- *
- * Nothing here trusts `userId` from the request without one of those two checks having passed.
+ * **A workflow's `notify` step is the only thing that emits one, and it does so in-process** (ADR 0053,
+ * ADR 0167). There used to be a `POST /api/notifications` any plugin service or user token could call,
+ * and since nothing did, all it still did was make every notification look as though it came from
+ * `shell` — which is what left the per-plugin mute switches matching nothing. Now the source is the
+ * workflow, so a mute is per workflow and means what it says.
  */
 
-export type NotificationActor = { kind: "user"; userId: string } | { kind: "service"; service: ServicePrincipal };
-
-/** The platform's own emissions, and anything a browser claims. See the class comment. */
-export const shellSource = "shell";
+/** What the runner hands over. The recipient is the run's user, who is also who the ACL is asked about. */
+export interface NotificationEmission {
+    userId: string;
+    /** The workflow container whose `notify` step this is. Becomes the source, and so the mute key. */
+    workflowId: string;
+    kind: string;
+    /** What it is about, when a step upstream wired one in. */
+    containerId: string | null;
+    title: string;
+    body?: string;
+    /** A lucide name. Absent, empty or unknown all mean "the default for this kind". */
+    icon?: string;
+    color?: Notification["color"];
+}
 
 export interface NotificationDelivery {
     userId: string;
@@ -66,55 +62,44 @@ export class NotificationService {
     ) {}
 
     /**
-     * Emits one. Resolves to `undefined` when the recipient has muted it — the emitter is told the
-     * call succeeded, because from its point of view it did: it is not entitled to know what somebody
-     * has chosen not to hear.
+     * Emits one. Resolves to `undefined` when the recipient has muted that workflow — a success rather
+     * than a failure, so the step still finishes: the run did what it was drawn to do, and somebody
+     * has said they would rather not hear about it.
+     *
+     * The container is checked against the recipient. A run acts with its user's authority, so a
+     * graph could only have reached a container that user can read — but the id arrives on a wire
+     * from a step upstream, and a title about a container somebody cannot open is a leak however it
+     * got there.
      */
-    async emit(actor: NotificationActor, request: NotificationEmitRequest): Promise<Notification | undefined> {
-        const { userId, source, containerId } = await this.authorise(actor, request);
+    async emit(emission: NotificationEmission): Promise<Notification | undefined> {
+        const { userId, kind, containerId } = emission;
+        const source = workflowNotificationSource(emission.workflowId);
+        if (containerId) {
+            await this.acl.require(userId, containerId, "view");
+        }
 
-        if (await this.isMuted(userId, source, request.kind)) {
-            this.log.debug({ userId, source, kind: request.kind }, "dropped a muted notification");
+        if (await this.isMuted(userId, source, kind)) {
+            this.log.debug({ userId, source, kind }, "dropped a muted notification");
             return undefined;
         }
 
-        const values = {
-            userId,
-            source,
-            kind: request.kind,
-            containerId,
-            title: request.title,
-            body: request.body ?? null,
-            // Stored as given, resolved by the shell. Neither is validated against lucide here: the
-            // icon set lives in the browser and this process has no list to check a name against, so
-            // an unknown name is the client's problem to fall back from — which it does, by name.
-            icon: request.icon || null,
-            color: request.color ?? null,
-            actions: request.actions ?? []
-        };
-
-        const [row] = request.dedupeKey
-            ? await this.db
-                  .insert(notifications)
-                  .values({ id: uuidv7(), ...values, dedupeKey: request.dedupeKey })
-                  .onConflictDoUpdate({
-                      target: [notifications.userId, notifications.source, notifications.kind, notifications.dedupeKey],
-                      targetWhere: sql`dedupe_key is not null`,
-                      set: {
-                          ...values,
-                          // The point of a dedup key: the second "your mailbox has new messages" is
-                          // the same line, counted twice and raised again rather than added to a list
-                          // nobody will then read to the bottom of.
-                          count: sql`${notifications.count} + 1`,
-                          readAt: null,
-                          updatedAt: new Date()
-                      }
-                  })
-                  .returning()
-            : await this.db
-                  .insert(notifications)
-                  .values({ id: uuidv7(), ...values })
-                  .returning();
+        const [row] = await this.db
+            .insert(notifications)
+            .values({
+                id: uuidv7(),
+                userId,
+                source,
+                kind,
+                containerId,
+                title: emission.title,
+                body: emission.body ?? null,
+                // Stored as given, resolved by the shell. Neither is validated against lucide here: the
+                // icon set lives in the browser and this process has no list to check a name against,
+                // so an unknown name is the client's problem to fall back from — which it does, by name.
+                icon: emission.icon || null,
+                color: emission.color ?? null
+            })
+            .returning();
         if (!row) {
             throw internal("Could not store the notification");
         }
@@ -232,7 +217,7 @@ export class NotificationService {
                 // client that sent the same rule twice into a 500.
                 const seen = new Map<string, NotificationMute>();
                 for (const mute of mutes) {
-                    seen.set(`${mute.source} ${mute.kind}`, mute);
+                    seen.set(`${mute.source} ${mute.kind}`, mute);
                 }
                 await tx.insert(notificationMutes).values(
                     [...seen.values()].map((mute) => ({
@@ -255,52 +240,12 @@ export class NotificationService {
                 and(
                     eq(notificationMutes.userId, userId),
                     eq(notificationMutes.source, source),
-                    // `*` is the whole-plugin switch; the exact kind is the fine-grained one.
+                    // `*` is the whole-workflow switch; the exact kind is the fine-grained one.
                     inArray(notificationMutes.kind, ["*", kind])
                 )
             )
             .limit(1);
         return row !== undefined;
-    }
-
-    // --- internals -----------------------------------------------------------------------------------
-
-    private async authorise(
-        actor: NotificationActor,
-        request: NotificationEmitRequest
-    ): Promise<{ userId: string; source: string; containerId: string | null }> {
-        if (actor.kind === "user") {
-            if (request.userId && request.userId !== actor.userId) {
-                throw forbidden("A user session may only notify its own account");
-            }
-            const containerId = request.containerId ?? null;
-            if (containerId) {
-                await this.acl.require(actor.userId, containerId, "view");
-            }
-            return { userId: actor.userId, source: shellSource, containerId };
-        }
-
-        const userId = request.userId;
-        if (!userId) {
-            throw badRequest("A service must say which user the notification is for");
-        }
-        const containerId = request.containerId ?? null;
-        if (!containerId) {
-            // Without a container there is nothing to check a service against, and "any plugin may
-            // send any user any text" is not a permission this platform hands out.
-            throw badRequest("A service must say which container the notification is about");
-        }
-
-        // Two checks, and both are necessary. The first is the plugin's own authority — it owns the
-        // container's type (D9). The second is the recipient's: telling somebody about a container
-        // they cannot open would leak whatever the emitter chose to put in the title.
-        if (!(await this.acl.resolveService(actor.service, containerId))) {
-            throw forbidden("This plugin does not own that container");
-        }
-        if (!(await this.acl.resolve(userId, containerId))) {
-            throw forbidden("That user cannot read that container");
-        }
-        return { userId, source: actor.service.pluginId, containerId };
     }
 }
 

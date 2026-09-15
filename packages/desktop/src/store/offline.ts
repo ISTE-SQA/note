@@ -347,7 +347,6 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // and everything that acknowledges one has to reach the server to mean anything.
     notifications: "copy",
     notificationMutes: "copy",
-    notificationCreate: needsServer,
     notificationDelete: needsServer,
     notificationMutesSet: needsServer,
     notificationReadCreate: needsServer,

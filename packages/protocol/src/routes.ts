@@ -165,7 +165,6 @@ export const routes = {
         pattern: "/api/internal/render/jobs/:id/result",
         actor: "renderService"
     },
-    notificationCreate: { method: "POST", pattern: "/api/notifications", actor: "userOrService" },
     notificationDelete: { method: "DELETE", pattern: "/api/notifications/:id", actor: "user" },
     notificationMutes: { method: "GET", pattern: "/api/notifications/mutes", actor: "user" },
     notificationMutesSet: { method: "PUT", pattern: "/api/notifications/mutes", actor: "user" },

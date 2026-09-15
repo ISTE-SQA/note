@@ -1540,3 +1540,41 @@ describe("the skills teach steps that exist", () => {
         }
     });
 });
+
+describe("a notification is sent as its workflow (ADR 0167)", () => {
+    const tell = (title: string) =>
+        makeWorkflow(
+            [node("t", "trigger", { trigger: "manual" }), node("n", "notify", { bindings: { title } }, 1)],
+            [{ from: "t", fromPort: "done", to: "n", toPort: "after" }]
+        );
+    const received = (title: string) =>
+        db
+            .select()
+            .from(notifications)
+            .where(sql`user_id = ${owner.id} and title = ${title}`);
+
+    afterEach(async () => {
+        await app.server.notifications.setMutes(owner.id, []);
+    });
+
+    it("names the workflow as the source, and a mute on it silences that workflow only", async () => {
+        const noisyTitle = `${prefix}-noisy`;
+        const quietTitle = `${prefix}-quiet`;
+        const noisy = await tell(noisyTitle);
+        const quiet = await tell(quietTitle);
+
+        await run(noisy);
+        const [first] = await received(noisyTitle);
+        expect(first?.source).toBe(`workflow:${noisy}`);
+
+        await app.server.notifications.setMutes(owner.id, [{ source: `workflow:${noisy}`, kind: "*" }]);
+        const muted = await run(noisy);
+        // The run is not the thing that was muted: it finishes, and the step says it did its part.
+        expect(muted.state).toBe("done");
+        expect(muted.nodes.find((entry) => entry.nodeId === "n")?.state).toBe("done");
+        expect(await received(noisyTitle)).toHaveLength(1);
+
+        await run(quiet);
+        expect((await received(quietTitle)).map((row) => row.source)).toEqual([`workflow:${quiet}`]);
+    });
+});

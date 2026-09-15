@@ -36,10 +36,10 @@ import { computed, ref, useTemplateRef } from "vue";
  *
  * Every row carried `Note itself · workflow.notify` as its last line. That is the mute key of §9 —
  * the pair the settings dialog matches a rule against — and as a *label* it was a lie by the time it
- * shipped: since ADR 0053 nothing notifies on its own initiative, so the source is `shell` and the
- * kind is `workflow.notify` on very nearly every row there is. A line that says the same fourteen
- * characters under every notification is a line nobody reads and everybody has to look past. It is
- * gone; the mute key still lives in the settings dialog, which is where a person acts on it.
+ * shipped: since ADR 0053 nothing notifies on its own initiative, so the kind is `workflow.notify` on
+ * every row there is. A line that says the same fourteen characters under every notification is a
+ * line nobody reads and everybody has to look past. It is gone; the mute key — one per workflow since
+ * ADR 0167 — lives in the settings dialog, which is where a person acts on it.
  *
  * What is in its place is a **glyph**, and the glyph is the emitter's to choose (`appearance.ts`):
  * a lucide name and one of the eight palette colours, set on the workflow's Notify step or wired

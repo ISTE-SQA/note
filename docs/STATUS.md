@@ -2,6 +2,22 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, a notification comes from a workflow and is muted per workflow** (ADR 0167).
+
+- **Why:** the per-plugin switches in Settings → Notifications matched nothing. The runner emitted
+  through the route's user actor, whose source was always `shell`, so "Note itself" muted every
+  workflow and the plugin rows were dead. `POST /api/notifications` had no caller.
+- **Source** is `workflow:<id>` (`workflowNotificationSource` in `@note/protocol`); the runner passes
+  the run's workflow. A mute on it drops what that workflow sends; the run and step still finish.
+- **Removed:** `POST /api/notifications`, `notificationEmitRequestSchema`, the `notificationCreate`
+  catalogue/offline entries, `client.notify` in the plugin SDK, and the emit path's dedupe/actions.
+  Columns stay, unwritten.
+- **Settings** lists workflows (search by type, plus any that notified or are muted) with a switch
+  each. **Migration `0003`** deletes mute rows that are not a workflow's; old notifications keep `shell`.
+- **e2e:** `fixtures.ts` `notifyingWorkflow` writes a trigger→notify graph over the sync socket and
+  `runWorkflow` starts it. The two notification tests in `shell.spec.ts` use it, and the first now
+  mutes the workflow from the settings dialog.
+
 **2026-09-15, the workflow canvas no longer flashes errors or slides its switch on open.** The canvas
 mounted once the document arrived but before the catalogue did, so every card was planned against an
 empty catalogue and showed "No trigger called … is installed" / "There is no operation called …" for

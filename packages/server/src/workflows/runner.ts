@@ -535,7 +535,7 @@ export class WorkflowRunner {
                 case "ask":
                     return this.runAsk(node, inputs, context.answered);
                 case "notify":
-                    return await this.runNotify(node, inputs, context.run.userId);
+                    return await this.runNotify(node, inputs, context.run);
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -1110,7 +1110,11 @@ export class WorkflowRunner {
         };
     }
 
-    private async runNotify(node: PlannedNode, inputs: Record<string, unknown>, userId: string): Promise<NodeOutcome> {
+    private async runNotify(
+        node: PlannedNode,
+        inputs: Record<string, unknown>,
+        run: { userId: string; workflowId: string }
+    ): Promise<NodeOutcome> {
         const title = String(inputs.title ?? node.node.config.title ?? "Workflow");
         const body = inputs.body === undefined ? undefined : String(inputs.body);
         const containerId = typeof inputs.container === "string" ? inputs.container : null;
@@ -1119,17 +1123,17 @@ export class WorkflowRunner {
         // name the browser cannot resolve.
         const icon = typeof inputs.icon === "string" ? inputs.icon.trim().slice(0, 64) : "";
         const color = paletteColour(inputs.color);
-        await this.deps.notifications.emit(
-            { kind: "user", userId },
-            {
-                kind: "workflow.notify",
-                title: title.slice(0, 200),
-                ...(body && { body: body.slice(0, 2000) }),
-                ...(icon && { icon }),
-                ...(color && { color }),
-                containerId
-            }
-        );
+        // Sent as this workflow, so a mute on it silences this graph and no other (ADR 0167).
+        await this.deps.notifications.emit({
+            userId: run.userId,
+            workflowId: run.workflowId,
+            kind: "workflow.notify",
+            title: title.slice(0, 200),
+            ...(body && { body: body.slice(0, 2000) }),
+            ...(icon && { icon }),
+            ...(color && { color }),
+            containerId
+        });
         return { state: "done", summary: title.slice(0, 120), outputs: {}, risk: "write" };
     }
 

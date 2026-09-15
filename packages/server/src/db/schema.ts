@@ -828,7 +828,10 @@ export const notifications = pgTable(
         userId: uuid("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
-        /** Plugin id, or `shell` for the platform's own. With `kind`, the key a mute rule matches. */
+        /**
+         * `workflow:<id>` — the workflow that sent it (ADR 0167). With `kind`, the key a mute rule
+         * matches. Rows from before that say `shell` or a plugin id; nothing emits under either now.
+         */
         source: text("source").notNull(),
         kind: text("kind").notNull(),
         /**
@@ -871,8 +874,8 @@ export const notifications = pgTable(
 );
 
 /**
- * Per-plugin, per-kind mute (§9). `kind = '*'` mutes everything from that source, which is the coarse
- * switch the settings dialog offers first.
+ * Per-source, per-kind mute (§9). A source is one workflow (ADR 0167), and `kind = '*'` mutes
+ * everything it sends — the switch the settings dialog offers.
  *
  * A muted emission is dropped rather than stored-and-hidden: the emitter is told it was accepted, and
  * nothing accumulates for a user who has said they do not want it.

@@ -9,8 +9,6 @@ import type {
     ContainerText,
     CreateContainerRequest,
     MoveContainerRequest,
-    Notification,
-    NotificationEmitRequest,
     PluginIdentity,
     SecretValues,
     SetSecretsRequest,
@@ -442,41 +440,10 @@ export class PluginServiceClient {
         });
     }
 
-    // --- notifications (§9) -----------------------------------------------------------------------
-
-    /**
-     * Tells a user about something (Note.md §9). This is the only way a plugin reaches a person
-     * directly, and the platform bounds it: the container must be one this plugin owns the type of
-     * *and* one the recipient can read, so a notification can never carry more reach than the plugin
-     * already has.
-     *
-     * **Do not call this on the plugin's own initiative** (ADR 0053). Nothing in this product notifies
-     * because a plugin found its own work interesting; a notification is something the user asked a
-     * workflow to send. No first-party plugin calls this, and one that starts to is a bug — the reach
-     * is bounded, the decision to interrupt is not.
-     *
-     * Resolves to `undefined` when the recipient has muted this source or kind — which is a success,
-     * not a failure, and is deliberately indistinguishable from delivery apart from the return value.
-     *
-     * `dedupeKey` is what stops a poller from turning into a list: emitting the same key again updates
-     * the row the user has not read yet instead of adding a second one.
-     */
-    async notify(
-        request: NotificationEmitRequest & { userId: string; containerId: string },
-        signal?: AbortSignal
-    ): Promise<Notification | undefined> {
-        return this.request<Notification | undefined>("/api/notifications", {
-            method: "POST",
-            body: request,
-            // Retrying an emit without a dedup key would tell somebody the same thing twice, so only
-            // the deduplicated form is safe to repeat — and for that form the platform collapses the
-            // repeat itself.
-            idempotent: request.dedupeKey !== undefined,
-            signal
-        });
-    }
-
     // --- workflow triggers (§8.2, ADR 0037) -------------------------------------------------------
+    //
+    // There is no `notify` here (ADR 0167). A plugin that has something worth telling somebody fires a
+    // trigger, and the person decides with a workflow whether that is a notification.
 
     /**
      * Reports that one of this plugin's declared triggers has fired.

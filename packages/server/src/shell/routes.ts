@@ -2,13 +2,11 @@ import {
     apiErrorSchema,
     idSchema,
     notificationCountSchema,
-    notificationEmitRequestSchema,
     notificationListQuerySchema,
     notificationListResponseSchema,
     notificationMuteSchema,
     notificationMutesSchema,
     notificationReadRequestSchema,
-    notificationSchema,
     viewGroupCreateRequestSchema,
     viewGroupReorderRequestSchema,
     viewGroupSchema,
@@ -17,7 +15,6 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import type { NotificationActor } from "./notifications.js";
 
 const idParam = z.object({ id: idSchema });
 
@@ -26,8 +23,7 @@ const idParam = z.object({ id: idSchema });
  *
  * They share a file because they share a subject — the state of one person's shell — and neither is
  * big enough to be worth its own registration. Everything here is scoped to the caller's account,
- * which is why almost nothing in it consults `AclService`: the exception is emitting, where the
- * *recipient's* permission on a container is the whole question.
+ * which is why nothing in it consults `AclService`.
  */
 export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
     const routes = app.withTypeProvider<ZodTypeProvider>();
@@ -127,40 +123,8 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         async (request) => app.notifications.list(request.principal!.userId, request.query)
     );
 
-    /**
-     * The emit API of §9. `requireUserOrService`, because the intended caller is a plugin's backend
-     * with its own scoped token — and the two credentials mean very different things here, which is
-     * what {@link NotificationActor} carries into the service: a user may only notify itself, a
-     * service must name a container it owns and a recipient who can read it.
-     *
-     * A muted notification answers 204. The emitter is told the call succeeded, because it did; what
-     * somebody has chosen not to hear is not the emitter's business.
-     */
-    routes.post(
-        "/api/notifications",
-        {
-            preHandler: app.requireUserOrService,
-            config: { rateLimit: { max: 120, timeWindow: "1 minute" } },
-            schema: {
-                tags: ["shell"],
-                body: notificationEmitRequestSchema,
-                response: {
-                    201: notificationSchema,
-                    204: z.null(),
-                    400: apiErrorSchema,
-                    403: apiErrorSchema,
-                    404: apiErrorSchema
-                }
-            }
-        },
-        async (request, reply) => {
-            const actor: NotificationActor = request.service
-                ? { kind: "service", service: request.service }
-                : { kind: "user", userId: request.principal!.userId };
-            const notification = await app.notifications.emit(actor, request.body);
-            return notification ? reply.status(201).send(notification) : reply.status(204).send(null);
-        }
-    );
+    // No `POST` here (ADR 0167): a workflow's `notify` step is the only emitter and it calls the
+    // service in-process, so there is nothing for a plugin or a browser to reach.
 
     routes.post(
         "/api/notifications/read",

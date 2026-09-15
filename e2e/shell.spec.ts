@@ -6,8 +6,10 @@ import {
     adminPassword,
     createContainer,
     expandRow,
+    notifyingWorkflow,
     revealRow,
     resetLayout,
+    runWorkflow,
     setUpstreamSearch,
     waitUntilFindable,
     testsRoot,
@@ -1118,18 +1120,20 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("agent-composer").locator(".cm-content")).toBeFocused();
     });
 
-    test("delivers a plugin service's notification to the badge in under a second", async ({ page }) => {
-        const { api, token, userId } = admin;
+    test("delivers a workflow's notification to the badge, and mutes that workflow", async ({ page }) => {
+        const { api, token } = admin;
         const headers = { authorization: `Bearer ${token}` };
         await resetLayout(admin);
 
-        // A real service token for a real installed plugin, and a container of a type that plugin
-        // owns — which is the whole of what the platform checks before it will let one account's
-        // software address another account's attention (§9).
-        const issued = await api.post("/api/plugins/dev.note.document/token", { headers });
-        expect(issued.status()).toBe(201);
-        const serviceToken = ((await issued.json()) as { token: string }).token;
-        const target = await seed("document", `Notified ${Date.now()}`);
+        // A workflow's notify step is the only thing that can notify (ADR 0167), so that is what this
+        // drives: a manual trigger into one notify step carrying the emitter's own appearance
+        // (ADR 0099) — a name and a palette colour, both resolved in this browser, which is the only
+        // place either of them means anything.
+        const title = `Workflow notice ${Date.now()}`;
+        const workflowTitle = `Notifies ${Date.now()}`;
+        const workflowId = await notifyingWorkflow(admin, await testsRootId(admin), workflowTitle, [
+            { title, body: "Pushed over the socket", icon: "circle-alert", color: "red" }
+        ]);
 
         await signIn(page);
         await expect(page.getByTestId("rail-notifications")).toBeVisible();
@@ -1140,26 +1144,12 @@ test.describe("the shell", () => {
         // the connect is exactly what slips past the emit.
         await expect(page.getByTestId("rail-settings")).toHaveAttribute("aria-label", /— connected$/);
 
-        const title = `Service notice ${Date.now()}`;
-        const emitted = await api.post("/api/notifications", {
-            headers: { authorization: `Bearer ${serviceToken}` },
-            data: {
-                userId,
-                containerId: target.id,
-                kind: "e2e.notice",
-                title,
-                body: "Pushed over the socket",
-                // The emitter's own appearance (ADR 0099). A name and a palette colour, both resolved
-                // in this browser — which is the only place either of them means anything.
-                icon: "circle-alert",
-                color: "red"
-            }
-        });
-        expect(emitted.status(), "the service may notify a user who can read its container").toBe(201);
+        await runWorkflow(admin, workflowId);
 
-        // The stopwatch. Nothing polls: the badge is painted by a `notify` frame on the socket that is
-        // already open, so a second is a generous bound rather than a tight one.
-        await expect(page.getByTestId("rail-unread-badge")).toBeVisible({ timeout: 1000 });
+        // Nothing polls and nothing reloads: the badge is painted by a `notify` frame on the socket
+        // that is already open. The bound is the run's, not the socket's — a run is queued background
+        // work, and the frame follows the step within milliseconds of it finishing.
+        await expect(page.getByTestId("rail-unread-badge")).toBeVisible({ timeout: 15_000 });
 
         await page.getByTestId("rail-notifications").click();
         const notice = page.getByTestId("notification-row").filter({ hasText: title });
@@ -1188,31 +1178,55 @@ test.describe("the shell", () => {
         expect(tint).not.toBe(await notice.getByTestId("notification-open").evaluate((e) => getComputedStyle(e).color));
 
         // The mute key used to be the line under every title. It is the settings dialog's business now.
-        await expect(notice).not.toContainText("e2e.notice");
+        await expect(notice).not.toContainText("workflow.notify");
 
         await page.getByTestId("notification-mark-all").click();
         await expect(page.getByTestId("rail-unread-badge")).toHaveCount(0);
+        await page.keyboard.press("Escape");
 
-        // Emitting the same thing again with a dedup key must not grow the list, which is the half of
-        // §9 that keeps a five-minute mail poll from becoming a hundred lines by lunchtime. The text
-        // is stamped per run: this account's inbox survives between runs, and an assertion that
-        // counted rows called "Repeated" would count the previous run's too.
-        const repeated = `Repeated ${Date.now()}`;
-        for (const suffix of ["once", "twice"]) {
-            const response = await api.post("/api/notifications", {
-                headers: { authorization: `Bearer ${serviceToken}` },
-                data: {
-                    userId,
-                    containerId: target.id,
-                    kind: "e2e.repeat",
-                    title: `${repeated} ${suffix}`,
-                    dedupeKey: `${target.id}:e2e`
-                }
-            });
-            expect(response.status()).toBe(201);
+        /*
+         * Muting it, by name, from the settings dialog (ADR 0167) — the switch that used to exist per
+         * plugin and match nothing. The row is found by the workflow's id rather than by its title:
+         * this account keeps its workflows between runs, and several of them are called "Notifies …".
+         */
+        await page.getByTestId("rail-settings").click();
+        await page.getByRole("dialog").getByRole("button", { name: "Notifications", exact: true }).click();
+        const row = page.locator(`[data-testid="notification-mute-workflow"][data-workflow="${workflowId}"]`);
+        await expect(row).toContainText(workflowTitle);
+        const toggle = row.getByRole("switch");
+        await expect(toggle).toHaveAttribute("data-state", "unchecked");
+        const saved = page.waitForResponse(
+            (response) => response.url().endsWith("/api/notifications/mutes") && response.request().method() === "PUT"
+        );
+        await toggle.click();
+        expect((await saved).status()).toBe(200);
+        await expect(toggle).toHaveAttribute("data-state", "checked");
+
+        try {
+            // Run it again. The run finishes — a mute is not a failure — and nothing new arrives.
+            await runWorkflow(admin, workflowId);
+            await expect
+                .poll(
+                    async () => {
+                        const response = await api.get(`/api/workflows/${workflowId}/runs`, { headers });
+                        const { runs } = (await response.json()) as { runs: { state: string }[] };
+                        return runs.map((entry) => entry.state);
+                    },
+                    { timeout: 15_000 }
+                )
+                .toEqual(["done", "done"]);
+            const listed = await api.get("/api/notifications?limit=100", { headers });
+            const { items } = (await listed.json()) as { items: { title: string }[] };
+            expect(items.filter((item) => item.title === title)).toHaveLength(1);
+        } finally {
+            // This account's mutes outlive the run, and a later spec may reuse a workflow id's source
+            // no more than it reuses the id — but a mute list that only grows is junk all the same.
+            const mutes = await api.get("/api/notifications/mutes", { headers });
+            const kept = ((await mutes.json()) as { source: string; kind: string }[]).filter(
+                (mute) => mute.source !== `workflow:${workflowId}`
+            );
+            await api.put("/api/notifications/mutes", { headers, data: { mutes: kept } });
         }
-        await expect(page.getByTestId("notification-row").filter({ hasText: repeated })).toHaveCount(1);
-        await expect(page.getByTestId("notification-row").filter({ hasText: `${repeated} twice` })).toBeVisible();
     });
 
     /**
@@ -1226,7 +1240,7 @@ test.describe("the shell", () => {
      * the tests above left behind stop accumulating.
      */
     test("pages the centre by scrolling, and clears it in one gesture", async ({ page }) => {
-        const { api, token, userId } = admin;
+        const { api, token } = admin;
         const headers = { authorization: `Bearer ${token}` };
         await resetLayout(admin);
 
@@ -1235,17 +1249,24 @@ test.describe("the shell", () => {
         // above add to them, so a count is only an assertion about paging if the list is known.
         expect((await api.delete("/api/notifications", { headers })).status()).toBe(200);
 
-        // Two pages' worth, and a bit. A user token may notify itself with no container at all (§9),
-        // which is the cheapest way to fill a list this test only means to scroll.
+        // Two pages' worth, and a bit: one workflow with that many notify steps, run once. A notify
+        // step is the only thing that can make a notification (ADR 0167), so this is also the cheapest.
         const run = Date.now();
         const total = 45;
-        for (let index = 0; index < total; index += 1) {
-            const response = await api.post("/api/notifications", {
-                headers,
-                data: { userId, kind: "e2e.paging", title: `Paged ${run} #${String(index).padStart(2, "0")}` }
-            });
-            expect(response.status()).toBe(201);
-        }
+        const steps = Array.from({ length: total }, (_, index) => ({
+            title: `Paged ${run} #${String(index).padStart(2, "0")}`
+        }));
+        await runWorkflow(admin, await notifyingWorkflow(admin, await testsRootId(admin), `Pages ${run}`, steps));
+        await expect
+            .poll(
+                async () => {
+                    const response = await api.get("/api/notifications?limit=100", { headers });
+                    const { items } = (await response.json()) as { items: { title: string }[] };
+                    return items.filter((item) => item.title.startsWith(`Paged ${run} `)).length;
+                },
+                { timeout: 30_000 }
+            )
+            .toBe(total);
 
         await signIn(page);
         await page.getByTestId("rail-notifications").click();

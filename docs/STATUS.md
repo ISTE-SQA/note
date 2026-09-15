@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15 (last), cluster6 on `v1.0.6`, and desktop 1.0.10 published.**
+
+`v1.0.6` is `2abb2fd4` (the server image's revision label) — every 2026-09-15 entry below. The tag and
+images already existed; this checkout's two unpushed commits (the v1.0.5 status entry and
+`desktop: 1.0.9`) were merged with `origin/main` first, the only conflict being this file. Applied by
+digest (`image_tag = "v1.0.6"` in `terraform.tfvars`): 12 Deployments rolled, the five Jobs ran as
+`*-v1-0-6` and completed, nothing destroyed, no gateway/certificate/route/namespace/StatefulSet/Postgres
+change in the plan. The render Deployment now carries `RENDER_SHELL_ORIGIN` (ADR 0161). `/api/health`
+answers 200 through the name. **Not verified:** that migrations `0001`–`0003` actually reached the
+database — the job printed `Migrations applied.`, which is also what it prints when it skips (§5 of
+CLAUDE.md), and a `psql` read was not permitted this session. `/api/storage` answering is the cheap check.
+
+**Desktop win-x64 1.0.10**, not 1.0.9: the published 1.0.9 was built from `v1.0.5`, and `origin/main`'s
+own `desktop: 1.0.9` bump (several windows, tray, storage breakdown) had never been published, so only
+a higher version reaches installed apps. Built with `--server https://note.cluster6.internal`; the dry
+run picked exactly `Note Setup 1.0.10.exe`; the feed says `version: 1.0.10` with `sha512` and size
+equal to the build; the installer downloaded through the name is byte-identical (130,830,669 bytes).
+The feed and download need a signed-in caller. The `releases:write` token was minted for a day and
+revoked (204).
+
 **2026-09-15, a notification comes from a workflow and is muted per workflow** (ADR 0167).
 
 - **Why:** the per-plugin switches in Settings → Notifications matched nothing. The runner emitted
@@ -167,6 +187,36 @@ agent.** Not deployed, no tag.
 Run: the touched unit/integration suites and the changed document e2e tests (4 passed). The full
 `npm run check` was not run this session.
 
+**2026-09-14, cluster6 on `v1.0.5`, one chat model, and desktop 1.0.9 published.**
+
+`v1.0.5` is `f8b8f5af` (the server image's `org.opencontainers.image.revision` label) — the entries
+below from the evening of 2026-09-13. Deployed by digest to `https://note.cluster6.internal`: 12
+Deployments rolled, the five bootstrap Jobs ran as `*-v1-0-5` and completed, nothing destroyed, and the
+plan was refused in advance if it touched the gateway, certificate, routes, namespace, StatefulSets or
+Postgres. `/api/health` answers 200. The apply first had to wait for the user: the cluster6
+kubeconfig signs in through Keycloak (`kubectl-oidc_login`), its token had expired, and the browser
+sign-in is something only the user can do (`! kubectl --context cluster6 get ns`).
+
+**The chat offers one model, `qwen-38-27B`**, because the user wanted only Qwen 3.8. With `llm_models`
+empty the server lists whatever the LiteLLM key is scoped to, which was 28 models. Set in
+`terraform.tfvars` (`llm_model` and `llm_models` both `qwen-38-27B`; the default used to be
+`qwen-35-122B`). Verified: the server pod has `LLM_PROVIDER=litellm`, `LLM_MODEL` and `LLM_MODELS`
+both `qwen-38-27B`, and `GET /api/agent/models` answers exactly
+`[{"id":"qwen-38-27B","isDefault":true}]`. The plan's env diff showed `LLM_PROVIDER -> LLM_MODELS`,
+which is Terraform comparing the env list by position, not a rename — `LLM_PROVIDER` is still set. The
+key still reaches all 28; this narrows what the instance offers. Before choosing it, one tool call was
+tried against LiteLLM directly: `qwen-38-27B` answered with a well-formed `get_weather` call
+(`finish_reason: tool_calls`). Multi-round tool use was not measured, and what an existing chat that
+used another model does now was not checked.
+
+**Desktop win-x64 1.0.9**, because `v1.0.5` changes the main process (`main.ts`, `origin.ts` and the
+local copy under `store/`, including a new `permission-refresh.ts`): `desktop: 1.0.9`, built with
+`--server https://note.cluster6.internal` and published. The dry run picked exactly
+`Note Setup 1.0.9.exe`, the feed's `sha512` and size equal the build, the installer downloaded through
+the name is byte-identical (130,741,458 bytes), and the feed's version line reads `version: 1.0.9` —
+checked a second time as plain text, because the publish check's regex wrongly reported `false`. The
+`releases:write` token was minted for a day and revoked.
+
 **2026-09-13 (evening), search ranks names first, and a sweep for the PDF-embed family of bugs.** Not
 deployed, and no desktop version bumped.
 
@@ -201,7 +251,7 @@ cold load during a blip showed the sign-in page and a socket reconnecting on a d
 load asks again for 30 seconds and the socket schedules a reconnection. `packages/ui`'s reveal test
 type error is fixed. Not released or deployed: no tag, no desktop version bump.
 
-**2026-09-13 (last), cluster6 on `v1.0.4`.**
+**2026-09-13, cluster6 on `v1.0.4`.**
 
 `v1.0.4` is `4ea29570` (the server image's `org.opencontainers.image.revision` label): the mail,
 RocketChat and schema-form commits below. Deployed by digest to `https://note.cluster6.internal`: 12

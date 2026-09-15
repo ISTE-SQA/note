@@ -157,6 +157,12 @@ test.describe("what somebody shared with me", () => {
         // Onto the empty space at the bottom of the files tree, which *is* the top level (§6.2) —
         // the middle of that element is very likely a row, and dropping on a row means that row.
         const tree = page.getByTestId("container-tree");
+        // The tree has loaded this account's own root before anything is dropped on it: until then
+        // `homeContainer` is undefined, the drop handler has nowhere to file a link and ignores the
+        // drop, and the tree stays empty. Under the whole suite's load the drag used to win that race.
+        // A row or the empty-level line is drawn only once `topLevelPending` is false, which needs
+        // the root.
+        await expect(tree.getByRole("treeitem").first().or(tree.getByText("Nothing here yet"))).toBeVisible();
         const box = (await tree.boundingBox())!;
         await header(section, folderTitle).dragTo(tree, {
             targetPosition: { x: 20, y: box.height - 12 }
@@ -229,7 +235,10 @@ test.describe("what somebody shared with me", () => {
         await header(section, pageTitle).click();
 
         await expect(page.getByTestId("embed-denied")).toContainText("This is not shared with you");
-        await expect(page.getByTestId("reference-denied")).toBeVisible();
+        // A page draws a `{mode=link}` reference as a link rather than the shell's badge since ADR 0159
+        // (`plugins/document/src/lib/references.ts`), and one it may not follow says so in place of a
+        // title.
+        await expect(page.getByTestId("document-reference-link")).toHaveText("a container you cannot open");
         // The title is what must not be anywhere on screen, in either placeholder. `getByText`
         // rather than a look at `body.innerText`: both placeholders are inside shadow roots, which a
         // text search over the document cannot see into and would therefore always pass.

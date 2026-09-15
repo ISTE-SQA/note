@@ -97,6 +97,16 @@ const picking: ContainerPicking = {
 };
 
 const templates = ref<WorkflowNodeTemplate[]>([]);
+/**
+ * Whether this workflow's catalogue has come back — or failed to, which is also an answer.
+ *
+ * The canvas waits for it as well as for the document. Every box's ports, label and problems are
+ * worked out *against the catalogue*, and before it arrives that list is empty: a trigger is "not
+ * installed", an operation is "not on this instance", and a wire from `hits` is from "an output that
+ * no longer exists". Mounted first, every card flashed those sentences in red for the length of one
+ * request, on every open — and vue-flow was handed wires to handles the boxes had not drawn yet.
+ */
+const catalogueLoaded = ref(false);
 const models = ref<AgentModel[]>([]);
 /**
  * The instance's container types. Three readers: the guided create form, the icon on a container
@@ -238,15 +248,22 @@ onNodesInitialized(() => {
 // --- what the server has to tell us ---------------------------------------------------------------
 
 async function loadCatalogue(): Promise<void> {
+    const asked = containerId.value;
     try {
         const answer = await props.ctx.core.request<WorkflowCatalogue>(
-            `/api/workflows/${encodeURIComponent(containerId.value)}/catalogue`
+            `/api/workflows/${encodeURIComponent(asked)}/catalogue`
         );
         templates.value = answer.templates;
         models.value = answer.models;
         containerTypes.value = answer.containerTypes;
     } catch (error) {
         props.ctx.log.warn("could not load the workflow catalogue", { error: describe(error) });
+    } finally {
+        // A failed catalogue still lets the canvas mount: its red lines are then the truth about what
+        // this canvas can know, where waiting would be a blank pane for ever.
+        if (containerId.value === asked) {
+            catalogueLoaded.value = true;
+        }
     }
 }
 
@@ -271,6 +288,7 @@ watch(
         selectedNodeId.value = undefined;
         selectedRunId.value = undefined;
         framed.value = false;
+        catalogueLoaded.value = false;
         void loadCatalogue();
         void loadRuns();
     },
@@ -954,7 +972,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 the initial props a complete graph, which is the case the library is built for.
             -->
             <VueFlow
-                v-if="graph.loaded.value"
+                v-if="graph.loaded.value && catalogueLoaded"
                 :id="`workflow-${containerId}`"
                 :nodes="nodes"
                 :edges="edges"
@@ -1016,7 +1034,14 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
             <div
                 class="border-border bg-card/95 absolute top-2 left-2 flex items-center gap-3 rounded-lg border px-3 py-1.5 shadow-sm backdrop-blur"
             >
-                <div class="flex items-center gap-2">
+                <!--
+                    Not drawn until the document has arrived. Before that the graph is the empty
+                    placeholder, which is *off* — so a workflow that is on opened as Off and then slid
+                    its switch across, on every open and every switch between workflows, which reads as
+                    the canvas having just turned it on. A blank of the same size keeps the toolbar
+                    from moving when the real one appears.
+                -->
+                <div v-if="graph.loaded.value" class="flex items-center gap-2">
                     <Switch
                         id="workflow-enabled"
                         :model-value="graph.graph.value.enabled"
@@ -1028,6 +1053,10 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     <Label for="workflow-enabled" class="text-sm">
                         {{ graph.graph.value.enabled ? "On" : "Off" }}
                     </Label>
+                </div>
+                <div v-else class="flex items-center gap-2" aria-hidden="true">
+                    <span class="bg-input/60 inline-block h-[1.15rem] w-8 rounded-full" />
+                    <span class="invisible text-sm">Off</span>
                 </div>
 
                 <span class="bg-border h-4 w-px" />

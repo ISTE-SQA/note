@@ -40,15 +40,36 @@ export const desktopBridge = (): Bridge | undefined => (globalThis as { note?: B
 
 export const desktopUpdate: Ref<UpdateState | undefined> = ref(undefined);
 
-/** Follows the updater while a view is showing it; returns the unsubscribe. */
-export function refreshDesktopUpdate(): () => void {
+/**
+ * States in which asking again would say nothing new or undo something: a check or a download already
+ * under way, or an update already on disk waiting for the next close.
+ */
+const settled = new Set<UpdateState["state"]>(["checking", "available", "downloading", "ready"]);
+
+/**
+ * Follows the updater while a view is showing it; returns the unsubscribe.
+ *
+ * **With `check`, looking is also asking.** The app checks on its own 45 seconds after launch and then
+ * every six hours (`packages/desktop/src/updater.ts`), so a release published in between was listed
+ * under Downloads while the panel above it still said "Up to date" — and the only way to reconcile the
+ * two was a button. Opening the panel is the moment somebody wants the answer to be current, and a check
+ * is one small request for the channel file; so it is made then, unless the state is one a check would
+ * only repeat or disturb. Done from the shell rather than the main process because the shell is the
+ * half that reaches every installed copy on a reload.
+ */
+export function refreshDesktopUpdate(options: { check?: boolean } = {}): () => void {
     const bridge = desktopBridge();
     if (bridge?.desktop !== true || typeof bridge.update !== "function") {
         return () => {};
     }
-    void bridge
-        .update()
-        .then((state) => (desktopUpdate.value = state))
+    const update = bridge.update;
+    void update()
+        .then(async (state) => {
+            desktopUpdate.value = state;
+            if (options.check && !settled.has(state.state)) {
+                desktopUpdate.value = await update({ action: "check" });
+            }
+        })
         .catch((error: unknown) => logger.warn("could not read the update state", error));
     return bridge.onUpdateChanged?.((state) => (desktopUpdate.value = state)) ?? (() => {});
 }

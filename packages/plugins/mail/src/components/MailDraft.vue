@@ -35,8 +35,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * all work here exactly as they do on a page, because they are the editor's and not the document
  * plugin's (`editor/containers.ts`).
  *
- * **What a mail cannot carry is exported rather than dropped.** An embed is not text; on the way out
- * the platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
+ * **What a mail can show is written in; what it cannot is exported rather than dropped.** A table is a
+ * `<table>` and a picture an `<img>`, so those types write themselves into the HTML body where they
+ * stood, and nothing is rendered for them (ADR 0162). Any other embed is not text; on the way out the
+ * platform exports it (D13) and it is attached, leaving nothing in the body. What comes out is
  * the record of what was sent — and it is the container type's own best answer rather than a picture,
  * because this composer accepts every MIME type: an event leaves as an appointment, a file as itself,
  * a page as a print. The ⋯ menu on any card overrides that per embed, while it is still a draft.
@@ -89,6 +91,8 @@ const props = defineProps<{
 const emit = defineEmits<{ sent: []; discarded: [] }>();
 
 const handle = shallowRef<DocumentHandle>();
+/** Stops listening to the body for edits to save to the server (ADR 0164). */
+let stopWatching: (() => void) | undefined;
 
 /** Bumped to remount the editor when the text is changed underneath it; see {@link accept}. */
 const editorKey = ref(0);
@@ -150,6 +154,14 @@ watch(
         const opened = await props.ctx.document(id);
         await opened.ready;
         handle.value = opened;
+        stopWatching?.();
+        // An edit made here is what the server's copy has to catch up with. One that arrived from
+        // elsewhere came from a copy that already has it.
+        stopWatching = opened.doc.subscribe((batch: { by: string }) => {
+            if (batch.by === "local") {
+                schedulePush();
+            }
+        });
         if (props.autofocus) {
             // After the `v-if` above has actually built the editor: the exposed `focus` is
             // CodeMirror's, and there is no view to give the caret to until it exists.
@@ -163,16 +175,20 @@ watch(
 // --- the headers, which are configuration and are written as they are typed ------------------------
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+let headersPending = false;
 
 function scheduleHeaders(): void {
     if (!canEdit.value) {
         return;
     }
     clearTimeout(timer);
+    headersPending = true;
     timer = setTimeout(() => void writeHeaders(), 500);
+    schedulePush();
 }
 
 async function writeHeaders(): Promise<void> {
+    headersPending = false;
     fields.value = {
         ...fields.value,
         to: parseAddresses(toField.value),
@@ -180,11 +196,14 @@ async function writeHeaders(): Promise<void> {
         subject: subjectField.value
     };
     try {
+        // Merged into what is stored rather than written over it: the service keeps where the server's
+        // copy of this draft is on the same config (ADR 0164), and these fields know nothing about it.
+        const stored = await props.ctx.containers.get(props.draft.id).catch(() => props.draft);
         await props.ctx.containers.update(props.draft.id, {
             // The subject is the container's title as well: it is what the tree, the folder listing
             // and search all show, and a draft called "Untitled" among five replies is unfindable.
             title: subjectField.value.trim() || "Draft",
-            config: draftConfig(fields.value)
+            config: { ...(stored.config ?? {}), ...draftConfig(fields.value) }
         });
     } catch (error) {
         props.ctx.log.warn("could not save the draft's headers", { error: String(error) });
@@ -193,10 +212,52 @@ async function writeHeaders(): Promise<void> {
 
 props.ctx.onDispose(() => {
     clearTimeout(timer);
+    clearTimeout(pushTimer);
+    stopWatching?.();
     if (canEdit.value) {
-        void writeHeaders();
+        // The headers first, then the server's copy with them in it.
+        void writeHeaders().then(() => (dirty ? push() : undefined));
     }
 });
+
+// --- the server's copy, which every other mail client shows (ADR 0164) ------------------------------
+
+let pushTimer: ReturnType<typeof setTimeout> | undefined;
+let dirty = false;
+
+/** A few seconds after the typing stops: a save per keystroke would be an upload per keystroke. */
+function schedulePush(): void {
+    if (!canEdit.value) {
+        return;
+    }
+    dirty = true;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => void push(), 3000);
+}
+
+async function push(): Promise<void> {
+    if (!dirty || sending.value) {
+        return;
+    }
+    dirty = false;
+    if (headersPending) {
+        clearTimeout(timer);
+        await writeHeaders();
+    }
+    try {
+        const account = await ancestorOfType(props.ctx, props.draft, "mail-account");
+        if (account) {
+            await props.ctx.rpc({
+                containerId: account.id,
+                action: "saveDraft",
+                payload: { draftId: props.draft.id, markdown: body() }
+            });
+        }
+    } catch (error) {
+        // The draft is safe here either way; what is missing is the copy other clients show.
+        props.ctx.log.warn("could not save the draft to the server", { error: String(error) });
+    }
+}
 
 // --- sending ---------------------------------------------------------------------------------------
 
@@ -281,13 +342,17 @@ async function send(): Promise<void> {
         // where it belongs and, more to the point, a container this plugin's service may read: the
         // send handler is given ids and fetches the bytes server-side rather than making this browser
         // upload a forwarded attachment twice (ADR 0010).
+        // A table or a picture is written into the body where it stands, which needs no export at all;
+        // everything else is exported and attached (ADR 0162).
         const outbound = await exportEmbeds(props.ctx, markdown, {
             storeIn: props.draft.id,
             accepts: ACCEPTS,
             asFiles: true,
+            inline: true,
             onProgress: (label) => (progress.value = `Preparing ${label}…`)
         });
-        progress.value = outbound.attachments.length > 0 ? "Sending with attachments…" : "Sending…";
+        const attached = outbound.attachments.filter((attachment) => !attachment.cid);
+        progress.value = attached.length > 0 ? "Sending with attachments…" : "Sending…";
 
         await props.ctx.rpc({
             containerId: account.id,
@@ -297,10 +362,11 @@ async function send(): Promise<void> {
                 cc: parseAddresses(ccField.value),
                 subject: subjectField.value,
                 markdown: outbound.text,
-                attachmentIds: [
-                    ...fields.value.attachmentIds,
-                    ...outbound.attachments.map((attachment) => attachment.containerId)
-                ],
+                html: outbound.html,
+                attachmentIds: [...fields.value.attachmentIds, ...attached.map((attachment) => attachment.containerId)],
+                inline: outbound.attachments.flatMap((attachment) =>
+                    attachment.cid ? [{ id: attachment.containerId, cid: attachment.cid }] : []
+                ),
                 // A forward starts a conversation with somebody who was not in this one, so it carries
                 // no threading headers; a reply carries the id of what it answers so their client
                 // groups it.

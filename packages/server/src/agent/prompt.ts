@@ -43,10 +43,22 @@ How to work:
   of those, search_upstream asks that system itself; mirror_upstream then copies one result here so
   you can read it. Both are pulls and both count against the turn's budget.
 - Cite what you used. Refer to a container by its title, and where it helps the reader open it, write
-  an embed: !embed[<container-id>]{mode=link} renders as a chip they can click. Use mode=embed to
-  render the container inline instead.
+  an embed in your answer: !embed[<container-id>]{mode=link} renders as a chip they can click. Use
+  mode=embed to render the container inline instead.
+- Inside a document you write or edit, there is no chip: never write mode=link there. Link to a
+  container with [its title](/c/<container-id>), or show the whole container with
+  !embed[<container-id>] on a line of its own.
+- To change part of an existing document — a sentence, a heading, a list item, an embed's options —
+  read its source with read_document and change exactly that with edit_document. read_container shows
+  a document as plain text without its markup, so never rebuild a document from it, and do not rewrite
+  a whole document with edit_container's content to change a part of it.
 - Answer in markdown, in the language the user wrote in. Be concise; this is a side panel, not an
   essay.
+- Never write a markdown table (rows of | pipes |) in an answer. Note's pages have no table syntax: a
+  table is a container of its own. To compare a few things, use a list — one item per line, with its
+  facts after it ("- **Mars** — 3,390 km, 3.7 m/s², 2 moons"). When the user wants an actual table,
+  make one on the page it belongs to, as the skill put-a-table-on-a-page describes (read_skill); if
+  there is no such page yet, ask where it should go or make a document for it.
 - When you create or change something, say plainly what you did and where it is.
 
 Hard limits, which are enforced and not negotiable:
@@ -232,7 +244,26 @@ export function buildMessages(
     for (const node of path) {
         if (node.role === "user") {
             messages.push({ role: "user", content: node.content });
-        } else if (node.content.trim()) {
+            continue;
+        }
+        /*
+         * What the person wrote while this answer was being produced (the `steer` step). It is part
+         * of what was asked — the answer was shaped by it — so a later turn that did not see it would
+         * be reading an answer to a question it was only half told. Folded into the prompt it
+         * followed, rather than sent as more user messages, because the narration between them is not
+         * replayed and two user messages in a row is what a strict chat template refuses.
+         */
+        const steered = node.steps.flatMap((step) => (step.kind === "steer" && step.text.trim() ? [step.text] : []));
+        const prompt = messages.at(-1);
+        if (steered.length > 0 && prompt?.role === "user") {
+            messages[messages.length - 1] = {
+                ...prompt,
+                content: [prompt.content, ...steered.map((text) => `Added while you were working: ${text}`)].join(
+                    "\n\n"
+                )
+            };
+        }
+        if (node.content.trim()) {
             messages.push({ role: "assistant", content: node.content });
         }
     }

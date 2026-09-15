@@ -2,6 +2,8 @@
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
 import { parseBibtex } from "../lib/bibtex";
+import { carriesFiles } from "../lib/files";
+import { importBibtexFiles, isBibtexFile } from "../lib/import";
 import { fromBibtex, type SourceFields } from "../lib/model";
 import type { ContainerContext } from "@note/plugin-api";
 import { cn } from "@note/ui/lib/utils";
@@ -46,8 +48,18 @@ const props = defineProps<{
      * record. Absent means this box fills the container it is drawn in, which is what a source does.
      */
     createIn?: string;
+    /**
+     * Whether the box can be put away — an X in its corner, and Escape. A host that shows the box
+     * because there is nothing else to do yet (an empty source) leaves it off: closing the only way in
+     * would leave a blank page.
+     */
+    closable?: boolean;
 }>();
-const emit = defineEmits<{ applied: [source: SourceFields, title: string]; created: [ids: string[]] }>();
+const emit = defineEmits<{
+    applied: [source: SourceFields, title: string];
+    created: [ids: string[]];
+    close: [];
+}>();
 
 const query = ref("");
 const state = ref<"idle" | "looking" | "failed">("idle");
@@ -271,6 +283,86 @@ function onKeydown(event: KeyboardEvent): void {
     }
 }
 
+function onEscape(event: KeyboardEvent): void {
+    if (props.closable) {
+        event.preventDefault();
+        event.stopPropagation();
+        emit("close");
+    }
+}
+
+// --- a .bib file from the desktop -----------------------------------------------------------------
+
+const dropping = ref(false);
+
+function onDragOver(event: DragEvent): void {
+    if (busy.value || !carriesFiles(event.dataTransfer)) {
+        return;
+    }
+    // Both, and in this order, for the reason `LiteratureView` gives. Stopped as well, so that the
+    // library around the box does not draw its own outline over the one this box draws.
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer!.dropEffect = "copy";
+    dropping.value = true;
+}
+
+function onDragLeave(event: DragEvent): void {
+    // Moving onto the textarea inside is a `dragleave` too; only leaving the box ends the highlight.
+    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+        dropping.value = false;
+    }
+}
+
+/**
+ * A `.bib` dropped on the box.
+ *
+ * **In a library** every entry becomes a source here, skipping the ones already on the shelf — the
+ * same path a drop on the library itself takes (`lib/import.ts`). **On a source** it is a paste: the
+ * text goes through {@link run}, which fills this record with the first entry and puts the rest beside
+ * it. A drop with no `.bib` in it on a source is left to bubble, because the page around the box
+ * attaches PDFs and the box is part of the page.
+ */
+async function onDrop(event: DragEvent): Promise<void> {
+    dropping.value = false;
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (busy.value || files.length === 0) {
+        return;
+    }
+    if (!props.createIn && !files.some(isBibtexFile)) {
+        return;
+    }
+    // Stopped, not only prevented: the page underneath would otherwise attach the file as well, and
+    // without `preventDefault` the browser opens the dropped file in place of the application.
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (props.createIn) {
+        state.value = "looking";
+        message.value = "";
+        try {
+            const ids = await importBibtexFiles(props.ctx, files, props.createIn);
+            if (ids.length > 0) {
+                emit("created", ids);
+            }
+        } finally {
+            state.value = "idle";
+        }
+        return;
+    }
+
+    const ignored = files.filter((file) => !isBibtexFile(file));
+    if (ignored.length > 0) {
+        props.ctx.ui.toast("Only .bib files can be imported here", {
+            kind: "warning",
+            description: ignored.map((file) => file.name).join(", ")
+        });
+    }
+    const texts = await Promise.all(files.filter(isBibtexFile).map((file) => file.text()));
+    query.value = texts.join("\n\n");
+    await run();
+}
+
 /** Sample text under the box, so nobody has to guess what it accepts. */
 const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · PMID:31452104 · 978-0-201-13447-6 · a link · a title";
 
@@ -295,13 +387,47 @@ defineExpose({
             cn(
                 'flex max-w-[52rem] flex-col gap-1.5 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_55%,transparent)]',
                 dense ? 'px-2.5 py-2' : 'p-3',
+                dropping && 'outline-2 outline-offset-2 outline-primary outline-dashed',
                 props.class
             )
         "
+        data-slot="import-box"
+        :data-dropping="dropping || undefined"
+        @keydown.esc="onEscape"
+        @dragover="onDragOver"
+        @dragleave="onDragLeave"
+        @drop="onDrop"
     >
-        <label class="text-[0.75rem] font-medium text-muted-foreground" :for="`import-${ctx.containerId}`">
-            Paste a DOI, an arXiv id, an ISBN, a link or BibTeX — or type a title
-        </label>
+        <div class="flex items-center gap-2">
+            <label
+                class="min-w-0 flex-1 text-[0.75rem] font-medium text-muted-foreground"
+                :for="`import-${ctx.containerId}`"
+            >
+                Paste a DOI, an arXiv id, an ISBN, a link or BibTeX — or type a title, or drop a .bib file
+            </label>
+            <!-- `-my-1`: an icon button is taller than the line of text it sits on, and the box should
+                 not grow by the difference. -->
+            <Button
+                v-if="closable"
+                variant="ghost"
+                size="icon-sm"
+                class="-my-1 -mr-1 size-6 flex-none text-muted-foreground"
+                type="button"
+                aria-label="Close"
+                data-tip="Close"
+                @click="emit('close')"
+            >
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                    <path
+                        d="M18 6 6 18M6 6l12 12"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                    />
+                </svg>
+            </Button>
+        </div>
         <div class="flex items-start gap-2">
             <Textarea
                 :id="`import-${ctx.containerId}`"
@@ -340,6 +466,9 @@ defineExpose({
         <!-- The citation is already on screen by now; this says the paper is still coming. -->
         <p v-else-if="attaching" class="text-[0.75rem] text-muted-foreground" data-testid="import-fetching">
             Fetching the PDF…
+        </p>
+        <p v-else-if="dropping" class="text-[0.75rem] text-muted-foreground">
+            Drop a .bib file to import every entry in it
         </p>
         <p v-else class="text-[0.75rem] text-muted-foreground">{{ examples }}</p>
     </section>

@@ -68,6 +68,23 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
         kind: z.literal("said"),
         text: z.string().max(200_000).default("")
     }),
+    /**
+     * Something the person wrote **while the turn was running** — steering, not a new prompt.
+     *
+     * A turn that takes a dozen rounds is one somebody watches, and watching it go the wrong way with
+     * no way to say so except Stop throws away every round that was right. So the composer stays open
+     * while a turn runs, and what is sent is queued on the turn and handed to the model at its next
+     * round boundary, as a user message in the place it arrived. It is a row of the rail rather than a
+     * node of the tree because that is what it is: part of this turn, said in the middle of it.
+     *
+     * `id` is the client's, and is also what the prompt's node is called if the turn ends before the
+     * message is read — it then becomes the next turn rather than being lost (`turns.ts`).
+     */
+    z.object({
+        kind: z.literal("steer"),
+        id: idSchema,
+        text: z.string().max(100_000).default("")
+    }),
     z.object({
         kind: z.literal("tool"),
         /** Correlates the `running` event with the `done` one. */
@@ -326,6 +343,29 @@ export const clientAgentAbortSchema = z.object({
     type: z.literal("agentAbort"),
     chatId: idSchema
 });
+
+/**
+ * A message written while a turn is running: steering (see the `steer` step).
+ *
+ * Shaped like {@link clientAgentSendSchema} on purpose. The turn it was meant for can settle between
+ * the person pressing Enter and the frame arriving, and then what they wrote is simply the next
+ * prompt — so the frame carries what a send needs: the node id it would be stored under and the node
+ * it follows. The server picks which of the two it is; the client cannot know.
+ */
+export const clientAgentSteerSchema = z.object({
+    channel: z.literal("agent"),
+    type: z.literal("agentSteer"),
+    chatId: idSchema,
+    /** The steer step's id, and the prompt node's id if it ends up starting a turn of its own. */
+    id: idSchema,
+    /** The node a new turn would follow: the running answer, which is the last node on screen. */
+    parentId: idSchema.nullable(),
+    text: z.string().min(1).max(100_000),
+    model: z.string().max(200).optional(),
+    context: z.array(idSchema).max(50).default([])
+});
+
+export type ClientAgentSteer = z.infer<typeof clientAgentSteerSchema>;
 
 /**
  * "Answer now" — finish from what has been gathered instead of taking another tool round. The one

@@ -6,7 +6,8 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import type { ComposeMode } from "../lib/compose";
 import { CONTENT } from "@note/editor-document";
-import { computed, ref } from "vue";
+import { roleOf, type FolderRole } from "../lib/folders";
+import { computed, onMounted, ref } from "vue";
 
 /**
  * Reply, reply all, forward — the three buttons, and nothing else.
@@ -90,6 +91,58 @@ async function begin(mode: ComposeMode): Promise<void> {
         busy.value = false;
     }
 }
+
+/**
+ * What the folder this conversation sits in is for, so the buttons can say what they will do: Delete in
+ * Trash deletes for good, and a mail in Junk is offered Not junk rather than Junk.
+ */
+const role = ref<FolderRole>();
+onMounted(async () => {
+    try {
+        const thread = props.container.parentId ? await props.ctx.containers.get(props.container.parentId) : undefined;
+        const folder = thread?.parentId ? await props.ctx.containers.get(thread.parentId) : undefined;
+        role.value = folder ? roleOf(folder) : undefined;
+    } catch {
+        // The buttons still work without it; they only cannot tell Trash from anywhere else.
+    }
+});
+
+/**
+ * Delete, Junk and Not junk (ADR 0164). The service moves the mail on the server and takes it out of
+ * this conversation; where it went arrives with the next check, a moment later.
+ */
+async function move(action: "trash" | "junk" | "notJunk"): Promise<void> {
+    if (busy.value || !canEdit.value) {
+        return;
+    }
+    const forGood = action === "trash" && role.value === "trash";
+    if (forGood) {
+        const sure = await props.ctx.ui.confirm("Delete this mail for good?", {
+            description: "It is removed from the server, not moved to Trash. This cannot be undone.",
+            confirmLabel: "Delete"
+        });
+        if (!sure) {
+            return;
+        }
+    }
+    busy.value = true;
+    failure.value = "";
+    try {
+        await props.ctx.rpc({ containerId: props.container.id, action });
+        const said = forGood
+            ? "Deleted"
+            : action === "trash"
+              ? "Moved to Trash"
+              : action === "junk"
+                ? "Moved to Junk"
+                : "Moved to Inbox";
+        props.ctx.ui.toast(said, { kind: "success" });
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        busy.value = false;
+    }
+}
 </script>
 
 <template>
@@ -102,6 +155,27 @@ async function begin(mode: ComposeMode): Promise<void> {
             >
             <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('forward')"
                 >Forward</Button
+            >
+            <Button variant="outline" size="sm" type="button" :disabled="busy" @click="move('trash')">{{
+                role === "trash" ? "Delete for good" : "Delete"
+            }}</Button>
+            <Button
+                v-if="role === 'junk'"
+                variant="outline"
+                size="sm"
+                type="button"
+                :disabled="busy"
+                @click="move('notJunk')"
+                >Not junk</Button
+            >
+            <Button
+                v-else-if="role !== 'trash' && role !== 'sent' && role !== 'drafts'"
+                variant="outline"
+                size="sm"
+                type="button"
+                :disabled="busy"
+                @click="move('junk')"
+                >Junk</Button
             >
         </template>
     </div>

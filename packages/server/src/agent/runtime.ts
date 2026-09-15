@@ -168,6 +168,12 @@ export interface TurnControl {
     signal: AbortSignal;
     /** True once the user has pressed "answer now". Polled between rounds. */
     finalizing(): boolean;
+    /**
+     * Takes what the person has written since the last round boundary (the `steer` step), emptying
+     * the queue as it does. Optional so a caller with no composer — a test, a workflow — need not
+     * pretend to have one.
+     */
+    steering?(): Promise<{ id: string; text: string }[]>;
 }
 
 export type TurnSink = (event: AgentEvent) => void;
@@ -342,7 +348,16 @@ export class AgentRuntime {
             // request has grown as far as it may — checked here rather than after the call that would
             // overflow, because the point is to spend the last round answering and not to discover the
             // limit by being refused.
-            const finishing = state.round === maxRounds || outgrown(state.messages) || control.finalizing();
+            let finishing = state.round === maxRounds || outgrown(state.messages) || control.finalizing();
+
+            // What the person said while the last round ran, handed over before this one asks the
+            // model anything. Not into a finishing round: that round cannot act on it, and what is
+            // left unread when the turn settles becomes the next turn instead of an instruction
+            // this one had no rounds left to follow.
+            if (!finishing && (await this.steer(state, control, emit))) {
+                await remember();
+                finishing = outgrown(state.messages);
+            }
             if (finishing) {
                 // As the user, not as the system: a chat template that only allows a system message at
                 // index zero rejects the whole request when one arrives at the end, and this nudge has
@@ -374,6 +389,24 @@ export class AgentRuntime {
                             text += event.delta;
                             emit({ kind: "delta", text: event.delta });
                             break;
+                        case "toolStart":
+                            // A row for the call while its arguments are still being written, so the
+                            // rail says what is coming instead of nothing (see `toolStart`). Only
+                            // emitted, never stored: `callTool` emits the real step under the same
+                            // `callId` a moment after the stream ends, and that one replaces it.
+                            emit({
+                                kind: "tool",
+                                step: {
+                                    kind: "tool",
+                                    callId: event.id,
+                                    tool: event.name,
+                                    args: {},
+                                    state: "running",
+                                    summary: "",
+                                    detail: ""
+                                }
+                            });
+                            break;
                         case "toolCalls":
                             calls = event.calls;
                             break;
@@ -396,6 +429,20 @@ export class AgentRuntime {
 
             if (thinking.trim()) {
                 state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+            }
+
+            /*
+             * A round that would have been the answer, except that the person has said something
+             * since it started. Answering past them would ignore what they just wrote, so the text
+             * becomes narration — a row, as for any round that goes on — and the loop takes another
+             * round with their message in it.
+             */
+            if (calls.length === 0 && !control.signal.aborted && !finishing) {
+                const said = text;
+                if (await this.steer(state, control, emit, () => said)) {
+                    await remember();
+                    continue;
+                }
             }
 
             if (calls.length === 0 || control.signal.aborted) {
@@ -431,6 +478,40 @@ export class AgentRuntime {
 
         await remember();
         return { state: "done" };
+    }
+
+    /**
+     * Hands the person's steering to the model: a user message and a `steer` row per message.
+     *
+     * `before` is the text of a round that was about to be the answer. It goes onto the rail and into
+     * the history ahead of the steering — in the order it was said — which is also what the window
+     * does with the answer it was streaming the moment the row arrives (`state.ts`).
+     *
+     * Answers whether anything arrived, so a caller can tell a round boundary that changed the
+     * conversation from one that did not. The caller saves.
+     */
+    private async steer(
+        state: TurnState,
+        control: TurnControl,
+        emit: TurnSink,
+        before?: () => string
+    ): Promise<boolean> {
+        const arrived = control.steering ? await control.steering() : [];
+        if (arrived.length === 0) {
+            return false;
+        }
+        const text = before?.() ?? "";
+        if (text.trim()) {
+            state.steps.push({ kind: "said", text });
+            state.messages.push({ role: "assistant", content: text });
+        }
+        for (const message of arrived) {
+            const step: ChatStep = { kind: "steer", id: message.id, text: message.text };
+            state.steps.push(step);
+            state.messages.push({ role: "user", content: message.text });
+            emit({ kind: "tool", step });
+        }
+        return true;
     }
 
     /**

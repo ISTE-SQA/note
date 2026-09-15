@@ -331,7 +331,9 @@ async function applyBibtex(): Promise<void> {
                     v-if="canEdit && (isEmpty || showImport)"
                     :ctx="ctx"
                     :dense="!isEmpty"
+                    :closable="!isEmpty"
                     @applied="onImported"
+                    @close="showImport = false"
                 />
                 <button
                     v-else-if="canEdit"

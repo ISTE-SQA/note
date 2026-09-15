@@ -420,9 +420,12 @@ What any private CA costs, all of it on the client side:
   insists on a revocation check an internal CA has no CRL for. `--ssl-no-revoke` is the client-side
   answer; the server is fine.
 - **Node** (`desktop:publish`) needs `NODE_EXTRA_CA_CERTS` pointing at the CA.
-- **Exports do not work.** The renderer's Chromium loads the shell through `public_origin` and does not
-  trust the CA (`net::ERR_CERT_AUTHORITY_INVALID`, above). A certificate from a public CA, or a
-  renderer image that trusts this one, is the fix; neither is in place.
+- **Exports need nothing from the CA.** They did not work: the renderer's Chromium loaded the shell
+  through `public_origin`, which a pod could not resolve (a hosts-file name) and whose certificate it
+  did not trust (`net::ERR_CERT_AUTHORITY_INVALID`). Since ADR 0161 the renderer loads the export page
+  from a loopback origin of its own that joins `note-client` and `note-server` in-cluster
+  (`RENDER_SHELL_ORIGIN`, set in `workloads.tf`), so neither the public name nor its certificate is
+  on that path.
 
 ### Why `/api/internal` is refused rather than allowlisted
 

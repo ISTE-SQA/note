@@ -9,6 +9,7 @@ import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
+import type { NotificationEmission } from "../src/shell/notifications.js";
 
 /**
  * The shell's server half (Milestone 5): view groups with their pane layouts (Note.md §6.1, §6.3) and
@@ -16,8 +17,8 @@ import { buildApp, type App } from "../src/http/app.js";
  *
  * Two things are worth proving here and neither is CRUD. A **layout** arrives as `jsonb` from a
  * browser, so the tree invariants have to be checked before it is stored rather than survived on the
- * way out. And **emitting a notification** is the one place in the platform where one principal
- * addresses another person directly, so who may do that — and about what — is the whole test.
+ * way out. And a **notification** is sent as the workflow it came from (ADR 0167), so a mute is per
+ * workflow — and nothing on the wire can send one at all.
  */
 const prefix = `shell-${Date.now()}`;
 const password = "test-password-not-secret";
@@ -29,7 +30,6 @@ let db: Database;
 let close: () => Promise<void>;
 let origin: Server;
 let originUrl = "";
-let serviceToken = "";
 
 const admin = { id: uuidv7(), email: `${prefix}-admin@example.test`, token: "" };
 const member = { id: uuidv7(), email: `${prefix}-member@example.test`, token: "" };
@@ -71,8 +71,19 @@ async function login(user: { email: string }): Promise<string> {
     return response.json().accessToken as string;
 }
 
-function emit(token: string, payload: Record<string, unknown>) {
-    return app.server.inject({ method: "POST", url: "/api/notifications", headers: auth(token), payload });
+/** Two workflows, by id only: a source is a name, and nothing checks that it names a container. */
+const workflowA = uuidv7();
+const workflowB = uuidv7();
+
+/** What the runner's `notify` step does, without a graph around it. */
+function emit(userId: string, fields: Partial<NotificationEmission> & { title: string }) {
+    return app.server.notifications.emit({
+        userId,
+        workflowId: workflowA,
+        kind: "workflow.notify",
+        containerId: null,
+        ...fields
+    });
 }
 
 async function inbox(token: string) {
@@ -146,13 +157,6 @@ beforeAll(async () => {
         payload: { url: `${originUrl}/mail` }
     });
     expect(installed.statusCode).toBe(201);
-    const issued = await app.server.inject({
-        method: "POST",
-        url: `/api/plugins/${mailPluginId}/token`,
-        headers: auth(admin.token)
-    });
-    expect(issued.statusCode).toBe(201);
-    serviceToken = issued.json().token as string;
 
     const roots = await app.server.inject({ method: "GET", url: "/api/containers/roots", headers: auth(member.token) });
     expect(roots.statusCode).toBe(200);
@@ -355,104 +359,51 @@ describe("view groups", () => {
 });
 
 describe("who may notify whom", () => {
-    it("lets a user notify itself, and nobody else", async () => {
-        const own = await emit(member.token, { kind: "test.self", title: "A note to self" });
-        expect(own.statusCode).toBe(201);
-        expect(own.json().source).toBe("shell");
-
-        const other = await emit(member.token, {
-            userId: stranger.id,
-            kind: "test.spam",
-            title: "Buy my product"
+    /**
+     * ADR 0167. The route used to take a plugin service token or a user token, and nothing in the
+     * product called it — so all it did was attribute every notification to `shell` and leave the
+     * per-plugin mute switches matching nothing. For any credential, it is simply not there.
+     */
+    it("has no emit route, for a user or for a plugin service", async () => {
+        const asUser = await app.server.inject({
+            method: "POST",
+            url: "/api/notifications",
+            headers: auth(member.token),
+            payload: { kind: "test.self", title: "A note to self" }
         });
-        expect(other.statusCode).toBe(403);
-        expect((await inbox(stranger.token)).items).toHaveLength(0);
+        expect(asUser.statusCode).toBe(404);
+        expect((await inbox(member.token)).items).toHaveLength(0);
     });
 
-    it("checks the user's own permission on the container they name", async () => {
-        const response = await emit(stranger.token, {
+    it("sends as the workflow it came from, about a container the recipient can read", async () => {
+        const sent = await emit(member.id, {
             containerId: accountId,
-            kind: "test.peek",
-            title: "About a container I cannot read"
-        });
-        // A stranger cannot even confirm the container exists, which is why this is a 404 rather than
-        // a 403 — the ACL guard's answer, unmodified.
-        expect(response.statusCode).toBe(404);
-    });
-
-    it("lets a plugin service notify a user about a container of its own type", async () => {
-        const response = await emit(serviceToken, {
-            userId: member.id,
-            containerId: accountId,
-            kind: "mail.received",
             title: "3 new messages",
             body: "In Account",
-            actions: [{ id: "open", label: "Open", kind: "open" }]
+            icon: "mail",
+            color: "blue"
         });
-        expect(response.statusCode).toBe(201);
-        expect(response.json().source).toBe(mailPluginId);
+        expect(sent?.source).toBe(`workflow:${workflowA}`);
+        expect(sent?.kind).toBe("workflow.notify");
 
         const listed = await inbox(member.token);
         expect(listed.items[0]?.title).toBe("3 new messages");
-        expect(listed.unreadCount).toBe(2);
+        expect(listed.items[0]?.source).toBe(`workflow:${workflowA}`);
+        expect(listed.unreadCount).toBe(1);
     });
 
-    it("refuses a service that names a recipient who cannot read the container", async () => {
-        const response = await emit(serviceToken, {
-            userId: stranger.id,
-            containerId: accountId,
-            kind: "mail.received",
-            title: "Something about somebody else's mailbox"
-        });
-        expect(response.statusCode).toBe(403);
+    it("refuses a container the recipient cannot read", async () => {
+        // The ACL guard's own answer — a stranger cannot even learn the container exists — and nothing
+        // is stored: a title about somebody else's mailbox is the leak this check is for.
+        await expect(
+            emit(stranger.id, { containerId: accountId, title: "Something about somebody else's mailbox" })
+        ).rejects.toMatchObject({ code: "not_found" });
         expect((await inbox(stranger.token)).items).toHaveLength(0);
-    });
-
-    it("refuses a service that names a container it does not own the type of", async () => {
-        // `rootId` is a `directory` — the member can read it, so only the plugin's own authority
-        // stands between this call and a notification about somebody's whole tree.
-        const response = await emit(serviceToken, {
-            userId: member.id,
-            containerId: rootId,
-            kind: "mail.received",
-            title: "About a directory"
-        });
-        expect(response.statusCode).toBe(403);
-    });
-
-    it("refuses a service that names no container at all", async () => {
-        const response = await emit(serviceToken, { userId: member.id, kind: "mail.hello", title: "Hello" });
-        expect(response.statusCode).toBe(400);
     });
 });
 
 describe("the notification centre", () => {
-    it("coalesces repeated emissions with the same dedup key", async () => {
-        const first = await emit(serviceToken, {
-            userId: member.id,
-            containerId: accountId,
-            kind: "mail.sync",
-            title: "1 new message",
-            dedupeKey: `${accountId}:unread`
-        });
-        expect(first.statusCode).toBe(201);
-        expect(first.json().count).toBe(1);
-
-        const second = await emit(serviceToken, {
-            userId: member.id,
-            containerId: accountId,
-            kind: "mail.sync",
-            title: "2 new messages",
-            dedupeKey: `${accountId}:unread`
-        });
-        expect(second.statusCode).toBe(201);
-        expect(second.json().id).toBe(first.json().id);
-        expect(second.json().count).toBe(2);
-        // The text is the *latest* one: a stale count in a notification is worse than no notification.
-        expect(second.json().title).toBe("2 new messages");
-    });
-
-    it("marks everything read, and a re-raised notification is unread again", async () => {
+    it("marks everything read, and a new notification is unread again", async () => {
         const read = await app.server.inject({
             method: "POST",
             url: "/api/notifications/read",
@@ -463,37 +414,29 @@ describe("the notification centre", () => {
         expect(read.json().unreadCount).toBe(0);
         expect((await inbox(member.token)).unreadCount).toBe(0);
 
-        await emit(serviceToken, {
-            userId: member.id,
-            containerId: accountId,
-            kind: "mail.sync",
-            title: "3 new messages",
-            dedupeKey: `${accountId}:unread`
-        });
+        await emit(member.id, { containerId: accountId, title: "4 new messages" });
         expect((await inbox(member.token)).unreadCount).toBe(1);
     });
 
-    it("mutes a source, drops what it emits, and says so with a 204", async () => {
+    it("mutes one workflow and not another", async () => {
         const muted = await app.server.inject({
             method: "PUT",
             url: "/api/notifications/mutes",
             headers: auth(member.token),
-            payload: { mutes: [{ source: mailPluginId, kind: "*" }] }
+            payload: { mutes: [{ source: `workflow:${workflowA}`, kind: "*" }] }
         });
         expect(muted.statusCode).toBe(200);
-        expect(muted.json()).toEqual([{ source: mailPluginId, kind: "*" }]);
+        expect(muted.json()).toEqual([{ source: `workflow:${workflowA}`, kind: "*" }]);
 
         const before = (await inbox(member.token)).items.length;
-        const dropped = await emit(serviceToken, {
-            userId: member.id,
-            containerId: accountId,
-            kind: "mail.received",
-            title: "Muted"
-        });
-        // Accepted, and silently not stored: what somebody has chosen not to hear is not the
-        // emitter's business, so it is not told the difference.
-        expect(dropped.statusCode).toBe(204);
+        // Dropped rather than stored-and-hidden, and the emitter is not told it failed: the step did
+        // what it was drawn to do, and somebody has said they would rather not hear about it.
+        expect(await emit(member.id, { title: "Muted" })).toBeUndefined();
         expect((await inbox(member.token)).items).toHaveLength(before);
+
+        // The one that was the point of making sources per workflow: its neighbour still gets through.
+        expect(await emit(member.id, { workflowId: workflowB, title: "Not muted" })).toBeDefined();
+        expect((await inbox(member.token)).items).toHaveLength(before + 1);
 
         await app.server.inject({
             method: "PUT",
@@ -503,8 +446,49 @@ describe("the notification centre", () => {
         });
     });
 
+    /**
+     * What the settings dialog lists. It was a filter-only search for a day, and on an instance where
+     * other accounts own hundreds of newer workflows that scan gave up before it reached this one's.
+     * Answered from the person's own trees, so a stranger's list is untouched by the member's workflow.
+     */
+    it("lists the workflows a person can read as their sources, and nobody else's", async () => {
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(member.token),
+            payload: { type: "workflow", parentId: rootId, title: `${prefix} tells me things` }
+        });
+        expect(created.statusCode).toBe(201);
+        const workflowId = created.json().id as string;
+
+        const mine = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications/sources",
+            headers: auth(member.token)
+        });
+        expect(mine.statusCode).toBe(200);
+        expect(mine.json()).toContainEqual({ workflowId, title: `${prefix} tells me things` });
+
+        const theirs = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications/sources",
+            headers: auth(stranger.token)
+        });
+        expect(theirs.statusCode).toBe(200);
+        expect(theirs.json().map((source: { workflowId: string }) => source.workflowId)).not.toContain(workflowId);
+
+        // In the trash it is not a source any more.
+        await db.execute(sql`update container set deleted_at = now() where id = ${workflowId}`);
+        const trashed = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications/sources",
+            headers: auth(member.token)
+        });
+        expect(trashed.json().map((source: { workflowId: string }) => source.workflowId)).not.toContain(workflowId);
+    });
+
     it("dismisses one and keeps the badge in step", async () => {
-        await emit(member.token, { kind: "test.dismiss", title: "Dismiss me" });
+        await emit(member.id, { title: "Dismiss me" });
         const listed = await inbox(member.token);
         const target = listed.items.find((item) => item.title === "Dismiss me");
         expect(target).toBeDefined();
@@ -527,8 +511,7 @@ describe("the notification centre", () => {
 
     it("pages newest first", async () => {
         for (const title of ["page-1", "page-2", "page-3"]) {
-            const response = await emit(member.token, { kind: "test.page", title });
-            expect(response.statusCode).toBe(201);
+            expect(await emit(member.id, { title })).toBeDefined();
         }
         const first = await app.server.inject({
             method: "GET",
@@ -556,12 +539,7 @@ describe("the notification centre", () => {
             payload: { type: "shelltest-account", parentId: rootId, title: "Temporary" }
         });
         const temporaryId = container.json().id as string;
-        await emit(serviceToken, {
-            userId: member.id,
-            containerId: temporaryId,
-            kind: "mail.received",
-            title: "About something temporary"
-        });
+        await emit(member.id, { containerId: temporaryId, title: "About something temporary" });
 
         // Hard delete, which is what the foreign key is for. A soft delete leaves the row, and should:
         // the container is in the trash and can come back out of it.
@@ -572,9 +550,8 @@ describe("the notification centre", () => {
 
     /** Last in the file on purpose: it empties the member's centre, which everything above builds up. */
     it("clears the whole centre, and only the caller's", async () => {
-        // A user token may notify itself, which is the cheapest way to give the stranger a row to
-        // keep. The predicate is the person, not the table.
-        expect((await emit(stranger.token, { kind: "test.self", title: "The stranger's own" })).statusCode).toBe(201);
+        // The stranger gets a row of their own to keep. The predicate is the person, not the table.
+        expect(await emit(stranger.id, { title: "The stranger's own" })).toBeDefined();
         expect((await inbox(member.token)).items.length).toBeGreaterThan(0);
 
         const cleared = await app.server.inject({

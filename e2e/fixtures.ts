@@ -1,4 +1,8 @@
+import { putEdge, putNode } from "@note/container-model";
+import { encodeBinaryFrame } from "@note/protocol";
 import { expect, request as playwrightRequest, type APIRequestContext, type Page } from "@playwright/test";
+import { LoroDoc } from "loro-crdt";
+import { randomUUID } from "node:crypto";
 
 /**
  * What every spec in this directory needs before it can assert anything: an admin API context, and a
@@ -157,6 +161,92 @@ export async function createContainer(
     });
     expect(created.status(), `creating a ${type} returned ${created.status()}`).toBe(201);
     return ((await created.json()) as { id: string }).id;
+}
+
+/** What one `notify` step of {@link notifyingWorkflow} says. */
+export interface NotifyStep {
+    title: string;
+    body?: string;
+    icon?: string;
+    color?: string;
+}
+
+/**
+ * Makes a workflow that is a manual trigger wired to one `notify` step per entry, and returns its id.
+ *
+ * The one way a spec can make a notification (ADR 0167): a notify step is the only emitter, and there
+ * is no route to call instead. Nor is there an HTTP write for a workflow's graph — `PUT /crdt` is a
+ * plugin service's, for its own types, and `workflow` is the platform's — so the graph goes in the
+ * way the canvas puts it in, as a Loro update on the sync socket.
+ *
+ * The socket's frames apply in order (see `crdt.integration.test.ts`), so the resubscribe after the
+ * update is the acknowledgement: its `subscribed` cannot arrive before the update has been applied or
+ * refused, and a refusal arrives as a `syncError` first.
+ */
+export async function notifyingWorkflow(admin: Admin, parentId: string, title: string, steps: NotifyStep[]) {
+    const workflowId = await createContainer(admin, parentId, "workflow", title);
+
+    const doc = new LoroDoc();
+    putNode(doc, { id: "hand", kind: "trigger", x: 0, y: 0, config: { trigger: "manual" } });
+    steps.forEach((step, index) => {
+        const id = `tell-${index}`;
+        putNode(doc, { id, kind: "notify", x: 240, y: index * 120, config: { bindings: { ...step } } });
+        putEdge(doc, { id: randomUUID(), from: "hand", fromPort: "done", to: id, toPort: "after" });
+    });
+    const update = doc.export({ mode: "update" });
+
+    const socket = new WebSocket(`${serverUrl.replace(/^http/, "ws")}/api/ws`);
+    socket.binaryType = "arraybuffer";
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("the workflow's graph was never acknowledged")), 15_000);
+            let subscribed = 0;
+            socket.addEventListener("error", () => reject(new Error("socket error")));
+            socket.addEventListener("open", () => {
+                socket.send(
+                    JSON.stringify({
+                        channel: "system",
+                        type: "hello",
+                        accessToken: admin.token,
+                        clientId: randomUUID()
+                    })
+                );
+            });
+            socket.addEventListener("message", (event: MessageEvent) => {
+                if (typeof event.data !== "string") {
+                    return;
+                }
+                const frame = JSON.parse(event.data) as { type?: string; containerId?: string; message?: string };
+                if (frame.type === "welcome") {
+                    socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId: workflowId }));
+                } else if (frame.type === "syncError" || frame.type === "error") {
+                    clearTimeout(timer);
+                    reject(new Error(`writing the workflow's graph was refused: ${frame.message}`));
+                } else if (frame.type === "subscribed" && frame.containerId === workflowId) {
+                    subscribed += 1;
+                    if (subscribed === 1) {
+                        socket.send(
+                            encodeBinaryFrame({ channel: "sync", type: "update", containerId: workflowId }, update)
+                        );
+                        socket.send(JSON.stringify({ channel: "sync", type: "unsubscribe", containerId: workflowId }));
+                        socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId: workflowId }));
+                    } else {
+                        clearTimeout(timer);
+                        resolve();
+                    }
+                }
+            });
+        });
+    } finally {
+        socket.close();
+    }
+    return workflowId;
+}
+
+/** Runs a workflow by hand, as the Run button does. The run itself is background work; this returns on the 202. */
+export async function runWorkflow({ api, token }: Admin, workflowId: string): Promise<void> {
+    const started = await api.post(`/api/workflows/${workflowId}/runs`, { headers: authorized(token), data: {} });
+    expect(started.status(), `starting the run returned ${started.status()}`).toBe(202);
 }
 
 /**

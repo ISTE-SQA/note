@@ -237,7 +237,13 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
                 type="source"
                 :position="Position.Right"
                 class="!border-background !size-2.5 !border-2"
-                :class="port.type === 'control' ? '!bg-muted-foreground' : '!bg-brand'"
+                :class="
+                    port.id === 'failed'
+                        ? '!bg-destructive'
+                        : port.type === 'control'
+                          ? '!bg-muted-foreground'
+                          : '!bg-brand'
+                "
                 :style="{ top: offset(index) }"
                 :data-port="port.id"
                 :data-tip="`${port.label} — ${port.type}`"

@@ -2,7 +2,172 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-14 (last), cluster6 on `v1.0.5`, one chat model, and desktop 1.0.9 published.**
+**2026-09-15, a notification comes from a workflow and is muted per workflow** (ADR 0167).
+
+- **Why:** the per-plugin switches in Settings → Notifications matched nothing. The runner emitted
+  through the route's user actor, whose source was always `shell`, so "Note itself" muted every
+  workflow and the plugin rows were dead. `POST /api/notifications` had no caller.
+- **Source** is `workflow:<id>` (`workflowNotificationSource` in `@note/protocol`); the runner passes
+  the run's workflow. A mute on it drops what that workflow sends; the run and step still finish.
+- **Removed:** `POST /api/notifications`, `notificationEmitRequestSchema`, the `notificationCreate`
+  catalogue/offline entries, `client.notify` in the plugin SDK, and the emit path's dedupe/actions.
+  Columns stay, unwritten.
+- **Settings** lists every workflow the person can read (`GET /api/notifications/sources`, from their
+  own and shared trees — not search, whose instance-wide scan stopped at 1 of admin's 8 on the dev
+  instance because e2e accounts own ~900 newer workflows), plus any that notified or are muted. **Migration `0003`** deletes mute rows that are not a workflow's; old notifications keep `shell`.
+- **e2e:** `fixtures.ts` `notifyingWorkflow` writes a trigger→notify graph over the sync socket and
+  `runWorkflow` starts it. The two notification tests in `shell.spec.ts` use it, and the first now
+  mutes the workflow from the settings dialog.
+
+**2026-09-15, the workflow canvas no longer flashes errors or slides its switch on open.** The canvas
+mounted once the document arrived but before the catalogue did, so every card was planned against an
+empty catalogue and showed "No trigger called … is installed" / "There is no operation called …" for
+one request; and the toolbar drew the empty placeholder graph (`enabled: false`) until the document
+landed, so an enabled workflow opened as Off and animated to On. `WorkflowView.vue` now mounts the
+canvas after both (`catalogueLoaded`, set when the request settles either way) and draws a blank of
+the switch's size until the document is loaded.
+
+- **Verified in a browser** with a per-frame probe (switch `data-state`, red lines, wire count) over
+  open, switch to another workflow, switch back, and reload: before, `unchecked → checked` and three
+  problem sentences in all four; after, `checked` from the first frame and none. Screenshot checked.
+  `e2e/workflows.spec.ts` 6 passed; lint, format, vue-tsc clean.
+
+**2026-09-15, a workflow's model step waits for loading, asks again, and can fail somewhere** (ADR 0166).
+Merged into `main` (`7b0c4d7d5`, `a2848b146`) after the e2e run it was waiting on finished. On merged
+`main`: `npm test` 3332 passed, lint and format clean, `test:e2e` 152 passed and 10 agent specs skipped
+(the stack runs litellm, not the mock).
+
+- **Why:** a production "notify unless spam or OA journal" workflow lost a mail's notification to
+  _"This operation was aborted"_ — `analyze` had one 120 s wall-clock limit, no retry, and a failed
+  step ends the run.
+- **Limits** (`workflows/model-step.ts`): first output 5 min, stall 2 min, attempt 15 min; the error
+  names the one that ran out. Reasoning counts as output. Replaces the agent step's 180 s too.
+- **Retries:** `analyze` and `agent`, three attempts, 10 s and 30 s apart. Timeouts, connection
+  failures, 408/429/5xx and an `analyze` answer off the schema are asked again; other 4xx are not; a
+  writing agent is not once it has called anything.
+- **`failed` output port** on both: fires with the error when the step fails for good. Wired, the run
+  carries on and can finish `done`; unwired, it ends as before. The card draws it red.
+- **Wire it into `after`, not `body`**, beside the branch arm: a port whose only wire did not fire skips
+  the step, so a `body` wire makes the notification arrive only on failure. The workflow skill says so.
+- **The production workflow needs one wire** to benefit: _Spam or OA journal?_ `Failed` → _Notify_
+  `After`. And a release tag, since cluster6 runs images.
+- **Verified:** typecheck (incl. vue-tsc), eslint and prettier on the changed files, and 221 tests
+  across the workflow, skills and agent suites plus the workflow plugin. The integration test for the
+  failure path went red when `failureIsWired` was disabled.
+- **Not verified:** `npm run check` / `test:e2e`, because another run was using the stack; and the red
+  handle and panel hints were not looked at in a browser.
+
+**2026-09-15, the sidebar folds what it revealed; filter pills take the caret; the Desktop app panel
+checks on open.** Merged into `main` (`4ceac71b1`, `efe0cf747`). Client only, so it reaches installed
+desktop apps on a reload; nothing to release.
+
+- **Sidebar** (`components/sidebar/auto-reveal.ts`): each automatic reveal records the rows it opened
+  that were shut, and the next reveal — or a tab with nothing in the tree — shuts them again. A
+  pointer, a key without Ctrl/Cmd/Alt, or a drag into the sidebar keeps them. Scrolling does not.
+- **Start page filters**: `FilterBadge` focuses the menu's `[data-autofocus]` field on open (the Inside
+  picker used to focus its first path crumb, so typing went nowhere). The Type menu has a search box;
+  Enter toggles the highlighted type, arrows move it.
+- **Desktop app panel**: `refreshDesktopUpdate({ check: true })` asks the updater on open unless it is
+  checking, found something, downloading or ready. The app itself still checks only 45 s after launch
+  and every six hours.
+- **Tests fixed on the way**, all stale or racy rather than product bugs: `container-push` read a
+  folder's empty listing at `complete`, but listings go out behind the rows (verified by delaying the
+  announce); `sharing.spec` looked for the `reference-denied` badge a document stopped drawing in
+  ADR 0159, and dropped before the account's root loaded; `e2e-offline` opened Settings → Offline,
+  which ADR 0163 replaced with Storage.
+- **Verified on merged `main`:** lint, format, client and e2e-offline typecheck; unit tests for client,
+  protocol, desktop (956), plugins (969) and server (746, serial); `test:e2e` 150 passed with the two
+  sharing tests failing and since fixed, and 10 agent specs passed separately against a mock-model
+  server on 8085 (the dev stack runs litellm); `test:offline` 25 of 26, the 26th fixed; `test:tunnel`
+  ok. Each new test was checked by putting its bug back. The root `tsc -b` was not run while the dev
+  stack was live.
+- **Not verified: `test:desktop`.** All six specs fail at `firstWindow()` in about 300 ms: Electron
+  crashes opening a window on this display-less box, and there is no xvfb. The update-panel change
+  was checked in a browser with a stubbed `window.note` instead.
+- The `sidebar-auto-collapse` worktree and branch are still on disk; everything on them is in `main`.
+
+**2026-09-15, Settings → Storage replaces Settings → Offline** (ADR 0163). Merged into `main`, and the
+dev database is migrated. Not deployed or released.
+
+- **Server:** migration `0002_storage_usage.sql` is the first migration added after 1.0.0 rather than
+  folded into the baseline. It adds `storage_usage` (counts per owner × type × trashed),
+  `storage_usage_delta` (appended by triggers on `container`, `crdt_update`, `crdt_snapshot` and
+  `blob_reference`) and `storage_recount`, then backfills. `StorageService` folds deltas every minute
+  and recounts five accounts per tick, each once a day. `GET /api/storage` answers the caller's own
+  figures.
+- **Desktop:** `note:offline` carries an optional `storage` field (`LocalStore.held()` plus the index's
+  types, cached 30 s). **Needs a desktop release**; until then the section says the app cannot break
+  its copy down.
+- **Client:** the section is shown in browsers too. Server chart and table; on desktop, a local chart
+  and the old offline controls below it.
+- **Verified:** migration and backfill applied to a copy of the dev database (`note_storage`; totals
+  equal the raw sums to the byte). 13 storage integration tests pass, and 163 tests across the
+  write-path suites pass with the triggers in place. Desktop and client unit tests pass. A Playwright
+  probe against a throwaway server (8086) and preview (4247) checked light, dark, desktop-stubbed and
+  browser rendering. `npm run check`, `test:e2e` and `test:offline` were **not** run: the shared dev
+  database has not been migrated, so they would test main's schema.
+- **Merge hazard:** another branch adding `0002_*` would collide. Renumber, and keep this entry's
+  journal `when` above every earlier one.
+
+**2026-09-15, drafts sync with the server, and mail can be deleted** (ADR 0164). Branch
+`mail-drafts-and-actions`, not merged, not deployed.
+
+- **Drafts**: the server's `\Drafts` mailbox is the drafts folder, both ways. Drafts from other clients
+  mirror as `mail-draft` (by `Message-ID`; a newer save updates, a vanished one is removed); the composer
+  saves to the server 3 s after typing stops and on close; send/discard removes the server copy. On the
+  first pass, drafts earlier versions mirrored as mail are removed once and come back as drafts, and a
+  path-less Drafts folder of ours is folded into the server's.
+- **Delete / Junk / Not junk** beside Reply, **Empty** in Trash's and Junk's header. Server first, then
+  local removal; Trash and Junk mail keeps conversations of its own. All five RPCs are unreachable by
+  the assistant (`manifests.test.ts`).
+- **Verified**: mail unit tests (the own-save guard checked by putting the bug back), and a script
+  running the real mirror + `ImapMailProvider` against GreenMail — Outlook-style draft in, two saves
+  here leaving one server copy, re-save elsewhere, discard, Trash, Empty, junk and back.
+- **Not verified in a browser**: the buttons, the Empty header button, and the composer's autosave. Not
+  tried against Exchange; special-use detection there is imapflow's.
+
+**2026-09-15, a mail writes tables and pictures into its body** (ADR 0162). Not deployed.
+
+- An embedded **table** in a mail draft goes out as an inline-styled `<table>` where it stood, and a
+  pasted **PNG/JPEG/GIF/WebP** as an inline `cid:` image. Neither starts an export job, so a mail with
+  only those sends with the render service down. Everything else still exports and attaches; a format
+  chosen on the card still wins; RocketChat is unchanged (it does not pass `inline`).
+- New seam: `ContainerTypeImpl.toMessage` / `ctx.exports.messagePartFor`, and `astToHtml(ast, { embed })`.
+- **Verified by sending**: the real `exportEmbeds` → `ImapMailProvider.send` → GreenMail, read back with
+  `imaplib` — `multipart/related`, the `cid` resolves, `thead`, escaped cells, no PDF part.
+- **Not verified in a browser**: the client's `messagePartFor` dispatch, `table.toMessage` reading its
+  document from a detached context, and `MailDraft`'s payload. The main stack was running e2e, so no
+  second stack was brought up for it.
+
+**2026-09-15, exports no longer go through the public address** (ADR 0161). The render service loads the export page from a loopback proxy of its own —
+`/api` to `API_ORIGIN`, everything else to `RENDER_SHELL_ORIGIN` — so a hosts-file name and a private CA
+(cluster6) no longer break every export. OpenTofu sets `RENDER_SHELL_ORIGIN` to `note-client`'s Service.
+Unset, nothing changes. **Not on cluster6**: it needs a release tag (the renderer is an image) and an
+apply.
+
+**2026-09-15, steering, own-message notifications, desktop windows, and document editing for the
+agent.** Not deployed, no tag.
+
+- **RocketChat** never announces what the account itself wrote or reacted, from any client.
+- **Desktop 1.0.9** (bumped and built, `dist/desktop/Note Setup 1.0.9.exe`, **not published**): several
+  windows (Ctrl/Cmd+M), and a tray so closing the last window keeps the app running for notifications.
+  Unverified on screen — Electron cannot open a window on this box.
+- **Agent** (ADR 0160): a message sent while a turn runs steers it (`chat_turn.steering`, migration
+  `0001`); a tool row appears as soon as the model names the tool; reopening a chat mid-turn re-reads the
+  transcript. The empty-prompt-bubble fix (fall back to the node's own text) is reasoned, not reproduced.
+- **Documents** (ADR 0159): `read_document` / `edit_document` give the agent the markdown source and
+  exact find/replace edits; documents no longer create `{mode=link}` references, and old ones draw as
+  plain links. Evaluated against the real model on the tree before and after, one run each:
+  replacing an embed with a link — before aborted at 15 min with no edit (15 calls), after passed in
+  50 s (4 calls); three small changes — before aborted at 15 min with no edit (16 calls), after passed
+  in 33 s (4 calls), rest of the page byte-identical in both.
+- **Literature**: the add box closes (X, Escape), and a dropped `.bib` imports every entry in it.
+- **Chat**: the toolbar is a row above the transcript instead of floating over it.
+
+Run: the touched unit/integration suites and the changed document e2e tests (4 passed). The full
+`npm run check` was not run this session.
+
+**2026-09-14, cluster6 on `v1.0.5`, one chat model, and desktop 1.0.9 published.**
 
 `v1.0.5` is `f8b8f5af` (the server image's `org.opencontainers.image.revision` label) — the entries
 below from the evening of 2026-09-13. Deployed by digest to `https://note.cluster6.internal`: 12
@@ -302,7 +467,8 @@ it cannot make a laptop accept a certificate for any other site, whoever holds t
 - **A real hostname later means a new CA** (`--replace`), and everyone trusting it again.
 
 Known and accepted: **pods cannot resolve the name**, so nothing in the cluster reaches the instance
-by it (exports already failed on the private CA, and no workaround was added); and **the desktop
+by it (exports failed on the private CA for this reason until ADR 0161 loaded the export page from
+loopback inside the renderer — not on cluster6 until a tag carrying it is applied); and **the desktop
 app's built-in VPN cannot be used with it**, because the tunnel asks the university DNS.
 
 **The OpenTofu state and `terraform.tfvars` exist only in that checkout** (`infra/tofu`, gitignored).
@@ -351,8 +517,8 @@ What is not working, or not known:
   `b748b72c8` (`src/tls/`), keep `system-ca.ts`, and have everyone re-trust the new CA.
 
 - **Exports.** The renderer's Chromium loads the shell through `public_origin` and does not trust the
-  instance's CA. That was a known cost of a private CA; the fix is a public certificate or a renderer
-  that trusts this one.
+  instance's CA. That was a known cost of a private CA. Fixed by ADR 0161 (`RENDER_SHELL_ORIGIN`, a
+  loopback origin in the renderer), which reaches cluster6 only with a new render image and an apply.
 - **Every browser and desktop app needs `note-ca.crt` trusted** before the shell loads — that CA, and
   never `cluster6-internal-ca`.
 - **No backups** (`enable_backups = false`, the user's call). The Barman Cloud plugin is not installed.

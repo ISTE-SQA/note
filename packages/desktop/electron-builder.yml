@@ -50,6 +50,12 @@ extraResources:
   # the asar because it is executed: an archive member has no path the operating system can spawn.
   - from: tunnel/bin/${os}-${arch}
     to: tunnel
+  # The tray icon (`src/tray.ts`). `icon:` above is a build resource: it is stamped onto the
+  # executable and the installer and never reaches the running app, which has to load the image
+  # from a path at runtime. Beside the asar rather than in it, like everything else here that
+  # something outside this process reads.
+  - from: build/icon.png
+    to: icon.png
 
 # The app is a single instance holding a loopback port and a local store; two copies of it would be
 # two of everything. `asar` keeps the main process out of a text editor, which is not security and is

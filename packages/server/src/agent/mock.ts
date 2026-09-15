@@ -56,6 +56,20 @@ export class MockProvider implements LlmProvider {
         // the browser suite can watch the document appear in the tree.
         const remember = /^remember\s+(.+)$/i.exec(prompt);
 
+        // `slowly <text>` answers with the text a word at a time, a third of a second apart: a turn that
+        // lasts long enough for a person — or a browser test — to write something while it runs.
+        const slowly = /^slowly\s+(.+)$/is.exec(prompt);
+        if (slowly && results.length === 0) {
+            for (const word of slowly[1]!.split(/(?<=\s)/)) {
+                if (request.signal.aborted) {
+                    return;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 330));
+                yield { type: "text", delta: word };
+            }
+            return;
+        }
+
         if (results.length === 0 && remember && request.tools.some((tool) => tool.name === "remember")) {
             yield {
                 type: "toolCalls",
@@ -76,6 +90,9 @@ export class MockProvider implements LlmProvider {
             // client and must not grow one.
             const root = /id=([0-9a-f-]{36})/i.exec(request.messages[0]?.content ?? "");
             if (root) {
+                // Named before its arguments, the way a streaming model announces a call it is still
+                // writing — so the row that says what is coming has something exercising it.
+                yield { type: "toolStart", id: "mock_create_1", name: "create_container" };
                 yield {
                     type: "toolCalls",
                     calls: [

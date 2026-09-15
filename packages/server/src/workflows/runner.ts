@@ -1,6 +1,7 @@
 import {
     evaluate,
     ExpressionError,
+    failedPort,
     plan,
     readGraph,
     truthy,
@@ -20,6 +21,15 @@ import {
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { buildCatalogue, buildContainerTypes } from "./catalogue.js";
+import {
+    duration,
+    modelStepLimits,
+    ModelTimeout,
+    sleep,
+    streamWatched,
+    worthRetrying,
+    type ModelStepLimits
+} from "./model-step.js";
 import { scopeCheck, scopedOperations, type AgentScope, type ScopeCheck } from "./scope.js";
 import { skillsBlock } from "../agent/prompt.js";
 import { allSkills } from "../agent/skills/index.js";
@@ -93,9 +103,6 @@ const maxNodesPerRun = 500;
  */
 const agentRounds = 4;
 
-/** The whole node, model time included. Bounds a run that nobody is watching. */
-const agentTimeoutMs = 180_000;
-
 /**
  * What an agent node is told about itself.
  *
@@ -130,6 +137,27 @@ function agentSystemPrompt(task: string, scope: AgentScope, skills: string): str
     ]
         .filter((part) => part)
         .join("\n\n");
+}
+
+/**
+ * Whether anything is wired to a node's `failed` port (ADR 0166) — which is what turns its failure
+ * from the end of the run into a path the run carries on down.
+ */
+function failureIsWired(planned: Plan, nodeId: string): boolean {
+    for (const other of planned.nodes.values()) {
+        for (const wires of other.incoming.values()) {
+            if (wires.some((wire) => wire.from === nodeId && wire.fromPort === failedPort.id)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/** One attempt at a model step: what it came to, and whether asking again could change that. */
+interface Attempt {
+    outcome: NodeOutcome;
+    again: boolean;
 }
 
 export interface WorkflowRunnerDeps {
@@ -167,6 +195,12 @@ interface NodeOutcome {
 }
 
 export class WorkflowRunner {
+    /**
+     * How long a model step waits and how often it asks again (ADR 0166). A field rather than the
+     * constant so that a test can make three attempts take milliseconds.
+     */
+    modelLimits: ModelStepLimits = modelStepLimits;
+
     constructor(private readonly deps: WorkflowRunnerDeps) {}
 
     /**
@@ -349,7 +383,7 @@ export class WorkflowRunner {
                 existing?.state === "awaiting" && run.awaitingApprovalId
                     ? (await this.deps.approvals.outcomeOf(run.awaitingApprovalId))?.approved
                     : undefined;
-            const outcome = await this.runNode(node, resolved, {
+            let outcome = await this.runNode(node, resolved, {
                 run,
                 graph: graph.data,
                 ctx,
@@ -361,6 +395,13 @@ export class WorkflowRunner {
             if (outcome.park) {
                 await this.park(runId, node, outcome, operationContext);
                 return;
+            }
+
+            // A model step that failed for good fires `failed` with what went wrong (ADR 0166). It is
+            // recorded whether or not anything is wired to it, so the history carries the sentence;
+            // only a wire makes it a path rather than the end of the run.
+            if (outcome.state === "error" && node.shape.outputs.some((port) => port.id === failedPort.id)) {
+                outcome = { ...outcome, outputs: { [failedPort.id]: outcome.error ?? outcome.summary } };
             }
 
             await this.record(runId, node, outcome);
@@ -378,7 +419,11 @@ export class WorkflowRunner {
                 })
                 .where(eq(workflowRuns.id, runId));
 
-            if (outcome.state === "error" && node.node.config.continueOnError !== true) {
+            if (
+                outcome.state === "error" &&
+                node.node.config.continueOnError !== true &&
+                !failureIsWired(planned, nodeId)
+            ) {
                 await this.fail(runId, outcome.error ?? outcome.summary);
                 return;
             }
@@ -419,7 +464,9 @@ export class WorkflowRunner {
             }
             let found = false;
             for (const wire of wires) {
-                if (done.get(wire.from)?.state !== "done") {
+                const upstream = done.get(wire.from)?.state;
+                // A step that failed fired exactly one port — the one that says so (ADR 0166).
+                if (upstream !== "done" && !(upstream === "error" && wire.fromPort === failedPort.id)) {
                     continue;
                 }
                 /*
@@ -488,7 +535,7 @@ export class WorkflowRunner {
                 case "ask":
                     return this.runAsk(node, inputs, context.answered);
                 case "notify":
-                    return await this.runNotify(node, inputs, context.run.userId);
+                    return await this.runNotify(node, inputs, context.run);
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -605,56 +652,66 @@ export class WorkflowRunner {
                 ? node.node.config.model
                 : this.deps.provider.defaultModel();
 
-        let answer = "";
-        const controller = new AbortController();
-        const deadline = setTimeout(() => controller.abort(), 120_000);
-        try {
-            for await (const event of this.deps.provider.stream({
-                model,
-                messages: [
-                    {
-                        role: "system",
-                        content:
-                            (prompt || "Read what follows and fill in the answer.") +
-                            "\n\nAnswer only with the JSON object asked for. Do not explain it."
-                    },
-                    { role: "user", content: text }
-                ],
-                tools: [],
-                responseFormat: { name: "answer", schema },
-                signal: controller.signal
-            })) {
+        // Reading and filling a shape changes nothing, so every attempt is safe to repeat.
+        return this.withRetries(async (attempt) => {
+            let answer = "";
+            for await (const event of streamWatched(
+                this.deps.provider,
+                {
+                    model,
+                    messages: [
+                        {
+                            role: "system",
+                            content:
+                                (prompt || "Read what follows and fill in the answer.") +
+                                "\n\nAnswer only with the JSON object asked for. Do not explain it."
+                        },
+                        { role: "user", content: text }
+                    ],
+                    tools: [],
+                    responseFormat: { name: "answer", schema }
+                },
+                this.modelLimits,
+                attempt
+            )) {
                 if (event.type === "text") {
                     answer += event.delta;
                 }
                 // `reasoning` is deliberately ignored, not stored, not returned.
             }
-        } finally {
-            clearTimeout(deadline);
-        }
 
-        const parsed = parseJsonObject(answer);
-        if (!parsed) {
-            return {
-                state: "error",
-                summary: "the model did not answer in the shape",
-                outputs: {},
-                error: `Expected an object matching the declared shape; got ${answer.slice(0, 200)}`
-            };
-        }
-
-        const outputs: Record<string, unknown> = { result: parsed };
-        for (const port of node.shape.outputs) {
-            if (port.id !== "result" && port.type !== "control" && parsed[port.id] !== undefined) {
-                outputs[port.id] = parsed[port.id];
+            const parsed = parseJsonObject(answer);
+            if (!parsed) {
+                return {
+                    // A model that wandered off the shape once usually keeps to it the next time.
+                    again: true,
+                    outcome: {
+                        state: "error",
+                        summary: "the model did not answer in the shape",
+                        outputs: {},
+                        error: `Expected an object matching the declared shape; got ${answer.slice(0, 200)}`
+                    }
+                };
             }
-        }
-        const first = node.shape.outputs.find((port) => port.type !== "control" && port.id !== "result");
-        return {
-            state: "done",
-            summary: first ? String(outputs[first.id] ?? "").slice(0, 120) : "answered",
-            outputs
-        };
+
+            const answers = (port: { id: string; type: string }) =>
+                port.id !== "result" && port.id !== failedPort.id && port.type !== "control";
+            const outputs: Record<string, unknown> = { result: parsed };
+            for (const port of node.shape.outputs) {
+                if (answers(port) && parsed[port.id] !== undefined) {
+                    outputs[port.id] = parsed[port.id];
+                }
+            }
+            const first = node.shape.outputs.find(answers);
+            return {
+                again: false,
+                outcome: {
+                    state: "done",
+                    summary: first ? String(outputs[first.id] ?? "").slice(0, 120) : "answered",
+                    outputs
+                }
+            };
+        });
     }
 
     /**
@@ -730,7 +787,7 @@ export class WorkflowRunner {
                 ? node.node.config.model
                 : this.deps.provider.defaultModel();
         const material = String(inputs.text ?? "").trim();
-        const messages: LlmMessage[] = [
+        const opening: LlmMessage[] = [
             {
                 role: "system",
                 content: agentSystemPrompt(task, scope, skillsBlock(await allSkills(this.deps.operations.plugins)))
@@ -741,65 +798,141 @@ export class WorkflowRunner {
             }
         ];
 
-        const controller = new AbortController();
-        const deadline = setTimeout(() => controller.abort(), agentTimeoutMs);
-        const used: string[] = [];
-        let answer = "";
-        try {
-            for (let round = 0; round < agentRounds; round += 1) {
-                const last = round === agentRounds - 1;
-                let text = "";
-                let calls: LlmToolCall[] = [];
-                for await (const event of this.deps.provider.stream({
-                    model,
-                    messages,
-                    // The last round is given no tools at all, which is what makes the bound produce
-                    // an answer rather than a truncation.
-                    tools: last ? [] : tools,
-                    signal: controller.signal
-                })) {
-                    if (event.type === "text") {
-                        text += event.delta;
-                    } else if (event.type === "toolCalls") {
-                        calls = event.calls;
+        return this.withRetries(async (attempt) => {
+            const messages: LlmMessage[] = [...opening];
+            const used: string[] = [];
+            /*
+             * Asking again is safe while nothing has been done. A read-only agent can only have read;
+             * a writing one that has called anything may have changed something, and a retry would
+             * change it twice — so its failure is reported, not repeated (ADR 0166).
+             */
+            const repeatable = () => scope.authority === "read" || used.length === 0;
+            let answer = "";
+            try {
+                for (let round = 0; round < agentRounds; round += 1) {
+                    const last = round === agentRounds - 1;
+                    let text = "";
+                    let calls: LlmToolCall[] = [];
+                    for await (const event of streamWatched(
+                        this.deps.provider,
+                        {
+                            model,
+                            messages,
+                            // The last round is given no tools at all, which is what makes the bound
+                            // produce an answer rather than a truncation.
+                            tools: last ? [] : tools
+                        },
+                        this.modelLimits,
+                        attempt
+                    )) {
+                        if (event.type === "text") {
+                            text += event.delta;
+                        } else if (event.type === "toolCalls") {
+                            calls = event.calls;
+                        }
+                        // `reasoning` is deliberately ignored, not stored, not returned.
                     }
-                    // `reasoning` is deliberately ignored, not stored, not returned.
-                }
-                answer = text.trim() === "" ? answer : text.trim();
-                if (calls.length === 0 || last) {
-                    break;
-                }
-                messages.push({ role: "assistant", content: text, toolCalls: calls });
-                for (const call of calls) {
-                    const result = await this.callForAgent(call, byName, check, context.operationContext);
-                    if (result.used) {
-                        used.push(call.name);
+                    answer = text.trim() === "" ? answer : text.trim();
+                    if (calls.length === 0 || last) {
+                        break;
                     }
-                    messages.push({ role: "tool", content: result.content, toolCallId: call.id });
+                    messages.push({ role: "assistant", content: text, toolCalls: calls });
+                    for (const call of calls) {
+                        const result = await this.callForAgent(call, byName, check, context.operationContext);
+                        if (result.used) {
+                            used.push(call.name);
+                        }
+                        messages.push({ role: "tool", content: result.content, toolCallId: call.id });
+                    }
                 }
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                return {
+                    again: repeatable() && worthRetrying(error),
+                    outcome: { state: "error", summary: "the agent failed", outputs: {}, error: message }
+                };
             }
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            return { state: "error", summary: "the agent failed", outputs: {}, error: message };
-        } finally {
-            clearTimeout(deadline);
-        }
 
-        if (answer === "") {
+            if (answer === "") {
+                return {
+                    again: repeatable(),
+                    outcome: {
+                        state: "error",
+                        summary: "no answer",
+                        outputs: {},
+                        error: "The agent finished without saying anything."
+                    }
+                };
+            }
             return {
-                state: "error",
-                summary: "no answer",
-                outputs: {},
-                error: "The agent finished without saying anything."
+                again: false,
+                outcome: {
+                    state: "done",
+                    // What it *did* rather than what it said, because that is the question a replayed
+                    // canvas is being read to answer. The answer itself is on the port.
+                    summary: used.length > 0 ? `${used.length} call(s): ${[...new Set(used)].join(", ")}` : "answered",
+                    outputs: { answer }
+                }
             };
+        });
+    }
+
+    /**
+     * A model step, attempted up to `retryDelaysMs.length + 1` times (ADR 0166).
+     *
+     * Each attempt has its own cap, `attemptMs`; inside it, `streamWatched` gives up on a model that
+     * never starts or goes quiet. An attempt that **throws** is judged by `worthRetrying`; one that
+     * comes back with an outcome says for itself whether another try could help.
+     *
+     * The history says how many tries it took — in the summary on success and in the error on
+     * failure — because "failed" after fifteen minutes of trying and "failed" at once are different
+     * things to be told at seven in the morning.
+     */
+    private async withRetries(attempt: (signal: AbortSignal) => Promise<Attempt>): Promise<NodeOutcome> {
+        const limits = this.modelLimits;
+        const tries = limits.retryDelaysMs.length + 1;
+        for (let tried = 1; ; tried += 1) {
+            const controller = new AbortController();
+            const cap = setTimeout(
+                () =>
+                    controller.abort(
+                        new ModelTimeout(`The model did not finish within ${duration(limits.attemptMs)}.`)
+                    ),
+                limits.attemptMs
+            );
+            let result: Attempt;
+            try {
+                result = await attempt(controller.signal);
+            } catch (error) {
+                result = {
+                    again: worthRetrying(error),
+                    outcome: {
+                        state: "error",
+                        summary: "the model failed",
+                        outputs: {},
+                        error: error instanceof Error ? error.message : String(error)
+                    }
+                };
+            } finally {
+                clearTimeout(cap);
+            }
+
+            const { outcome } = result;
+            if (outcome.state !== "error") {
+                return tried === 1 ? outcome : { ...outcome, summary: `${outcome.summary} (try ${tried})` };
+            }
+            if (!result.again || tried >= tries) {
+                return tried === 1
+                    ? outcome
+                    : {
+                          ...outcome,
+                          summary: `${outcome.summary} (${tried} tries)`,
+                          error: `Tried ${tried} times. The last time: ${outcome.error ?? outcome.summary}`
+                      };
+            }
+            this.deps.log.warn({ tried, tries, error: outcome.error }, "a workflow model step failed; asking again");
+            await sleep(limits.retryDelaysMs[tried - 1] ?? 0);
         }
-        return {
-            state: "done",
-            // What it *did* rather than what it said, because that is the question a replayed canvas
-            // is being read to answer. The answer itself is on the port.
-            summary: used.length > 0 ? `${used.length} call(s): ${[...new Set(used)].join(", ")}` : "answered",
-            outputs: { answer }
-        };
     }
 
     /**
@@ -977,7 +1110,11 @@ export class WorkflowRunner {
         };
     }
 
-    private async runNotify(node: PlannedNode, inputs: Record<string, unknown>, userId: string): Promise<NodeOutcome> {
+    private async runNotify(
+        node: PlannedNode,
+        inputs: Record<string, unknown>,
+        run: { userId: string; workflowId: string }
+    ): Promise<NodeOutcome> {
         const title = String(inputs.title ?? node.node.config.title ?? "Workflow");
         const body = inputs.body === undefined ? undefined : String(inputs.body);
         const containerId = typeof inputs.container === "string" ? inputs.container : null;
@@ -986,17 +1123,17 @@ export class WorkflowRunner {
         // name the browser cannot resolve.
         const icon = typeof inputs.icon === "string" ? inputs.icon.trim().slice(0, 64) : "";
         const color = paletteColour(inputs.color);
-        await this.deps.notifications.emit(
-            { kind: "user", userId },
-            {
-                kind: "workflow.notify",
-                title: title.slice(0, 200),
-                ...(body && { body: body.slice(0, 2000) }),
-                ...(icon && { icon }),
-                ...(color && { color }),
-                containerId
-            }
-        );
+        // Sent as this workflow, so a mute on it silences this graph and no other (ADR 0167).
+        await this.deps.notifications.emit({
+            userId: run.userId,
+            workflowId: run.workflowId,
+            kind: "workflow.notify",
+            title: title.slice(0, 200),
+            ...(body && { body: body.slice(0, 2000) }),
+            ...(icon && { icon }),
+            ...(color && { color }),
+            containerId
+        });
         return { state: "done", summary: title.slice(0, 120), outputs: {}, risk: "write" };
     }
 

@@ -37,7 +37,8 @@ export async function importMessageTables(documentId: string): Promise<void> {
         const handle = await platform().document(documentId);
         await handle.ready;
         const text = documentText(handle.doc);
-        for (let converted = 0; converted < maxTables; converted += 1) {
+        let converted = 0;
+        for (; converted < maxTables; converted += 1) {
             if (!(await convertFirst(documentId, text))) {
                 break;
             }
@@ -47,11 +48,20 @@ export async function importMessageTables(documentId: string): Promise<void> {
         }
         // The transcript renders the page, and this window has just rewritten it. Telling the cache
         // directly is what makes the table appear now rather than after the flush and a re-read.
-        setMessageBody(documentId, text.toString());
+        //
+        // **Only when it did rewrite it.** `ready` is the subscription being answered, not the page's
+        // text having arrived, so a document with no table in it can read as empty here — and writing
+        // that `""` into the cache is what emptied the prompt's bubble the moment every turn settled:
+        // `messageBody(...) ?? content` does not fall back from an empty string, and nothing re-reads
+        // a body the cache already holds until the page is reloaded.
+        if (converted > 0) {
+            setMessageBody(documentId, text.toString());
+        }
     } catch (error) {
-        // Never worth surfacing: the answer is on screen either way, and the pipes are still the
-        // table they describe. The importer in the editor gets it when the page is opened.
-        logger.debug(`could not import a table from the message ${documentId}`, error);
+        // Not surfaced to the person — the answer is on screen either way, and the editor's importer
+        // gets it when the page is opened — but a warning and not a debug line: pipes left in a reply
+        // were reported as "tables are not supported", and nothing in the console said why.
+        logger.warn(`could not import a table from the message ${documentId}`, error);
     }
 }
 
@@ -82,7 +92,7 @@ async function convertFirst(documentId: string, text: ReturnType<typeof document
         .catch((error: unknown) => {
             // A capability that refuses — no permission, a plugin mid-reload — leaves the pipes as
             // they are, which is exactly what an instance without the table plugin gets.
-            logger.debug(`table.fromCells refused a table in ${documentId}`, error);
+            logger.warn(`table.fromCells refused a table in ${documentId}`, error);
             return null;
         })) as { containerId?: string } | null;
     const containerId = result?.containerId;

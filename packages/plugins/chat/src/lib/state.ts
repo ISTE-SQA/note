@@ -111,7 +111,23 @@ export interface ChatSession {
     /** Which message has not gone anywhere yet, for the row that says so. */
     readonly waitingFor: ComputedRef<string | undefined>;
     readonly model: ComputedRef<string | undefined>;
+    /**
+     * What was written while the turn ran and has not been read by it yet (the `steer` step).
+     *
+     * Drawn under the conversation until the turn reads it — its row then arrives on the rail — or
+     * until the turn settles without reading it and it comes back as the next prompt.
+     */
+    readonly steering: Ref<{ id: string; text: string }[]>;
+    /** Loads the transcript the first time; every later call re-reads it (see {@link refresh}). */
     load(): Promise<void>;
+    /**
+     * Re-reads the transcript and lays it over what this window has.
+     *
+     * A session outlives every view of it, so a conversation reopened after a while is drawn from a
+     * tree that may be missing the turn now running in it — and every frame of that turn is addressed
+     * to a node the tree does not have.
+     */
+    refresh(): Promise<void>;
     send(text: string, options?: { parentId?: string | null; context?: string[] }): void;
     /** Re-ask an existing prompt with new words: a sibling of the same parent. */
     edit(nodeId: string, text: string): void;
@@ -175,6 +191,8 @@ function createChatSession(chatId: string): ChatSession {
     /** The context the *next* turn carries; set by the panel from its view group. */
     let context: string[] = [];
     let loaded = false;
+    const steering = ref<{ id: string; text: string }[]>([]);
+    let refreshing: Promise<void> | undefined;
 
     function put(node: ChatNode): void {
         nodes.value.set(node.id, node);
@@ -316,7 +334,10 @@ function createChatSession(chatId: string): ChatSession {
     }
 
     async function load(): Promise<void> {
-        if (loaded || loading.value) {
+        if (loaded) {
+            return refresh();
+        }
+        if (loading.value) {
             return;
         }
         loading.value = true;
@@ -335,6 +356,70 @@ function createChatSession(chatId: string): ChatSession {
         } finally {
             loading.value = false;
         }
+    }
+
+    /**
+     * The transcript again, laid over this window's copy.
+     *
+     * The reported failure: reopening a chat while its agent was working showed nothing new until the
+     * turn finished. The session is cached for the life of the page and `load` used to return at once
+     * the second time, so a reopened conversation was drawn from the tree as it was when first opened —
+     * without the running turn's node — and every frame of that turn named a node the tree did not
+     * have, found nothing to revive, and was dropped.
+     *
+     * Merged rather than replaced, so a prompt drawn optimistically a moment ago is not wiped by a read
+     * that raced it. And two corrections a re-read can make that no frame will: a live turn the server
+     * has settled since (its `done` went to a window that was not listening), and steering the turn
+     * has already read.
+     */
+    async function refresh(): Promise<void> {
+        if (!loaded) {
+            return load();
+        }
+        refreshing ??= (async () => {
+            try {
+                const transcript = await api.chatTranscript(chatId);
+                chat.value = transcript.chat;
+                const map = new Map(nodes.value);
+                for (const node of transcript.nodes) {
+                    map.set(node.id, node);
+                }
+                nodes.value = map;
+
+                const running = live.value;
+                const stored = running ? map.get(running.nodeId) : undefined;
+                if (stored && stored.status !== "running" && stored.status !== "awaiting") {
+                    live.value = undefined;
+                }
+                const read = new Set(
+                    transcript.nodes.flatMap((node) => [
+                        node.id,
+                        ...node.steps.flatMap((step) => (step.kind === "steer" ? [step.id] : []))
+                    ])
+                );
+                steering.value = steering.value.filter((entry) => !read.has(entry.id));
+            } catch (error) {
+                logger.debug("could not re-read a conversation", error);
+            } finally {
+                refreshing = undefined;
+            }
+        })();
+        return refreshing;
+    }
+
+    /**
+     * A frame for a turn this window cannot place: re-read, then pick the turn up from what is stored.
+     *
+     * Only a turn that is still going. The re-read can land after the turn settled, and reviving a
+     * settled node would put a spinner under an answer that is finished.
+     */
+    function catchUp(nodeId: string): void {
+        void refresh().then(() => {
+            const node = nodes.value.get(nodeId);
+            if (!live.value && (node?.status === "running" || node?.status === "awaiting")) {
+                live.value = revive(nodeId);
+            }
+        });
     }
 
     /**
@@ -400,10 +485,16 @@ function createChatSession(chatId: string): ChatSession {
 
     function send(text: string, options: { parentId?: string | null; context?: string[] } = {}): void {
         const body = text.trim();
+        if (!body || unsent.value) {
+            return;
+        }
         // A turn the server is still carrying counts, whether or not this window can see it stream:
-        // the server refuses a second one in the same chat, and asking for one would be an error the
-        // person never caused.
-        if (!body || live.value || unsent.value || unfinished()) {
+        // what is written now is for *that* turn. An edit or a retry names a parent of its own and is
+        // a new version of a question, which is not something to slip into a running answer.
+        if (live.value || unfinished()) {
+            if (options.parentId === undefined) {
+                steer(body, options.context);
+            }
             return;
         }
         const parentId = options.parentId !== undefined ? options.parentId : (turns.value.at(-1)?.node.id ?? null);
@@ -443,6 +534,39 @@ function createChatSession(chatId: string): ChatSession {
             ...(chat.value?.model ? { model: chat.value.model } : {}),
             context,
             writtenAt: new Date().toISOString()
+        });
+    }
+
+    /**
+     * Steering: a message for the turn that is running (the `steer` step).
+     *
+     * Drawn at once, under the conversation, and taken off again when the turn's row for it arrives.
+     * The frame names what a new turn would need as well, because the turn can settle before the
+     * server reads this; then it is the next prompt, under this id, following the answer on screen.
+     * Offline there is no turn to steer and no queue that would reach it in time, so it is refused
+     * out loud rather than kept.
+     */
+    function steer(body: string, next?: string[]): void {
+        if (platform().core.reachability.value === "offline") {
+            platform().ui.toast("Not sent", {
+                kind: "error",
+                description: "A message for a running turn needs the server. Try again once it is back."
+            });
+            return;
+        }
+        if (next) {
+            context = next;
+        }
+        const id = randomUUID();
+        steering.value = [...steering.value, { id, text: body }];
+        socket().send({
+            type: "agentSteer",
+            chatId,
+            id,
+            parentId: turns.value.at(-1)?.node.id ?? null,
+            text: body,
+            ...(chat.value?.model ? { model: chat.value.model } : {}),
+            context
         });
     }
 
@@ -631,9 +755,16 @@ function createChatSession(chatId: string): ChatSession {
          */
         if ((event.kind === "thinking" || event.kind === "delta" || event.kind === "tool") && !live.value) {
             live.value = revive(nodeId);
+            if (!live.value) {
+                // A turn on a node this window has never read: the frame is lost, the next ones need
+                // not be.
+                catchUp(nodeId);
+            }
         }
         switch (event.kind) {
             case "accepted":
+                // Steering that arrived after its turn had settled, back as a prompt of its own.
+                steering.value = steering.value.filter((entry) => entry.id !== event.node.id);
                 put(event.node);
                 link(event.node.parentId, event.node.id);
                 if (!live.value) {
@@ -679,6 +810,10 @@ function createChatSession(chatId: string): ChatSession {
                 // The `running` step and the `done` step are the same call: matched on `callId` so the
                 // row grows a result and a duration in place instead of appearing twice.
                 const step = event.step;
+                if (step.kind === "steer") {
+                    // Read by the turn: it is a row of the rail now rather than a message waiting.
+                    steering.value = steering.value.filter((entry) => entry.id !== step.id);
+                }
                 live.value = {
                     ...running,
                     thinking: "",
@@ -771,7 +906,9 @@ function createChatSession(chatId: string): ChatSession {
         /** The id of the message that has not gone anywhere yet, for the row that says so. */
         waitingFor: computed(() => unsent.value?.userNodeId),
         model: computed(() => chat.value?.model ?? undefined),
+        steering,
         load,
+        refresh,
         send,
         edit,
         retry,
@@ -1117,7 +1254,7 @@ export const defaultModel: ComputedRef<string | undefined> = computed(
  */
 export function listenForTurns(ctx: PluginContext): () => void {
     channel = ctx.core.channel("agent");
-    return channel.on((message) => {
+    const stopChannel = channel.on((message) => {
         if (message.type !== "agentEvent") {
             return;
         }
@@ -1128,4 +1265,15 @@ export function listenForTurns(ctx: PluginContext): () => void {
             .get(message.chatId as string)
             ?.handle(message.nodeId as string, message.event as unknown as AgentEvent);
     });
+    // The socket has no replay (`ws/agent.ts`): whatever a turn did while it was down — its end most
+    // of all — is only in the transcript, so every conversation held here reads it again.
+    const stopReconnect = ctx.events.on("shell.reconnected", () => {
+        for (const session of sessions.values()) {
+            void session.refresh();
+        }
+    });
+    return () => {
+        stopChannel();
+        stopReconnect();
+    };
 }

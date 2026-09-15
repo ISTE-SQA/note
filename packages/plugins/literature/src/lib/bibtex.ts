@@ -52,10 +52,11 @@ function parseEntry(source: string, at: number): { entry?: BibtexEntry; next: nu
     }
     const type = header[1].toLowerCase();
     let index = at + header[0].length;
+    const closer = header[0].endsWith("(") ? ")" : "}";
 
     // `@comment`, `@preamble` and `@string` are not sources; skip the block they open.
     if (type === "comment" || type === "preamble" || type === "string") {
-        return { next: skipBalanced(source, index) };
+        return { next: skipBlock(source, index, closer) };
     }
 
     const keyEnd = findAny(source, index, [",", "}", ")"]);
@@ -76,7 +77,7 @@ function parseEntry(source: string, at: number): { entry?: BibtexEntry; next: nu
         if (!name) {
             // Something unreadable inside the entry: give up on the rest of it rather than on the
             // file, and keep whatever fields were already understood.
-            index = skipBalanced(source, index);
+            index = skipBlock(source, index, closer);
             break;
         }
         index += name[0].length;
@@ -154,18 +155,34 @@ function findAny(source: string, from: number, characters: string[]): number {
     return -1;
 }
 
-function skipBalanced(source: string, from: number): number {
-    let depth = 1;
+/**
+ * The end of a block opened by `{` or `(`, from just inside it.
+ *
+ * Only the opener's own kind of bracket is counted, and braces always. This used to count `(` and `{`
+ * as one depth, so a `@comment{see (below}` — a parenthesis in prose, which is what comments hold —
+ * never closed, and every entry after it in the file was swallowed as part of the comment. A `(`-block
+ * also skips its quoted strings, because `@string(publisher = "MIT (Cambridge")` is the same accident.
+ */
+function skipBlock(source: string, from: number, closer: "}" | ")"): number {
+    let braces = 0;
+    let quoted = false;
     for (let index = from; index < source.length; index += 1) {
-        if (source[index] === "\\") {
+        const character = source[index];
+        if (character === "\\") {
             index += 1;
-        } else if (source[index] === "{" || source[index] === "(") {
-            depth += 1;
-        } else if (source[index] === "}" || source[index] === ")") {
-            depth -= 1;
-            if (depth === 0) {
+        } else if (closer === ")" && braces === 0 && character === '"') {
+            quoted = !quoted;
+        } else if (quoted) {
+            continue;
+        } else if (character === "{") {
+            braces += 1;
+        } else if (character === "}") {
+            if (closer === "}" && braces === 0) {
                 return index + 1;
             }
+            braces = Math.max(0, braces - 1);
+        } else if (character === ")" && closer === ")" && braces === 0) {
+            return index + 1;
         }
     }
     return source.length;

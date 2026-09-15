@@ -82,9 +82,23 @@ export class DraftIndex {
      * have left there, one holding what this one has.
      */
     async ensureFolder(accountId: string, children: Container[]): Promise<Container> {
-        const existing = children.find((child) => child.type === "mail-folder" && textAt(child, ROLE_KEY) === ROLE);
-        if (existing) {
-            return existing;
+        // By id, later entries winning: the pass hands over the listing it started with and then its own
+        // copies, which carry the role it has just recorded.
+        const byId = new Map(children.map((child) => [child.id, child]));
+        const candidates = [...byId.values()].filter(
+            (child) => child.type === "mail-folder" && textAt(child, ROLE_KEY) === ROLE
+        );
+        const upstream = candidates.find((child) => textAt(child, "path"));
+        if (upstream) {
+            // A folder of ours made before the server's own had a role (ADR 0164). Two folders called
+            // Drafts, new drafts going into the one other clients cannot see: emptied into the server's.
+            for (const ours of candidates.filter((child) => !textAt(child, "path"))) {
+                await this.foldInto(ours, upstream);
+            }
+            return upstream;
+        }
+        if (candidates[0]) {
+            return candidates[0];
         }
         this.deps.logger.info(`creating a drafts folder for ${accountId}`);
         return await this.deps.client.createContainer({
@@ -215,13 +229,37 @@ export class DraftIndex {
         return linked;
     }
 
+    /** The account's drafts folder: the server's own when there is one, which is the one kept in sync. */
     private async folderOf(accountId: string): Promise<Container | undefined> {
+        let ours: Container | undefined;
         for await (const child of this.deps.client.iterateChildren(accountId)) {
             if (child.type === "mail-folder" && textAt(child, ROLE_KEY) === ROLE) {
-                return child;
+                if (textAt(child, "path")) {
+                    return child;
+                }
+                ours ??= child;
             }
         }
-        return undefined;
+        return ours;
+    }
+
+    /** The server's drafts mailbox as mirrored, or nothing for an account whose server has none. */
+    async upstreamFolder(accountId: string): Promise<Container | undefined> {
+        const folder = await this.folderOf(accountId);
+        return folder && textAt(folder, "path") ? folder : undefined;
+    }
+
+    /** Everything in a drafts folder of ours moved into the server's, and the empty folder removed. */
+    private async foldInto(ours: Container, upstream: Container): Promise<void> {
+        const children: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(ours.id)) {
+            children.push(child);
+        }
+        this.deps.logger.info(`moving ${children.length} item(s) into the server's drafts folder`);
+        for (const child of children) {
+            await this.deps.client.moveContainer(child.id, { parentId: upstream.id });
+        }
+        await this.deps.client.deleteContainer(ours.id);
     }
 
     /**
@@ -229,7 +267,7 @@ export class DraftIndex {
      * in a folder when it is a new mail to somebody there is no conversation with yet — and, for a
      * mail mirrored before ADR 0090, one level deeper than it was when the event was emitted.
      */
-    private async accountOf(from: Container): Promise<Container | undefined> {
+    async accountOf(from: Container): Promise<Container | undefined> {
         let current: Container | undefined = from;
         for (let step = 0; step < 6 && current; step += 1) {
             if (current.type === "mail-account") {

@@ -695,8 +695,14 @@ describe("the files those containers hold", () => {
         await client.waitFor((batches) => batches.some((batch) => batch.complete), "the copy to complete");
         // Told that it holds nothing, rather than told nothing (ADR 0158): an empty listing is how a
         // copy learns that a last attachment went, and how it tells "no files" from "never told".
+        // Waited for rather than read at `complete`: a page's listings go out *behind* its rows
+        // (`pushCopy` announces after the frame that says complete), so reading them the moment the
+        // copy completes was a race the listing usually won and once, in a serial run, did not.
+        await client.until(
+            () => client.listings.some((item) => item.containerId === folder.id),
+            "the empty listing of a folder with no files"
+        );
         const before = client.listings.filter((item) => item.containerId === folder.id);
-        expect(before.length).toBeGreaterThan(0);
         expect(before.every((item) => item.blobs.length === 0)).toBe(true);
 
         await upload(folder.id, owner.token, Buffer.from("attached later"));

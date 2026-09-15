@@ -1,4 +1,6 @@
+import type { LoroText } from "loro-crdt";
 import type { Actor } from "../auth/principal.js";
+import { minimalSplice, planEdits, type Splice, type TextEdit } from "./text-edits.js";
 import type { CrdtService } from "../crdt/service.js";
 import { badRequest } from "../http/errors.js";
 import type { AclService } from "./acl.js";
@@ -76,6 +78,15 @@ export class ContentWriter {
     }
 
     /**
+     * The markdown as this writer's replica holds it, without a permission check — the source the
+     * agent's `read_document` shows. The same replica {@link edit} plans against, so a `find` copied
+     * from what was read is matched against the text it was copied from.
+     */
+    async source(containerId: string): Promise<string> {
+        return (await this.deps.crdt.document(containerId, "content")).getText("content").toString();
+    }
+
+    /**
      * The write itself, without the permission check — for callers that have already made one and
      * know the type, which is the agent's tools and nothing else. Kept separate so that "who may do
      * this" and "what it does" do not have to be answered in the same place twice.
@@ -84,8 +95,9 @@ export class ContentWriter {
         const applied = await this.deps.crdt.mutate(containerId, "content", (doc) => {
             const text = doc.getText("content");
             if (mode === "replace") {
-                text.delete(0, text.length);
-                text.insert(0, content);
+                // Only what differs — see `text-edits.ts`. A rewrite that changed one paragraph used to
+                // delete and re-insert every character, and with them every caret and anchor on the page.
+                splice(text, minimalSplice(text.toString(), content));
             } else {
                 const existing = text.toString();
                 const separator = existing.length > 0 && !existing.endsWith("\n") ? "\n\n" : "";
@@ -96,5 +108,49 @@ export class ContentWriter {
             this.deps.publish(containerId, applied.payload);
         }
         return content.length;
+    }
+
+    /**
+     * Changes parts of a container's markdown in place: each edit's exact `find` becomes its `replace`.
+     *
+     * Planned against the text **inside** the document's lock, so what was matched is what is changed
+     * even if somebody is typing in the page at the same moment. All or nothing: an edit that does not
+     * match refuses the whole list before a character is touched, with a sentence saying which one and
+     * why. No permission check, like {@link apply} — the caller has made one.
+     */
+    async edit(
+        containerId: string,
+        edits: readonly TextEdit[]
+    ): Promise<{ result: string; changed: { from: number; to: number }[] }> {
+        let refused: string | undefined;
+        let outcome: { result: string; changed: { from: number; to: number }[] } = { result: "", changed: [] };
+        const applied = await this.deps.crdt.mutate(containerId, "content", (doc) => {
+            const text = doc.getText("content");
+            const plan = planEdits(text.toString(), edits);
+            if (!plan.ok) {
+                refused = plan.error;
+                return;
+            }
+            for (const step of plan.splices) {
+                splice(text, step);
+            }
+            outcome = { result: plan.result, changed: plan.changed };
+        });
+        if (refused !== undefined) {
+            throw badRequest(refused);
+        }
+        if (applied) {
+            this.deps.publish(containerId, applied.payload);
+        }
+        return outcome;
+    }
+}
+
+function splice(text: LoroText, step: Splice): void {
+    if (step.remove > 0) {
+        text.delete(step.at, step.remove);
+    }
+    if (step.insert.length > 0) {
+        text.insert(step.at, step.insert);
     }
 }

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildRegistry, PullBudget } from "../src/agent/operations/index.js";
 import { ApprovalService } from "../src/agent/approvals.js";
 import type { ChatService } from "../src/agent/chats.js";
-import { MemoryStore } from "../src/agent/memory.js";
+import type { MemoryStore } from "../src/agent/memory.js";
 import type { LlmProvider, LlmRequest, ProviderEvent } from "../src/agent/provider.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AgentTurns } from "../src/agent/turns.js";
@@ -157,13 +157,9 @@ beforeAll(async () => {
     // The app's own: a transcript is the container's `chat@1` document now, so a service built here
     // without the CRDT publisher would write turns nothing on the wire ever hears about.
     chats = app.server.chats;
-    memory = new MemoryStore({
-        containers,
-        content: app.server.contentWriter,
-        text: app.server.textProjection,
-        users: auth,
-        log: app.server.log
-    });
+    // The app's own too: where the document is made depends on the chat folder and on who reaches it,
+    // and a store assembled here would test this file's wiring rather than the one that ships.
+    memory = app.server.agentMemory;
 
     for (const user of [owner, stranger]) {
         await db.insert(users).values({
@@ -204,8 +200,10 @@ describe("memory is a document in the user's own tree", () => {
         const container = await containers.get(owner.id, first.containerId);
         expect(container.type).toBe("document");
         expect(container.title).toBe("Memory");
-        // In the user's own root, where they will find it — not in a table they cannot see.
-        expect(container.parentId).toBe(rootId);
+        // In the folder their chats go in, where they will find it — not in a table they cannot see
+        // (ADR 0165; it was the private root until then).
+        expect(container.parentId).toBe((await chats.home(owner.id)).id);
+        expect(container.parentId).not.toBe(rootId);
         expect((await auth.settingsOf(owner.id)).memoryContainerId).toBe(first.containerId);
 
         const second = await memory.remember(owner.id, "Their roof is being inspected on Tuesdays");
@@ -262,6 +260,41 @@ describe("memory is a document in the user's own tree", () => {
         expect(refused.detail).toContain("one line");
         const after = await app.server.textProjection.project(owner.id, containerId);
         expect(after.text).toBe(before.text);
+    });
+
+    it("goes in the private root instead when somebody else reaches the chat folder", async () => {
+        // The stranger files their chats in a folder shared with the owner, from a parent above it:
+        // the share is inherited, which is the case a check of the folder's own grants would miss.
+        const strangerRoot = (await containers.ensureUserRoot(stranger.id)).id;
+        const team = await containers.create(stranger.id, {
+            type: "directory",
+            parentId: strangerRoot,
+            title: "Team",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const conversations = await containers.create(stranger.id, {
+            type: "directory",
+            parentId: team.id,
+            title: "Conversations",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await db.insert(aclGrants).values({
+            id: uuidv7(),
+            containerId: team.id,
+            subjectType: "user",
+            subjectId: owner.id,
+            level: "edit",
+            createdBy: stranger.id
+        });
+        await auth.updateSettings(stranger.id, { defaultChatFolderId: conversations.id, memoryContainerId: null });
+
+        const made = await memory.remember(stranger.id, "Is allergic to cats");
+        expect(made.created).toBe(true);
+        expect((await containers.get(stranger.id, made.containerId)).parentId).toBe(strangerRoot);
     });
 });
 

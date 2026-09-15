@@ -509,6 +509,9 @@ export async function registerWebSocketGateway(
                     case "agentFinalize":
                         await agent.finalize(connection, message.chatId);
                         return;
+                    case "agentSteer":
+                        await agent.steer(connection, message);
+                        return;
                 }
             })();
         });

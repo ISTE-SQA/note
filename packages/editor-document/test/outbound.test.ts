@@ -223,3 +223,118 @@ describe("which format an embed leaves as", () => {
         expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "image/png" }]);
     });
 });
+
+/**
+ * What a mail writes into its body instead of attaching (ADR 0165).
+ *
+ * A table in a mail used to be a render job and a PDF at the bottom; a pasted screenshot was a render
+ * job too, for bytes the platform already had. The type now answers `messagePartFor` and the embed is
+ * written where it stood. The tests hold the three things that make that safe: nothing is rendered
+ * for a part, a type with no part is attached exactly as before, and a caller that does not ask —
+ * RocketChat — is untouched.
+ */
+describe("what a mail writes into its body", () => {
+    const IMAGE = "019ffb30-0000-7000-8000-000000000001";
+    const TABLE_PART = { html: "<table><tr><td>1</td></tr></table>", text: "a | b" };
+    const IMAGE_PART = {
+        html: `<img src="cid:${IMAGE}@note">`,
+        text: "",
+        files: [{ cid: `${IMAGE}@note`, blobId: "shot", filename: "shot.png", contentType: "image/png" }]
+    };
+
+    function withParts(parts: Record<string, unknown>) {
+        const made = fakeCtx();
+        const asked: string[] = [];
+        made.ctx.exports.messagePartFor = async (id: string) => {
+            asked.push(id);
+            return parts[id] as never;
+        };
+        return { ...made, asked };
+    }
+
+    it("writes a table where it stood and renders nothing", async () => {
+        const { ctx, calls } = withParts({ [TABLE]: TABLE_PART });
+        const outbound = await exportEmbeds(ctx, `the numbers:\n\n!embed[${TABLE}]{mode=embed}\n\nafter`, {
+            storeIn: "draft",
+            accepts: ["*/*"],
+            asFiles: true,
+            inline: true
+        });
+        expect(outbound.html).toBe(`<p>the numbers:</p>\n${TABLE_PART.html}\n<p>after</p>`);
+        expect(outbound.text).toBe("the numbers:\n\na | b\n\nafter");
+        expect(calls.rendered).toEqual([]);
+        expect(outbound.attachments).toEqual([]);
+    });
+
+    it("sends a picture's own bytes under its Content-ID, once however often it is shown", async () => {
+        const { ctx, calls } = withParts({ [IMAGE]: IMAGE_PART });
+        const outbound = await exportEmbeds(ctx, `!embed[${IMAGE}]{mode=embed}\n\nagain !embed[${IMAGE}]{mode=embed}`, {
+            storeIn: "draft",
+            asFiles: true,
+            inline: true
+        });
+        expect(calls.rendered).toEqual([]);
+        expect(outbound.html).toContain(`<img src="cid:${IMAGE}@note">`);
+        expect(outbound.html?.match(/<img/g)).toHaveLength(2);
+        expect(outbound.attachments).toEqual([
+            {
+                containerId: "file-1",
+                fileId: "file-1",
+                blobId: "stored-1",
+                filename: "shot.png",
+                contentType: "image/png",
+                cid: `${IMAGE}@note`
+            }
+        ]);
+    });
+
+    it("attaches a container whose type has no part, and leaves nothing of it in the body", async () => {
+        const { ctx, calls } = withParts({});
+        const outbound = await exportEmbeds(ctx, `look\n\n!embed[${PAGE}]{mode=embed}`, {
+            storeIn: "draft",
+            accepts: ["*/*"],
+            inline: true
+        });
+        expect(calls.rendered.map((call) => call.containerId)).toEqual([PAGE]);
+        expect(outbound.html).toBe("<p>look</p>\n");
+        expect(outbound.attachments[0]?.cid).toBeUndefined();
+    });
+
+    it("attaches instead when somebody chose a format on the card", async () => {
+        const { ctx, calls, asked } = withParts({ [TABLE]: TABLE_PART });
+        const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed,export=application/pdf}`, {
+            storeIn: "draft",
+            accepts: ["*/*"],
+            inline: true
+        });
+        expect(asked).toEqual([]);
+        expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "application/pdf" }]);
+        expect(outbound.html).not.toContain("<table>");
+    });
+
+    it("attaches when the type cannot be asked, rather than refusing to send", async () => {
+        const { ctx, calls } = fakeCtx();
+        ctx.exports.messagePartFor = async () => {
+            throw new Error("no such plugin");
+        };
+        await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, { storeIn: "draft", inline: true });
+        expect(calls.rendered.map((call) => call.containerId)).toEqual([TABLE]);
+    });
+
+    it("writes a reference as its title, escaped, and no address into this instance", async () => {
+        const { ctx } = withParts({});
+        ctx.containers.get = async (id: string) => ({ id, title: "Q3 <draft> & notes" }) as never;
+        const outbound = await exportEmbeds(ctx, `see !embed[${PAGE}]{mode=link}`, { storeIn: "draft", inline: true });
+        expect(outbound.html).toBe("<p>see Q3 &lt;draft&gt; &amp; notes</p>");
+        expect(outbound.html).not.toContain(origin);
+        expect(outbound.html).not.toContain("data-note-embed");
+    });
+
+    it("asks nothing and writes no body for a caller that did not ask — a chat room", async () => {
+        const { ctx, calls, asked } = withParts({ [TABLE]: TABLE_PART });
+        const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, { storeIn: "room" });
+        expect(asked).toEqual([]);
+        expect(outbound).not.toHaveProperty("html");
+        expect(calls.rendered.map((call) => call.containerId)).toEqual([TABLE]);
+    });
+});

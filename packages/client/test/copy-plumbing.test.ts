@@ -70,6 +70,24 @@ describe("what the app says reaches the panel", () => {
         );
     });
 
+    /** The Storage section's local half (ADR 0163): the breakdown by type, and its absence. */
+    it("carries the breakdown by type across, and leaves it absent when the app sent none", async () => {
+        const storage = {
+            types: [{ type: "document", containers: 3, documentBytes: 900, fileBytes: 100 }],
+            unplaced: { containers: 0, documentBytes: 0, fileBytes: 0 },
+            code: { rows: 2, bytes: 50 },
+            other: { rows: 1, bytes: 5 },
+            measuredAt: "2026-09-15T10:00:00.000Z"
+        };
+        bridge({ ...answer, storage });
+        await loadOfflineState();
+        expect(offlineState.value?.storage).toEqual(storage);
+
+        bridge(answer);
+        await loadOfflineState();
+        expect(offlineState.value?.storage).toBeUndefined();
+    });
+
     /**
      * A machine whose rows came over the push has no walk to report, and its files are still a queue
      * with a length. This was `undefined` — so the panel drew nothing while files were streaming in.

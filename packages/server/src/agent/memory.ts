@@ -7,8 +7,8 @@ import type { TextProjector } from "./operations/registry.js";
 /**
  * What the assistant remembers about a person, between conversations (ADR 0050).
  *
- * It is a **document in their own tree** — `Memory`, in the private root, made the first time
- * anything is remembered — and that is the whole design. The alternative is the usual one: a private
+ * It is a **document in their own tree** — `Memory`, made the first time anything is remembered —
+ * and that is the whole design. The alternative is the usual one: a private
  * table with embeddings, a retrieval step, and a memory the person it is about cannot read, cannot
  * correct and cannot delete a line of. In a platform where everything is a container, the container
  * *is* the feature: it shows up in the sidebar, it is searchable, it exports, and forgetting
@@ -38,6 +38,10 @@ export interface MemoryDeps {
         settingsOf(userId: string): Promise<UserSettings>;
         updateSettings(userId: string, patch: UserSettingsUpdate): Promise<unknown>;
     };
+    /** Where new chats go (`ChatService.home`), which is where the memory is made (ADR 0165). */
+    home(userId: string): Promise<{ id: string }>;
+    /** Whether anybody besides the owner reaches this container, by a grant on it or above it. */
+    shared(containerId: string): Promise<boolean>;
     log: Logger;
 }
 
@@ -90,10 +94,9 @@ export class MemoryStore {
             return { containerId: existing, created: false };
         }
 
-        const root = await this.deps.containers.ensureUserRoot(userId);
         const made = await this.deps.containers.create(userId, {
             type: memoryType,
-            parentId: root.id,
+            parentId: await this.place(userId),
             title: memoryTitle,
             icon: "brain",
             config: null,
@@ -108,5 +111,27 @@ export class MemoryStore {
             "replace"
         );
         return { containerId: made.id, created: true };
+    }
+
+    /**
+     * Where a new memory document goes: beside the conversations it came out of (ADR 0165).
+     *
+     * Only when nobody else reaches that folder. A chat folder can be any folder, including one shared
+     * with a colleague, and a share travels down the tree — so a memory made there would be read by
+     * them, and with `edit` rewritten by them, into every turn of somebody else's assistant. The private
+     * root is where it goes instead. Checked once, when the document is made; moving it afterwards is
+     * the user's decision, the same as moving anything else.
+     */
+    private async place(userId: string): Promise<string> {
+        try {
+            const home = await this.deps.home(userId);
+            if (!(await this.deps.shared(home.id))) {
+                return home.id;
+            }
+        } catch (error) {
+            // A folder that cannot be found or made is no reason to forget what was said.
+            this.deps.log.warn({ err: error, userId }, "could not place the memory beside the chats");
+        }
+        return (await this.deps.containers.ensureUserRoot(userId)).id;
     }
 }

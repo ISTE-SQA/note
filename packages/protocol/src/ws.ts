@@ -4,6 +4,7 @@ import {
     clientAgentApproveSchema,
     clientAgentFinalizeSchema,
     clientAgentSendSchema,
+    clientAgentSteerSchema,
     serverAgentEventSchema,
     serverApprovalAnsweredSchema,
     serverApprovalRequestedSchema
@@ -191,6 +192,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     clientAgentSendSchema,
     clientAgentAbortSchema,
     clientAgentFinalizeSchema,
+    clientAgentSteerSchema,
     clientAgentApproveSchema
 ]);
 

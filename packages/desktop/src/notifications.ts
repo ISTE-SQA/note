@@ -86,6 +86,20 @@ const windowMs = 60_000;
 /** Live toasts are kept so a re-raise can replace one, and this bounds that map for a desktop with no service to close them. */
 const maxTracked = 32;
 
+/**
+ * How long the same toast asked for again is the same request, rather than a new one.
+ *
+ * **Every window asks.** Each window is its own renderer with its own socket, so one `notify` frame
+ * from the server arrives once per open window — including the hidden one that keeps the app alive in
+ * the background — and each of them forwards it. Three windows were three calls here, each counting
+ * against the ceiling below and each sounding again as it replaced the toast before it.
+ *
+ * Keyed by what the toast says as well as its id, so a re-raise that changed the text ("2 new mails")
+ * still replaces the toast on screen. An identical one inside the window is dropped, which costs
+ * nothing even when the server really did send it twice: that toast is still showing.
+ */
+const repeatMs = 15_000;
+
 /** What a toast may say. §9's own limits are 200 and 2000; the second is a paragraph, not a toast. */
 const maxTitle = 200;
 const maxBody = 500;
@@ -96,6 +110,8 @@ export class NativeNotifications {
     private readonly shown: number[] = [];
     /** Whether the collapsed "more are waiting" toast has already been shown for this burst. */
     private collapsed = false;
+    /** When each toast was last shown, by what it said. See {@link repeatMs}. */
+    private readonly recent = new Map<string, number>();
     private readonly make: (options: { title: string; body: string; silent: boolean }) => NativeToast;
     private readonly supported: () => boolean;
     private readonly now: () => number;
@@ -116,19 +132,38 @@ export class NativeNotifications {
         if (!this.supported()) {
             return { shown: false, reason: "unsupported" };
         }
+        // Clamped, because the page is where plugin code runs (D4) and the bridge is reachable from
+        // it. §9 already bounds a notification's text; this bounds *a toast*, which is a strip of
+        // somebody's screen rather than a row in a list they chose to scroll.
+        const created = {
+            title: title.slice(0, maxTitle),
+            body: (request.body ?? "").trim().slice(0, maxBody),
+            silent: request.silent === true
+        };
+        // Only what was actually shown is remembered: a request that was refused has put nothing on
+        // screen for the next window's copy of it to be a repeat of.
+        const said = JSON.stringify([request.id, created.title, created.body]);
+        if (this.repeated(said)) {
+            return { shown: true };
+        }
         if (!this.allow()) {
             this.collapse();
             return { shown: false, reason: "rate-limited" };
         }
-        this.raise(request.id, {
-            // Clamped, because the page is where plugin code runs (D4) and the bridge is reachable
-            // from it. §9 already bounds a notification's text; this bounds *a toast*, which is a
-            // strip of somebody's screen rather than a row in a list they chose to scroll.
-            title: title.slice(0, maxTitle),
-            body: (request.body ?? "").trim().slice(0, maxBody),
-            silent: request.silent === true
-        });
+        this.recent.set(said, this.now());
+        this.raise(request.id, created);
         return { shown: true };
+    }
+
+    /** Whether this exact toast was shown within {@link repeatMs}, forgetting the ones that were not. */
+    private repeated(said: string): boolean {
+        const now = this.now();
+        for (const [key, at] of this.recent) {
+            if (now - at >= repeatMs) {
+                this.recent.delete(key);
+            }
+        }
+        return this.recent.has(said);
     }
 
     /** Closes everything still on screen. Called when the window goes, and on the way out. */

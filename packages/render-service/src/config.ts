@@ -16,6 +16,15 @@ const configSchema = z.object({
 
     /** Where the platform's API listens. Server-to-server, so it is the internal address, not the public one. */
     API_ORIGIN: z.url().default("http://127.0.0.1:8080"),
+    /**
+     * Where the static shell is served on the network this process is on — in a cluster,
+     * `http://note-client.<namespace>.svc.cluster.local`. When set, the export page is loaded from a
+     * loopback origin inside this process that sends `/api` to `API_ORIGIN` and everything else here,
+     * instead of from the `PUBLIC_ORIGIN` address the job names (ADR 0161): a pod may be unable to
+     * resolve that name or to trust the certificate behind it. Unset, the job's own URL is loaded,
+     * which is right for a checkout, where that address is `localhost`.
+     */
+    RENDER_SHELL_ORIGIN: z.preprocess((value) => (value === "" ? undefined : value), z.url().optional()),
     /** The shared secret for the two internal callbacks. Without it this process can do nothing. */
     RENDER_SERVICE_TOKEN: z.string().min(1),
 

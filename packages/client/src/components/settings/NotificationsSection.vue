@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
+import { api } from "@/state/auth";
 import {
     ensureMutesLoaded,
     ensureNotificationsLoaded,
@@ -9,65 +9,81 @@ import {
     notifications,
     setMuted
 } from "@/state/notifications";
-import { loadedPlugins } from "@/state/plugins";
-import { X } from "@lucide/vue";
+import { logger } from "@/lib/logger";
+import { workflowIdOfSource, workflowNotificationSource } from "@note/protocol";
 import { computed, onMounted, ref } from "vue";
 
 /**
- * Per-source, per-kind notification mutes (Note.md §9).
+ * Which workflows may notify this person (Note.md §9, ADR 0167).
  *
- * Mostly a way back from a decision, rather than a way to stop being interrupted: since ADR 0053 the
- * only thing that notifies is a workflow the user drew, and deleting the `notify` node is the direct
- * answer. This is what remains for the cases where it is not — a shared workflow, a source that turns
- * out to be noisier than it looked.
+ * A workflow's `notify` step is the only thing that sends a notification, and each workflow is its own
+ * source, so there is one switch per workflow. It reads as "notifications from this workflow: on", and
+ * off is stored as a mute rule — a mute switch that is off by default read to everybody as "every
+ * workflow is disabled". Off drops what the workflow sends; the run itself still happens.
  *
- * What a source can notify about is not enumerable in advance — `kind` is the emitter's own text — so
- * the switch offered here is the one rule that can be written without knowing them: `kind: "*"`, the
- * whole source. Specific rules are listed below it so that a rule set elsewhere can be undone, but
- * there is no field for typing one in: guessing a source's kind strings is not a settings dialog's
- * job, and a wrong guess silences nothing while looking as though it did.
- *
- * The sources offered are what this shell knows of: the platform itself, the plugins whose code is
- * loaded, and any other source that has already sent something or is already muted — a backend-only
- * plugin (D9) has no bundle to load and would otherwise never appear.
+ * The workflows offered are every one this account can read (`GET /api/notifications/sources` — not
+ * search, whose instance-wide scan gave up before it reached them), plus any that have already sent
+ * something or are already muted: the second list is what keeps a mute on a workflow that has since
+ * gone out of reach (deleted, unshared) removable rather than invisible.
  */
 const saving = ref(false);
+const found = ref(new Map<string, string>());
+/** `null` while loading, and for an id that could not be opened: shown as such rather than as a raw uuid. */
+const titles = ref(new Map<string, string | null>());
+const loading = ref(true);
 
-onMounted(() => {
+onMounted(async () => {
     void ensureMutesLoaded();
-    // Only for the source list: a plugin with no frontend is invisible to the registry this shell
-    // holds, but a notification it sent names it.
     void ensureNotificationsLoaded();
+    try {
+        const sources = await api.notificationSources();
+        found.value = new Map(sources.map((source) => [source.workflowId, source.title]));
+    } catch (error) {
+        logger.warn("could not list workflows for the notification settings", error);
+    } finally {
+        loading.value = false;
+    }
 });
 
-const sources = computed(() => {
-    const known = new Map<string, string>();
-    for (const plugin of loadedPlugins.value) {
-        known.set(plugin.id, plugin.name || plugin.id);
+/** Workflow ids named by a mute or a received notification but not among the readable workflows. */
+const mentioned = computed(() => {
+    const ids = new Set<string>();
+    for (const source of [...mutes.value.map((mute) => mute.source), ...notifications.value.map((n) => n.source)]) {
+        const id = workflowIdOfSource(source);
+        if (id && !found.value.has(id)) {
+            ids.add(id);
+        }
     }
-    for (const mute of mutes.value) {
-        known.set(mute.source, known.get(mute.source) ?? mute.source);
-    }
-    for (const notification of notifications.value) {
-        known.set(notification.source, known.get(notification.source) ?? notification.source);
-    }
-    known.delete("shell");
-    const listed = [...known].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-    // The platform's own notices come first because they are the ones nobody installed.
-    return [{ id: "shell", name: "Note itself" }, ...listed];
+    return [...ids];
 });
 
-/** Rules narrower than a whole source. Nothing here creates them; this is how they are removed. */
-const specific = computed(() =>
-    mutes.value
-        .filter((mute) => mute.kind !== "*")
-        .sort((a, b) => a.source.localeCompare(b.source) || a.kind.localeCompare(b.kind))
-);
+async function resolveTitle(id: string): Promise<void> {
+    if (titles.value.has(id)) {
+        return;
+    }
+    titles.value = new Map(titles.value).set(id, null);
+    try {
+        const container = await api.getContainer(id);
+        titles.value = new Map(titles.value).set(id, container.title);
+    } catch {
+        // Deleted, or no longer shared with this account. The row stays so the mute can be removed.
+    }
+}
 
-async function toggle(source: string, kind: string, muted: boolean): Promise<void> {
+const workflows = computed(() => {
+    const rows = [...found.value].map(([id, title]) => ({ id, title: title || "Untitled workflow", reachable: true }));
+    for (const id of mentioned.value) {
+        void resolveTitle(id);
+        const title = titles.value.get(id);
+        rows.push({ id, title: title || "A workflow you can no longer open", reachable: Boolean(title) });
+    }
+    return rows.sort((a, b) => a.title.localeCompare(b.title));
+});
+
+async function toggle(workflowId: string, enabled: boolean): Promise<void> {
     saving.value = true;
     try {
-        await setMuted(source, kind, muted);
+        await setMuted(workflowNotificationSource(workflowId), "*", !enabled);
     } finally {
         saving.value = false;
     }
@@ -75,66 +91,34 @@ async function toggle(source: string, kind: string, muted: boolean): Promise<voi
 </script>
 
 <template>
-    <div class="flex flex-col gap-6">
-        <section class="flex flex-col gap-3">
-            <div>
-                <h3 class="text-sm font-medium">Sources</h3>
-                <p class="mt-1 text-xs text-muted-foreground">
-                    Muting a source stops it reaching the notification centre. Nothing is deleted on the way — the
-                    workflow still runs, it just stops interrupting.
-                </p>
-            </div>
+    <div class="flex flex-col gap-3">
+        <h3 class="text-sm font-medium">Workflows</h3>
 
-            <div
-                v-for="source in sources"
-                :key="source.id"
-                class="flex items-center gap-3 rounded-lg border px-4 py-3"
-                data-testid="notification-mute-source"
-                :data-source="source.id"
-            >
-                <div class="min-w-0 flex-1">
-                    <p class="text-sm">{{ source.name }}</p>
-                    <p class="select-text truncate font-mono text-xs text-muted-foreground">{{ source.id }}</p>
-                </div>
-                <Switch
-                    :model-value="isMuted(source.id)"
-                    :disabled="saving"
-                    :aria-label="`Mute ${source.name}`"
-                    @update:model-value="toggle(source.id, '*', $event)"
-                />
-            </div>
-        </section>
+        <p v-if="loading && workflows.length === 0" class="text-sm text-muted-foreground">Looking for workflows…</p>
+        <p
+            v-else-if="workflows.length === 0"
+            class="text-sm text-muted-foreground"
+            data-testid="notification-no-workflows"
+        >
+            No workflows yet. A workflow with a Notify step is what puts something here.
+        </p>
 
-        <section class="flex flex-col gap-3">
-            <div>
-                <h3 class="text-sm font-medium">Muted kinds</h3>
-                <p class="mt-1 text-xs text-muted-foreground">
-                    Rules for a single kind of notification rather than a whole source. They can be removed here; adding
-                    one means naming a kind only the plugin knows, so it is set through the API instead.
-                </p>
-            </div>
-
-            <p v-if="specific.length === 0" class="text-sm text-muted-foreground">No single-kind rules are set.</p>
-
-            <div
-                v-for="mute in specific"
-                :key="`${mute.source}/${mute.kind}`"
-                class="flex items-center gap-3 rounded-lg border px-4 py-2"
-                data-testid="notification-mute-kind"
-            >
-                <span class="min-w-0 flex-1 select-text truncate font-mono text-xs"
-                    >{{ mute.source }} · {{ mute.kind }}</span
-                >
-                <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    :disabled="saving"
-                    :aria-label="`Stop muting ${mute.kind} from ${mute.source}`"
-                    @click="toggle(mute.source, mute.kind, false)"
-                >
-                    <X />
-                </Button>
-            </div>
-        </section>
+        <div
+            v-for="workflow in workflows"
+            :key="workflow.id"
+            class="flex items-center gap-3 rounded-lg border px-4 py-3"
+            data-testid="notification-mute-workflow"
+            :data-workflow="workflow.id"
+        >
+            <p class="min-w-0 flex-1 truncate text-sm" :class="workflow.reachable ? '' : 'text-muted-foreground'">
+                {{ workflow.title }}
+            </p>
+            <Switch
+                :model-value="!isMuted(workflowNotificationSource(workflow.id))"
+                :disabled="saving"
+                :aria-label="`Notifications from ${workflow.title}`"
+                @update:model-value="toggle(workflow.id, $event)"
+            />
+        </div>
     </div>
 </template>

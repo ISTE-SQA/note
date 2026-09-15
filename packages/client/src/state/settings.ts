@@ -12,7 +12,7 @@ export const settingsSections = [
     "general",
     "notifications",
     "trash",
-    "offline",
+    "storage",
     "vpn",
     "downloads",
     "account",

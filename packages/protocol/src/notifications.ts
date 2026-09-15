@@ -3,17 +3,29 @@ import { labelColorSchema } from "./containers.js";
 import { idSchema } from "./ids.js";
 
 /**
- * Notifications (Note.md §9). Something emits one through the platform; the platform persists it,
- * deduplicates it and fans it out over the `notify` channel to the in-app centre.
+ * Notifications (Note.md §9). A workflow's `notify` step emits one; the platform persists it and fans
+ * it out over the `notify` channel to the in-app centre.
  *
- * **Who that "something" is, is settled by ADR 0053: a workflow the user drew.** Nothing in the
- * product notifies on its own initiative — the shapes below are general because the mechanism is, not
- * because a plugin is expected to reach for it.
- *
- * The emitter never addresses a socket, a browser or a device. It names a user and — almost always —
- * a container, and that container is what the ACL guard checks before anything is stored: a plugin
- * service may notify somebody about a container they can read, and about nothing else.
+ * **That step is the only emitter, and nothing on the wire can emit** (ADR 0053, ADR 0167). There is
+ * no `POST /api/notifications`: the runner calls the service in-process, so everything below is the
+ * read side — the rows, the list, the mutes — and the frames that push them.
  */
+
+/**
+ * The `source` of a notification a workflow sent: `workflow:<its container id>`.
+ *
+ * One source per workflow, so a mute is "stop this workflow interrupting me" (ADR 0167). The workflow
+ * is named rather than the run or the node: a run is gone by the time anybody reaches for a mute, and
+ * a graph whose notify step is replaced by an identical one is still the same thing that was too loud.
+ */
+export function workflowNotificationSource(workflowId: string): string {
+    return `workflow:${workflowId}`;
+}
+
+/** The workflow a source names, or `undefined` for a source that is not a workflow's (rows from before ADR 0167). */
+export function workflowIdOfSource(source: string): string | undefined {
+    return source.startsWith("workflow:") ? source.slice("workflow:".length) || undefined : undefined;
+}
 
 /**
  * A button on the notification. `open` is the only kind the shell can act on by itself; anything else
@@ -28,9 +40,12 @@ export const notificationActionSchema = z.object({
 
 export const notificationSchema = z.object({
     id: idSchema,
-    /** The plugin id that emitted it, or `shell` for the platform's own. Half of the mute key. */
+    /**
+     * Who sent it: `workflow:<id>` ({@link workflowNotificationSource}). Half of the mute key. A row
+     * stored before ADR 0167 says `shell` or a plugin id, and nothing emits under either any more.
+     */
     source: z.string().min(1).max(120),
-    /** The emitter's own classification (`mail.received`, `export.ready`). The other half. */
+    /** The emitter's own classification — `workflow.notify` for everything a workflow sends. The other half. */
     kind: z.string().min(1).max(120),
     /** What it is about. Null only for notifications about the instance rather than about content. */
     containerId: idSchema.nullable(),
@@ -53,36 +68,11 @@ export const notificationSchema = z.object({
      */
     color: labelColorSchema.nullable(),
     actions: z.array(notificationActionSchema).max(4),
-    /** How many emissions this row has absorbed through {@link notificationEmitRequestSchema.dedupeKey}. */
+    /** How many emissions this row has absorbed through its dedup key (see `NotificationService.emit`). */
     count: z.number().int().min(1),
     readAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
-});
-
-export const notificationEmitRequestSchema = z.object({
-    /**
-     * Who it is for. Optional for a user token, where it defaults to the caller — a plugin's *frontend*
-     * may only ever notify the person looking at it. A service token must name one, and the platform
-     * checks that user's permission on `containerId` before it stores anything.
-     */
-    userId: idSchema.optional(),
-    containerId: idSchema.nullable().optional(),
-    kind: z.string().min(1).max(120),
-    title: z.string().min(1).max(200),
-    body: z.string().max(2000).optional(),
-    /** A lucide icon name. Absent, empty or unknown all mean "the default for this kind". */
-    icon: z.string().max(64).nullable().optional(),
-    /** A palette name. Absent means the row is drawn in the ordinary foreground colour. */
-    color: labelColorSchema.nullable().optional(),
-    actions: z.array(notificationActionSchema).max(4).optional(),
-    /**
-     * The dedup key of §9. Two emissions with the same key for the same user are one row: the second
-     * bumps `count`, refreshes the text and marks it unread again. Absent means "never coalesce" —
-     * which is right for anything a person is meant to count, and wrong for a mailbox that syncs
-     * every minute.
-     */
-    dedupeKey: z.string().min(1).max(200).optional()
 });
 
 /** Same trap, same answer as `containers.ts`: `z.coerce.boolean()` turns the string "false" into true. */
@@ -129,9 +119,8 @@ export const notificationCountSchema = z.object({
 });
 
 /**
- * One mute rule. `kind: "*"` mutes a whole plugin — which is what the settings dialog offers first,
- * because "stop telling me about mail" is a more common thought than "stop telling me about mail I
- * have already read somewhere else".
+ * One mute rule. `kind: "*"` mutes a whole source, and since every source is one workflow (ADR 0167)
+ * that is the rule the settings dialog offers: "stop this workflow telling me things".
  */
 export const notificationMuteSchema = z.object({
     source: z.string().min(1).max(120),
@@ -142,12 +131,21 @@ export const notificationMutesSchema = z.object({
     mutes: z.array(notificationMuteSchema).max(200)
 });
 
+/**
+ * A workflow that can put something in this person's centre: one they can read (ADR 0167). What the
+ * settings dialog lists a mute switch for.
+ */
+export const notificationSourceSchema = z.object({
+    workflowId: idSchema,
+    title: z.string()
+});
+
 export type Notification = z.infer<typeof notificationSchema>;
 export type NotificationAction = z.infer<typeof notificationActionSchema>;
-export type NotificationEmitRequest = z.infer<typeof notificationEmitRequestSchema>;
 export type NotificationListQuery = z.infer<typeof notificationListQuerySchema>;
 export type NotificationListResponse = z.infer<typeof notificationListResponseSchema>;
 export type NotificationMute = z.infer<typeof notificationMuteSchema>;
+export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
 // --- the `notify` channel ---------------------------------------------------------------------------
 

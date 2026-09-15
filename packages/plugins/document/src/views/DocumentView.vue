@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { blockSource, containerDrop, embedCommands, tableImport } from "../lib/embeds";
+import { referenceAsLink } from "../lib/references";
 import { registerEditor } from "../lib/editors";
 import { MarkdownView, NoteEditor, OutlineFrame, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
@@ -77,9 +78,14 @@ const box = paned ? "h-full" : "h-auto px-4 py-3";
  */
 const hostClass = paned ? "note-outer-scroll" : "note-outer-scroll note-in-flow";
 
-/** The shell mounts embedded containers; this plugin only says where they go. */
+/**
+ * The shell mounts embedded containers; this plugin only says where they go — except a reference,
+ * which a page draws as a plain link now (`lib/references.ts`, ADR 0159).
+ */
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
-    props.ctx.ui.embed(containerId, element, options);
+    options?.mode === "reference"
+        ? referenceAsLink(props.ctx, containerId, element)
+        : props.ctx.ui.embed(containerId, element, options);
 
 watchEffect(async () => {
     try {

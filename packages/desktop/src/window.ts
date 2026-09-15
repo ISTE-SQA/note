@@ -66,7 +66,18 @@ export interface WindowOptions {
     bounds?: WindowBounds;
     /** Told whenever the window is moved, resized or maximised, so the next launch can restore it. */
     onBounds?: (bounds: WindowBounds) => void;
+    /** Ctrl+M (⌘M on macOS) was pressed in this window, which asks for another one beside it. */
+    onNewWindow?: (from: BrowserWindow) => void;
 }
+
+/**
+ * The sessions the launch header has already been attached to.
+ *
+ * Every window shares the default session, and `onBeforeSendHeaders` holds one listener per session
+ * rather than one per window — a second window registering it again would silently replace the
+ * first's. Harmless while every window carries the same secret, and not something to rely on.
+ */
+const headed = new WeakSet<Electron.Session>();
 
 /** The default, for a machine that has never run this before. */
 const defaultBounds = { width: 1440, height: 900 };
@@ -140,12 +151,16 @@ export function createWindow(options: WindowOptions): BrowserWindow {
 
     // Every request the page makes carries the launch secret, so the loopback origin can refuse
     // anything that is not this window — including a page in the user's browser that guessed the port.
-    window.webContents.session.webRequest.onBeforeSendHeaders(
-        { urls: ["http://127.0.0.1/*", "http://127.0.0.1:*/*"] },
-        (details, callback) => {
-            callback({ requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } });
-        }
-    );
+    const shared = window.webContents.session;
+    if (!headed.has(shared)) {
+        headed.add(shared);
+        shared.webRequest.onBeforeSendHeaders(
+            { urls: ["http://127.0.0.1/*", "http://127.0.0.1:*/*"] },
+            (details, callback) => {
+                callback({ requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } });
+            }
+        );
+    }
 
     // A link to somewhere else is somewhere else's business. Opening it in this window would replace
     // the application with a web page and leave no way back.
@@ -160,7 +175,7 @@ export function createWindow(options: WindowOptions): BrowserWindow {
         }
     });
 
-    registerAccelerators(window, options.development);
+    registerAccelerators(window, options.development, options.onNewWindow);
     rememberBounds(window, options.onBounds);
 
     window.once("ready-to-show", () => window.show());
@@ -210,13 +225,33 @@ function rememberBounds(window: BrowserWindow, onBounds: ((bounds: WindowBounds)
 }
 
 /** What the menu used to provide, put back where the menu was. */
-function registerAccelerators(window: BrowserWindow, development: boolean): void {
+function registerAccelerators(
+    window: BrowserWindow,
+    development: boolean,
+    onNewWindow: ((from: BrowserWindow) => void) | undefined
+): void {
     window.webContents.on("before-input-event", (event, input) => {
         if (input.type !== "keyDown") {
             return;
         }
         const modifier = process.platform === "darwin" ? input.meta : input.control;
         const key = input.key.toLowerCase();
+
+        /*
+         * Another window. Handled here, before the page, so it needs nothing on the bridge and works in
+         * a shell of any age.
+         *
+         * On macOS this takes ⌘M away from the default application menu, where it is Window → Minimize:
+         * a `preventDefault` in `before-input-event` suppresses menu accelerators as well as the page's
+         * keydown. That is the trade the shortcut asks for; minimising is still the yellow traffic light.
+         */
+        if (onNewWindow && modifier && !input.shift && !input.alt && key === "m") {
+            event.preventDefault();
+            if (!input.isAutoRepeat) {
+                onNewWindow(window);
+            }
+            return;
+        }
 
         if (key === "f5" || (modifier && key === "r")) {
             event.preventDefault();

@@ -9,7 +9,7 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
 import { containersById, ensureContainer } from "@/state/containers";
 import { containerTypes, ensureContainerTypes } from "@/state/search";
-import { Check } from "@lucide/vue";
+import { Check, Search } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
 
 /**
@@ -57,6 +57,47 @@ const active = computed(() => new Set(types.value));
 
 function toggleType(type: string): void {
     types.value = active.value.has(type) ? types.value.filter((entry) => entry !== type) : [...types.value, type];
+}
+
+/**
+ * **The type list is searched, not scrolled.** There are more than thirty types once the plugins are
+ * installed, and finding "Mail message" by eye in an alphabetical column of them is slower than typing
+ * three letters of it. The field takes the caret when the menu opens (`data-autofocus`, see
+ * `FilterBadge`), Enter toggles the highlighted row and the arrows move it — the menu stays open, since
+ * picking two types is as ordinary as picking one.
+ */
+const typeQuery = ref("");
+const typeCursor = ref(0);
+
+const shownTypes = computed(() => {
+    const needle = typeQuery.value.trim().toLowerCase();
+    if (!needle) {
+        return available.value;
+    }
+    return available.value.filter(
+        (descriptor) =>
+            descriptor.label.toLowerCase().includes(needle) || descriptor.type.toLowerCase().includes(needle)
+    );
+});
+
+watch(typeQuery, () => (typeCursor.value = 0));
+
+function onTypeKeydown(event: KeyboardEvent): void {
+    const count = shownTypes.value.length;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (count > 0) {
+            typeCursor.value = (typeCursor.value + (event.key === "ArrowDown" ? 1 : count - 1)) % count;
+        }
+        return;
+    }
+    if (event.key === "Enter") {
+        event.preventDefault();
+        const descriptor = shownTypes.value[typeCursor.value];
+        if (descriptor) {
+            toggleType(descriptor.type);
+        }
+    }
 }
 
 /** The labels of the chosen types, which is what the pill says instead of its own name. */
@@ -167,23 +208,42 @@ function chooseSubtree(id: string): void {
                 `--reka-popover-content-available-height` is floating-ui's own number for the room
                 below the pill, less this menu's `p-1` and its two borders.
             -->
+            <div class="flex items-center gap-2 border-b px-2 pb-1.5 pt-0.5">
+                <Search class="size-4 shrink-0 opacity-50" aria-hidden="true" />
+                <input
+                    v-model="typeQuery"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Search types"
+                    aria-label="Search types"
+                    data-testid="search-type-input"
+                    data-autofocus
+                    class="h-7 min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
+                    @keydown="onTypeKeydown"
+                />
+            </div>
+            <!-- The field above takes its row out of the room the list may use: 2.5rem less. -->
             <ScrollArea
-                class="[&>[data-slot=scroll-area-viewport]]:max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-10px))]"
+                class="pt-1 [&>[data-slot=scroll-area-viewport]]:max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-3.125rem))]"
             >
                 <div class="flex flex-col">
                     <button
-                        v-for="descriptor in available"
+                        v-for="(descriptor, index) in shownTypes"
                         :key="descriptor.type"
                         type="button"
+                        tabindex="-1"
                         :class="
                             cn(
                                 'flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
-                                'hover:bg-accent hover:text-accent-foreground'
+                                'hover:bg-accent hover:text-accent-foreground',
+                                index === typeCursor && typeQuery.trim() !== '' && 'bg-accent text-accent-foreground'
                             )
                         "
                         :aria-pressed="active.has(descriptor.type)"
                         :data-testid="`search-type-${descriptor.type}`"
                         @click="toggleType(descriptor.type)"
+                        @mousemove="typeCursor = index"
                     >
                         <component :is="typeIcon(descriptor)" class="size-4 shrink-0 text-muted-foreground" />
                         <span class="flex-1 truncate">{{ descriptor.label }}</span>
@@ -191,6 +251,13 @@ function chooseSubtree(id: string): void {
                     </button>
                     <p v-if="available.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
                         No container types yet.
+                    </p>
+                    <p
+                        v-else-if="shownTypes.length === 0"
+                        class="px-2 py-1.5 text-sm text-muted-foreground"
+                        data-testid="search-type-empty"
+                    >
+                        No type matches.
                     </p>
                 </div>
             </ScrollArea>

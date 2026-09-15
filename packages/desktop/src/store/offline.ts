@@ -347,9 +347,10 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // and everything that acknowledges one has to reach the server to mean anything.
     notifications: "copy",
     notificationMutes: "copy",
-    notificationCreate: needsServer,
     notificationDelete: needsServer,
     notificationMutesSet: needsServer,
+    // Only the settings dialog asks, and without an answer it still lists what has notified or is muted.
+    notificationSources: needsServer,
     notificationReadCreate: needsServer,
     notificationsClear: needsServer,
 
@@ -380,6 +381,11 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     // The one route the copy could never answer from a stored response, because a query nobody has
     // typed before has no cached answer. It has an index of its own instead (ADR 0044).
     search: "app",
+
+    // --- storage ------------------------------------------------------------------------------
+    // A measurement of the server, taken now. A stored answer would be yesterday's number presented
+    // as today's, and the settings section says what this machine holds from the app instead.
+    storage: needsServer,
 
     // --- personal access tokens ---------------------------------------------------------------
     tokens: needsServer,

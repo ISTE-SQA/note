@@ -595,6 +595,85 @@ export const blobReferences = pgTable(
     ]
 );
 
+// --- storage accounting (ADR 0163) -------------------------------------------------------------------
+
+/**
+ * **What an account costs, by container type** — the numbers under Settings → Storage.
+ *
+ * One row per owner, type and trashed-or-not, holding how many containers that is, the bytes of
+ * their CRDT documents (updates and snapshots, content and tree) and the bytes of the files they
+ * reference. Asking this of the base tables is a sum over every update row an account has ever kept,
+ * which is O(account) on a page somebody opens to find out whether their account is large.
+ *
+ * **Not written by application code.** Triggers on `container`, `crdt_update`, `crdt_snapshot` and
+ * `blob_reference` append to {@link storageUsageDeltas}, and `StorageService.fold` adds those into
+ * this table. The triggers live in the hand-written tail of `drizzle/0002_storage_usage.sql`, for the
+ * reason the `rev` trigger does: far more places write those four tables than would remember to.
+ *
+ * **File bytes are counted per reference.** One PDF attached to two containers is two attachments
+ * here and one object in the bucket. That is the right attribution for a breakdown by type, and it
+ * over-states the bucket, so the route answers the deduplicated figure beside it.
+ */
+export const storageUsage = pgTable(
+    "storage_usage",
+    {
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        type: text("type").notNull(),
+        /** In the trash: still stored, and gone for good only when the sweep purges it. */
+        trashed: boolean("trashed").notNull(),
+        containers: bigint("containers", { mode: "number" }).notNull().default(0),
+        documentBytes: bigint("document_bytes", { mode: "number" }).notNull().default(0),
+        fileBytes: bigint("file_bytes", { mode: "number" }).notNull().default(0),
+        updatedAt
+    },
+    (table) => [primaryKey({ name: "storage_usage_pk", columns: [table.userId, table.type, table.trashed] })]
+);
+
+/**
+ * The triggers' side of {@link storageUsage}: signed changes, appended and never updated.
+ *
+ * **A log rather than an increment**, because an increment is a row lock. Every keystroke of every
+ * document an account owns would take the lock on that account's one row, and any transaction that
+ * trashes a folder would hold it until it commits — so a person's typing would queue behind their
+ * own tidying, and two transactions moving containers between two owners in opposite directions
+ * could deadlock. Appending takes no lock anybody else wants. A reader adds the pending rows to the
+ * folded ones, so the answer is exact whether or not a fold has run.
+ *
+ * No foreign key, for the same reason there is no lock: this is on the write path of every document.
+ */
+export const storageUsageDeltas = pgTable(
+    "storage_usage_delta",
+    {
+        id: bigserial("id", { mode: "number" }).primaryKey(),
+        userId: uuid("user_id").notNull(),
+        type: text("type").notNull(),
+        trashed: boolean("trashed").notNull(),
+        containers: bigint("containers", { mode: "number" }).notNull().default(0),
+        documentBytes: bigint("document_bytes", { mode: "number" }).notNull().default(0),
+        fileBytes: bigint("file_bytes", { mode: "number" }).notNull().default(0)
+    },
+    (table) => [index("storage_usage_delta_user_idx").on(table.userId)]
+);
+
+/**
+ * When each account was last counted from scratch, which is how the triggers' one blind spot heals.
+ *
+ * Under `read committed` a document edit and a move of the same container can commit side by side,
+ * and neither sees the other: the edit books its bytes to the owner it read, the move carries the
+ * total it read to the new owner, and the edit's bytes stay behind where the container used to be.
+ * Locking the container row from the document write path would close that and put every keystroke
+ * behind every rename. A recount on a slow rotation closes it instead, and also covers anything that
+ * writes those tables with triggers switched off — a restore run as a replica, a `truncate`.
+ */
+export const storageRecounts = pgTable("storage_recount", {
+    userId: uuid("user_id")
+        .primaryKey()
+        .references(() => users.id, { onDelete: "cascade" }),
+    recountedAt: timestamp("recounted_at", { withTimezone: true }).notNull().defaultNow()
+});
+
 // --- search (D6) -------------------------------------------------------------------------------------
 
 /**
@@ -749,7 +828,10 @@ export const notifications = pgTable(
         userId: uuid("user_id")
             .notNull()
             .references(() => users.id, { onDelete: "cascade" }),
-        /** Plugin id, or `shell` for the platform's own. With `kind`, the key a mute rule matches. */
+        /**
+         * `workflow:<id>` — the workflow that sent it (ADR 0167). With `kind`, the key a mute rule
+         * matches. Rows from before that say `shell` or a plugin id; nothing emits under either now.
+         */
         source: text("source").notNull(),
         kind: text("kind").notNull(),
         /**
@@ -792,8 +874,8 @@ export const notifications = pgTable(
 );
 
 /**
- * Per-plugin, per-kind mute (§9). `kind = '*'` mutes everything from that source, which is the coarse
- * switch the settings dialog offers first.
+ * Per-source, per-kind mute (§9). A source is one workflow (ADR 0167), and `kind = '*'` mutes
+ * everything it sends — the switch the settings dialog offers.
  *
  * A muted emission is dropped rather than stored-and-hidden: the emitter is told it was accepted, and
  * nothing accumulates for a user who has said they do not want it.
@@ -1038,6 +1120,14 @@ export const chatTurns = pgTable(
          */
         cancelled: boolean("cancelled").notNull().default(false),
         finalizing: boolean("finalizing").notNull().default(false),
+        /**
+         * What the person wrote while the turn was running, not yet read by it (`{ id, text }[]`).
+         *
+         * A column for the reason the two controls above are: the frame may arrive at an instance that
+         * is not carrying the turn. Appended by the socket, taken by the turn at a round boundary, and
+         * whatever is still here when the turn settles becomes the next turn (`turns.ts`).
+         */
+        steering: jsonb("steering").$type<{ id: string; text: string }[]>().notNull().default([]),
         startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
         createdAt,
         updatedAt

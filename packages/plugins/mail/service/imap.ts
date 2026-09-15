@@ -18,6 +18,7 @@ import type {
     MailMessage,
     MailProvider,
     MailSearchHit,
+    OutgoingDraft,
     OutgoingMail,
     SentMail
 } from "./provider.js";
@@ -520,6 +521,97 @@ export class ImapMailProvider implements MailProvider {
         }
     }
 
+    /** `UID MOVE` where the server has it; imapflow falls back to copy and expunge where it does not. */
+    async moveMessages(path: string, uids: number[], destination: string): Promise<void> {
+        if (uids.length === 0 || path === destination) {
+            return;
+        }
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            await client.messageMove(uids.join(","), destination, { uid: true });
+        } finally {
+            lock.release();
+        }
+    }
+
+    async deleteMessages(path: string, uids: number[]): Promise<void> {
+        if (uids.length === 0) {
+            return;
+        }
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            await client.messageDelete(uids.join(","), { uid: true });
+        } finally {
+            lock.release();
+        }
+    }
+
+    async emptyFolder(path: string): Promise<void> {
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            if (client.mailbox && client.mailbox.exists > 0) {
+                await client.messageDelete("1:*");
+            }
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * Composed the way {@link send} composes, so a draft opened in another client reads as the mail it
+     * will be — then appended, and the older copies found by `Message-ID` and removed.
+     *
+     * The uid is the append's where the server has `UIDPLUS`, and the newest copy the search finds where
+     * it has not.
+     */
+    async saveDraft(path: string, draft: OutgoingDraft): Promise<{ uid: number | undefined }> {
+        const client = await this.connected();
+        const raw = await new MailComposer({
+            from: this.settings.address || this.settings.username,
+            to: draft.to,
+            cc: draft.cc.length > 0 ? draft.cc : undefined,
+            subject: draft.subject,
+            text: draft.markdown,
+            html: htmlOf(draft.markdown),
+            messageId: draft.messageId,
+            inReplyTo: draft.inReplyTo,
+            references: draft.references
+        })
+            .compile()
+            .build();
+        const appended = await client.append(path, raw, ["\\Draft", "\\Seen"]);
+        const lock = await client.getMailboxLock(path);
+        try {
+            const found = await client.search({ header: { "message-id": draft.messageId } }, { uid: true });
+            const copies = Array.isArray(found) ? found : [];
+            const uid =
+                appended !== false && appended.uid ? appended.uid : copies.length > 0 ? Math.max(...copies) : undefined;
+            const older = copies.filter((copy) => copy !== uid);
+            if (older.length > 0) {
+                await client.messageDelete(older.join(","), { uid: true });
+            }
+            return { uid };
+        } finally {
+            lock.release();
+        }
+    }
+
+    async removeDraft(path: string, messageId: string): Promise<void> {
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            const found = await client.search({ header: { "message-id": messageId } }, { uid: true });
+            if (Array.isArray(found) && found.length > 0) {
+                await client.messageDelete(found.join(","), { uid: true });
+            }
+        } finally {
+            lock.release();
+        }
+    }
+
     /**
      * Sends, as **mail-safe HTML** plus a plain-text alternative (§7.6), and files the copy.
      *
@@ -540,8 +632,9 @@ export class ImapMailProvider implements MailProvider {
      * would invite somebody to send it a second time — so it is logged by the caller and the send
      * stands.
      *
-     * What is deliberately *not* here: inlined CSS, embedded images, and embeds converted to
-     * attachments. Those are the export pipeline's job (D13) and are carried forward.
+     * What is deliberately *not* here: turning embeds into anything. The composer does that — a table
+     * or a picture arrives already written into `html`, its pictures as attachments with a `cid`, and
+     * everything else as an exported file (ADR 0165).
      */
     async send(message: OutgoingMail): Promise<SentMail> {
         const from = this.settings.address || this.settings.username;
@@ -555,7 +648,7 @@ export class ImapMailProvider implements MailProvider {
             cc: message.cc.length > 0 ? message.cc : undefined,
             subject: message.subject,
             text: message.markdown,
-            html: htmlOf(message.markdown),
+            html: htmlOf(message.markdown, message.html),
             messageId,
             // Nodemailer builds the alternative part and the `method=` parameter from this; a
             // hand-assembled one is how invitations end up unreadable in exactly one client.
@@ -567,7 +660,9 @@ export class ImapMailProvider implements MailProvider {
             attachments: message.attachments?.map((attachment) => ({
                 filename: attachment.filename,
                 contentType: attachment.contentType,
-                content: Buffer.from(attachment.content)
+                content: Buffer.from(attachment.content),
+                // Named by the body, so shown in it: nodemailer puts these in a `multipart/related`.
+                ...(attachment.cid ? { cid: attachment.cid, contentDisposition: "inline" as const } : {})
             }))
         })
             .compile()
@@ -654,8 +749,8 @@ export class ImapMailProvider implements MailProvider {
  * classes and disagree about nearly everything else; producing less is producing something more
  * likely to arrive looking as it left.
  */
-function htmlOf(markdown: string): string {
-    const body = astToHtml(toAst(markdown));
+function htmlOf(markdown: string, html?: string): string {
+    const body = html ?? astToHtml(toAst(markdown));
     return `<!doctype html><html><body style="font-family:sans-serif;font-size:14px;line-height:1.5">${body}</body></html>`;
 }
 

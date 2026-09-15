@@ -375,13 +375,11 @@ test.describe("the document editor", () => {
     /**
      * The same drag, twice, with one key between them (§7.1).
      *
-     * Dropping a container into a document embeds it — the whole thing, rendered where it lands. Held
-     * with shift it leaves a reference instead: a badge in the sentence it was dropped into. They are
-     * the same gesture aimed at the same place and differ only in how much comes with it, so making
-     * the second one a separate errand — drop, undo, open the slash menu, find the container again —
-     * would be asking for the same drag twice.
+     * Dropping a container into a document embeds it — the whole thing, rendered where it lands. Shift
+     * used to leave a reference instead; a document has no references since ADR 0159, so a drop with
+     * shift held is the same embed, and never a badge.
      */
-    test("embeds a container dropped into the text, and references one dropped with shift", async ({ page }) => {
+    test("embeds a container dropped into the text, with or without shift", async ({ page }) => {
         const stamp = Date.now();
         const target = `Drop target ${stamp}`;
         await seedDirectory(target);
@@ -395,23 +393,21 @@ test.describe("the document editor", () => {
         await expect(embed).toHaveCount(1, { timeout: 15_000 });
         await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
 
-        // Shift held: a badge, and *not* a second embedded copy of the directory.
+        // Shift held: a second embed, and no badge.
         await dragRowIntoDocument(page, target, { shift: true });
-        const badge = shown(page).getByTestId("note-reference").first();
-        await expect(badge).toBeVisible({ timeout: 15_000 });
-        await expect(badge).toContainText(target);
-        await expect(embed).toHaveCount(1);
+        await expect(embed).toHaveCount(2, { timeout: 15_000 });
+        await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
     });
 
     /**
-     * A document dropped into itself becomes a **reference**, and the drop still does something.
+     * A document dropped into itself is **refused**, and says so.
      *
      * The failure this guards against is not a wrong badge, it is a dead tab: an embed mounts what it
      * points at, so a document containing itself mounts itself, forever. The platform answers
-     * `can-embed` from the embed graph before the text is written and the drop degrades to a link,
-     * which renders as a badge and mounts nothing.
+     * `can-embed` from the embed graph before the text is written. The drop used to degrade to a
+     * reference; a document has none since ADR 0159, so nothing is written and a toast says why.
      */
-    test("turns an embed that would contain its own page into a reference", async ({ page }) => {
+    test("refuses an embed that would contain its own page", async ({ page }) => {
         const title = `Loop ${Date.now()}`;
         await signIn(page);
         await createDocument(page, title);
@@ -419,11 +415,11 @@ test.describe("the document editor", () => {
         // The document's own row, dragged into the document it names.
         await dragRowIntoDocument(page, title);
 
-        const badge = shown(page).getByTestId("note-reference").first();
-        await expect(badge).toBeVisible({ timeout: 15_000 });
-        await expect(badge).toContainText(title);
-        // Nothing mounted: no embed card, and the page is still alive to be asked.
+        await expect(page.getByText("Not embedded", { exact: true })).toBeVisible({ timeout: 15_000 });
+        // Nothing written, nothing mounted, and the page is still alive to be asked.
+        await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
         await expect(shown(page).locator(".cm-note-embed-block")).toHaveCount(0);
+        await expect(content(page)).not.toContainText("!embed[");
         await expect(shown(page).getByTestId("document-view").first()).toBeVisible();
     });
 
@@ -545,11 +541,28 @@ test.describe("the document editor", () => {
         await row(page, "Overview").getByRole("button").first().click();
         await expect(row(page, heading)).toBeVisible({ timeout: 20_000 });
 
-        // A second page, and a reference in it to that section — shift is what makes a drop a badge
-        // rather than an embed.
+        // A second page, and a reference in it to that section. A document no longer *makes* one
+        // (ADR 0159), so it is written as source, the way a page from before that still holds one —
+        // and a page draws it as a link to the section, which is what is followed.
+        const admin = await adminApi();
+        // Walked rather than searched: the row is on screen, so the projection has settled, while the
+        // index is a queued job that may not have caught up.
+        const children = async (id: string): Promise<{ id: string; title: string }[]> => {
+            const response = await admin.api.get(`/api/containers/${id}/children`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+            return ((await response.json()) as { items: { id: string; title: string }[] }).items;
+        };
+        const paperId = (await children(await testsRootId(admin))).find((item) => item.title === paper)!.id;
+        const overviewId = (await children(paperId)).find((item) => item.title === "Overview")!.id;
+        const sectionId = (await children(overviewId)).find((item) => item.title === heading)!.id;
+        await admin.api.dispose();
+
         await createDocument(page, notes);
-        await dragRowIntoDocument(page, heading, { shift: true });
-        const badge = shown(page).getByTestId("note-reference").first();
+        // Inserted whole, not typed: typing `[` and `{` gets them closed by the editor.
+        await focusEditor(page);
+        await page.keyboard.insertText(`!embed[${sectionId}]{mode=link}\nafter\n`);
+        const badge = shown(page).getByTestId("document-reference-link").first();
         await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toContainText(heading);
 
@@ -1556,28 +1569,16 @@ test.describe("the document editor", () => {
         await expect(content(page).locator("> .cm-line").filter({ hasText: "OnpageDragme" })).toHaveCount(0);
     });
 
-    test("references another container from the slash menu", async ({ page }) => {
-        const stamp = Date.now();
-        await seedDirectory(`Ref target ${stamp}`);
+    /** A document offers no reference to make (ADR 0159): `/embed` is there, `/reference` is not. */
+    test("offers no reference command in a document's slash menu", async ({ page }) => {
         await signIn(page);
-        await createDocument(page, `Refs ${stamp}`);
+        await createDocument(page, `Refs ${Date.now()}`);
 
-        await type(page, `See /reference Ref target ${stamp}`);
-        // The index is written by a queued job, so the row may not be findable for a moment. Typing
-        // is what re-runs the search, and a repeated space-and-back is the cheapest way to do it.
-        const option = page.locator(".cm-tooltip-autocomplete li", { hasText: `Ref target ${stamp}` });
-        await expect(async () => {
-            await page.keyboard.press("Space");
-            await page.keyboard.press("Backspace");
-            await expect(option).toHaveCount(1, { timeout: 1500 });
-        }).toPass({ timeout: 20_000 });
-        await option.click();
-
-        const badge = shown(page).getByTestId("note-reference").first();
-        await expect(badge).toBeVisible();
-        await expect(badge).toContainText(`Ref target ${stamp}`);
-        // A badge, not an embedded container: nothing of the directory itself is mounted.
-        await expect(shown(page).locator(".cm-note-embed-block")).toHaveCount(0);
+        await type(page, "/embed");
+        await expect(page.locator(".cm-tooltip-autocomplete li", { hasText: "Embed a container" })).toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await type(page, " /refer");
+        await expect(page.locator(".cm-tooltip-autocomplete li", { hasText: "Reference a container" })).toHaveCount(0);
     });
 
     /**

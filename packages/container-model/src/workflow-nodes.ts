@@ -1,5 +1,5 @@
 import type { Risk, WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
-import { afterPort, donePort, portsFromSchema } from "./workflow-ports.js";
+import { afterPort, donePort, failedPort, portsFromSchema } from "./workflow-ports.js";
 
 /**
  * What each node kind takes and gives — **one implementation, both sides**.
@@ -163,10 +163,13 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
         case "analyze": {
             // Derived from the author's own output schema rather than from the template, because this
             // is the one node whose shape the person writing the graph decides.
-            const fields = portsFromSchema(object(node.config.schema), { required: false });
+            // A field named like one of the fixed ports would be two handles with one id.
+            const fields = portsFromSchema(object(node.config.schema), { required: false }).filter(
+                (field) => field.id !== failedPort.id
+            );
             return {
                 inputs: [port("text", "Text", "text", true), afterPort],
-                outputs: [...fields, port("result", "Whole answer", "object"), donePort],
+                outputs: [...fields, port("result", "Whole answer", "object"), failedPort, donePort],
                 ...(fields.length === 0 && {
                     problem: "Describe the answer's shape — one field per thing a later step should use."
                 })
@@ -200,7 +203,7 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
                     ...(confined ? [port("container", "Inside", "container", true)] : []),
                     afterPort
                 ],
-                outputs: [port("answer", "Answer", "text"), donePort],
+                outputs: [port("answer", "Answer", "text"), failedPort, donePort],
                 risk: str(node.config.authority) === "write" ? "write" : "read",
                 ...(str(node.config.task) === "" && { problem: "Say what the agent should do." })
             };

@@ -170,11 +170,17 @@ export class LiteLlmProvider implements LlmProvider {
             for (const [position, fragment] of (delta.tool_calls ?? []).entries()) {
                 const index = fragment.index ?? position;
                 const existing = calls.get(index) ?? { id: "", name: "", arguments: "" };
-                calls.set(index, {
+                const next = {
                     id: fragment.id ?? existing.id,
                     name: fragment.function?.name ?? existing.name,
                     arguments: existing.arguments + (fragment.function?.arguments ?? "")
-                });
+                };
+                calls.set(index, next);
+                // Said the moment the name is known, which is the first fragment on every server this
+                // has met — see `toolStart`. The fallback id is the one the finished call gets below.
+                if (!existing.name && next.name) {
+                    yield { type: "toolStart", id: next.id || `call_${index}`, name: next.name };
+                }
             }
         }
 

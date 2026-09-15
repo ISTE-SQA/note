@@ -1,4 +1,5 @@
 import type {
+    AccountStorage,
     AdminUser,
     AdminUserUpdate,
     AgentModelsResponse,
@@ -38,6 +39,7 @@ import type {
     MoveContainerRequest,
     NotificationListResponse,
     NotificationMute,
+    NotificationSource,
     Passkey,
     PasskeyChallenge,
     PasskeySupport,
@@ -756,6 +758,13 @@ export class ApiClient {
         return this.request<TrashPage>(`${url("containerTrash")}${suffix}`);
     }
 
+    // --- storage (ADR 0163) -------------------------------------------------------------------
+
+    /** What this account stores on the server, by container type. Measured now, never from a copy. */
+    async storage(): Promise<AccountStorage> {
+        return this.request<AccountStorage>(url("storage"));
+    }
+
     /** Deletes one trash entry for good. There is no undo, and the caller has confirmed. */
     async purgeContainer(id: string): Promise<PurgeResult> {
         return this.request<PurgeResult>(url("containerPurgeCreate", { id }), { method: "POST" });
@@ -961,6 +970,11 @@ export class ApiClient {
     /** Empties the centre. Answers the new badge, which is always 0. */
     async clearNotifications(): Promise<{ unreadCount: number }> {
         return this.request<{ unreadCount: number }>("/api/notifications", { method: "DELETE" });
+    }
+
+    /** The workflows this account can read — everything that could notify it (ADR 0167). */
+    async notificationSources(): Promise<NotificationSource[]> {
+        return this.request<NotificationSource[]>("/api/notifications/sources");
     }
 
     async listNotificationMutes(): Promise<NotificationMute[]> {

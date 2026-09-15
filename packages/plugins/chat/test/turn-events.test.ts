@@ -198,6 +198,19 @@ describe("what the model says between two calls", () => {
         ).toBe("First.");
     });
 
+    it("turns the answer it was streaming into a row when the person steers, and draws their words after it", () => {
+        const session = started();
+        session.handle(agentNodeId, { kind: "delta", text: "Here is a draft." });
+        const steer: ChatStep = { kind: "steer", id: "01a00000-0000-7000-8000-0000000000aa", text: "shorter" };
+        session.handle(agentNodeId, { kind: "tool", step: steer });
+        session.handle(agentNodeId, { kind: "delta", text: "Shorter." });
+
+        const last = session.turns.value.at(-1)!;
+        expect(last.node.steps).toEqual([{ kind: "said", text: "Here is a draft." }, steer]);
+        expect(last.node.content).toBe("Shorter.");
+        expect(session.streaming.value, "still the same turn").toBe(true);
+    });
+
     it("keeps the last round's text as the answer, because nothing followed it", () => {
         const session = started();
         session.handle(agentNodeId, { kind: "tool", step: call({ state: "done", summary: "2 matches" }) });

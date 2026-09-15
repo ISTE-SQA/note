@@ -67,6 +67,8 @@ afterEach(() => {
     document.body.innerHTML = "";
 });
 
+const fromBibtex = vi.fn(async () => ({ ids: ["n1", "n2"], skipped: 1 }));
+
 function context(): ContainerContext {
     const items = Array.from({ length: TOTAL }, (_, index) => source(index + 1));
     return {
@@ -78,7 +80,9 @@ function context(): ContainerContext {
             children: vi.fn(async () => ({ items, nextCursor: null })),
             onChanged: () => () => {}
         },
+        capabilities: { get: vi.fn(async () => ({ name: "literature.fromBibtex", invoke: fromBibtex })) },
         ui: { open: vi.fn(), toast: vi.fn(), embed: vi.fn(async () => () => {}) },
+        log: { warn: vi.fn(), debug: vi.fn() },
         onDispose: () => {}
     } as unknown as ContainerContext;
 }
@@ -147,6 +151,52 @@ describe("the library's list", () => {
         const row = document.querySelector<HTMLElement>(`[data-source="${hidden}"]`);
         expect(row).not.toBeNull();
         expect(row!.scrollIntoView).toHaveBeenCalled();
+    });
+
+    it("imports a .bib dropped on the list, without the box being opened, and keeps it from the shell", async () => {
+        const ctx = await mount();
+        const bib = "@article{a, title = {A}}\n@article{b, title = {B}}\n@article{c, title = {C}}";
+        const file = { name: "refs.bib", type: "", text: async () => bib } as unknown as File;
+        const drop = new Event("drop", { bubbles: true, cancelable: true });
+        Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+        const outside = vi.fn();
+        document.body.addEventListener("drop", outside);
+
+        document.querySelector("[data-slot=library-column]")!.dispatchEvent(drop);
+        await settle();
+
+        expect(drop.defaultPrevented).toBe(true);
+        expect(outside).not.toHaveBeenCalled();
+        expect(fromBibtex).toHaveBeenCalledWith(
+            expect.objectContaining({ bibtex: bib, parentId: "library", skipDuplicates: true })
+        );
+        expect(ctx.ui.toast).toHaveBeenCalledWith(
+            "Imported 2 sources from refs.bib",
+            expect.objectContaining({ description: "Skipped 1 duplicate already here." })
+        );
+    });
+
+    it("puts the add box away with its X and with Escape", async () => {
+        await mount();
+        const addButton = (): HTMLButtonElement =>
+            [...document.querySelectorAll<HTMLButtonElement>("[data-slot=library-bar] button")].find(
+                (button) => button.textContent?.trim() === "Add"
+            )!;
+        const box = (): HTMLElement | null => document.querySelector("[data-slot=import-box]");
+
+        addButton().click();
+        await settle();
+        box()!.querySelector<HTMLButtonElement>("button[aria-label=Close]")!.click();
+        await nextTick();
+        expect(box()).toBeNull();
+
+        addButton().click();
+        await settle();
+        box()!
+            .querySelector("textarea")!
+            .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await nextTick();
+        expect(box()).toBeNull();
     });
 
     it("keeps the search bar out of the scroller, so the scrollbar runs beside the rows only", async () => {

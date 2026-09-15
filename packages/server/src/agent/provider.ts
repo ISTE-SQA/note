@@ -72,6 +72,17 @@ export interface LlmRequest {
 export type ProviderEvent =
     | { type: "reasoning"; delta: string }
     | { type: "text"; delta: string }
+    /**
+     * The model has **begun** writing a call: its name is known, its arguments are not.
+     *
+     * Optional for a provider to emit, and worth emitting. A call's arguments can be the longest thing
+     * a round produces — a whole page of a document — and they arrive as fragments that are useless
+     * until the last one, so without this a person watches nothing at all for as long as the model
+     * takes to write them, and the first sign of a write is the question asking to approve it.
+     * `id` is the call's id as the finished call will carry it, so the row it opens is the row the
+     * call later fills in.
+     */
+    | { type: "toolStart"; id: string; name: string }
     | { type: "toolCalls"; calls: LlmToolCall[] };
 
 export interface LlmProvider {

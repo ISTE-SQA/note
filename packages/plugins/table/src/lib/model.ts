@@ -507,3 +507,51 @@ export function gridToText(grid: Grid): string {
         .map((row) => grid.columns.map((column) => cellText(grid.cells[cellKey(row.id, column.id)])).join("\t"))
         .join("\n");
 }
+
+function escapeHtml(text: string): string {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+const CELL_STYLE = "border:1px solid #d0d7de;padding:4px 8px;vertical-align:top";
+
+/**
+ * The grid as a `<table>` for the body of a mail (ADR 0165).
+ *
+ * Inline styles and nothing else, because a mail client strips stylesheets and classes; borders are
+ * spelled out on every cell because `border-collapse` on the table is the one thing Outlook honours.
+ * A newline in a cell is a `<br>`, which is the thing a GFM table could never have carried.
+ */
+export function gridToHtml(grid: Grid): string {
+    const colgroup = grid.columns.some((column) => column.width !== undefined)
+        ? `<colgroup>${grid.columns
+              .map((column) => (column.width === undefined ? "<col>" : `<col style="width:${column.width}%">`))
+              .join("")}</colgroup>`
+        : "";
+    const rowHtml = (row: RowMeta, header: boolean): string => {
+        const tag = header ? "th" : "td";
+        const cells = grid.columns.map((column) => {
+            const style = `${CELL_STYLE};text-align:${column.align ?? "left"}${header ? ";font-weight:600;background:#f6f8fa" : ""}`;
+            const text = escapeHtml(cellText(grid.cells[cellKey(row.id, column.id)])).replace(/\r?\n/g, "<br>");
+            return `<${tag} style="${style}">${text}</${tag}>`;
+        });
+        return `<tr>${cells.join("")}</tr>`;
+    };
+    const [first, ...rest] = grid.rows;
+    const head = grid.headerRow && first ? `<thead>${rowHtml(first, true)}</thead>` : "";
+    const bodyRows = grid.headerRow ? rest : grid.rows;
+    return (
+        `<table style="border-collapse:collapse;margin:8px 0">${colgroup}${head}` +
+        `<tbody>${bodyRows.map((row) => rowHtml(row, false)).join("")}</tbody></table>`
+    );
+}
+
+/** The same table in the plain-text alternative: one line per row, cells between bars. */
+export function gridToPlainText(grid: Grid): string {
+    return grid.rows
+        .map((row) =>
+            grid.columns
+                .map((column) => cellText(grid.cells[cellKey(row.id, column.id)]).replace(/\s*\r?\n\s*/g, " "))
+                .join(" | ")
+        )
+        .join("\n");
+}

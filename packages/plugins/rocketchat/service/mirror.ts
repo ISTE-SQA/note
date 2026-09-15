@@ -694,6 +694,10 @@ export class ChatMirror {
         }
         const history = await source.fetchSince(room, recent, mark);
         const stored = await this.storedMessages(container.id);
+        // Who this account is, so that what it did itself is stored but never announced: a message
+        // you wrote is not news to you, whichever client you wrote it from. Free here — `fetchSince`
+        // has just made the login `whoami` reads. Unknown means nothing is held back.
+        const self = await source.whoami().catch(() => undefined);
 
         // Everybody who has *ever* spoken in this room, not only in this pass. The people folder is
         // the account's address book (§7.9), and an address book that only holds whoever happened to
@@ -718,7 +722,7 @@ export class ChatMirror {
                 }
                 const existing = stored.get(message.id);
                 if (existing) {
-                    await this.updateMessage(existing, message, stored, room, server);
+                    await this.updateMessage(existing, message, stored, room, server, self);
                 } else {
                     /*
                      * Announced here rather than inside `storeMessage`, because the *other* caller of
@@ -728,7 +732,9 @@ export class ChatMirror {
                      * time it was mirrored.
                      */
                     const message_ = await this.storeMessage(source, container, message, stored);
-                    await this.announce(message_, message, room, server);
+                    if (!self || message.username !== self) {
+                        await this.announce(message_, message, room, server);
+                    }
                 }
             } catch (error) {
                 // Stop at the first failure rather than skipping past it: the mark must not advance
@@ -1068,7 +1074,8 @@ export class ChatMirror {
         message: ChatMessage,
         stored: Map<string, Container>,
         channel: ChatRoom,
-        server: Container
+        server: Container,
+        self: string | undefined
     ): Promise<void> {
         const config = messageConfig(message);
         // Read **before** the container is updated: the trigger is a diff, and the old side of it is
@@ -1086,6 +1093,10 @@ export class ChatMirror {
             await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
         }
         for (const reaction of arrived) {
+            // Your own reaction is no more news than your own message.
+            if (self && reaction.username === self) {
+                continue;
+            }
             await this.announceReaction(container, message, reaction, channel, server);
         }
     }

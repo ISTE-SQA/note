@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
 import { PlatformClient } from "./platform.js";
 import { RenderRefusal, Renderer } from "./renderer.js";
+import { ShellProxy } from "./shell-proxy.js";
 
 /**
  * The render service (D13, ADR 0006): a BullMQ worker on the `export` queue with a headless Chromium
@@ -28,7 +29,20 @@ async function main(): Promise<void> {
     const config = loadConfig();
     const log = createLogger(config);
     const platform = new PlatformClient(config);
-    const renderer = new Renderer(config, log);
+
+    // The job's page names the public address, which a pod may not be able to resolve or trust
+    // (ADR 0161). With a shell address on this network, pages load from loopback instead.
+    const shellProxy = config.RENDER_SHELL_ORIGIN
+        ? new ShellProxy({ api: config.API_ORIGIN, shell: config.RENDER_SHELL_ORIGIN }, log)
+        : undefined;
+    const pageOrigin = await shellProxy?.start();
+    if (pageOrigin) {
+        log.info(
+            { pageOrigin, shell: config.RENDER_SHELL_ORIGIN, api: config.API_ORIGIN },
+            "export pages load from loopback"
+        );
+    }
+    const renderer = new Renderer(config, log, pageOrigin);
 
     const worker = new Worker<ExportJobPayload>(
         queueName,
@@ -112,6 +126,7 @@ async function main(): Promise<void> {
         // the browser to finish with.
         await worker.close().catch(() => undefined);
         await renderer.close();
+        await shellProxy?.close();
         process.exit(0);
     };
 

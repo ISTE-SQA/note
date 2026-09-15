@@ -563,6 +563,7 @@ defineExpose({ focus: (): void => box.value?.focus() });
                 :placeholder="placeholder"
                 aria-label="Search containers"
                 data-testid="picker-input"
+                data-autofocus
                 class="min-w-32 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
                 @keydown="onKeydown"
             />

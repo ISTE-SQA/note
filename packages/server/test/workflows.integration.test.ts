@@ -2,7 +2,8 @@ import { plan, putEdge, putNode, setEnabled } from "@note/container-model";
 import type { WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { ProviderError } from "../src/agent/provider.js";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import type { ContainerService } from "../src/containers/service.js";
@@ -877,6 +878,128 @@ describe("a plugin's trigger starts the workflows that asked for it", () => {
     });
 });
 
+describe("a model step that cannot answer still leaves a way through (ADR 0166)", () => {
+    /**
+     * The production graph, in small: a model decides whether something is worth a notification, a
+     * branch drops the ones it says to skip — and the notification's `after` is also wired to the
+     * model's `failed` port, so a model that is down costs the classification and not the notification.
+     *
+     * The provider is the app's own, with `stream` scripted for one test at a time; the runner's limits
+     * are shortened so that three attempts take milliseconds.
+     */
+    let calls = 0;
+    let restore: () => void = () => undefined;
+
+    /** Each call takes the next entry: an error to throw, or `"answer"` for the mock's real answer. */
+    function script(steps: (Error | "answer")[]): void {
+        const provider = app.server.llmProvider;
+        const runner = app.server.workflows.runner;
+        const stream = provider.stream.bind(provider);
+        const limits = runner.modelLimits;
+        calls = 0;
+        provider.stream = (request) => {
+            const step = steps[Math.min(calls, steps.length - 1)]!;
+            calls += 1;
+            if (step === "answer") {
+                return stream(request);
+            }
+            return (async function* () {
+                yield* [];
+                throw step;
+            })();
+        };
+        runner.modelLimits = { firstOutputMs: 2000, stallMs: 2000, attemptMs: 5000, retryDelaysMs: [1, 1] };
+        restore = () => {
+            provider.stream = stream;
+            runner.modelLimits = limits;
+        };
+    }
+
+    afterEach(() => restore());
+
+    function notifyUnlessSkipped(title: string, options: { catchFailure: boolean }) {
+        return makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node(
+                    "a",
+                    "analyze",
+                    {
+                        prompt: "Answer SKIP if this is spam; otherwise summarise it.",
+                        schema: { type: "object", properties: { summary: { type: "string" } } },
+                        bindings: { text: "Rio de Janeiro - Brazil conference, call for papers" }
+                    },
+                    1
+                ),
+                node("b", "branch", { condition: 'value == "SKIP"' }, 2),
+                node("n", "notify", { bindings: { title } }, 3)
+            ],
+            [
+                { from: "t", fromPort: "done", to: "a", toPort: "after" },
+                { from: "a", fromPort: "summary", to: "b", toPort: "value" },
+                { from: "b", fromPort: "else", to: "n", toPort: "after" },
+                ...(options.catchFailure ? [{ from: "a", fromPort: "failed", to: "n", toPort: "after" }] : [])
+            ]
+        );
+    }
+
+    const notified = async (title: string) =>
+        db
+            .select()
+            .from(notifications)
+            .where(sql`user_id = ${owner.id} and title = ${title}`);
+
+    it("asks three times, then notifies down the failure wire and finishes", async () => {
+        const title = `${prefix}-model-down`;
+        const workflowId = await notifyUnlessSkipped(title, { catchFailure: true });
+        script([new ProviderError("LiteLLM answered 503: upstream command exited prematurely", 503)]);
+
+        const outcome = await run(workflowId);
+        const byId = new Map(outcome.nodes.map((entry) => [entry.nodeId, entry as typeof entry & { error: string }]));
+
+        expect(calls).toBe(3);
+        expect(byId.get("a")?.state).toBe("error");
+        expect(byId.get("a")?.error).toMatch(/^Tried 3 times\. The last time: LiteLLM answered 503/);
+        expect(byId.get("a")?.outputs.failed).toMatch(/503/);
+        // The branch had nothing to decide on, so it is skipped — and the notification is not.
+        expect(byId.get("b")?.state).toBe("skipped");
+        expect(byId.get("n")?.state).toBe("done");
+        expect(outcome.state).toBe("done");
+        expect(await notified(title)).toHaveLength(1);
+    });
+
+    it("answers on a later try and says so, taking the ordinary path", async () => {
+        const title = `${prefix}-model-slow`;
+        const workflowId = await notifyUnlessSkipped(title, { catchFailure: true });
+        script([new TypeError("fetch failed"), "answer"]);
+
+        const outcome = await run(workflowId);
+        const byId = new Map(outcome.nodes.map((entry) => [entry.nodeId, entry]));
+
+        expect(calls).toBe(2);
+        expect(byId.get("a")?.state).toBe("done");
+        expect(byId.get("a")?.summary).toMatch(/\(try 2\)$/);
+        expect(byId.get("a")?.outputs.failed).toBeUndefined();
+        expect(byId.get("b")?.summary).toBe("no");
+        expect(byId.get("n")?.state).toBe("done");
+        expect(outcome.state).toBe("done");
+        expect(await notified(title)).toHaveLength(1);
+    });
+
+    it("does not ask again when the request was refused, and ends the run when nothing is wired", async () => {
+        const title = `${prefix}-model-refused`;
+        const workflowId = await notifyUnlessSkipped(title, { catchFailure: false });
+        script([new ProviderError("LiteLLM answered 400: model not found", 400)]);
+
+        const outcome = await run(workflowId);
+
+        expect(calls).toBe(1);
+        expect(outcome.state).toBe("error");
+        expect(outcome.error).toMatch(/^LiteLLM answered 400/);
+        expect(await notified(title)).toHaveLength(0);
+    });
+});
+
 describe("a notify step decides how its notification looks", () => {
     /**
      * ADR 0099. The icon and the colour are **input ports**, so the two things worth proving are that
@@ -1415,5 +1538,43 @@ describe("the skills teach steps that exist", () => {
                 `${example.skill}: the example is not a finished graph`
             ).toEqual([]);
         }
+    });
+});
+
+describe("a notification is sent as its workflow (ADR 0167)", () => {
+    const tell = (title: string) =>
+        makeWorkflow(
+            [node("t", "trigger", { trigger: "manual" }), node("n", "notify", { bindings: { title } }, 1)],
+            [{ from: "t", fromPort: "done", to: "n", toPort: "after" }]
+        );
+    const received = (title: string) =>
+        db
+            .select()
+            .from(notifications)
+            .where(sql`user_id = ${owner.id} and title = ${title}`);
+
+    afterEach(async () => {
+        await app.server.notifications.setMutes(owner.id, []);
+    });
+
+    it("names the workflow as the source, and a mute on it silences that workflow only", async () => {
+        const noisyTitle = `${prefix}-noisy`;
+        const quietTitle = `${prefix}-quiet`;
+        const noisy = await tell(noisyTitle);
+        const quiet = await tell(quietTitle);
+
+        await run(noisy);
+        const [first] = await received(noisyTitle);
+        expect(first?.source).toBe(`workflow:${noisy}`);
+
+        await app.server.notifications.setMutes(owner.id, [{ source: `workflow:${noisy}`, kind: "*" }]);
+        const muted = await run(noisy);
+        // The run is not the thing that was muted: it finishes, and the step says it did its part.
+        expect(muted.state).toBe("done");
+        expect(muted.nodes.find((entry) => entry.nodeId === "n")?.state).toBe("done");
+        expect(await received(noisyTitle)).toHaveLength(1);
+
+        await run(quiet);
+        expect((await received(quietTitle)).map((row) => row.source)).toEqual([`workflow:${quiet}`]);
     });
 });

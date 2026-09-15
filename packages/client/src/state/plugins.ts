@@ -824,6 +824,26 @@ const exportApi: ExportApi = {
         }
     },
 
+    /** The container as part of a message body, asked of its own type in the same detached way. */
+    async messagePartFor(containerId) {
+        const container = await ensureContainer(containerId);
+        const registration = containerTypeFor(container.type);
+        if (!registration?.impl.toMessage) {
+            return undefined;
+        }
+        const context = createContainerContext({
+            pluginId: registration.pluginId,
+            containerId,
+            mode: "embed",
+            root: document.createElement("div").attachShadow({ mode: "open" })
+        });
+        try {
+            return await registration.impl.toMessage(context.ctx);
+        } finally {
+            context.dispose();
+        }
+    },
+
     async render(containerId, options = {}) {
         const deadline = Date.now() + (options.timeoutMs ?? EXPORT_TIMEOUT_MS);
         let job = await api.createExport(containerId, options.mimeType ?? DEFAULT_EXPORT_MIME_TYPE);
@@ -1528,15 +1548,16 @@ function createCoreApi(pluginId: string): CoreApi {
                 ) as Record<string, unknown>;
             }),
             async set(patch: Record<string, unknown>): Promise<void> {
+                // Refused outright rather than filtered with a warning. Filtering let the chat plugin
+                // resolve, toast "New chats go to …" and write nothing for four weeks: a caller that
+                // is told it succeeded has no reason to look at the console.
                 const declared = new Set(loaded.get(pluginId)?.runtime.platformPreferences ?? []);
-                const allowed = Object.fromEntries(Object.entries(patch).filter(([key]) => declared.has(key)));
-                for (const key of Object.keys(patch)) {
-                    if (!declared.has(key)) {
-                        logger.warn(`${pluginId} did not declare the preference ${key}`);
-                    }
+                const undeclared = Object.keys(patch).filter((key) => !declared.has(key));
+                if (undeclared.length > 0) {
+                    throw new Error(`${pluginId} did not declare the preference ${undeclared.join(", ")}`);
                 }
-                if (Object.keys(allowed).length > 0) {
-                    await updateUserSettings(allowed as Parameters<typeof updateUserSettings>[0]);
+                if (Object.keys(patch).length > 0) {
+                    await updateUserSettings(patch as Parameters<typeof updateUserSettings>[0]);
                 }
             }
         },

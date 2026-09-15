@@ -195,6 +195,56 @@ describe("a burst", () => {
     });
 });
 
+/**
+ * Every window asks.
+ *
+ * Each window is its own renderer with its own socket, so one notification from the server reaches
+ * this process once per open window — the hidden one that keeps the app alive in the background
+ * among them. It is one toast, one sound and one place under the ceiling.
+ */
+describe("the same notification from several windows", () => {
+    it("is shown once, and each window is told it was shown", () => {
+        for (let window = 0; window < 3; window += 1) {
+            expect(notifications.show({ id: "a", title: "Invoice is late", body: "Three days" })).toEqual({
+                shown: true
+            });
+        }
+
+        expect(drawn).toHaveLength(1);
+        expect(drawn[0]!.closes).toBe(0);
+    });
+
+    it("does not spend the ceiling once per window", () => {
+        for (let index = 0; index < 10; index += 1) {
+            for (let window = 0; window < 3; window += 1) {
+                notifications.show({ id: `n${index}`, title: `Row ${index}` });
+            }
+        }
+
+        expect(drawn.map((one) => one.title)).not.toContain("More notifications");
+        expect(drawn).toHaveLength(10);
+    });
+
+    it("is a new toast again once the moment has passed", () => {
+        notifications.show({ id: "a", title: "Invoice is late" });
+        now += 15_000;
+        notifications.show({ id: "a", title: "Invoice is late" });
+
+        expect(drawn).toHaveLength(2);
+        expect(drawn[0]!.closes).toBe(1);
+    });
+
+    /** A refusal put nothing on screen, so the next window's copy is not a repeat of anything. */
+    it("does not remember a notification that was refused", () => {
+        supported = false;
+        notifications.show({ id: "a", title: "Invoice is late" });
+        supported = true;
+
+        expect(notifications.show({ id: "a", title: "Invoice is late" })).toEqual({ shown: true });
+        expect(drawn).toHaveLength(1);
+    });
+});
+
 describe("a click", () => {
     /**
      * The whole point, and the half a page cannot do: the window may be minimised or behind another

@@ -1,0 +1,1 @@
+ALTER TABLE "chat_turn" ADD COLUMN "steering" jsonb DEFAULT '[]'::jsonb NOT NULL;

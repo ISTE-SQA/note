@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { containerTypeManifestSchema, pluginManifestSchema, resolveRisk, type Risk } from "@note/protocol";
 import { platformTriggers } from "../src/workflows/triggers.js";
@@ -96,6 +99,35 @@ describe("the first-party manifests", () => {
         expect(undeclared).toEqual([]);
     });
 
+    /**
+     * A platform preference a plugin's code reads or writes is one its manifest names.
+     *
+     * The shell refuses an undeclared key, and until 2026-09-15 it did so quietly: the chat plugin
+     * shipped reading and writing `defaultChatFolderId` and `defaultAgentMode` with neither declared,
+     * so both menus showed the default for ever and a chosen folder never reached the server. Nothing
+     * but a browser could see that, so the source is read here instead.
+     */
+    it("declare every platform preference their code uses", () => {
+        const missing: string[] = [];
+        for (const [name, manifest] of Object.entries(manifests)) {
+            const declared = new Set(pluginManifestSchema.parse(manifest).platform?.preferences ?? []);
+            const used = new Set<string>();
+            for (const file of sources(fileURLToPath(new URL(`../../plugins/${name}/src`, import.meta.url)))) {
+                const text = readFileSync(file, "utf8");
+                for (const match of text.matchAll(/preferences\.set\(\s*\{([^}]*)\}/g)) {
+                    for (const key of match[1]!.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*[:,]/g)) {
+                        used.add(key[1]!);
+                    }
+                }
+                for (const match of text.matchAll(/preferences\.value\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+                    used.add(match[1]!);
+                }
+            }
+            missing.push(...[...used].filter((key) => !declared.has(key)).map((key) => `${name}: ${key}`));
+        }
+        expect(missing).toEqual([]);
+    });
+
     it("publish nothing that reaches the outside world in a class below `never`", () => {
         // The pull/push line of ADR 0035, checked from the other end: these are the operations known
         // to put something into a system outside this one, named here rather than inferred, so that
@@ -104,6 +136,11 @@ describe("the first-party manifests", () => {
             "mail:mail-draft.send",
             "mail:mail-message.read",
             "mail:mail-message.loadImages",
+            "mail:mail-message.trash",
+            "mail:mail-message.junk",
+            "mail:mail-message.notJunk",
+            "mail:mail-folder.emptyFolder",
+            "mail:mail-draft.saveDraft",
             "mail:contacts.sendInvitation",
             "rocketchat:contacts.sendInvitation",
             "rocketchat:rocketchat-draft.send",
@@ -444,6 +481,17 @@ describe("a skill teaches something that exists", () => {
         }
     });
 });
+
+/** Every `.ts` and `.vue` file under a plugin's `src`. */
+function sources(dir: string): string[] {
+    return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            return sources(path);
+        }
+        return /\.(ts|vue)$/.test(entry.name) ? [path] : [];
+    });
+}
 
 /** The fenced ```json blocks of a body, which is where a worked example lives. */
 function fences(body: string): string[] {

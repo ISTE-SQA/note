@@ -63,6 +63,30 @@ describe("parseBibtex", () => {
         expect(parseBibtex(file).map((one) => one.key)).toEqual(["sutton2018", "knuth1984"]);
     });
 
+    it("reads every entry of a real .bib file, around the blocks that are not sources", () => {
+        const file = [
+            "% Exported by JabRef — a line comment with an address in it: someone@example.org",
+            '@preamble{"\\providecommand{\\noopsort}[1]{}"}',
+            '@string(mitpress = "MIT Press (Cambridge)")',
+            "@comment{a parenthesis in prose (see below, which never closes}",
+            "",
+            "@article{first, title = {A {Nested {Brace}} Title}, author = {One, A.}, doi = {10.1/one}}",
+            "@Book{second,title={Back to back},year=1999}@inproceedings{third,",
+            "  title = {No blank line before me}",
+            "}",
+            "",
+            "",
+            "@misc(fourth, title = {Parenthesised, with a ) inside braces})",
+            "@article{first, title = {The same key again}}",
+            "@comment{jabref-meta: databaseType:bibtex;}"
+        ].join("\n");
+        const parsed = parseBibtex(file);
+        expect(parsed.map((one) => one.key)).toEqual(["first", "second", "third", "fourth", "first"]);
+        expect(parsed[0].fields.title).toBe("A Nested Brace Title");
+        expect(parsed[1].type).toBe("book");
+        expect(parsed[3].fields.title).toBe("Parenthesised, with a ) inside braces");
+    });
+
     it("finds nothing in text that is not BibTeX", () => {
         expect(parseBibtex("Dear all, please cite the paper.")).toEqual([]);
         expect(parseBibtex("")).toEqual([]);

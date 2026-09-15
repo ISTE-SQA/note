@@ -549,6 +549,22 @@ const correctingId = ref<string>();
  * than that.
  */
 const now = ref(Date.now());
+
+/**
+ * How tall a message box may grow before it scrolls: **half this conversation**.
+ *
+ * The editor's default ceiling is 12rem, which suits a reply box under a mail and is a slot here — a
+ * pasted log or a table in a chat message scrolled inside five lines with an empty transcript above
+ * it. Half the view rather than of the window, for the reason `viewWidth` is the view's: a
+ * conversation is as often half a screen as all of it. The composer's own padding and border (about a
+ * rem and a half) come out of the half, so the whole box stops at the middle. Both composers inherit
+ * it, the thread's included; until the view is measured the editor's default stands.
+ */
+const viewHeight = ref(0);
+const composerCeiling = computed(() =>
+    viewHeight.value > 0 ? { "--note-composer-max": `calc(${Math.round(viewHeight.value / 2)}px - 1.5rem)` } : {}
+);
+
 onMounted(() => {
     const ticking = setInterval(() => (now.value = Date.now()), 15_000);
     props.ctx.onDispose(() => clearInterval(ticking));
@@ -560,9 +576,12 @@ onMounted(() => {
     if (!element) {
         return;
     }
-    viewWidth.value = element.getBoundingClientRect().width;
+    const measured = element.getBoundingClientRect();
+    viewWidth.value = measured.width;
+    viewHeight.value = measured.height;
     const observer = new ResizeObserver((entries) => {
         viewWidth.value = entries[0]?.contentRect.width ?? viewWidth.value;
+        viewHeight.value = entries[0]?.contentRect.height ?? viewHeight.value;
     });
     observer.observe(element);
     props.ctx.onDispose(() => observer.disconnect());
@@ -1568,6 +1587,7 @@ defineExpose({
     <div
         ref="view"
         class="chat-conversation relative flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
+        :style="composerCeiling"
         data-slot="chat-conversation"
         @dragover="overDrop"
         @drop="onDrop($event, 'room')"

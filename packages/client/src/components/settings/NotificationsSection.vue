@@ -14,14 +14,12 @@ import { workflowIdOfSource, workflowNotificationSource } from "@note/protocol";
 import { computed, onMounted, ref } from "vue";
 
 /**
- * Per-workflow notification mutes (Note.md §9, ADR 0167).
+ * Which workflows may notify this person (Note.md §9, ADR 0167).
  *
  * A workflow's `notify` step is the only thing that sends a notification, and each workflow is its own
- * source — so the one question worth a switch is "should this workflow still be able to interrupt me".
- * Deleting the step is the direct answer; this is for when that is not yours to do (a shared workflow)
- * or not what you want (a workflow that does other work worth keeping).
- *
- * Muting drops what the workflow sends; the run still happens and still shows the step as done.
+ * source, so there is one switch per workflow. It reads as "notifications from this workflow: on", and
+ * off is stored as a mute rule — a mute switch that is off by default read to everybody as "every
+ * workflow is disabled". Off drops what the workflow sends; the run itself still happens.
  *
  * The workflows offered are every one this account can read (`GET /api/notifications/sources` — not
  * search, whose instance-wide scan gave up before it reached them), plus any that have already sent
@@ -82,10 +80,10 @@ const workflows = computed(() => {
     return rows.sort((a, b) => a.title.localeCompare(b.title));
 });
 
-async function toggle(workflowId: string, muted: boolean): Promise<void> {
+async function toggle(workflowId: string, enabled: boolean): Promise<void> {
     saving.value = true;
     try {
-        await setMuted(workflowNotificationSource(workflowId), "*", muted);
+        await setMuted(workflowNotificationSource(workflowId), "*", !enabled);
     } finally {
         saving.value = false;
     }
@@ -94,13 +92,7 @@ async function toggle(workflowId: string, muted: boolean): Promise<void> {
 
 <template>
     <div class="flex flex-col gap-3">
-        <div>
-            <h3 class="text-sm font-medium">Workflows</h3>
-            <p class="mt-1 text-xs text-muted-foreground">
-                Only a workflow's Notify step sends notifications. Muting a workflow stops what it sends from reaching
-                the notification centre — the workflow still runs.
-            </p>
-        </div>
+        <h3 class="text-sm font-medium">Workflows</h3>
 
         <p v-if="loading && workflows.length === 0" class="text-sm text-muted-foreground">Looking for workflows…</p>
         <p
@@ -122,9 +114,9 @@ async function toggle(workflowId: string, muted: boolean): Promise<void> {
                 {{ workflow.title }}
             </p>
             <Switch
-                :model-value="isMuted(workflowNotificationSource(workflow.id))"
+                :model-value="!isMuted(workflowNotificationSource(workflow.id))"
                 :disabled="saving"
-                :aria-label="`Mute ${workflow.title}`"
+                :aria-label="`Notifications from ${workflow.title}`"
                 @update:model-value="toggle(workflow.id, $event)"
             />
         </div>

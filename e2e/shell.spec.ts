@@ -1185,22 +1185,23 @@ test.describe("the shell", () => {
         await page.keyboard.press("Escape");
 
         /*
-         * Muting it, by name, from the settings dialog (ADR 0167) — the switch that used to exist per
-         * plugin and match nothing. The row is found by the workflow's id rather than by its title:
-         * this account keeps its workflows between runs, and several of them are called "Notifies …".
+         * Switching it off, by name, from the settings dialog (ADR 0167) — the switch that used to exist
+         * per plugin and match nothing. On means "this workflow may notify me", so a workflow nobody has
+         * touched is on. The row is found by the workflow's id rather than by its title: this account
+         * keeps its workflows between runs, and several of them are called "Notifies …".
          */
         await page.getByTestId("rail-settings").click();
         await page.getByRole("dialog").getByRole("button", { name: "Notifications", exact: true }).click();
         const row = page.locator(`[data-testid="notification-mute-workflow"][data-workflow="${workflowId}"]`);
         await expect(row).toContainText(workflowTitle);
         const toggle = row.getByRole("switch");
-        await expect(toggle).toHaveAttribute("data-state", "unchecked");
+        await expect(toggle).toHaveAttribute("data-state", "checked");
         const saved = page.waitForResponse(
             (response) => response.url().endsWith("/api/notifications/mutes") && response.request().method() === "PUT"
         );
         await toggle.click();
         expect((await saved).status()).toBe(200);
-        await expect(toggle).toHaveAttribute("data-state", "checked");
+        await expect(toggle).toHaveAttribute("data-state", "unchecked");
 
         try {
             // Run it again. The run finishes — a mute is not a failure — and nothing new arrives.

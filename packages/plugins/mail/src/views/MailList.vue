@@ -705,8 +705,15 @@ async function follow(): Promise<void> {
             selected.value = row?.container.id;
         }
     } catch {
-        // Gone, or no longer readable: leave the selection alone. The reader draws what it can and
-        // the next listing settles it.
+        /**
+         * Gone, or no longer readable — and the shell answers a deleted container this way rather than
+         * with `deletedAt`, so a draft thrown away lands here. Nothing settles it later: the reader
+         * went on embedding the draft and said it was not shared with you. No row, nothing to read, so
+         * nothing selected. Unless a click moved the selection while this was asking.
+         */
+        if (selected.value === id) {
+            closeReader();
+        }
     }
 }
 

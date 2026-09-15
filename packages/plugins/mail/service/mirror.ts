@@ -1342,7 +1342,14 @@ export class MailMirror {
         index: () => Promise<AccountIndex>
     ): Promise<Container> {
         const answers = message.inReplyTo !== undefined || message.references.length > 0;
-        const thread = answers ? (await index()).threads.get(threadKeyOf(message)) : undefined;
+        const indexed = answers ? (await index()).threads.get(threadKeyOf(message)) : undefined;
+        // The index is built once a pass, and a conversation in it may have gone since: the pass that
+        // turns drafts mirrored as mail into drafts deletes the threads it empties, and those are
+        // exactly the conversations these drafts answer. Creating inside one is a 409.
+        const thread =
+            indexed && !(await this.deps.client.getContainer(indexed.id).catch(() => undefined))?.deletedAt
+                ? indexed
+                : undefined;
         const draft = await this.deps.client.createContainer({
             type: "mail-draft",
             parentId: thread?.id ?? folder.id,

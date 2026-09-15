@@ -153,6 +153,11 @@ describe("htmlToMarkdown tolerance", () => {
     it("closes what the paste left open", () => {
         expect(htmlToMarkdown("<p>unclosed <b>bold <i>italic</p>")).toBe("unclosed **bold *italic***");
         expect(htmlToMarkdown("<ul><li>a<li>b</ul>")).toBe("- a\n- b");
+        // A newline is already a line, so a `<br>` needs no backslash — and a trailing one leaves none behind.
+        expect(htmlToMarkdown("<p>one<br>two<br></p>")).toBe("one\ntwo");
+        expect(htmlToMarkdown("<table><tr><th>a<br>b</th></tr><tr><td>c</td></tr></table>")).toBe(
+            "| a b |\n| --- |\n| c |"
+        );
     });
 
     it("keeps the text of tags it does not know", () => {

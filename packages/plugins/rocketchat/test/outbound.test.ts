@@ -46,6 +46,16 @@ describe("converting markdown to RocketChat's dialect", () => {
     });
 });
 
+describe("line breaks on the way out", () => {
+    it("keeps a newline a newline, and takes off markdown's hard-break markers", () => {
+        expect(convert("first\nsecond")).toBe("first\nsecond");
+        expect(convert("first\\\nsecond  \nthird")).toBe("first\nsecond\nthird");
+        // An escaped backslash at the end of a line is a character, not a marker.
+        expect(convert("C:\\\\\nnext")).toBe("C:\\\\\nnext");
+        expect(convert("```\nkeep\\\n```")).toBe("```\nkeep\\\n```");
+    });
+});
+
 describe("reading what RocketChat stores", () => {
     it("turns its bold and its strike into markdown's, and leaves italics alone", () => {
         expect(fromRocketChat("*bold*, _italic_, ~struck~")).toBe("**bold**, _italic_, ~~struck~~");

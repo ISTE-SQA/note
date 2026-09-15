@@ -465,8 +465,10 @@ function renderInline(nodes: readonly HtmlNode[]): string {
                         : `![${alt}](${linkDestination(src)}${titleSuffix(attributeOf(node, "title"))})${encodeWidth(widthOf(node))}`;
                 break;
             }
+            // A newline is a line break in this dialect (`ast.ts`), so the backslash form is not needed —
+            // and it is not harmless: a chat server or a plain-text mail part shows it as a backslash.
             case "br":
-                markdown += "\\\n";
+                markdown += "\n";
                 break;
             case "input":
                 break;
@@ -571,7 +573,12 @@ function renderTable(node: HtmlElement): string {
         row.children.filter(
             (child): child is HtmlElement => child.type === "element" && (child.tag === "td" || child.tag === "th")
         );
-    const text = (cell: HtmlElement): string => renderInline(cell.children).trim().replace(/\|/g, "\\|") || " ";
+    // A pipe row is one line, so a `<br>` in a cell is a space rather than the end of the row.
+    const text = (cell: HtmlElement): string =>
+        renderInline(cell.children)
+            .replace(/\s*\n\s*/g, " ")
+            .trim()
+            .replace(/\|/g, "\\|") || " ";
 
     const headerCells = cellsOf(rows[0]!);
     const width = Math.max(...rows.map((row) => cellsOf(row).length));

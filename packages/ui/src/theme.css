@@ -71,11 +71,11 @@
      * utility inlines. Nothing in the repo uses `blur-in` or `blur-out`, so this loses nothing.
      */
     --animate-in: note-enter var(--tw-animation-duration, var(--tw-duration, 0.15s)) var(--tw-ease, ease)
-        var(--tw-animation-delay, 0s) var(--tw-animation-iteration-count, 1)
-        var(--tw-animation-direction, normal) var(--tw-animation-fill-mode, none);
+        var(--tw-animation-delay, 0s) var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
+        var(--tw-animation-fill-mode, none);
     --animate-out: note-exit var(--tw-animation-duration, var(--tw-duration, 0.15s)) var(--tw-ease, ease)
-        var(--tw-animation-delay, 0s) var(--tw-animation-iteration-count, 1)
-        var(--tw-animation-direction, normal) var(--tw-animation-fill-mode, none);
+        var(--tw-animation-delay, 0s) var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
+        var(--tw-animation-fill-mode, none);
 
     @keyframes note-enter {
         from {

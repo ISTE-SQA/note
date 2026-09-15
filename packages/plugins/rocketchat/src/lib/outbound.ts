@@ -51,10 +51,20 @@ export function convert(markdown: string): string {
             continue;
         }
 
-        out.push(convertLine(line));
+        out.push(convertLine(index < lines.length - 1 ? withoutHardBreak(line) : line));
     }
 
     return out.join("\n");
+}
+
+/**
+ * A line's markdown hard-break marker, taken off: RocketChat breaks the line on the newline alone,
+ * which is what this dialect does too (`ast.ts`), and shows the marker itself — a backslash, or two
+ * spaces that pad nothing. An escaped backslash (`\\`) is a character somebody typed and stays.
+ */
+function withoutHardBreak(line: string): string {
+    const trailing = /\\+$/.exec(line)?.[0].length ?? 0;
+    return (trailing % 2 === 1 ? line.slice(0, -1) : line).replace(/ {2,}$/, "");
 }
 
 /** Where the table starting at `start` ends, or undefined when there is no table there. */

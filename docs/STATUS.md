@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, the sidebar folds what it revealed; filter pills take the caret; the Desktop app panel
+checks on open.** Merged into `main` (`4ceac71b1`, `efe0cf747`). Client only, so it reaches installed
+desktop apps on a reload; nothing to release.
+
+- **Sidebar** (`components/sidebar/auto-reveal.ts`): each automatic reveal records the rows it opened
+  that were shut, and the next reveal — or a tab with nothing in the tree — shuts them again. A
+  pointer, a key without Ctrl/Cmd/Alt, or a drag into the sidebar keeps them. Scrolling does not.
+- **Start page filters**: `FilterBadge` focuses the menu's `[data-autofocus]` field on open (the Inside
+  picker used to focus its first path crumb, so typing went nowhere). The Type menu has a search box;
+  Enter toggles the highlighted type, arrows move it.
+- **Desktop app panel**: `refreshDesktopUpdate({ check: true })` asks the updater on open unless it is
+  checking, found something, downloading or ready. The app itself still checks only 45 s after launch
+  and every six hours.
+- **Tests fixed on the way**, all stale or racy rather than product bugs: `container-push` read a
+  folder's empty listing at `complete`, but listings go out behind the rows (verified by delaying the
+  announce); `sharing.spec` looked for the `reference-denied` badge a document stopped drawing in
+  ADR 0159, and dropped before the account's root loaded; `e2e-offline` opened Settings → Offline,
+  which ADR 0163 replaced with Storage.
+- **Verified on merged `main`:** lint, format, client and e2e-offline typecheck; unit tests for client,
+  protocol, desktop (956), plugins (969) and server (746, serial); `test:e2e` 150 passed with the two
+  sharing tests failing and since fixed, and 10 agent specs passed separately against a mock-model
+  server on 8085 (the dev stack runs litellm); `test:offline` 25 of 26, the 26th fixed; `test:tunnel`
+  ok. Each new test was checked by putting its bug back. The root `tsc -b` was not run while the dev
+  stack was live.
+- **Not verified: `test:desktop`.** All six specs fail at `firstWindow()` in about 300 ms: Electron
+  crashes opening a window on this display-less box, and there is no xvfb. The update-panel change
+  was checked in a browser with a stubbed `window.note` instead.
+- The `sidebar-auto-collapse` worktree and branch are still on disk; everything on them is in `main`.
+
 **2026-09-15, Settings → Storage replaces Settings → Offline** (ADR 0163). Merged into `main`, and the
 dev database is migrated. Not deployed or released.
 

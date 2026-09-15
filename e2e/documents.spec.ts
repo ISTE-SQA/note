@@ -964,7 +964,10 @@ test.describe("the document editor", () => {
 
         const card = (await cell("1-0").locator(".cm-note-embed").first().boundingBox())!;
         expect(card.width, "the column made room for the card").toBeGreaterThan(250);
-        expect(card.height, "so it is not a column of syllables").toBeLessThan(card.width);
+        // Not a column of syllables — that failure was 98 by 723. A ratio rather than "shorter than wide",
+        // because the card is as tall as what it holds: an empty directory's toolbar and empty state are
+        // about 250px at this width, which is about the width itself and says nothing either way.
+        expect(card.height, "so it is not a column of syllables").toBeLessThan(card.width * 2);
 
         // And onto the dead space of the neighbour the tall row has just created.
         const tall = (await cell("1-1").boundingBox())!;
@@ -1593,6 +1596,11 @@ test.describe("the document editor", () => {
         const option = page.locator(".cm-tooltip-autocomplete li", { hasText: ":tada:" }).first();
         await expect(option).toBeVisible();
         await expect(option.locator(".cm-note-emoji-option")).toHaveText("🎉");
+        // `:tada:` is already offered at `:ta`, so it is visible before the `d` has re-queried the list —
+        // and CodeMirror refuses an accept within `interactionDelay` (75ms) of the list changing, so
+        // Enter pressed straight away is a newline. A person pauses to read the menu; so does this.
+        await expect(option).toHaveAttribute("aria-selected", "true");
+        await page.waitForTimeout(150);
         await page.keyboard.press("Enter");
 
         const first = content(page).locator(".cm-line").first();

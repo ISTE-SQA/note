@@ -334,6 +334,17 @@
 }
 
 /*
+ * And the button off the baseline. An `inline-flex` box sits on the baseline of the ⋮ inside it, and
+ * where that baseline falls is a property of whichever font drew the glyph — so the grip was centred
+ * on one machine and 2px low on the same machine once another font was installed, with not a line of
+ * CSS changed. At the top of a line box that is only the button, it is centred by the cell and by
+ * nothing else.
+ */
+.note-table .note-table-rowgrip .note-table-grip {
+    vertical-align: top;
+}
+
+/*
  * The column boundary is `.note-resizer--edge` from `@note/ui/base.css`, on the element itself.
  *
  * It used to be thirty lines here — the hit strip, the brand highlight, the reduced-motion block —

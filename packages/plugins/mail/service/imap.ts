@@ -4,6 +4,7 @@ import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import { createTransport } from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { randomUUID } from "node:crypto";
+import { connect, type Socket } from "node:net";
 import TurndownService from "turndown";
 import type {
     FlagRead,
@@ -675,7 +676,21 @@ export class ImapMailProvider implements MailProvider {
             // A server that offers no authentication — the local test one — must not be sent
             // credentials, and a real one must.
             ...(this.settings.password ? { auth: { user: this.settings.username, pass: this.settings.password } } : {}),
-            tls: { rejectUnauthorized: process.env.MAIL_TLS_INSECURE !== "true" }
+            tls: { rejectUnauthorized: process.env.MAIL_TLS_INSECURE !== "true" },
+            /**
+             * Dialled by Node, not by nodemailer. nodemailer resolves the host itself and connects to
+             * a random one of its addresses, and in a pod with an IPv6 interface and no IPv6 route
+             * every send failed with `ENETUNREACH` on the AAAA address, while the A address answered
+             * from the same pod (2026-09-15). IMAP, which connects through `net.connect`, was fine all
+             * along; `autoSelectFamily` is that same happy-eyeballs dial. nodemailer still does
+             * STARTTLS, or TLS for `secure`, on this socket, checked against the host name.
+             */
+            getSocket: (_options, callback) => {
+                dialSmtp(this.settings.smtpHost, this.settings.smtpPort).then(
+                    (connection) => callback(null, { connection }),
+                    (error: Error) => callback(error)
+                );
+            }
         });
         try {
             // The envelope has to be spelled out beside a raw message: nodemailer builds one from the
@@ -752,6 +767,35 @@ export class ImapMailProvider implements MailProvider {
 function htmlOf(markdown: string, html?: string): string {
     const body = html ?? astToHtml(toAst(markdown));
     return `<!doctype html><html><body style="font-family:sans-serif;font-size:14px;line-height:1.5">${body}</body></html>`;
+}
+
+/** Long enough for a slow server, short enough that a send nobody can reach does not hang the composer. */
+const smtpDialTimeoutMs = 30_000;
+
+/**
+ * A plain TCP connection to the SMTP server, over whichever address family actually answers.
+ *
+ * Settles once: an error after the connection is made belongs to nodemailer, which listens on the
+ * socket from then on.
+ */
+function dialSmtp(host: string, port: number): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+        const socket = connect({ host, port, autoSelectFamily: true });
+        const fail = (error: Error): void => {
+            socket.destroy();
+            reject(error);
+        };
+        const timer = setTimeout(
+            () => fail(new Error(`Could not reach ${host}:${port} within ${smtpDialTimeoutMs / 1000}s`)),
+            smtpDialTimeoutMs
+        );
+        socket.once("error", fail);
+        socket.once("connect", () => {
+            clearTimeout(timer);
+            socket.removeListener("error", fail);
+            resolve(socket);
+        });
+    });
 }
 
 /**

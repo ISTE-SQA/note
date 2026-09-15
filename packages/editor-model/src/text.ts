@@ -69,8 +69,9 @@ export function inlinesToText(inlines: readonly Inline[]): string {
             case "emoji":
                 text += inline.char;
                 break;
+            // A line of its own in the words as well: the agent and search read a message as it was written.
             case "break":
-                text += " ";
+                text += "\n";
                 break;
             case "embed":
                 break;

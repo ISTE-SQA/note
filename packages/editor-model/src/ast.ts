@@ -157,6 +157,13 @@ function mergeText(inlines: Inline[]): Inline[] {
 /** Drops the whitespace a marker leaves behind (`# ` before a heading, `[x] ` before a task). */
 function trimEdges(inlines: Inline[]): Inline[] {
     const out = inlines.slice();
+    // A line break with nothing on one side of it is the end of a setext heading's text, not a line.
+    while (out[0]?.kind === "break") {
+        out.shift();
+    }
+    while (out[out.length - 1]?.kind === "break") {
+        out.pop();
+    }
     const first = out[0];
     if (first && first.kind === "text") {
         const value = first.value.replace(/^\s+/, "");
@@ -206,7 +213,49 @@ function collectInlines(parent: SyntaxNode, source: string, from: number, to: nu
         out.push(inline);
     }
     pushText(out, source, pos, to);
-    return mergeText(out);
+    return splitLines(mergeText(out));
+}
+
+/**
+ * A newline inside a paragraph is a line break, not a space.
+ *
+ * CommonMark calls it a soft break and lets a renderer draw it as whitespace, which is what every
+ * projection here did: the text kept its `\n`, and HTML collapsed it. But nobody writing in this
+ * editor soft-wraps by hand — the editor shows the line they typed on its own line — and the places
+ * that read these nodes are a chat transcript, a mail body and a message box whose Shift-Enter
+ * exists to start a new line. A reply typed as three lines arrived as one, in the transcript and in
+ * the recipient's inbox alike. So the break is made here, once, for every renderer.
+ *
+ * The indentation or quote marker that continues the line is not part of the words on it.
+ */
+function splitLines(inlines: Inline[]): Inline[] {
+    const out: Inline[] = [];
+    for (const inline of inlines) {
+        if (inline.kind !== "text" || !inline.value.includes("\n")) {
+            out.push(inline);
+            continue;
+        }
+        const newline = /[ \t]*\n[ \t]*/g;
+        let last = 0;
+        for (let match = newline.exec(inline.value); match; match = newline.exec(inline.value)) {
+            if (match.index > last) {
+                const from = inline.from + last;
+                out.push({
+                    kind: "text",
+                    from,
+                    to: inline.from + match.index,
+                    value: inline.value.slice(last, match.index)
+                });
+            }
+            const end = match.index + match[0].length;
+            out.push({ kind: "break", from: inline.from + match.index, to: inline.from + end });
+            last = end;
+        }
+        if (last < inline.value.length) {
+            out.push({ kind: "text", from: inline.from + last, to: inline.to, value: inline.value.slice(last) });
+        }
+    }
+    return out;
 }
 
 /** The content of a link or image: everything between the opening bracket and its closing `]`. */

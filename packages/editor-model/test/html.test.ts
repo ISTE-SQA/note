@@ -24,6 +24,11 @@ describe("astToHtml", () => {
         expect(html('[t](https://x.dev "T")')).toBe('<p><a href="https://x.dev" title="T">t</a></p>');
         expect(html("![a](b.png)")).toBe('<p><img src="b.png" alt="a"></p>');
         expect(html("a\\\nb")).toBe("<p>a<br>b</p>");
+        // A plain newline — Shift-Enter in a message box — is a line in a mail body too, not a space.
+        expect(html("a\nb")).toBe("<p>a<br>b</p>");
+        expect(html("> q1\n> q2")).toBe("<blockquote><p>q1<br>q2</p></blockquote>");
+        expect(html("- a\n  still a")).toBe("<ul>\n<li>a<br>still a</li>\n</ul>");
+        expect(html("Heading\n=======")).toBe("<h1>Heading</h1>");
     });
 
     it("renders task list items as checkboxes", () => {
@@ -32,7 +37,7 @@ describe("astToHtml", () => {
     });
 
     it("renders pipe syntax as the paragraph it is — nothing here knows about tables", () => {
-        expect(html("| a | b |\n| :- | -: |")).toBe("<p>| a | b |\n| :- | -: |</p>");
+        expect(html("| a | b |\n| :- | -: |")).toBe("<p>| a | b |<br>| :- | -: |</p>");
     });
 
     it("renders an embed as an attributed span that another editor can carry", () => {

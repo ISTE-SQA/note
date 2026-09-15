@@ -4,7 +4,7 @@ import { logger } from "@/lib/logger";
 import { connection } from "@/lib/connection";
 import { containerIcon } from "@/components/sidebar/icons";
 import { openContainer } from "@/components/search/navigate";
-import { containersById, listChildrenPage, resolveContainers } from "@/state/containers";
+import { containersById, findContainers, listChildrenPage } from "@/state/containers";
 import { describeType } from "@/state/container-types";
 import type { Container } from "@note/protocol";
 import { computed, onBeforeUnmount } from "vue";
@@ -35,13 +35,9 @@ const container = computed(() => containersById.get(props.containerId));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
 
 /*
- * **Read out of the copy, not fetched** (ADR 0141).
- *
- * The paging state machine above it is unchanged and still earns its place: a search is still a
- * reload rather than a filter over what happens to be on screen, and a generation still guards
- * against a slow answer for "bar" landing on top of the rows for "barn". What changed is only where
- * a page comes from — `listChildrenPage` applies the same filter, order and keyset the server's own
- * listing does, over the rows this window holds.
+ * A page at a time from the server, with its own filter, order and keyset (ADR 0170). A search is a
+ * reload rather than a filter over what happens to be on screen, and a generation guards against a slow
+ * answer for "bar" landing on top of the rows for "barn".
  */
 const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
@@ -51,8 +47,8 @@ const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, 
         })),
     {
         onError: (error) => logger.warn("could not list a container's children", props.containerId, error),
-        // A link's target is a row like any other, so this is a map lookup rather than a batch read.
-        resolveLinks: (ids) => Promise.resolve(resolveContainers(ids))
+        // One batch for every link on the page, and a target the reader may not see is simply absent.
+        resolveLinks: (ids) => findContainers([...ids])
     }
 );
 

@@ -1,6 +1,6 @@
 # ADR 0169 — The top of the tree comes first, and a connected copy is still a copy
 
-- Status: accepted
+- Status: accepted; the desktop-window half superseded by [ADR 0170](0170-the-shell-loads-the-tree-on-demand-again.md)
 - Date: 2026-09-15
 - Follows: [ADR 0141](0141-the-shell-reads-its-own-copy.md), [ADR 0137](0137-containers-are-pushed.md)
 

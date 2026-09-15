@@ -1,5 +1,5 @@
 import { flattenTree } from "@/components/sidebar/flatten";
-import { expanded, resetCopy } from "@/state/containers";
+import { ensureChildren, expanded, hasMoreChildren, loadMoreChildren, loadingChildren } from "@/state/containers";
 import type { Container } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,26 +9,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * including the placeholder lines that belong to a level rather than to a container.
  */
 
-/**
- * The store is fed the way the product feeds it: a `sync/containers` frame off the socket (ADR 0141).
- * There is no listing to stub any more, so the seam this test used to mock — `api.listChildren` — is
- * gone, and what stands in its place is the push itself.
- */
-const socket = vi.hoisted(() => ({ listeners: [] as ((message: unknown) => void)[] }));
+/** What the store would have fetched, per parent. Filled by {@link children} before each walk. */
+const listings = new Map<string, Container[]>();
 
-vi.mock("@/state/auth", () => ({ api: {}, currentUser: { value: undefined } }));
-vi.mock("@/lib/shell-events", () => ({ shellEvents: { on: () => () => {}, emit: () => {} } }));
-vi.mock("@/lib/connection", () => ({
-    connection: {
-        on: (listener: (message: unknown) => void) => {
-            socket.listeners.push(listener);
-            return () => {};
-        },
-        state: { value: "open" },
-        scope: { value: undefined },
-        send: () => {}
-    }
+/** Parents the fake server hands out in pages, so a cursor is exercised rather than described. */
+const paged = new Map<string, Container[][]>();
+const requests: { parentId: string; after?: string }[] = [];
+
+vi.mock("@/state/auth", () => ({
+    api: {
+        listChildren: async (parentId: string, options: { after?: string } = {}) => {
+            requests.push({ parentId, ...(options.after ? { after: options.after } : {}) });
+            const pages = paged.get(parentId);
+            if (!pages) {
+                return { items: listings.get(parentId) ?? [], nextCursor: null };
+            }
+            const index = options.after ? Number(options.after) : 0;
+            return {
+                items: pages[index] ?? [],
+                nextCursor: index + 1 < pages.length ? String(index + 1) : null
+            };
+        }
+    },
+    currentUser: { value: undefined }
 }));
+vi.mock("@/lib/shell-events", () => ({ shellEvents: { on: () => () => {}, emit: () => {} } }));
+vi.mock("@/lib/connection", () => ({ connection: { on: () => () => {}, state: { value: "open" } } }));
 vi.mock("vue-sonner", () => ({ toast: { error: () => {}, success: () => {} } }));
 
 function container(id: string, parentId: string | null, extra: Partial<Container> = {}): Container {
@@ -53,35 +59,21 @@ function container(id: string, parentId: string | null, extra: Partial<Container
     };
 }
 
-/** Pushes rows at the store, and says whether that is all of them. */
-function push(rows: Container[], complete = true): void {
-    for (const listener of socket.listeners) {
-        listener({
-            channel: "sync",
-            type: "containers",
-            rows,
-            removed: [],
-            documents: [],
-            references: [],
-            watermark: 1,
-            complete
-        });
-    }
-}
-
 /** Puts a parent's children into the store through the path the sidebar itself uses. */
 async function children(parentId: string, items: Container[]): Promise<void> {
-    push(items);
-    await Promise.resolve();
+    listings.set(parentId, items);
+    await ensureChildren(parentId);
 }
 
 /**
- * The store is a module-level singleton, so an id used in one test is poisoned for the next. Each
- * test gets its own.
+ * The store is a module-level singleton and `ensureChildren` deliberately never re-fetches a parent
+ * it has already loaded, so an id used in one test is poisoned for the next. Each test gets its own.
  */
 let run = 0;
 beforeEach(() => {
-    resetCopy();
+    listings.clear();
+    paged.clear();
+    requests.length = 0;
     run += 1;
 });
 const uid = (name: string): string => `${name}-${run}`;
@@ -90,6 +82,7 @@ const key = (...names: string[]): string => names.map((name) => `/${uid(name)}`)
 
 afterEach(() => {
     expanded.clear();
+    loadingChildren.clear();
 });
 
 describe("flattenTree", () => {
@@ -119,20 +112,13 @@ describe("flattenTree", () => {
         expect(rows[1]).toMatchObject({ kind: "empty", depth: 1, parentId: uid("a") });
     });
 
-    it("shows a level still arriving as pending rather than as empty", async () => {
+    it("shows a level still loading as pending rather than as empty", async () => {
         const a = container(uid("a"), uid("home"));
-        // A batch that is not the last one: the copy is still filling, so nothing yet knows that
-        // this level is empty rather than unvisited.
-        push([], false);
-        await Promise.resolve();
+        await children(uid("a"), []);
         expanded.add(uid("a"));
+        loadingChildren.add(uid("a"));
 
         expect(flattenTree([a])[1]).toMatchObject({ kind: "pending", depth: 1, parentId: uid("a") });
-
-        // And once the server says it is level, the same walk calls it empty.
-        push([]);
-        await Promise.resolve();
-        expect(flattenTree([a])[1]).toMatchObject({ kind: "empty", depth: 1, parentId: uid("a") });
     });
 
     it("follows a link to its target's children without opening the target's own row", async () => {
@@ -182,5 +168,60 @@ describe("flattenTree", () => {
             [key("a", "a1", "a1x"), 2],
             [key("b"), 0]
         ]);
+    });
+
+    /**
+     * Opening a level used to fetch every page of it before drawing any of it. What a reader waits
+     * for now is one request, and the rest is asked for as the level is scrolled.
+     */
+    describe("a level too big to fetch at once", () => {
+        it("takes one page on opening, and says there is more", async () => {
+            const big = container(uid("big"), "home");
+            paged.set(uid("big"), [
+                [container(uid("p1a"), uid("big")), container(uid("p1b"), uid("big"))],
+                [container(uid("p2a"), uid("big"))]
+            ]);
+            await ensureChildren(uid("big"));
+            expanded.add(uid("big"));
+
+            expect(requests).toHaveLength(1);
+            expect(hasMoreChildren(uid("big"))).toBe(true);
+            expect(flattenTree([big]).map((row) => row.kind)).toEqual(["row", "row", "row", "pending"]);
+        });
+
+        it("appends the next page without dropping the one already there", async () => {
+            const big = container(uid("big"), "home");
+            paged.set(uid("big"), [
+                [container(uid("p1a"), uid("big")), container(uid("p1b"), uid("big"))],
+                [container(uid("p2a"), uid("big"))]
+            ]);
+            await ensureChildren(uid("big"));
+            expanded.add(uid("big"));
+
+            await loadMoreChildren(uid("big"));
+
+            expect(requests).toHaveLength(2);
+            expect(hasMoreChildren(uid("big"))).toBe(false);
+            // Every row from both pages, and no line at the end: there is nothing more to ask for.
+            expect(flattenTree([big]).map((row) => row.key)).toEqual([
+                key("big"),
+                key("big", "p1a"),
+                key("big", "p1b"),
+                key("big", "p2a")
+            ]);
+        });
+
+        it("asks for nothing more once the level is exhausted", async () => {
+            const small = container(uid("small"), "home");
+            await children(uid("small"), [container(uid("only"), uid("small"))]);
+            expanded.add(uid("small"));
+
+            const before = requests.length;
+            await loadMoreChildren(uid("small"));
+            expect(requests).toHaveLength(before);
+            expect(hasMoreChildren(uid("small"))).toBe(false);
+            // And no line at the end of it, so the sidebar has nothing to keep asking about.
+            expect(flattenTree([small]).map((row) => row.kind)).toEqual(["row", "row"]);
+        });
     });
 });

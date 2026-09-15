@@ -1,44 +1,44 @@
-import { containersById, findContainer, loadRoots, resetCopy } from "@/state/containers";
+import { adopt, containersById, loadRoots } from "@/state/containers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClientMessage, Container } from "@note/protocol";
+import type { Container } from "@note/protocol";
 
 /**
  * What a reconnect costs.
  *
- * It used to cost a burst: every open level re-listed, and then one batch read naming every container
- * the window held without a listing behind it — a set that grows with how long the window has been
- * open, sent at the exact moment the network has only just come back and the socket is about to
- * replay everything it missed.
- *
- * It costs one frame now (ADR 0141). The window says where its copy stands and the server decides
- * whether that is a question for the change feed or for the scan, which is a decision a client was
- * never in a position to make.
+ * Everything the tree holds without a listing behind it has to be re-asked, because the change frames
+ * that would have said so went nowhere while the socket was down. That set grows with how long a
+ * window has been open, and the moment it is asked about is the moment the network has only just come
+ * back — so this is about the shape of the question, not about whether to ask it.
  */
 
 // `vi.mock` factories are hoisted above every `const` in the file, so everything they close over has
 // to be hoisted with them — including the socket's own ref, which is what the store watches.
-const { sent, listeners, socketState } = await vi.hoisted(async () => {
+const { getContainer, getContainers, socketState } = await vi.hoisted(async () => {
     const { ref } = await import("vue");
     return {
-        sent: [] as ClientMessage[],
-        listeners: [] as ((message: unknown) => void)[],
+        getContainer: vi.fn(async (_id: string) => undefined as unknown),
+        getContainers: vi.fn(async (_ids: readonly string[]) => new Map<string, unknown>()),
         socketState: ref<"open" | "closed">("open")
     };
 });
 
-vi.mock("@/state/auth", () => ({ api: {}, currentUser: { value: undefined } }));
-vi.mock("@/lib/shell-events", () => ({ shellEvents: { on: () => () => {}, emit: () => {} } }));
-vi.mock("@/lib/connection", () => ({
-    connection: {
-        on: (listener: (message: unknown) => void) => {
-            listeners.push(listener);
-            return () => {};
-        },
-        state: socketState,
-        scope: { value: undefined },
-        send: (message: ClientMessage) => sent.push(message)
-    }
+/** Ids the server will not hand back: deleted, or shared out from under this account. */
+const gone = new Set<string>();
+
+vi.mock("@/state/auth", () => ({
+    api: {
+        listChildren: async () => ({ items: [], nextCursor: null }),
+        listRoots: async () => [],
+        getContainer: (id: string) => getContainer(id),
+        getContainers: (ids: readonly string[]) => getContainers(ids)
+    },
+    currentUser: { value: undefined }
 }));
+vi.mock("@/lib/shell-events", () => ({ shellEvents: { on: () => () => {}, emit: () => {} } }));
+vi.mock("@/lib/connection", async () => {
+    const { ref } = await import("vue");
+    return { connection: { on: () => () => {}, state: socketState, scope: ref(undefined) } };
+});
 vi.mock("vue-sonner", () => ({ toast: { error: () => {}, success: () => {} } }));
 
 function container(id: string, parentId: string | null): Container {
@@ -62,120 +62,87 @@ function container(id: string, parentId: string | null): Container {
     } as Container;
 }
 
-function push(rows: Container[], watermark: number, complete = true): void {
-    for (const listener of listeners) {
-        listener({
-            channel: "sync",
-            type: "containers",
-            rows,
-            removed: [],
-            documents: [],
-            references: [],
-            watermark,
-            complete
-        });
-    }
-}
-
 /**
- * The first time this window sees a socket come up. Not a reconnect, and the distinction matters: a
- * read that starts before the socket is open queues its frame and marks the copy wanted, and treating
- * the transition it was waiting for as a reconnect asked for a second full copy on every page load.
+ * A reconnect is the transition into `open`, and only from something that was not open — and only
+ * once the roots have been loaded, which is the watcher's own guard against reloading a tree that was
+ * never drawn. **The first `open` is not a reconnect** (the roots are usually listed before the socket
+ * finishes its handshake), so the first test primes it.
  */
-async function connect(): Promise<void> {
+let primed = false;
+
+async function reconnect(): Promise<void> {
+    await loadRoots();
+    if (!primed) {
+        primed = true;
+        socketState.value = "closed";
+        await Promise.resolve();
+        socketState.value = "open";
+        await Promise.resolve();
+    }
     socketState.value = "closed";
     await Promise.resolve();
     socketState.value = "open";
-    await Promise.resolve();
+    // The watcher's body is async and awaits the roots and every open level before the orphans.
+    for (let tick = 0; tick < 40; tick += 1) {
+        await Promise.resolve();
+    }
 }
 
-/** A reconnect is the same transition, after one that already happened. */
-async function reconnect(): Promise<void> {
-    await connect();
-}
-
-beforeEach(async () => {
-    resetCopy();
-    socketState.value = "open";
-    // The transition every real session makes on its way up, which `resetCopy` has just forgotten.
-    await connect();
-    sent.length = 0;
+beforeEach(() => {
+    getContainers.mockImplementation(async (ids: readonly string[]) => {
+        const found = new Map<string, unknown>();
+        for (const id of ids) {
+            if (!gone.has(id)) {
+                found.set(id, container(id, "parent"));
+            }
+        }
+        return found;
+    });
 });
 
 afterEach(() => {
-    resetCopy();
+    containersById.clear();
+    gone.clear();
+    getContainer.mockClear();
+    getContainers.mockReset();
 });
 
-describe("a reconnect", () => {
-    it("asks for the copy once, from nothing, when the tree is first drawn", async () => {
-        const roots = loadRoots();
-        await Promise.resolve();
-        push([container("root", null)], 7);
-        await roots;
-
-        expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 0 }]);
-    });
-
-    it("asks once when two callers want a copy at the same moment", async () => {
-        // The sidebar mounting and a tab being restored, neither knowing about the other. Two frames
-        // meant two ACL scans and two full row sets, one after the other, on the path of first paint.
-        const roots = loadRoots();
-        const alsoWaiting = findContainer("something");
-        await Promise.resolve();
-        push([container("root", null)], 7);
-        await roots;
-        await alsoWaiting;
-
-        expect(sent.filter((frame) => frame.type === "containersSince")).toHaveLength(1);
-    });
-
-    it("asks again from the watermark it last applied, rather than for everything", async () => {
-        const roots = loadRoots();
-        await Promise.resolve();
-        push([container("root", null)], 7);
-        await roots;
-        sent.length = 0;
-
-        await reconnect();
-        await Promise.resolve();
-
-        // The window holds everything up to 7, so that is the question. Asking `0` again would be a
-        // second first copy for a gap that may be one row wide.
-        expect(sent).toEqual([{ channel: "sync", type: "containersSince", since: 7 }]);
-    });
-
-    it("asks nothing of a socket the tree was never drawn on", async () => {
-        await reconnect();
-        await Promise.resolve();
-
-        // Nothing has asked for a tree — an export shell, a tab that has not got past the login
-        // screen — so a reconnect has nothing to bring up to date.
-        expect(sent).toEqual([]);
-    });
-
-    it("does not treat the first connection as a reconnect", async () => {
-        resetCopy();
-        // A read that starts before the socket is up queues its frame and marks the copy wanted; the
-        // transition it is waiting for must not then be read as "we dropped, ask again".
-        const waiting = findContainer("something");
-        await connect();
-        await Promise.resolve();
-        push([container("root", null)], 7);
-        await waiting;
-
-        expect(sent.filter((frame) => frame.type === "containersSince")).toHaveLength(1);
-    });
-
-    it("keeps what it holds across the gap, so the tree does not blink", async () => {
-        const roots = loadRoots();
-        await Promise.resolve();
-        push([container("root", null), container("child", "root")], 7);
-        await roots;
+describe("refreshing the tree after a reconnect", () => {
+    it("asks about every orphan in one request rather than one each", async () => {
+        // The shape that produces them: cached containers whose parent has never been listed — a tab
+        // opened by its own link, anything under a collapsed row.
+        adopt(["a", "b", "c", "d", "e"].map((id) => container(id, "parent")));
 
         await reconnect();
 
-        // The rows stay put while the answer is on its way. Emptying the tree on a reconnect and
-        // filling it again is a flash of nothing for a gap the person may not have noticed.
-        expect(containersById.has("child")).toBe(true);
+        expect(getContainers).toHaveBeenCalledTimes(1);
+        expect([...(getContainers.mock.calls[0]?.[0] ?? [])].sort()).toEqual(["a", "b", "c", "d", "e"]);
+        // The burst this replaces: five single `GET`s, sent together, at the moment the network has
+        // only just come back.
+        expect(getContainer).not.toHaveBeenCalled();
+    });
+
+    it("drops an orphan the answer does not carry", async () => {
+        adopt([container("kept", "parent"), container("revoked", "parent")]);
+        gone.add("revoked");
+
+        await reconnect();
+
+        expect(containersById.has("kept")).toBe(true);
+        // Absent from the batch is how "you may not read this any more" arrives (ADR 0059) — the same
+        // information a 403 or a 404 carried, without the red line in the console.
+        expect(containersById.has("revoked")).toBe(false);
+    });
+
+    it("forgets nothing when the request itself fails", async () => {
+        adopt([container("a", "parent"), container("b", "parent")]);
+        getContainers.mockRejectedValueOnce(new Error("the network went again"));
+
+        await reconnect();
+
+        // Absence is only an answer when the server answered. A reconnect that drops again says
+        // nothing about who may read what, and reading it as "all gone" would empty the tree.
+        expect(containersById.has("a")).toBe(true);
+        expect(containersById.has("b")).toBe(true);
     });
 });

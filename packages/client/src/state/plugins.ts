@@ -620,17 +620,12 @@ const containerApi: ContainerApi = {
      */
     get: (id) => ensureContainer(id),
     /**
-     * Listings stay a request, deliberately.
+     * Listings stay a request, deliberately (ADR 0170).
      *
-     * A level is ordered by the platform's collation and paged by a keyset cursor on it, and the
-     * shell holds no ordering of its own — answering this from memory would mean a *third*
-     * implementation of that order, in JavaScript, next to the server's SQL and the desktop copy's.
-     * `Intl.Collator` is not the same thing as Postgres ICU, and a folder that sorted one way online
-     * and another in a plugin's panel would be worse than the request it saved. The shell's tree
-     * already serves repeat reads of a level from memory; what is left here is the first one.
+     * A level is ordered by the platform's collation and paged by a keyset cursor on it, and answering
+     * this from memory would mean another implementation of that order next to the server's SQL. The
+     * rows a page carries are cached, so a later lookup by id finds them.
      */
-    // Out of the copy, like every other container read in the shell (ADR 0141). The shape is the
-    // route's, cursor and all, because a plugin walking a large level is written against it.
     children: (id, options) => listChildrenPage(id, options ?? {}),
     content: (id) => api.getContent(id),
     contents: (ids) => api.getContents(ids),
@@ -643,17 +638,15 @@ const containerApi: ContainerApi = {
      * 0059). A set is also allowed to come back short: the batch route answers with what the caller
      * may read, so "not yours" is an id missing from the map rather than an error.
      */
-    // Soft-deleted rows never reach here: `cache` refuses to store one, so the copy holds only
-    // containers somebody may be handed — the same rule `ensureContainer` keeps, applied to the set.
+    // Soft-deleted rows are left out, the same rule `ensureContainer` keeps, applied to the set.
     many: (ids) => findContainers(ids),
     /**
-     * **The four writes put their answer into the copy**, rather than leaving it to the socket.
+     * **The four writes put their answer into the store**, rather than leaving it to the socket.
      *
      * Each of these answers with the authoritative row, and the shell's own equivalents have always
-     * placed it (`state/containers.ts`, `placeWritten`). This object did not — which was a gap of a few
-     * milliseconds until ADR 0141 made absence an *answer*, and then it was a plugin being told that
-     * the container it had just made is not one it may read. `/table` in a document is the case that
-     * found it: the embed it writes in the same keystroke asked before the frame landed.
+     * placed it (`state/containers.ts`, `placeWritten`). `/table` in a document is the case that found
+     * the gap: the embed it writes in the same keystroke asks about the container before the frame
+     * lands, and must find it.
      *
      * `remove` is the same bargain from the other side: the row is gone for this window the moment
      * the platform says so, exactly as the shell's own delete does it.

@@ -11,10 +11,12 @@ import type {
     Chat,
     ChatSummary,
     ChatTranscript,
+    ChildrenSort,
     Container,
     ContainerAction,
     ContainerMirrorRequest,
     ContainerMirrorResponse,
+    ContainerPage,
     ContainerSearchQuery,
     ContainerSearchResponse,
     ContainerSharing,
@@ -46,6 +48,7 @@ import type {
     PermissionLevel,
     Plugin,
     PluginRuntime,
+    ReadContainersResponse,
     ReadContentResponse,
     ReadContentsResponse,
     SearchQuery,
@@ -54,6 +57,7 @@ import type {
     SessionSummary,
     SetActiveNodeRequest,
     SocketWriteOp,
+    SortDirection,
     TotpEnrolment,
     UpdateChatRequest,
     UpdateContainerRequest,
@@ -612,8 +616,57 @@ export class ApiClient {
 
     // --- container endpoints ----------------------------------------------------------------------
 
+    /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
+    async listRoots(): Promise<Container[]> {
+        return this.request<Container[]>(url("containerRoots"));
+    }
+
     async getContainer(id: string): Promise<Container> {
         return this.request<Container>(url("container", { id }));
+    }
+
+    /**
+     * One level of children, keyset-paged. `after` is the id of the last item of the previous page.
+     * The sidebar shows the live tree, so `includeDeleted` is simply left off.
+     */
+    async listChildren(
+        id: string,
+        options: {
+            after?: string | undefined;
+            limit?: number | undefined;
+            query?: string | undefined;
+            sort?: ChildrenSort | undefined;
+            dir?: SortDirection | undefined;
+        } = {}
+    ): Promise<ContainerPage> {
+        return this.request<ContainerPage>(
+            url("containerChildren", { id }, {
+                after: options.after,
+                limit: options.limit,
+                query: options.query,
+                // Left off for the default order rather than sent as `tree`/`asc`: the desktop's
+                // fallback for a level its model has not seen to the end is the response cache, keyed
+                // by the URL the walk stored it under, and two extra parameters would miss every one.
+                sort: options.sort === "tree" ? undefined : options.sort,
+                dir: options.dir === "asc" ? undefined : options.dir
+            })
+        );
+    }
+
+    /**
+     * A page of containers by id, for a caller holding a list of them (ADR 0059). An id the server left
+     * out — one this user may not read — is simply missing from the map, rather than a 404.
+     */
+    async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
+        const found = new Map<string, Container>();
+        for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
+            const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
+            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask));
+            for (const item of answer.items) {
+                found.set(item.id, item);
+            }
+        }
+        return found;
     }
 
     /**

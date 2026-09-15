@@ -1,6 +1,6 @@
 import type { Container } from "@note/protocol";
 import { isHiddenInTree } from "@/state/container-types";
-import { childrenOf, expanded, levelPending, rowKey, type TreeScope } from "@/state/containers";
+import { childrenOf, expanded, hasMoreChildren, levelPending, rowKey, type TreeScope } from "@/state/containers";
 
 /**
  * The tree, as the one flat list a virtualised sidebar can window over.
@@ -137,8 +137,12 @@ function walk(
             ancestors.add(treeId);
             walk(children, depth + 1, key, rows, ancestors, scope);
             ancestors.delete(treeId);
-            // No end-of-page row: a level is not paged any more. What the copy holds of a level is
-            // all of it (ADR 0141), so there is never a part of one still to be asked for.
+            if (hasMoreChildren(treeId)) {
+                // The end of what has been fetched, drawn as a line of its own. It is both the sign that
+                // there is more and the trigger for asking: `SidebarRows` loads the next page when this
+                // row comes near its window, so a large level arrives as it is read.
+                rows.push({ kind: "pending", key: `${key}/more`, depth: depth + 1, parentId: treeId });
+            }
         } else if (levelPending(treeId)) {
             rows.push({ kind: "pending", key: `${key}/…`, depth: depth + 1, parentId: treeId });
         } else {

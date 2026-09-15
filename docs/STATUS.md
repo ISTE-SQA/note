@@ -2,6 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15 (latest), the shell loads the tree on demand again** (ADR 0170, superseding ADR 0141 for
+the shell). The user did not want a copy of every readable container in every tab — 22k rows to draw
+seven folders — and asked for loading on open with a spinner only after 200 ms.
+
+- `state/containers.ts` is the pre-0141 lazy store again (roots + home's level on mount, a level on
+  expand, 500 a page with "more" paging, batch lookups), keeping what came after it: `placeWritten`,
+  `containerPresence`/`containerAvailable` (now request-based; a pushed row an embed is waiting for is
+  kept), hidden rows, `describeFailure` toasts. The shell sends no `containersSince`.
+- `lib/slow.ts`: the row spinner and the pending placeholder line appear only after 200 ms.
+- Verified in Chromium against the dev stack (admin, ~10k readable): top level visible 243 ms after
+  Sign in, three container requests (roots, shares, home's children), no chevron changed on any of 15
+  top-level rows over 3 s, no spinner on a normal expand, spinner at 240 ms on a listing delayed 900 ms.
+- The desktop main process still copies everything for offline; a desktop window reads through the
+  local origin. The gateway's answer to a _window's_ `containersSince` (ADR 0141/0169) is now unreached
+  and left in place.
+- **Not run:** `test:e2e` (it takes over the running stack). Some e2e specs may still assert copy-era
+  behaviour — 4cb319121 changed several for 0141.
+
 **2026-09-15 (latest), the top of the tree comes first, and a connected desktop draws from its copy**
 (ADR 0169). Reported: production, 21,847 containers, about four seconds to draw a top level of seven
 folders in a browser and in a connected desktop app; RocketChat over a second online, instant offline.
@@ -20,7 +38,7 @@ folders in a browser and in a connected desktop app; RocketChat over a second on
   while a window's copy is read, and the local answer is roots-first too.
 - **Not covered by `test:offline`:** its harness shares one store across accounts and passes no
   `account`, so it runs the unchanged path. The connected path is covered by `desktop/test/sync.test.ts`.
-- **Still slow in a browser:** a tab keeps no copy between loads and receives all 22k rows every load;
+- **Superseded the same day by ADR 0170** (the shell loads on demand). Was: a tab keeps no copy between loads and receives all 22k rows every load;
   only the order changed. And `listChildrenPage` waits for `complete`, so a plugin listing (RocketChat's
   room list) waits for the whole copy in a browser. A stored browser copy is blocked on a decision: it
   would be the first unencrypted copy of titles at rest, and the feed does not report revoked grants,

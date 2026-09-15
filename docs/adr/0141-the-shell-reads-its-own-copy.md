@@ -1,6 +1,6 @@
 # 0141 — The shell reads its own copy
 
-- **Status:** accepted
+- **Status:** superseded for the shell by [ADR 0170](0170-the-shell-loads-the-tree-on-demand-again.md)
 - **Date:** 2026-09-08
 - **Follows:** [ADR 0135](0135-a-container-read-is-a-query.md),
   [ADR 0136](0136-a-first-copy-is-asked-of-the-acl.md), [ADR 0137](0137-containers-are-pushed.md),

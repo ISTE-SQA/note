@@ -36,11 +36,20 @@ describe("toggleExpanded", () => {
     });
 
     it("opens a link's row without opening the row of what it points at", () => {
-        toggleExpanded("link");
+        toggleExpanded("link", "target");
 
         expect(expanded.has("link")).toBe(true);
         // The bug this replaces: expanding a link to a directory expanded the directory itself, in
         // whatever other part of the tree the user could see it.
         expect(expanded.has("target")).toBe(false);
+    });
+
+    it("loads the children of what the row is showing, not of the row", () => {
+        // Ids of their own: what has been loaded once is remembered for the life of the module, so a
+        // second test reusing a name would be asserting on the first test's request.
+        toggleExpanded("second-link", "second-target");
+
+        expect(listChildren).toHaveBeenCalledWith("second-target");
+        expect(listChildren).not.toHaveBeenCalledWith("second-link");
     });
 });

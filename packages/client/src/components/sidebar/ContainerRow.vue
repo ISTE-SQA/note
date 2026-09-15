@@ -14,6 +14,7 @@ import {
 import type { LabelColor } from "@note/protocol";
 import { api } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
+import { slowWhile } from "@/lib/slow";
 import { focusWasWalkedHere } from "@note/ui/lib/gesture";
 import { Input } from "@note/ui/input";
 import { Skeleton } from "@note/ui/skeleton";
@@ -44,6 +45,7 @@ import {
     ensureContainer,
     expanded,
     isExpandable,
+    levelPending,
     remove as removeContainer,
     rename as renameContainer,
     rowKey,
@@ -65,6 +67,7 @@ import {
     ClipboardPaste,
     Copy,
     Link2,
+    Loader2,
     LogOut,
     Pencil,
     Plus,
@@ -195,17 +198,17 @@ watch(
 );
 
 const isOpen = computed(() => expanded.has(openKey.value));
-/*
- * **No per-row spinner.** There was a `Loader2` here, and what it actually reported was
- * `levelPending`, which ignores the id it is given and answers `!copyComplete` — a fact about the
- * *whole copy*, not about this row's children. So on a first pass every open row in the tree span
- * for as long as the copy ran, on rows whose children were already drawn underneath them. It said
- * nothing a person could act on and it never stopped.
+/**
+ * The level this row opened is being listed — this row's own level, not anything about the tree.
  *
- * The claim worth making is still made, once, where it belongs: an expanded level with nothing under
- * it yet draws the `pending` placeholder (a skeleton line, `flatten.ts`) instead of asserting that
- * the folder is empty, and the settings panel reports the copy itself.
+ * Drawn only once it has taken {@link slowAfterMs}: a listing that lands sooner, which is every one the
+ * desktop answers from its copy and most on a good connection, draws nothing in between. A spinner
+ * that flashes for a frame reads as something going wrong.
  */
+const childrenPending = computed(() => levelPending(treeId.value));
+const childrenSlow = slowWhile(() => childrenPending.value);
+/** The same patience for the placeholder line under an open level that has nothing in it yet. */
+const placeholderSlow = slowWhile(() => props.placeholder === "pending");
 const expandable = computed(() => isExpandable(subject.value));
 /**
  * Drawn as selected for either reason: the panes are showing this container, or the person has
@@ -395,7 +398,7 @@ function open(event: MouseEvent): void {
         // holding nothing, and vanished again the moment the row was closed.
         select(props.container.id);
         if (expandable.value) {
-            toggleExpanded(openKey.value);
+            toggleExpanded(openKey.value, treeId.value);
         }
         return;
     }
@@ -434,7 +437,7 @@ function openPermanently(): void {
 }
 
 function toggle(): void {
-    toggleExpanded(openKey.value);
+    toggleExpanded(openKey.value, treeId.value);
 }
 
 // --- inline rename ----------------------------------------------------------------------------
@@ -1258,7 +1261,9 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
             :class="droppingInChildren && 'ring-1 ring-brand ring-inset'"
             :style="{ marginLeft: indent }"
         >
-            <Skeleton v-if="placeholder === 'pending'" class="ml-2 h-3 w-24" />
+            <template v-if="placeholder === 'pending'">
+                <Skeleton v-if="placeholderSlow" class="ml-2 h-3 w-24" />
+            </template>
             <p v-else class="px-2 text-xs text-muted-foreground">Empty</p>
         </div>
     </div>
@@ -1477,6 +1482,14 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         tabindex="-1"
                         aria-label="Shared with you"
                         data-testid="shared-with-me-badge"
+                    />
+
+                    <Loader2
+                        v-if="childrenSlow"
+                        class="size-3.5 shrink-0 animate-spin text-muted-foreground"
+                        :class="!linkTo && !sharedOut && !sharedIn && 'ml-auto'"
+                        aria-hidden="true"
+                        data-testid="row-loading"
                     />
                 </div>
             </ContextMenuTrigger>

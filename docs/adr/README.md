@@ -180,7 +180,7 @@ Nothing outstanding.
 | [0138](0138-a-write-is-a-frame.md)                                             | A write is a frame                                                                                       | accepted   |
 | [0139](0139-a-read-costs-what-you-can-see.md)                                  | A read costs what you can see                                                                            | accepted   |
 | [0140](0140-files-ride-the-same-socket.md)                                     | Files ride the same socket as the rows                                                                   | accepted   |
-| [0141](0141-the-shell-reads-its-own-copy.md)                                   | The shell reads its own copy                                                                             | accepted   |
+| [0141](0141-the-shell-reads-its-own-copy.md)                                   | The shell reads its own copy (superseded for the shell by 0170)                                          | superseded |
 | [0142](0142-the-embed-graph-rides-the-copy.md)                                 | The embed graph rides the copy, and prefetching is the client's call                                     | accepted   |
 | [0143](0143-an-offline-edit-is-durable-and-findable.md)                        | An offline edit is durable, and findable afterwards                                                      | accepted   |
 | [0144](0144-a-copy-in-progress-has-a-denominator.md)                           | A copy in progress has a denominator                                                                     | accepted   |
@@ -203,3 +203,4 @@ Nothing outstanding.
 | [0166](0166-a-model-step-waits-for-loading-retries-and-can-fail-somewhere.md)  | A model step waits for loading, asks again, and can fail somewhere                                       | accepted   |
 | [0167](0167-a-notification-comes-from-a-workflow-and-is-muted-per-workflow.md) | A notification comes from a workflow, and is muted per workflow                                          | accepted   |
 | [0169](0169-the-top-of-the-tree-comes-first.md)                                | The top of the tree comes first, and a connected copy is still a copy                                    | accepted   |
+| [0170](0170-the-shell-loads-the-tree-on-demand-again.md)                       | The shell loads the tree on demand again                                                                 | accepted   |

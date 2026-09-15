@@ -1276,10 +1276,7 @@ test("copies a container made after the last pass, and opens it with no server",
         await page.reload();
         await expect(page.getByTestId("container-tree")).toBeVisible({ timeout: 30_000 });
 
-        // Inside the fixture, which since ADR 0141 is a row in the copy's tree rather than the root
-        // the sidebar hangs everything under. See the note in the spec below.
-        await expand(page, fixture.title);
-        await reveal(page, later);
+        // The fixture is the copy's only root, so its level is the one the sidebar draws (ADR 0170).
         await expect(row(page, later)).toBeVisible({ timeout: 30_000 });
         await row(page, later).click();
         await expect(page.getByText(words, { exact: false }).first()).toBeVisible({ timeout: 30_000 });
@@ -1332,14 +1329,11 @@ test("opens a document it has never opened, with no server, and the words are th
         /*
          * Clicked, not navigated to: the shell restores its layout over any URL it is given.
          *
-         * **Opened first, which it did not used to need.** This read `copyEverything` made the
-         * fixture the copy's only root, so the sidebar hung its tree under it and the document was
-         * already on screen. That was true while the tree came from `model.roots()`, which this
-         * harness scopes; since ADR 0141 the shell draws every level out of the whole copy this
-         * machine holds, where the fixture is an ordinary directory inside Home — which is what a
-         * real machine's copy looks like, and what the assertion below should be reading.
+         * No chevron to expand first. `copyEverything` made the fixture the copy's only **root**, and
+         * the sidebar draws a root as the section it hangs its tree under rather than as a row in it —
+         * so the document is already on screen, and the fixture's own title is not a `treeitem` at all.
+         * True again since the shell asks for roots rather than drawing the whole copy (ADR 0170).
          */
-        await expand(page, fixture.title);
         await expect(row(page, fixture.child)).toBeVisible({ timeout: 30_000 });
         await row(page, fixture.child).click();
 

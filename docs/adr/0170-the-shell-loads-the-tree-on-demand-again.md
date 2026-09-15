@@ -48,8 +48,10 @@ every listing the desktop answers from its copy and most on a good connection.
 ## What stays
 
 - **The desktop main process still keeps its copy** (ADR 0135–0140) and still asks for it with
-  `containersSince`; offline needs it. A desktop window's reads go to the local origin, which answers
-  roots, children, by-id and batch from that copy, online and offline alike.
+  `containersSince`; offline needs it. A desktop window's reads go to the local origin, which forwards
+  them to the server while it is reachable and answers roots, children, by-id and batch from that copy
+  only when it is not (`answerWithoutServer`). Connected, a desktop window waits for the server like a
+  browser tab does; it does not draw from the copy first.
 - The server's top-of-tree prefix on a first copy (ADR 0169) still serves that copy.
 - **Removed with it**: the desktop gateway's answer to a _window's_ `containersSince` (ADR 0141's
   local answer, ADR 0169's account-bound watermark), the `want` hint on `containersSince`, and the

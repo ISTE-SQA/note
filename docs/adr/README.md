@@ -202,3 +202,4 @@ Nothing outstanding.
 | [0164](0164-drafts-and-deletion-reach-the-server.md)                           | Drafts and deletion reach the server                                                                     | accepted   |
 | [0166](0166-a-model-step-waits-for-loading-retries-and-can-fail-somewhere.md)  | A model step waits for loading, asks again, and can fail somewhere                                       | accepted   |
 | [0167](0167-a-notification-comes-from-a-workflow-and-is-muted-per-workflow.md) | A notification comes from a workflow, and is muted per workflow                                          | accepted   |
+| [0169](0169-the-top-of-the-tree-comes-first.md)                                | The top of the tree comes first, and a connected copy is still a copy                                    | accepted   |

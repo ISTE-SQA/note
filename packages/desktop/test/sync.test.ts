@@ -58,6 +58,10 @@ class FakeServer {
     readonly rejected: string[] = [];
     /** Every token this server has been said hello with, in order. */
     readonly tokensSeen: string[] = [];
+    /** The `since` of every `containersSince` this server was asked, in order. */
+    readonly copiesAsked: number[] = [];
+    /** When set, a copy request is answered at once: nothing new, this watermark, `complete`. */
+    copyWatermark: number | undefined;
     /**
      * The only token this server accepts, if it is fussy.
      *
@@ -118,6 +122,24 @@ class FakeServer {
                             pluginRegistryVersion: 1
                         })
                     );
+                    return;
+                }
+                if (message.type === "containersSince") {
+                    const since = (message as { since?: number }).since ?? 0;
+                    this.copiesAsked.push(since);
+                    if (this.copyWatermark !== undefined) {
+                        socket.send(
+                            JSON.stringify({
+                                channel: "sync",
+                                type: "containers",
+                                rows: [],
+                                removed: [],
+                                documents: [],
+                                watermark: Math.max(since, this.copyWatermark),
+                                complete: true
+                            })
+                        );
+                    }
                     return;
                 }
                 if (message.type === "subscribe" && message.containerId) {
@@ -603,5 +625,116 @@ describe("answering a window from the copy while the dial is in flight", () => {
         // The copy's own mark this time: with no server coming, this is the whole of the answer.
         expect(frame.watermark).toBe(42);
         socket.close();
+    });
+});
+
+/**
+ * Drawing from the copy on a machine that is already connected (ADR 0169).
+ *
+ * A window's store starts empty and asks from `0`. Sent upstream as it was, that is the ACL-scoped
+ * scan — the whole workspace again, on every reload, while the same rows are on this disk.
+ */
+describe("answering a window from the copy while connected", () => {
+    const rows: Container[] = [
+        {
+            id: "01a00000-0000-7000-8000-0000000000f2",
+            type: "directory",
+            pluginId: "directory",
+            parentId: null,
+            sortKey: "a0",
+            title: "Already on this machine",
+            icon: null,
+            color: null,
+            ownerId: "01a00000-0000-7000-8000-0000000000aa",
+            config: null,
+            linkTo: null,
+            hasChildren: false,
+            permission: "edit",
+            createdAt: "2026-09-01T10:00:00.000Z",
+            updatedAt: "2026-09-01T10:00:00.000Z",
+            deletedAt: null
+        }
+    ];
+
+    /** `FakeServer` welcomes everybody as `"u"`, so a copy that says `"u"` is this account's. */
+    async function connectedWithCopy(server: FakeServer, account: string): Promise<void> {
+        session.setServerUrl(`http://127.0.0.1:${server.port}`);
+        await server.start();
+        gateway.close();
+        await origin.stop();
+        gateway = new SyncGateway({
+            session,
+            documents,
+            log,
+            containers: {
+                since: () => 42,
+                account: () => account,
+                apply: async () => {},
+                held: async () => rows
+            }
+        });
+        const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
+        origin = new LocalOrigin({ session, shell, log, store, gateway });
+        running = await origin.start();
+    }
+
+    it("hands the window the copy, and asks the server only from where the copy stands", async () => {
+        const server = new FakeServer(await reservePort());
+        await connectedWithCopy(server, "u");
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the app to be welcomed by the server");
+            server.copyWatermark = 43;
+
+            const answer = nextJson(
+                socket,
+                (message) => message.type === "containers" && (message.rows as unknown[]).length > 0
+            );
+            const level = nextJson(socket, (message) => message.type === "containers" && message.complete === true);
+            socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
+            const frame = await answer;
+            expect((frame.rows as Container[]).map((row) => row.id)).toEqual([rows[0]!.id]);
+            // Drawn from the disk and not called the whole answer: a copy is written behind the frames
+            // that fill it, so `complete` stays the server's word.
+            expect(frame.complete).toBe(false);
+            expect((await level).watermark).toBe(43);
+
+            await until(() => server.copiesAsked.length >= 2, "the window's question to reach the server");
+            // Never `0`: that is the scan, and the copy already holds what the scan would send.
+            expect(server.copiesAsked).toEqual([42, 42]);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    it("uses no copy that belongs to another account, and asks from nothing", async () => {
+        const server = new FakeServer(await reservePort());
+        await connectedWithCopy(server, "somebody-else");
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the app to be welcomed by the server");
+            let drawn = 0;
+            socket.on("message", (data: Buffer, isBinary: boolean) => {
+                if (isBinary) {
+                    return;
+                }
+                const message = JSON.parse(data.toString("utf8")) as { type?: string; rows?: unknown[] };
+                if (message.type === "containers" && (message.rows?.length ?? 0) > 0) {
+                    drawn += 1;
+                }
+            });
+
+            socket.send(JSON.stringify({ channel: "sync", type: "containersSince", since: 0 }));
+            await until(() => server.copiesAsked.length >= 2, "the window's question to reach the server");
+            // The window's own `0`, which the server answers for whoever it welcomed — the copy on
+            // this disk is somebody else's, and a feed from its watermark would never send this
+            // account its own rows.
+            expect(server.copiesAsked).toEqual([42, 0]);
+            expect(drawn).toBe(0);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
     });
 });

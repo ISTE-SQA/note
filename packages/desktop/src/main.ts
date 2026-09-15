@@ -520,7 +520,13 @@ function openCopy(account: { id: string; email: string }): void {
              * rows are right here; `model.all()` is what the origin already answers container reads
              * from, and this hands the same set to the window in the frames it is waiting for.
              */
-            held: async () => (model ? model.all() : [])
+            held: async () => (model ? model.all() : []),
+            /*
+             * Whose copy this is (ADR 0112), so a connected window is only drawn from it, and only asks
+             * from its watermark, when the server welcomed the same account (ADR 0169). The copy is
+             * swapped asynchronously when somebody else signs in, and a window can ask in that gap.
+             */
+            account: () => copyAccount?.id
         },
         // What those containers hold, over the same socket (ADR 0140). Its presence is what asks
         // for the files at all — an installation with no copy passes nothing here and is sent

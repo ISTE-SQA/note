@@ -56,6 +56,14 @@ const rowsPerRead = 1000;
 /** A bound on one catch-up, so a client that is impossibly far behind cannot pin a connection. */
 const maxRounds = 2_000;
 
+/**
+ * How much of the top of the tree goes out ahead of a first copy (ADR 0169): roots, and one page of
+ * what is directly inside each. Bounds rather than targets — anything past them arrives with the copy,
+ * which is where all of it used to be.
+ */
+const topRoots = 50;
+const topChildren = 500;
+
 export class ContainerPush {
     /**
      * Connections that asked for the files as well as the rows (ADR 0140).
@@ -149,6 +157,9 @@ export class ContainerPush {
             // Before the scan, and never instead of it: these rows are in the copy anyway, and this
             // only decides that a client waiting to draw them does not wait for the rest first.
             await this.pushWanted(connection, userId, want, since);
+            if (since === 0) {
+                await this.pushTop(connection, userId);
+            }
             sent =
                 since === 0
                     ? await this.pushEverything(connection, userId)
@@ -310,6 +321,43 @@ export class ContainerPush {
             }
         }
         return sent;
+    }
+
+    /**
+     * The top of every tree this reader holds — its roots and what is directly inside them — ahead of
+     * the scan (ADR 0169).
+     *
+     * **The scan is in id order, and an id is a creation time.** A top-level folder made last month is
+     * therefore at the end of the copy, behind every message in every room that is older than it, and
+     * the sidebar's top level is not whole until the last frame lands. On an account of 22,000
+     * containers that was the four seconds somebody watched their folders appear in.
+     *
+     * Ordering, never access, exactly as {@link pushWanted}: `roots` and `children` go through the same
+     * ACL as every other read, and each row is sent again by the scan. `complete: false` and the
+     * client's own watermark, because this is a prefix of the copy and not progress through it. And
+     * best-effort: a failure here costs the head start and must not cost the copy.
+     */
+    private async pushTop(connection: Connection, userId: string): Promise<void> {
+        try {
+            const roots = (await this.containers.roots(userId)).slice(0, topRoots);
+            const levels = await Promise.all(
+                roots.map((root) =>
+                    this.containers.children(userId, root.id, { limit: topChildren, includeDeleted: false })
+                )
+            );
+            const rows = [...roots, ...levels.flatMap((level) => level.items)];
+            // Paced like the scan (ADR 0137): at its bounds this is thousands of rows, and a prefix
+            // that skipped the acknowledgement would be the one frame the bound does not cover.
+            const quiet = { since: 0 };
+            for (const batch of chunk(rows, rowsPerFrame)) {
+                connection.sendRaw(this.frame({ rows: batch, watermark: 0, complete: false }));
+                if (!(await acknowledged(connection, quiet, this.log, "containers"))) {
+                    return;
+                }
+            }
+        } catch (error) {
+            this.log.debug({ err: error, userId }, "could not send the top of the tree ahead of the copy");
+        }
     }
 
     /**

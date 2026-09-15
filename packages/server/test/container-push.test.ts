@@ -268,3 +268,68 @@ describe("a copy that was asked for some containers first", () => {
         expect(sent.every((frame: { rows: unknown[] }) => frame.rows.length === 0)).toBe(true);
     });
 });
+
+/**
+ * The top of every tree, ahead of the scan (ADR 0169).
+ *
+ * The scan is in id order, which is creation order, so a top-level folder made last month arrives at
+ * the end of a twenty-thousand-row copy — and the sidebar cannot draw its top level until it has.
+ */
+describe("a first copy, before its scan", () => {
+    const top = {
+        ensureUserRoot: async () => ({ id: "root" }),
+        roots: async () => [
+            { id: "root", parentId: null },
+            { id: "shared", parentId: null }
+        ],
+        children: async (_userId: string, parentId: string) => ({
+            items: parentId === "root" ? [{ id: "folder", parentId: "root" }] : [],
+            nextCursor: null
+        })
+    };
+
+    function push(containers: object): ContainerPush {
+        const feed = {
+            firstCopy: async () => ({ rows: [], nextCursor: null, now: 9 }),
+            since: async () => ({ rows: [], removed: [], documents: [], watermark: 9, now: 9, complete: true })
+        } as unknown as ChangeFeed;
+        return new ContainerPush({} as never, feed, containers as unknown as Containers, {} as never, log);
+    }
+
+    function peer(sent: unknown[]): Connection {
+        return {
+            principal: { userId: "019f0000-0000-7000-8000-0000000000ff" },
+            socket: { readyState: 1, OPEN: 1 },
+            sendRaw: (frame: unknown) => sent.push(frame)
+        } as unknown as Connection;
+    }
+
+    it("sends every root and what is directly inside it first, and does not call that the copy", async () => {
+        const sent: any[] = [];
+        await push(top).catchUp(peer(sent), 0);
+
+        expect(sent[0].rows.map((row: { id: string }) => row.id)).toEqual(["root", "shared", "folder"]);
+        // A prefix, like `want`: a receiver that took it for the whole answer would drop everything else.
+        expect(sent[0].complete).toBe(false);
+        expect(sent[0].watermark).toBe(0);
+        expect(sent[sent.length - 1].complete).toBe(true);
+    });
+
+    it("leaves a catch-up from a watermark alone, which already holds the top", async () => {
+        const sent: any[] = [];
+        await push(top).catchUp(peer(sent), 5);
+        expect(sent.every((frame: { rows: unknown[] }) => frame.rows.length === 0)).toBe(true);
+    });
+
+    it("still copies everything when the top cannot be read", async () => {
+        const sent: any[] = [];
+        const failing = {
+            ...top,
+            roots: async () => {
+                throw new Error("unavailable");
+            }
+        };
+        await push(failing).catchUp(peer(sent), 0);
+        expect(sent.map((frame: { complete: boolean }) => frame.complete)).toEqual([true]);
+    });
+});

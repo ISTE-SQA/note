@@ -130,6 +130,12 @@ export interface GatewayOptions {
     containers?: {
         /** Where the copy stands. `0` means it holds nothing and wants everything. */
         since(): number;
+        /**
+         * The account this copy belongs to (ADR 0112), when this process can say. Without it a window
+         * is never answered out of the copy while connected, and its question goes to the server as
+         * it was asked (ADR 0169).
+         */
+        account?(): string | undefined;
         apply(batch: SyncContainers): Promise<void>;
         /**
          * Every container this machine holds, for answering a window when there is no server.
@@ -217,6 +223,15 @@ interface Downstream {
      * then fails is answered again, finally, which is the one transition this exists to allow.
      */
     answeredLocally: "provisional" | "final" | undefined;
+    /**
+     * Frames for this window held back while it is being answered from the copy, in arrival order.
+     *
+     * Reading the copy is a query, and on a connected machine the server's frames keep arriving while
+     * it runs. Sent straight through they would land *before* the rows read from disk, and a row the
+     * copy read a moment earlier would then overwrite the newer one the server had just sent. Held
+     * and flushed behind the answer, every row a window applies is at least as new as the one before.
+     */
+    deferred: { data: string | Uint8Array; binary: boolean }[] | undefined;
 }
 
 const docKey = (containerId: string, kind: DocKind): string => `${containerId}|${kind}`;
@@ -226,6 +241,11 @@ export class SyncGateway {
     private readonly windows = new Set<Downstream>();
     private upstream: WebSocket | undefined;
     private upstreamReady = false;
+    /**
+     * The account the server welcomed this process as. A window is answered out of the copy while
+     * connected, and asks from the copy's watermark, only when the copy belongs to it (ADR 0169).
+     */
+    private upstreamUserId: string | undefined;
     private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     private pongTimer: ReturnType<typeof setTimeout> | undefined;
     private openTimer: ReturnType<typeof setTimeout> | undefined;
@@ -340,7 +360,8 @@ export class SyncGateway {
             clientId: undefined,
             subscriptions: new Set(),
             wants: undefined,
-            answeredLocally: undefined
+            answeredLocally: undefined,
+            deferred: undefined
         };
         this.windows.add(window);
         socket.binaryType = "nodebuffer";
@@ -706,6 +727,7 @@ export class SyncGateway {
 
         if (parsed.channel === "system" && parsed.type === "welcome") {
             this.upstreamReady = true;
+            this.upstreamUserId = (parsed as { userId?: string }).userId;
             this.attempt = 0;
             clearTimeout(this.openTimer);
             this.openTimer = undefined;
@@ -934,9 +956,51 @@ export class SyncGateway {
             }
             return;
         }
+        /*
+         * **A connected machine draws from its copy too, and asks the server only for what it lacks**
+         * (ADR 0169).
+         *
+         * A window's store is in memory and starts empty, so it asks from `0`; this process's copy is
+         * on disk and has a watermark. Asking from the lower of the two was a true question and a
+         * ruinous one: `0` is answered by the ACL-scoped scan, so every reload of a window on a
+         * connected machine re-downloaded the whole workspace — 22,000 rows, applied to the copy a
+         * second time — while the same rows sat on this disk. Offline it drew at once; online it drew
+         * at the speed of the scan.
+         *
+         * So a window is handed the copy, and the question that goes upstream starts where the copy
+         * stands. The window then holds exactly what this process holds, and the feed's answer is the
+         * difference for both.
+         *
+         * **Only for the account the copy belongs to.** A copy is opened per account (ADR 0112) and
+         * swapped when somebody else signs in, and a window can ask in the gap. Handed another
+         * account's copy and a feed from that copy's watermark, it would draw somebody else's rows and
+         * never be sent its own. So a copy that does not say it belongs to the account the server just
+         * welcomed is not used for a window, and the window's question goes up as it was.
+         *
+         * **And never as the whole answer.** The copy is written behind the frames that fill it, so a
+         * catch-up the server has called `complete` can still be on its way to the disk when a window
+         * reads it; a window told `complete` out of that would never be sent the rows it missed. The
+         * server's answer from the mark is one feed query, and says the word properly.
+         */
+        const copy = this.options.containers;
+        const mark = copy?.since() ?? 0;
+        const account = copy?.account?.();
+        const fromCopy =
+            copy?.held !== undefined && mark > 0 && account !== undefined && account === this.upstreamUserId;
+        const answerNow = fromCopy
+            ? waiting.filter((window) => window.answeredLocally === undefined && window.wants!.since < mark)
+            : [];
+        if (answerNow.length > 0) {
+            void this.answerFromCopy(answerNow, true);
+        }
         const sinces = [
-            ...(this.options.containers ? [this.options.containers.since()] : []),
-            ...waiting.map((window) => window.wants!.since)
+            ...(copy ? [mark] : []),
+            // A window already holding the copy asks from where the copy stands, not from nothing.
+            ...waiting.map((window) =>
+                fromCopy && window.answeredLocally !== undefined
+                    ? Math.max(window.wants!.since, mark)
+                    : window.wants!.since
+            )
         ];
         if (sinces.length === 0) {
             return;
@@ -985,12 +1049,15 @@ export class SyncGateway {
         // machine can say, and the question is still one only the server can answer properly.
         for (const window of waiting) {
             window.answeredLocally = provisional ? "provisional" : "final";
+            // See `Downstream.deferred`: whatever the server sends while the copy is read goes behind it.
+            window.deferred ??= [];
         }
         let rows: Container[];
         try {
             rows = await held.call(this.options.containers);
         } catch (error) {
             this.options.log.warn({ err: error }, "could not read the copy to answer a window");
+            this.flushDeferred(waiting);
             return;
         }
         /*
@@ -1025,6 +1092,15 @@ export class SyncGateway {
          * answer the server is about to supersede. Zero is the honest thing to say here: draw these,
          * and ask for everything again if this connection dies before the real answer lands.
          */
+        /*
+         * **The top of every tree first**, as the server now sends it (ADR 0169). The table comes back
+         * in no useful order, and the sidebar's top level is not whole until its last row has landed:
+         * roots, then what is directly inside them, then everything else. Stable, so the rest keeps
+         * whatever order the copy had.
+         */
+        const roots = new Set(valid.filter((row) => row.parentId === null).map((row) => row.id));
+        const depth = (row: Container): number => (row.parentId === null ? 0 : roots.has(row.parentId) ? 1 : 2);
+        valid.sort((left, right) => depth(left) - depth(right));
         const watermark = provisional ? 0 : (this.options.containers?.since() ?? 0);
         const batches = Math.max(1, Math.ceil(valid.length / localBatch));
         this.options.log.info(
@@ -1054,6 +1130,20 @@ export class SyncGateway {
             for (const window of waiting) {
                 if (window.socket.readyState === WebSocket.OPEN) {
                     window.socket.send(frame);
+                }
+            }
+        }
+        this.flushDeferred(waiting);
+    }
+
+    /** Sends what was held back for these windows while they were answered from the copy, in order. */
+    private flushDeferred(windows: readonly Downstream[]): void {
+        for (const window of windows) {
+            const deferred = window.deferred ?? [];
+            window.deferred = undefined;
+            for (const { data, binary } of deferred) {
+                if (window.socket.readyState === WebSocket.OPEN) {
+                    window.socket.send(data, { binary });
                 }
             }
         }
@@ -1267,17 +1357,24 @@ export class SyncGateway {
 
     private toWindows(data: string | Uint8Array, binary = false): void {
         for (const window of this.windows) {
-            if (window.socket.readyState === WebSocket.OPEN) {
-                window.socket.send(data, { binary });
-            }
+            this.toWindow(window, data, binary);
         }
     }
 
     private toOtherWindows(from: Downstream, data: Buffer): void {
         for (const window of this.windows) {
-            if (window !== from && window.socket.readyState === WebSocket.OPEN) {
-                window.socket.send(data, { binary: true });
+            if (window !== from) {
+                this.toWindow(window, data, true);
             }
+        }
+    }
+
+    /** One frame to one window, or behind the copy it is being answered from (`Downstream.deferred`). */
+    private toWindow(window: Downstream, data: string | Uint8Array, binary: boolean): void {
+        if (window.deferred) {
+            window.deferred.push({ data, binary });
+        } else if (window.socket.readyState === WebSocket.OPEN) {
+            window.socket.send(data, { binary });
         }
     }
 }

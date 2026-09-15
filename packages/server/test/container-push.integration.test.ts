@@ -337,8 +337,10 @@ describe("containers pushed over the socket", () => {
         const client = await connect(login.json().accessToken as string);
         try {
             await copied(client);
-            // The sidebar draws nothing until a root owned by the reader has arrived.
-            expect(client.rows().filter((row) => row.parentId === null && row.ownerId === fresh.id)).toEqual([
+            // The sidebar draws nothing until a root owned by the reader has arrived. By id: the top of
+            // the tree is sent ahead of the scan and again inside it (ADR 0169), and a receiver upserts.
+            const held = [...new Map(client.rows().map((row) => [row.id, row])).values()];
+            expect(held.filter((row) => row.parentId === null && row.ownerId === fresh.id)).toEqual([
                 expect.objectContaining({ type: "directory", title: "Home", permission: "admin" })
             ]);
         } finally {

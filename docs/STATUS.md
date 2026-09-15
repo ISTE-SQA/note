@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15 (latest), the top of the tree comes first, and a connected desktop draws from its copy**
+(ADR 0169). Reported: production, 21,847 containers, about four seconds to draw a top level of seven
+folders in a browser and in a connected desktop app; RocketChat over a second online, instant offline.
+
+- **Server.** A first copy was in id (creation) order, so a top-level folder made after the mail and
+  chat were mirrored arrived at the end of it: on the dev instance, three of admin's sixteen top-level
+  rows were at stream positions 8,984–9,966 of 10,057. `ContainerPush.pushTop` now sends the reader's
+  roots and one page of each root's children ahead of the scan, paced like it. Measured three runs:
+  whole top level 96–168 ms after `welcome`, `complete` unchanged at 360–450 ms. Not yet deployed.
+- **Desktop main process — reaches nobody until an installer is published.** A connected window's
+  `containersSince 0` went upstream as `0` (the lower of the window's and the copy's marks), so every
+  window load re-downloaded the whole workspace. Now a window is drawn from the copy provisionally and
+  asks from the copy's watermark — only when `containers.account()` matches the account the server
+  welcomed, and never `complete` out of the copy while connected (that version broke four
+  `test:offline` specs: the copy is written behind the frames). Frames from the server are held back
+  while a window's copy is read, and the local answer is roots-first too.
+- **Not covered by `test:offline`:** its harness shares one store across accounts and passes no
+  `account`, so it runs the unchanged path. The connected path is covered by `desktop/test/sync.test.ts`.
+- **Still slow in a browser:** a tab keeps no copy between loads and receives all 22k rows every load;
+  only the order changed. And `listChildrenPage` waits for `complete`, so a plugin listing (RocketChat's
+  room list) waits for the whole copy in a browser. A stored browser copy is blocked on a decision: it
+  would be the first unencrypted copy of titles at rest, and the feed does not report revoked grants,
+  so it could not resume from a watermark — see ADR 0169 "What this does not do".
+- **Not run:** `npm run check`'s e2e half (it takes over the running stack). Run: server
+  `container-push` unit + integration, desktop suite (406), `test:offline` (26), typecheck, lint.
+
 **2026-09-15 (last), the layer cache keeps only what the latest release used.** Not yet run in CI —
 the next tag is its first run.
 

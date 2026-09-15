@@ -100,6 +100,21 @@ export const selectionTheme = EditorView.theme({
     }
 });
 
+/**
+ * The placeholder in the product's muted tone, rather than CodeMirror's `#888`.
+ *
+ * A theme for the same reason as {@link selectionTheme}: the base theme's rule is a `<style>` in the
+ * editor's root and beats anything in an adopted sheet. `#888` is mid-grey in both themes, so it was
+ * a shade off every other hint in light mode and too bright in dark — and the chat composer, which
+ * draws a stand-in for this box until somebody engages, drew its hint in `--muted-foreground` and
+ * visibly changed colour on the click that swapped one for the other.
+ */
+export const placeholderTheme = EditorView.theme({
+    ".cm-placeholder": {
+        color: "var(--muted-foreground, #888)"
+    }
+});
+
 export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     const nativeHistory = options.nativeHistory ?? true;
     const extensions: Extension[] = [
@@ -145,7 +160,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         extensions.push(slashCommands([...defaultSlashCommands, ...(options.commands ?? [])]), formatBar());
     }
     if (options.placeholder) {
-        extensions.push(placeholderExtension(options.placeholder));
+        extensions.push(placeholderExtension(options.placeholder), placeholderTheme);
     }
     if (options.readonly) {
         extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));

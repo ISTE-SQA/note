@@ -366,6 +366,9 @@ async function refresh(): Promise<void> {
 function openRoom(room: Container): void {
     if (canSplit.value) {
         selected.value = room.id;
+        // Picking a room is picking who to write to, so the caret goes to its box — after the render,
+        // because the conversation is keyed by the room and the one on screen is about to be replaced.
+        void nextTick(() => conversation.value?.focusComposer());
         return;
     }
     // `exact` (ADR 0087): this view **is** what captures the room, and it is here because the pane is
@@ -523,6 +526,7 @@ interface ConversationBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
     /** Scrolls to a message and lights it, widening the drawn window or opening a thread to get there. */
     revealMessage(containerId: string): Promise<boolean>;
+    focusComposer(): Promise<void>;
 }
 const conversation = useTemplateRef<ConversationBox>("conversation");
 

@@ -132,9 +132,20 @@ const failure = ref("");
 /** Bumped on every edit, so the Send button knows whether there is anything to send. */
 const revision = ref(0);
 let unwatch: (() => void) | undefined;
+/** The current room's look for a draft, so `focus` knows whether it is aiming at an editor or at the stand-in. */
+let settled: Promise<void> = Promise.resolve();
+/** Set while `focus` puts the caret on the stand-in, whose focus would otherwise start a draft. */
+let quietly = false;
+/**
+ * What was typed or pasted into the stand-in before the draft it started existed — put into that draft
+ * when it does, so the first letters of a message are not the price of the box being lazy.
+ */
+let typedAhead = "";
 
 const box = useTemplateRef<HTMLElement>("box");
 const host = useTemplateRef<HTMLElement>("host");
+const rest = useTemplateRef<HTMLButtonElement>("rest");
+const editor = useTemplateRef<{ select(from: number, to: number): boolean }>("editor");
 let release: (() => void) | undefined;
 let stopChanges: (() => void) | undefined;
 /** The box changing shape — a drag on the grip, a pane resized, a line wrapping — is a remeasure. */
@@ -398,7 +409,7 @@ async function accept(containerId: string, mode: "embed" | "link"): Promise<void
 
 // `startCorrection` is here as well as behind ↑ because the transcript's own right-click menu is the
 // way to reach a message further up than the last one, and the conversation is what draws that menu.
-defineExpose({ accept, startCorrection });
+defineExpose({ accept, startCorrection, focus });
 
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
@@ -531,6 +542,7 @@ function detach(): void {
     draft.value = undefined;
     correcting.value = undefined;
     stashed = "";
+    typedAhead = "";
     revision.value += 1;
 }
 
@@ -613,10 +625,11 @@ async function begin(): Promise<void> {
         // triggers a moment later agrees with this or corrects it.
         drafts.value = [...drafts.value, created];
         await attach(created);
-        focusWhenReady();
+        await landCaret();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
+        typedAhead = "";
         starting.value = false;
     }
 }
@@ -685,15 +698,99 @@ function focusWhenReady(attempts = 40): void {
     }
 }
 
+/** The caret after `at`, once the editor that replaces the stand-in has mounted. */
+function selectWhenReady(at: number, attempts = 40): void {
+    if (editor.value?.select(at, at)) {
+        return;
+    }
+    if (attempts > 0) {
+        requestAnimationFrame(() => selectWhenReady(at, attempts - 1));
+    }
+}
+
+/** A draft has just been attached: what was typed ahead goes into it, and the caret goes after that. */
+async function landCaret(): Promise<void> {
+    const ahead = typedAhead;
+    typedAhead = "";
+    if (!ahead) {
+        focusWhenReady();
+        return;
+    }
+    setText(ahead);
+    await nextTick();
+    selectWhenReady(ahead.length);
+}
+
+/**
+ * **Picking a room puts the caret in its box** — what the rail calls, through the conversation.
+ *
+ * Without making anything. A room that has only been read gains no draft (see the header), and a rail
+ * clicked through ten rooms would otherwise make and throw away ten containers. So a room with a
+ * draft gets the caret in its editor, and a room without one gets the focus on the stand-in, quietly:
+ * the draft is made by the first key or paste that arrives there, and that key is kept
+ * (`restKeydown`). Tabbing to the stand-in still starts one straight away, as it always did.
+ */
+async function focus(): Promise<void> {
+    await settled;
+    if (handle.value) {
+        focusWhenReady();
+        return;
+    }
+    const target = rest.value;
+    if (!target || target.disabled) {
+        return;
+    }
+    quietly = true;
+    try {
+        target.focus({ preventScroll: true });
+    } finally {
+        quietly = false;
+    }
+}
+
+function engage(): void {
+    if (!quietly) {
+        void begin();
+    }
+}
+
+/** A key on the stand-in: ↑ is a correction, a character is the start of a message. */
+function restKeydown(event: KeyboardEvent): void {
+    if (event.key === "ArrowUp") {
+        event.preventDefault();
+        void correctFromRest();
+        return;
+    }
+    if (event.key.length !== 1 || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) {
+        return;
+    }
+    event.preventDefault();
+    typedAhead += event.key;
+    void begin();
+}
+
+function pasteAhead(event: ClipboardEvent): void {
+    const pasted = event.clipboardData?.getData("text/plain");
+    if (!pasted) {
+        return;
+    }
+    event.preventDefault();
+    typedAhead += pasted;
+    void begin();
+}
+
 watch(
     () => [props.roomId, props.threadId ?? ""].join("/"),
-    async (_next, previous) => {
-        // Leaving a room takes the empty draft with it — but only after the *previous* one has been
-        // let go, or clicking through the rail would delete the box being typed into.
-        if (previous !== undefined) {
-            await releaseDraft();
-        }
-        await load();
+    (_next, previous) => {
+        settled = (async () => {
+            // Leaving a room takes the empty draft with it — but only after the *previous* one has
+            // been let go, or clicking through the rail would delete the box being typed into.
+            if (previous !== undefined) {
+                await releaseDraft();
+            }
+            await load();
+        })();
+        return settled;
     },
     { immediate: true }
 );
@@ -989,6 +1086,7 @@ const outbound = computed(() => ({
                      undoes the 40vh of scroll room a document reserves under its last line. -->
                     <NoteEditor
                         v-if="handle"
+                        ref="editor"
                         :key="editorKey"
                         :doc="handle.doc"
                         :presence="handle.presence"
@@ -1001,16 +1099,25 @@ const outbound = computed(() => ({
                     />
                     <!-- Before anybody has engaged: the same box, with nothing behind it. Clicking or
                      tabbing to it is what makes the draft, so a room that was only read stays a room
-                     that was only read. -->
+                     that was only read.
+
+                     **Drawn exactly as the editor draws its placeholder** — `0.95rem × 1.65` and the
+                     `0.45rem 0.65rem 0.45rem 1.6rem` inset from `.note-composer .cm-content` — because
+                     the click swaps one for the other in place, and a hint that grows and jumps a rem
+                     to the right on that click reads as two different boxes. Not disabled while the
+                     draft is being made: a disabled button drops the focus, and the keys somebody is
+                     already typing would go with it. -->
                     <button
                         v-else
-                        class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:calc(var(--chat-line)-2px)]"
+                        ref="rest"
+                        class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent py-[0.45rem] pr-[0.65rem] pl-[1.6rem] text-start text-[0.95rem]/[1.65] text-muted-foreground disabled:cursor-default [min-block-size:calc(var(--chat-line)-2px)]"
                         type="button"
                         data-slot="composer-placeholder"
-                        :disabled="starting || ctx.permission.value === 'view'"
+                        :disabled="ctx.permission.value === 'view'"
                         @click="begin"
-                        @focus="begin"
-                        @keydown.up.prevent="correctFromRest"
+                        @focus="engage"
+                        @keydown="restKeydown"
+                        @paste="pasteAhead"
                     >
                         {{ placeholder ?? "Write a message…" }}
                     </button>

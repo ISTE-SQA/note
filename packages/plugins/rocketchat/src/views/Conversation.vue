@@ -1510,6 +1510,7 @@ async function copyText(container: Container): Promise<void> {
 interface ComposerBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
     startCorrection(containerId: string): Promise<void>;
+    focus(): Promise<void>;
 }
 const composer = useTemplateRef<ComposerBox>("composer");
 const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
@@ -1552,7 +1553,11 @@ defineExpose({
         await composer.value?.accept(containerId, mode);
     },
     /** For `ChatView`, which owns the room list and therefore has to select the room first. */
-    revealMessage
+    revealMessage,
+    /** For `ChatView` as well: a room picked in the rail is a room somebody is about to write in. */
+    async focusComposer(): Promise<void> {
+        await composer.value?.focus();
+    }
 });
 </script>
 

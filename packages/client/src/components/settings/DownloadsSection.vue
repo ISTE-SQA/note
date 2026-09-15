@@ -159,7 +159,10 @@ onMounted(async () => {
     await load();
     if (isDesktop.value) {
         version.value = await desktopVersion();
-        stop = refreshDesktopUpdate();
+        // Opening this panel checks: the downloads below are always current, and the line above them
+        // must not contradict them until somebody presses a button. Not offline, where the main
+        // process could only answer that it cannot ask.
+        stop = refreshDesktopUpdate({ check: !offline.value });
     }
 });
 onUnmounted(() => stop?.());

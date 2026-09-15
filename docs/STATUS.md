@@ -2,9 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, the workflow canvas no longer flashes errors or slides its switch on open.** The canvas
+mounted once the document arrived but before the catalogue did, so every card was planned against an
+empty catalogue and showed "No trigger called … is installed" / "There is no operation called …" for
+one request; and the toolbar drew the empty placeholder graph (`enabled: false`) until the document
+landed, so an enabled workflow opened as Off and animated to On. `WorkflowView.vue` now mounts the
+canvas after both (`catalogueLoaded`, set when the request settles either way) and draws a blank of
+the switch's size until the document is loaded.
+
+- **Verified in a browser** with a per-frame probe (switch `data-state`, red lines, wire count) over
+  open, switch to another workflow, switch back, and reload: before, `unchecked → checked` and three
+  problem sentences in all four; after, `checked` from the first frame and none. Screenshot checked.
+  `e2e/workflows.spec.ts` 6 passed; lint, format, vue-tsc clean.
+
 **2026-09-15, a workflow's model step waits for loading, asks again, and can fail somewhere** (ADR 0166).
-Branch `workflow-model-failures`, **not yet merged**: an e2e run was going on against the dev stack,
-and fast-forwarding `main` would have restarted its API mid-run.
+Merged into `main` (`7b0c4d7d5`, `a2848b146`) after the e2e run it was waiting on finished. On merged
+`main`: `npm test` 3332 passed, lint and format clean, `test:e2e` 152 passed and 10 agent specs skipped
+(the stack runs litellm, not the mock).
 
 - **Why:** a production "notify unless spam or OA journal" workflow lost a mail's notification to
   _"This operation was aborted"_ — `analyze` had one 120 s wall-clock limit, no retry, and a failed

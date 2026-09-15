@@ -2,6 +2,7 @@
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { faceBackground, pictureLoaded } from "../lib/face";
 import { whenLabel } from "../lib/config";
 import { matchesThread, type ThreadRow } from "../lib/threads";
 import type { ContainerContext } from "@note/plugin-api";
@@ -84,7 +85,10 @@ function faceOf(username: string): string {
                             <span
                                 class="relative mt-[0.1rem] flex size-7 flex-none items-center justify-center overflow-hidden rounded-[calc(var(--radius)-3px)] text-[0.6875rem] font-semibold"
                                 :style="{
-                                    background: avatarColours(row.info.username, row.info.authorName).background,
+                                    background: faceBackground(
+                                        faceOf(row.info.username),
+                                        avatarColours(row.info.username, row.info.authorName).background
+                                    ),
                                     color: avatarColours(row.info.username, row.info.authorName).foreground
                                 }"
                                 aria-hidden="true"
@@ -95,6 +99,7 @@ function faceOf(username: string): string {
                                     class="absolute inset-0 size-full object-cover"
                                     :src="faceOf(row.info.username)"
                                     alt=""
+                                    @load="pictureLoaded(faceOf(row.info.username))"
                                 />
                             </span>
                             <span class="flex min-w-0 flex-1 flex-col gap-[0.1rem]">

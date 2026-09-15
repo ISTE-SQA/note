@@ -2,6 +2,7 @@
 import RoomMark from "./RoomMark.vue";
 import StatusDot from "./StatusDot.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { faceBackground, pictureLoaded } from "../lib/face";
 import { computed } from "vue";
 
 /**
@@ -50,10 +51,16 @@ const colours = computed(() => avatarColours(handle.value, props.name ?? ""));
         <span
             v-else
             class="relative flex size-full items-center justify-center overflow-hidden rounded-[calc(var(--radius)-5px)] text-[0.5625rem] font-semibold"
-            :style="{ background: colours.background, color: colours.foreground }"
+            :style="{ background: faceBackground(avatarUrl, colours.background), color: colours.foreground }"
         >
             <span aria-hidden="true">{{ initialsOf(name ?? "", handle) }}</span>
-            <img v-if="avatarUrl" class="absolute inset-0 size-full object-cover" :src="avatarUrl" alt="" />
+            <img
+                v-if="avatarUrl"
+                class="absolute inset-0 size-full object-cover"
+                :src="avatarUrl"
+                alt=""
+                @load="pictureLoaded(avatarUrl)"
+            />
         </span>
         <StatusDot v-if="status" :status="status" class="absolute -right-[0.2rem] -bottom-[0.2rem] size-[0.5rem]!" />
     </span>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import StatusDot from "./StatusDot.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { faceBackground, pictureLoaded } from "../lib/face";
 import { Button } from "@note/ui/button";
 import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { anchorAt } from "@note/ui/lib/anchor";
@@ -110,7 +111,10 @@ async function startChat(): Promise<void> {
                 <span class="relative shrink-0">
                     <span
                         class="flex size-11 items-center justify-center overflow-hidden rounded-lg text-[0.9rem] font-semibold"
-                        :style="{ background: colours.background, color: colours.foreground }"
+                        :style="{
+                            background: faceBackground(avatarUrl, colours.background),
+                            color: colours.foreground
+                        }"
                     >
                         <span aria-hidden="true">{{ initialsOf(text("name"), text("username")) }}</span>
                         <img
@@ -118,6 +122,7 @@ async function startChat(): Promise<void> {
                             :src="avatarUrl"
                             :alt="title"
                             class="absolute inset-0 size-full object-cover"
+                            @load="pictureLoaded(avatarUrl)"
                         />
                     </span>
                     <StatusDot :status="status" class="absolute -right-[0.15rem] -bottom-[0.15rem]" />

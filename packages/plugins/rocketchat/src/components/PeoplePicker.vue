@@ -2,6 +2,7 @@
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { faceBackground, pictureLoaded } from "../lib/face";
 import { readAvatars, readSelf } from "../lib/config";
 import { matchPeople } from "../lib/people";
 import { everyChild } from "@note/plugin-api";
@@ -141,7 +142,10 @@ onMounted(async () => {
                         <span
                             class="relative flex size-6 flex-none items-center justify-center overflow-hidden rounded-[calc(var(--radius)-3px)] text-[0.625rem] font-semibold"
                             :style="{
-                                background: avatarColours(person.username, person.name).background,
+                                background: faceBackground(
+                                    faceOf(person.username),
+                                    avatarColours(person.username, person.name).background
+                                ),
                                 color: avatarColours(person.username, person.name).foreground
                             }"
                             aria-hidden="true"
@@ -152,6 +156,7 @@ onMounted(async () => {
                                 class="absolute inset-0 size-full object-cover"
                                 :src="faceOf(person.username)"
                                 alt=""
+                                @load="pictureLoaded(faceOf(person.username))"
                             />
                         </span>
                         <span class="min-w-0 flex-1 truncate text-[0.8125rem]">{{

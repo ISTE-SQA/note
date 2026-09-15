@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MessageBody from "../components/MessageBody.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { faceBackground, pictureLoaded } from "../lib/face";
 import ReactionMark from "../components/ReactionMark.vue";
 import { fullLabel, readAvatars, readMessage, speakerName, stampLabel } from "../lib/config";
 import { recordBodies, unsettled, wantedBodies, type BodyEntry } from "../lib/bodies";
@@ -105,7 +106,7 @@ onMounted(async () => {
                  stops a transcript flashing as its faces arrive. -->
             <span
                 class="relative flex size-9 items-center justify-center overflow-hidden rounded-[calc(var(--radius)-1px)] bg-muted text-[0.8125rem] font-semibold object-cover"
-                :style="{ background: colours.background, color: colours.foreground }"
+                :style="{ background: faceBackground(avatarUrl, colours.background), color: colours.foreground }"
             >
                 <span aria-hidden="true">{{ initialsOf(info.authorName, info.username) }}</span>
                 <img
@@ -113,6 +114,7 @@ onMounted(async () => {
                     class="absolute inset-0 size-full object-cover"
                     :src="avatarUrl"
                     :alt="speakerName(info)"
+                    @load="pictureLoaded(avatarUrl)"
                 />
             </span>
         </div>

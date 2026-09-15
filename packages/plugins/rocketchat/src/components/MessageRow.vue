@@ -6,6 +6,7 @@ import { Popover, PopoverTrigger } from "@note/ui/popover";
 import StatusDot from "./StatusDot.vue";
 import ReactionMark from "./ReactionMark.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
+import { faceBackground, pictureLoaded } from "../lib/face";
 import { startChatDrag } from "../lib/drag";
 import { fullLabel, speakerName, timeLabel, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
@@ -379,14 +380,15 @@ const GLYPH = "size-[15px]";
         <div class="flex flex-none basis-9 items-start justify-center pt-[0.3rem]">
             <!-- The initials are the picture's own backdrop rather than a state before it: a face that
                  fades up out of a coloured square with the right letters in it never flashes, and an
-                 account with no photograph simply keeps the square. -->
+                 account with no photograph simply keeps the square. Once the picture has drawn the
+                 colour steps aside (`lib/face.ts`), or it shows through a picture's transparent corners. -->
             <span v-if="!run" class="relative">
                 <component
                     :is="person ? 'button' : 'span'"
                     :type="person ? 'button' : undefined"
                     class="relative flex size-9 items-center justify-center overflow-hidden rounded-[calc(var(--radius)-1px)] bg-muted p-0 text-[0.8125rem] font-semibold object-cover"
                     :class="person && 'cursor-pointer hover:opacity-90'"
-                    :style="{ background: colours.background, color: colours.foreground }"
+                    :style="{ background: faceBackground(avatarUrl, colours.background), color: colours.foreground }"
                     :aria-label="person ? `Open ${name}` : undefined"
                     :data-tip="person ? name : undefined"
                     data-testid="message-avatar"
@@ -399,6 +401,7 @@ const GLYPH = "size-[15px]";
                         class="absolute inset-0 size-full object-cover"
                         :src="avatarUrl"
                         :alt="name"
+                        @load="pictureLoaded(avatarUrl)"
                     />
                 </component>
                 <!-- The dot rides the corner of the face, exactly as it does in RocketChat's own

@@ -111,11 +111,17 @@ function ours(file) {
     return file.startsWith("/dist/") || file === "/preload.cjs" || file.startsWith("/node_modules/@note/");
 }
 
-/** Bare specifiers, from static imports, re-exports and the dynamic forms of both. */
+/**
+ * Bare specifiers, from static imports, re-exports and the dynamic forms of both.
+ *
+ * The clause between `import`/`export` and `from` may not contain a quote, and saying so is what
+ * keeps `z.discriminatedUnion("from", […])` from reading as a re-export: without it the match runs
+ * from the `export` through the string literal and captures whatever follows as a package name.
+ */
 function specifiers(source) {
     const found = new Set();
     const patterns = [
-        /(?:^|[\s;}])(?:import|export)\s[^;]*?from\s*["']([^"']+)["']/g,
+        /(?:^|[\s;}])(?:import|export)\s[^;"']*?from\s*["']([^"']+)["']/g,
         /(?:^|[\s;}=(])import\s*\(\s*["']([^"']+)["']\s*\)/g,
         /(?:^|[\s;}=(])require\s*\(\s*["']([^"']+)["']\s*\)/g,
         /(?:^|[\s;}])import\s*["']([^"']+)["']/g

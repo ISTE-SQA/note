@@ -58,9 +58,10 @@ export async function importMessageTables(documentId: string): Promise<void> {
             setMessageBody(documentId, text.toString());
         }
     } catch (error) {
-        // Never worth surfacing: the answer is on screen either way, and the pipes are still the
-        // table they describe. The importer in the editor gets it when the page is opened.
-        logger.debug(`could not import a table from the message ${documentId}`, error);
+        // Not surfaced to the person — the answer is on screen either way, and the editor's importer
+        // gets it when the page is opened — but a warning and not a debug line: pipes left in a reply
+        // were reported as "tables are not supported", and nothing in the console said why.
+        logger.warn(`could not import a table from the message ${documentId}`, error);
     }
 }
 
@@ -91,7 +92,7 @@ async function convertFirst(documentId: string, text: ReturnType<typeof document
         .catch((error: unknown) => {
             // A capability that refuses — no permission, a plugin mid-reload — leaves the pipes as
             // they are, which is exactly what an instance without the table plugin gets.
-            logger.debug(`table.fromCells refused a table in ${documentId}`, error);
+            logger.warn(`table.fromCells refused a table in ${documentId}`, error);
             return null;
         })) as { containerId?: string } | null;
     const containerId = result?.containerId;

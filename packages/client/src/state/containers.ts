@@ -1,5 +1,5 @@
 import { api, currentUser } from "@/state/auth";
-import { ApiRequestError } from "@/lib/api";
+import { ApiRequestError, answeredFromCopy } from "@/lib/api";
 import { connection } from "@/lib/connection";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
@@ -168,23 +168,61 @@ export async function loadRoots(force = false): Promise<void> {
     }
     rootsLoading.value = true;
     outOfReach.clear();
+    let ahead = false;
     try {
-        const items = await api.listRoots();
-        for (const item of items) {
-            cache(item);
+        // A reconnect asks the server only: it is the moment the answer may have changed.
+        let items = await api.listRoots({ copyFirst: !force });
+        ahead = answeredFromCopy(items);
+        if (ahead && !items.some((item) => item.ownerId === currentUser.value?.id)) {
+            // A copy without this account's own root — a young one, or one holding somebody else's
+            // rows — would draw an empty tree with nothing left to fill it. The server's roots it is.
+            items = await api.listRoots();
+            ahead = false;
         }
-        rootIds.value = items.map((item) => item.id);
-        rootsLoaded.value = true;
+        adoptRoots(items);
 
         const home = items.find((item) => item.ownerId === currentUser.value?.id);
         if (home) {
             expanded.add(home.id);
-            await loadChildren(home.id, true);
+            await loadChildren(home.id, force);
         }
     } catch (error) {
         report("Could not load the container tree", error);
     } finally {
         rootsLoading.value = false;
+    }
+    if (ahead) {
+        void refreshRoots();
+    }
+}
+
+function adoptRoots(items: readonly Container[]): void {
+    for (const item of items) {
+        cache(item);
+    }
+    rootIds.value = items.map((item) => item.id);
+    rootsLoaded.value = true;
+}
+
+/**
+ * The server's roots, over the ones the desktop copy drew (ADR 0172). No spinner and no toast: the
+ * tree is on screen, and a server too slow or too far away to answer leaves it there.
+ */
+async function refreshRoots(): Promise<void> {
+    let items: Container[];
+    try {
+        items = await api.listRoots();
+    } catch (error) {
+        logger.debug("could not refresh the roots from the server", error);
+        return;
+    }
+    adoptRoots(items);
+    // The level under this account's root is what the sidebar draws; if the server names a root the copy
+    // did not, nothing else would ever list it.
+    const home = items.find((item) => item.ownerId === currentUser.value?.id);
+    if (home && !loadedChildren.has(home.id)) {
+        expanded.add(home.id);
+        await loadChildren(home.id);
     }
 }
 
@@ -236,24 +274,14 @@ async function loadChildren(parentId: string, force = false): Promise<void> {
         return;
     }
     loadingChildren.add(parentId);
+    let ahead = false;
     try {
-        const items: Container[] = [];
-        let after: string | undefined;
-        // Bounded so a server that never stops handing out cursors cannot spin the tab.
-        const wanted = force ? Math.min(50, Math.max(1, childPages.get(parentId) ?? 1)) : 1;
-        let taken = 0;
-        for (; taken < wanted; taken += 1) {
-            const result = await api.listChildren(parentId, { limit: PAGE, after });
-            items.push(...result.items);
-            after = result.nextCursor ?? undefined;
-            if (!after) {
-                taken += 1;
-                break;
-            }
-        }
-        childPages.set(parentId, taken);
-        rememberCursor(parentId, after);
-        adoptChildren(parentId, items);
+        // Opening a level may be answered by the desktop copy first; a refresh asks the server only.
+        const listed = await listPages(parentId, force ? pagesHeld(parentId) : 1, !force);
+        ahead = listed.ahead;
+        childPages.set(parentId, listed.taken);
+        rememberCursor(parentId, listed.after);
+        adoptChildren(parentId, listed.items);
     } catch (error) {
         // Access revoked, or the container is gone: it is no longer part of this user's tree, which is
         // a fact rather than a failure, and not something to raise a toast about.
@@ -264,6 +292,76 @@ async function loadChildren(parentId: string, force = false): Promise<void> {
         report("Could not load the contents of that container", error);
     } finally {
         loadingChildren.delete(parentId);
+    }
+    if (ahead) {
+        void refreshLevel(parentId);
+    }
+}
+
+/** How many pages of a level to take again, bounded so a server handing out cursors cannot spin the tab. */
+function pagesHeld(parentId: string): number {
+    return Math.min(50, Math.max(1, childPages.get(parentId) ?? 1));
+}
+
+/**
+ * Up to `wanted` pages of a level. `ahead` only when every page came out of the desktop copy, because
+ * a listing that is partly the server's is still partly the copy's.
+ */
+async function listPages(
+    parentId: string,
+    wanted: number,
+    copyFirst: boolean
+): Promise<{ items: Container[]; after: string | undefined; taken: number; ahead: boolean }> {
+    const items: Container[] = [];
+    let after: string | undefined;
+    let ahead = copyFirst;
+    let taken = 0;
+    for (; taken < wanted; taken += 1) {
+        const result = await api.listChildren(parentId, { limit: PAGE, after, ...(copyFirst && { copyFirst }) });
+        ahead &&= answeredFromCopy(result);
+        items.push(...result.items);
+        after = result.nextCursor ?? undefined;
+        if (!after) {
+            taken += 1;
+            break;
+        }
+    }
+    return { items, after, taken, ahead };
+}
+
+/** Levels being asked of the server again behind an answer from the copy. */
+const refreshingLevels = new Set<string>();
+
+/**
+ * The server's listing of a level the desktop copy has already drawn (ADR 0172).
+ *
+ * Every page the level holds, so a refresh never shortens a list under a reader. **No spinner**: the
+ * level is on screen, and a spinner on a drawn level is the constant spinning this replaces. A server
+ * that cannot be reached leaves the copy's listing where it is, silently — that is what the copy is
+ * for. A refusal is still a refusal and takes the level away.
+ */
+async function refreshLevel(parentId: string): Promise<void> {
+    if (refreshingLevels.has(parentId) || loadingChildren.has(parentId)) {
+        return;
+    }
+    refreshingLevels.add(parentId);
+    try {
+        const listed = await listPages(parentId, pagesHeld(parentId), false);
+        if (loadingChildren.has(parentId)) {
+            // A reconnect's own listing started meanwhile and will land after this one.
+            return;
+        }
+        childPages.set(parentId, listed.taken);
+        rememberCursor(parentId, listed.after);
+        adoptChildren(parentId, listed.items);
+    } catch (error) {
+        if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) {
+            forget(parentId);
+            return;
+        }
+        logger.debug("could not refresh a level from the server", parentId, error);
+    } finally {
+        refreshingLevels.delete(parentId);
     }
 }
 
@@ -280,8 +378,10 @@ export async function loadMoreChildren(parentId: string): Promise<void> {
         return;
     }
     loadingChildren.add(parentId);
+    let ahead = false;
     try {
-        const result = await api.listChildren(parentId, { limit: PAGE, after });
+        const result = await api.listChildren(parentId, { limit: PAGE, after, copyFirst: true });
+        ahead = answeredFromCopy(result);
         rememberCursor(parentId, result.nextCursor ?? undefined);
         childPages.set(parentId, (childPages.get(parentId) ?? 1) + 1);
         appendChildren(parentId, result.items);
@@ -289,6 +389,10 @@ export async function loadMoreChildren(parentId: string): Promise<void> {
         report("Could not load the rest of that container", error);
     } finally {
         loadingChildren.delete(parentId);
+    }
+    if (ahead) {
+        // The whole level, this page included, so a row the copy still had and the server does not goes.
+        void refreshLevel(parentId);
     }
 }
 
@@ -444,7 +548,7 @@ export async function ensureContainer(id: string): Promise<Container> {
     if (known) {
         return known;
     }
-    const fetched = await api.getContainer(id);
+    const fetched = await api.getContainer(id, { copyFirst: true });
     // A deleted row is **readable** on purpose (see `cache`), and it is not a container anybody can be
     // handed: `cache` refuses to store it, so returning it would produce callers holding something the
     // rest of the shell denies all knowledge of.
@@ -452,7 +556,46 @@ export async function ensureContainer(id: string): Promise<Container> {
         throw new Error("That container has been deleted");
     }
     cache(fetched);
+    if (answeredFromCopy(fetched)) {
+        void refreshRows([id]);
+    }
     return fetched;
+}
+
+/** Ids being asked of the server again behind an answer from the copy. */
+const refreshingRows = new Set<string>();
+
+/**
+ * The server's rows for containers the desktop copy answered for (ADR 0172), in one batch.
+ *
+ * An id the server leaves out is not this reader's any more, and is taken away exactly as a reconnect
+ * takes it away ({@link refreshAll}). A request that fails changes nothing: the copy's row stays.
+ */
+async function refreshRows(ids: readonly string[]): Promise<void> {
+    const asking = ids.filter((id) => !refreshingRows.has(id));
+    if (asking.length === 0) {
+        return;
+    }
+    for (const id of asking) {
+        refreshingRows.add(id);
+    }
+    try {
+        const found = await api.getContainers(asking);
+        for (const id of asking) {
+            const container = found.get(id);
+            if (container && !container.deletedAt) {
+                cache(container);
+            } else if (containersById.has(id)) {
+                forget(id);
+            }
+        }
+    } catch (error) {
+        logger.debug("could not refresh containers from the server", error);
+    } finally {
+        for (const id of asking) {
+            refreshingRows.delete(id);
+        }
+    }
 }
 
 /**
@@ -470,8 +613,11 @@ export async function findContainer(id: string): Promise<Container | undefined> 
         return known;
     }
     let found: Container | undefined;
+    let ahead = false;
     try {
-        found = (await api.getContainers([id])).get(id);
+        const answer = await api.getContainers([id], { copyFirst: true });
+        ahead = answeredFromCopy(answer);
+        found = answer.get(id);
     } catch {
         // The desktop copy keys stored answers by URL, and a batch URL naming this id beside others is
         // one it has never seen; the single-container route is what a copied container answers to.
@@ -486,6 +632,9 @@ export async function findContainer(id: string): Promise<Container | undefined> 
         return undefined;
     }
     cache(found);
+    if (ahead) {
+        void refreshRows([id]);
+    }
     return found;
 }
 
@@ -508,8 +657,11 @@ export async function containerAvailable(id: string): Promise<boolean> {
         return true;
     }
     let found: Container | undefined;
+    let ahead = false;
     try {
-        found = (await api.getContainers([id])).get(id);
+        const answer = await api.getContainers([id], { copyFirst: true });
+        ahead = answeredFromCopy(answer);
+        found = answer.get(id);
     } catch {
         try {
             found = await ensureContainer(id);
@@ -524,6 +676,9 @@ export async function containerAvailable(id: string): Promise<boolean> {
         return false;
     }
     cache(found);
+    if (ahead) {
+        void refreshRows([id]);
+    }
     return true;
 }
 
@@ -630,7 +785,16 @@ export async function findContainers(ids: readonly string[]): Promise<Map<string
         }
     }
     if (missing.length > 0) {
-        for (const [id, container] of await api.getContainers(missing)) {
+        let fetched = await api.getContainers(missing, { copyFirst: true });
+        const ahead = answeredFromCopy(fetched);
+        if (ahead && missing.some((id) => !fetched.has(id))) {
+            // The copy's silence about an id is not the server's: a plugin takes a missing id as "not
+            // yours", so a partial early answer waits for the server's whole one.
+            fetched = await api.getContainers(missing);
+        } else if (ahead) {
+            void refreshRows(missing);
+        }
+        for (const [id, container] of fetched) {
             if (!container.deletedAt) {
                 cache(container);
                 answer.set(id, container);

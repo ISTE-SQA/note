@@ -214,6 +214,22 @@ interface RequestOptions {
      * the last thing the user did before leaving is the one thing that does not survive the reload.
      */
     keepalive?: boolean;
+    /** A tree read the desktop app may answer from its copy ahead of the server (ADR 0172). */
+    copyFirst?: boolean;
+}
+
+/**
+ * Answers the desktop app gave out of its copy **ahead of** the server (ADR 0172).
+ *
+ * Marked on the value rather than returned beside it, so the reads keep their shapes: a caller that
+ * does not look gets exactly what it always got, and a server — which never sends the header — never
+ * produces a marked answer, so a browser asks once.
+ */
+const aheadOfServer = new WeakSet<object>();
+
+/** Whether this answer came from the desktop copy and the server is still to be asked. */
+export function answeredFromCopy(value: unknown): boolean {
+    return typeof value === "object" && value !== null && aheadOfServer.has(value);
 }
 
 /**
@@ -324,7 +340,11 @@ export class ApiClient {
 
     async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
         let response = await this.send(path, options);
-        this.noteOfflineness(response);
+        // An early answer out of the copy says nothing about whether the server is there.
+        const ahead = response.headers.get("x-note-from-copy") === "1";
+        if (!ahead) {
+            this.noteOfflineness(response);
+        }
 
         if (response.status === 401 && !options.skipAuth) {
             const refreshed = await this.refresh();
@@ -334,7 +354,11 @@ export class ApiClient {
             }
         }
 
-        return this.readAnswer<T>(response, options);
+        const answer = await this.readAnswer<T>(response, options);
+        if (ahead && typeof answer === "object" && answer !== null) {
+            aheadOfServer.add(answer);
+        }
+        return answer;
     }
 
     /**
@@ -617,12 +641,12 @@ export class ApiClient {
     // --- container endpoints ----------------------------------------------------------------------
 
     /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
-    async listRoots(): Promise<Container[]> {
-        return this.request<Container[]>(url("containerRoots"));
+    async listRoots(read: { copyFirst?: boolean } = {}): Promise<Container[]> {
+        return this.request<Container[]>(url("containerRoots"), read);
     }
 
-    async getContainer(id: string): Promise<Container> {
-        return this.request<Container>(url("container", { id }));
+    async getContainer(id: string, read: { copyFirst?: boolean } = {}): Promise<Container> {
+        return this.request<Container>(url("container", { id }), read);
     }
 
     /**
@@ -637,6 +661,7 @@ export class ApiClient {
             query?: string | undefined;
             sort?: ChildrenSort | undefined;
             dir?: SortDirection | undefined;
+            copyFirst?: boolean | undefined;
         } = {}
     ): Promise<ContainerPage> {
         return this.request<ContainerPage>(
@@ -649,7 +674,8 @@ export class ApiClient {
                 // by the URL the walk stored it under, and two extra parameters would miss every one.
                 sort: options.sort === "tree" ? undefined : options.sort,
                 dir: options.dir === "asc" ? undefined : options.dir
-            })
+            }),
+            { copyFirst: options.copyFirst === true }
         );
     }
 
@@ -657,14 +683,20 @@ export class ApiClient {
      * A page of containers by id, for a caller holding a list of them (ADR 0059). An id the server left
      * out — one this user may not read — is simply missing from the map, rather than a 404.
      */
-    async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
+    async getContainers(ids: readonly string[], read: { copyFirst?: boolean } = {}): Promise<Map<string, Container>> {
         const found = new Map<string, Container>();
+        let ahead = ids.length > 0;
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
             const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask));
+            const answer = await this.request<ReadContainersResponse>(url("containerBatch", ask), read);
+            ahead &&= answeredFromCopy(answer);
             for (const item of answer.items) {
                 found.set(item.id, item);
             }
+        }
+        // The map is early only if every page of it was.
+        if (ahead) {
+            aheadOfServer.add(found);
         }
         return found;
     }
@@ -1145,6 +1177,9 @@ export class ApiClient {
         }
         if (!options.skipAuth && this.accessToken) {
             headers.authorization = `Bearer ${this.accessToken}`;
+        }
+        if (options.copyFirst === true) {
+            headers["x-note-copy-first"] = "1";
         }
 
         try {

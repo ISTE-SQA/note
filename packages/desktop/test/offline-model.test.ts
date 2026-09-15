@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Container } from "@note/protocol";
 import { createLogger } from "../src/logger.js";
-import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
+import {
+    LocalOrigin,
+    copyFirstHeader,
+    fromCopyHeader,
+    launchHeader,
+    offlineHeader,
+    type RunningOrigin
+} from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
@@ -81,10 +88,14 @@ let store: LocalStore;
 let database: LocalDatabase;
 let projection: Projection;
 let answering = true;
+/** Every URL the server was asked, so a test can say the copy answered without it. */
+let asked: string[] = [];
 
 beforeEach(async () => {
     answering = true;
+    asked = [];
     upstream = createServer((request, response) => {
+        asked.push(request.url ?? "");
         if (!answering) {
             request.socket.destroy();
             return;
@@ -289,6 +300,76 @@ describe("a level copied once", () => {
  *
  * These are the three requests that view makes, in order, on a machine with no server.
  */
+/**
+ * A tree read the window asks for copy-first, **with the server there** (ADR 0172). On a slow
+ * connection a folder that waits for the server does not open, on a machine holding every row in it.
+ */
+describe("a tree read asked for copy-first while connected", () => {
+    const early = (path: string): Promise<Response> =>
+        fetch(`http://127.0.0.1:${running.port}${path}`, {
+            headers: { [launchHeader]: running.secret, [copyFirstHeader]: "1" }
+        });
+
+    async function copyTheLevel(): Promise<void> {
+        const warmed = await ask(`/api/containers/${parent}/children?limit=200`);
+        expect(warmed.status).toBe(200);
+        await projection.flush();
+        asked = [];
+    }
+
+    it("answers a level out of the copy without asking the server, as early rather than offline", async () => {
+        await copyTheLevel();
+
+        const page = await early(`/api/containers/${parent}/children?limit=500`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get(fromCopyHeader)).toBe("1");
+        // Offline would tell the shell the server has gone, and it has not.
+        expect(page.headers.get(offlineHeader)).toBeNull();
+        expect(((await page.json()) as { items: Container[] }).items.map((item) => item.id)).toEqual([
+            id(1),
+            id(2),
+            id(3)
+        ]);
+        expect(asked).toEqual([]);
+    });
+
+    it("answers one container and a batch out of the copy too", async () => {
+        await copyTheLevel();
+
+        const one = await early(`/api/containers/${id(2)}`);
+        expect(one.headers.get(fromCopyHeader)).toBe("1");
+        expect((await one.json()) as Container).toEqual(children[1]);
+        const batch = await early(`/api/containers/batch?ids=${id(3)},${id(1)}`);
+        expect(batch.headers.get(fromCopyHeader)).toBe("1");
+        expect(asked).toEqual([]);
+    });
+
+    it("asks the server for the same read without the header — that is the answer that replaces it", async () => {
+        await copyTheLevel();
+
+        const page = await ask(`/api/containers/${parent}/children?limit=200`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get(fromCopyHeader)).toBeNull();
+        expect(page.headers.get(offlineHeader)).toBeNull();
+        expect(asked).toEqual([`/api/containers/${parent}/children?limit=200`]);
+    });
+
+    it("goes to the server for a level the copy has not seen to its end", async () => {
+        const page = await early(`/api/containers/${parent}/children?limit=200`);
+        expect(page.status).toBe(200);
+        expect(page.headers.get(fromCopyHeader)).toBeNull();
+        expect(asked).toEqual([`/api/containers/${parent}/children?limit=200`]);
+    });
+
+    it("is not offered for a read outside the tree", async () => {
+        await copyTheLevel();
+
+        const text = await early(`/api/containers/${id(1)}/text`);
+        expect(text.headers.get(fromCopyHeader)).toBeNull();
+        expect(asked).toEqual([`/api/containers/${id(1)}/text`]);
+    });
+});
+
 describe("a file the copy holds", () => {
     async function copyTheFileAndDisconnect(): Promise<void> {
         expect((await ask(`/api/containers/${parent}/blobs`)).status).toBe(200);

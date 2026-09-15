@@ -2,7 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-15 (latest), the shell loads the tree on demand again** (ADR 0170, superseding ADR 0141 for
+**2026-09-15 (latest), a desktop window draws the tree from its copy first** (ADR 0172). Asked for:
+with a slow connection a connected desktop app waited for the server on every folder, holding every
+row on disk.
+
+- The shell sends `x-note-copy-first` on roots, children, by-id and batch; `LocalOrigin` answers those
+  from the model before forwarding, marked `x-note-from-copy` (not offline). `answeredFromCopy` in
+  `lib/api.ts` marks the value; `state/containers.ts` draws it and re-asks the server in the background
+  (`refreshLevel`, `refreshRoots`, `refreshRows`) with no spinner and no toast.
+- A browser, or an installed app without this main process, gets no header back and asks once.
+- **Not covered:** plugin listings (`listChildrenPage` — RocketChat's room list) still wait for the
+  server. Needs an installer for the origin half.
+
+**2026-09-15, the shell loads the tree on demand again** (ADR 0170, superseding ADR 0141 for
 the shell). The user did not want a copy of every readable container in every tab — 22k rows to draw
 seven folders — and asked for loading on open with a spinner only after 200 ms.
 

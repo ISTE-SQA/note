@@ -143,6 +143,18 @@ const storableBytes = 64 * 1024 * 1024;
 export const offlineHeader = "x-note-offline";
 
 /**
+ * A tree read the window will draw from the copy at once and then ask the server again (ADR 0172).
+ * Sent by the shell on roots, children, by-id and batch; a server ignores it.
+ */
+export const copyFirstHeader = "x-note-copy-first";
+
+/** On an answer given out of the copy ahead of the server — not offline, just early. */
+export const fromCopyHeader = "x-note-from-copy";
+
+/** The reads {@link copyFirstHeader} may be answered for: what the sidebar and a lookup ask. */
+const copyFirstRoutes = new Set<RouteName>(["container", "containerRoots", "containerChildren", "containerBatch"]);
+
+/**
  * The policy a file's bytes carry, whoever is answering for them (M2, the 2026-09-08 protocol
  * review).
  *
@@ -585,6 +597,22 @@ export class LocalOrigin {
             }
         }
 
+        /*
+         * **The copy first, while connected, when the window asks for it** (ADR 0172).
+         *
+         * On a slow connection a folder that waits for the server is a folder that does not open, on a
+         * machine holding every row in it. The shell asks for its tree reads this way, draws what comes
+         * back, and asks again without the header; that second answer is the server's and replaces
+         * this one. Anything the copy cannot say in full falls through to the ordinary forward.
+         */
+        if (
+            request.headers[copyFirstHeader] === "1" &&
+            copyFirstRoutes.has(match("GET", url.pathname) as RouteName) &&
+            (await this.answerFromModel(request, url, response, true))
+        ) {
+            return;
+        }
+
         // A send with nowhere to send it. Written down and answered as accepted, because it has
         // been — by this machine, which will finish the job (ADR 0043).
         const deferred = await this.deferIfSend(request, url, response);
@@ -925,7 +953,12 @@ export class LocalOrigin {
      * The query is parsed with the platform's own `childrenQuerySchema`, so the question the model is
      * asked is the question the server would have been asked, defaults and coercions included.
      */
-    private async answerFromModel(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+    private async answerFromModel(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        ahead = false
+    ): Promise<boolean> {
         const model = this.options.model;
         if (!model || (request.method ?? "GET") !== "GET") {
             return false;
@@ -961,7 +994,11 @@ export class LocalOrigin {
         if (!containerRoutes.has(route as RouteName)) {
             return false;
         }
-        await this.options.projection?.flush();
+        // Not for an answer ahead of the server: the server's answer is on its way to replace it, and a
+        // flush behind a catch-up's rows is exactly the wait an early answer exists to avoid.
+        if (!ahead) {
+            await this.options.projection?.flush();
+        }
         // The model binds these to `uuid` columns, and PGlite throws on a string that is not one. That
         // throw left this method outside the `try` that guards the store fallback and reached the
         // server's catch-all: a 502 with no offline header, which reads to the shell as the *server*
@@ -979,11 +1016,11 @@ export class LocalOrigin {
              * and one that answered a rename or a new share with whatever was true last time.
              */
             const roots = await model.roots(this.options.session.user()?.id);
-            return roots.length > 0 && this.answeredJson(response, route, roots);
+            return roots.length > 0 && this.answeredJson(response, route, ahead, roots);
         }
         if (route === "container" && id) {
             const container = await model.get(id);
-            return container !== undefined && this.answeredJson(response, route, container);
+            return container !== undefined && this.answeredJson(response, route, ahead, container);
         }
         if (route === "containerChildren" && id) {
             const query = childrenQuerySchema.safeParse(Object.fromEntries(url.searchParams));
@@ -991,7 +1028,7 @@ export class LocalOrigin {
                 return false;
             }
             const page = await model.children(id, query.data);
-            return page !== undefined && this.answeredJson(response, route, page);
+            return page !== undefined && this.answeredJson(response, route, ahead, page);
         }
         if (route === "containerBatch") {
             const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
@@ -1000,20 +1037,20 @@ export class LocalOrigin {
             }
             const items = await model.many(ids);
             // Nothing at all is not an answer — see {@link answerBatched}, which says why at length.
-            return items.length > 0 && this.answeredJson(response, route, { items });
+            return items.length > 0 && this.answeredJson(response, route, ahead, { items });
         }
         if (route === "containerText" && id) {
             const text = await model.text(id);
-            return text !== undefined && this.answeredJson(response, route, text);
+            return text !== undefined && this.answeredJson(response, route, ahead, text);
         }
         if (route === "containerBlobs" && id) {
             const blobs = await model.blobs(id);
-            return blobs !== undefined && this.answeredJson(response, route, blobs);
+            return blobs !== undefined && this.answeredJson(response, route, ahead, blobs);
         }
         if (route === "blob" && id) {
             // Scoped by the container the shell asked through, exactly as the platform's guard is.
             const blob = await model.blob(id, url.searchParams.get("containerId") ?? undefined);
-            return blob !== undefined && this.answeredJson(response, route, blob);
+            return blob !== undefined && this.answeredJson(response, route, ahead, blob);
         }
         return false;
     }
@@ -1026,8 +1063,14 @@ export class LocalOrigin {
      * investigation could see which requests failed and not which of the two halves of the copy had
      * satisfied the rest.
      */
-    private answeredJson(response: ServerResponse, route: RouteName | undefined, body: unknown): true {
-        this.options.log.debug({ route }, "answered from the model");
+    private answeredJson(response: ServerResponse, route: RouteName | undefined, ahead: boolean, body: unknown): true {
+        this.options.log.debug({ route, ahead }, "answered from the model");
+        if (ahead) {
+            // Early rather than offline: the window must not conclude the server has gone.
+            response.writeHead(200, { "content-type": "application/json", [fromCopyHeader]: "1" });
+            response.end(JSON.stringify(body));
+            return true;
+        }
         this.answerJson(response, 200, body);
         return true;
     }

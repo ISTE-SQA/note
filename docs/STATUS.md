@@ -2,6 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15, a workflow's model step waits for loading, asks again, and can fail somewhere** (ADR 0166).
+Branch `workflow-model-failures`, **not yet merged**: an e2e run was going on against the dev stack,
+and fast-forwarding `main` would have restarted its API mid-run.
+
+- **Why:** a production "notify unless spam or OA journal" workflow lost a mail's notification to
+  _"This operation was aborted"_ — `analyze` had one 120 s wall-clock limit, no retry, and a failed
+  step ends the run.
+- **Limits** (`workflows/model-step.ts`): first output 5 min, stall 2 min, attempt 15 min; the error
+  names the one that ran out. Reasoning counts as output. Replaces the agent step's 180 s too.
+- **Retries:** `analyze` and `agent`, three attempts, 10 s and 30 s apart. Timeouts, connection
+  failures, 408/429/5xx and an `analyze` answer off the schema are asked again; other 4xx are not; a
+  writing agent is not once it has called anything.
+- **`failed` output port** on both: fires with the error when the step fails for good. Wired, the run
+  carries on and can finish `done`; unwired, it ends as before. The card draws it red.
+- **Wire it into `after`, not `body`**, beside the branch arm: a port whose only wire did not fire skips
+  the step, so a `body` wire makes the notification arrive only on failure. The workflow skill says so.
+- **The production workflow needs one wire** to benefit: _Spam or OA journal?_ `Failed` → _Notify_
+  `After`. And a release tag, since cluster6 runs images.
+- **Verified:** typecheck (incl. vue-tsc), eslint and prettier on the changed files, and 221 tests
+  across the workflow, skills and agent suites plus the workflow plugin. The integration test for the
+  failure path went red when `failureIsWired` was disabled.
+- **Not verified:** `npm run check` / `test:e2e`, because another run was using the stack; and the red
+  handle and panel hints were not looked at in a browser.
+
 **2026-09-15, the sidebar folds what it revealed; filter pills take the caret; the Desktop app panel
 checks on open.** Merged into `main` (`4ceac71b1`, `efe0cf747`). Client only, so it reaches installed
 desktop apps on a reload; nothing to release.

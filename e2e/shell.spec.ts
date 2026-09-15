@@ -284,6 +284,86 @@ test.describe("the shell", () => {
     });
 
     /**
+     * **A reveal nobody used is folded by the next one** (`openedByReveal` in `auto-reveal.ts`).
+     *
+     * Opening one mail unfolds an account, a mailbox and thousands of messages; switching away used to
+     * leave all of it standing. The folder here is shut, a tab switch opens it, and the next switch
+     * shuts it again — unless the tree was touched in between, which is the user saying they are using
+     * what they were shown.
+     */
+    test("folds what a reveal opened when the user moves on without touching it", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const top = `Fold top ${stamp}`;
+        const folder = `Fold folder ${stamp}`;
+        const buried = `Fold buried ${stamp}`;
+        await seed("document", top);
+        const folderId = await createContainer(admin, fixtureParent, "directory", folder);
+        await createContainer(admin, folderId, "document", buried);
+
+        await signIn(page);
+        await openFixtures(page, top);
+
+        await row(page, folder).getByRole("button").first().click();
+        await row(page, buried).dblclick();
+        await row(page, top).dblclick();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+        await row(page, folder).getByRole("button").first().click();
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "false");
+
+        // Revealed, then left alone: the next tab takes it back.
+        await tab(page, buried).click();
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "true");
+        await tab(page, top).click();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "true");
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "false");
+
+        // Revealed, then used: a click in the tree keeps it open past the next switch.
+        await tab(page, buried).click();
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "true");
+        await row(page, buried).click();
+        await tab(page, top).click();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "true");
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "true");
+    });
+
+    /**
+     * **Opening a filter pill puts the caret in its field** (`data-autofocus`, `FilterBadge`), and the
+     * type list is searched rather than scrolled. The Inside picker used to open with focus on its first
+     * path crumb, a button, so typing straight after the click went nowhere.
+     */
+    test("filter pills take the caret, and the type list narrows as you type", async ({ page }) => {
+        await resetLayout(admin);
+        const top = `Pill top ${Date.now()}`;
+        await seed("document", top);
+        await signIn(page);
+        await openFixtures(page, top);
+        // A tab first: an empty workspace has no tab strip, and so no new-tab button.
+        await row(page, top).dblclick();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "true");
+
+        await page.getByTestId("layout-tab-new").click();
+        const filters = page.getByTestId("start-page").getByTestId("search-filters");
+
+        await filters.getByTestId("filter-type").click();
+        const typeBox = page.getByTestId("search-type-input");
+        await expect(typeBox).toBeFocused();
+        await page.keyboard.type("excali");
+        await expect(page.getByTestId("search-type-excalidraw")).toBeVisible();
+        await expect(page.getByTestId("search-type-document")).toBeHidden();
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("search-type-excalidraw")).toHaveAttribute("aria-pressed", "true");
+        await page.keyboard.press("Escape");
+        await expect(filters.getByTestId("filter-type")).toHaveAttribute("data-active", "true");
+
+        await filters.getByTestId("filter-inside").click();
+        const pickerBox = page.getByTestId("picker-input");
+        await expect(pickerBox).toBeFocused();
+        await page.keyboard.type("Tests");
+        await expect(pickerBox).toHaveValue("Tests");
+    });
+
+    /**
      * **The sidebar follows every door, not only the tab strip** (`components/sidebar/auto-reveal.ts`).
      *
      * The test above switches tabs, which is the one way in that never went through `openContainer` —

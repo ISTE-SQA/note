@@ -51,6 +51,20 @@ const pill = computed(() =>
     )
 );
 
+/**
+ * **The caret goes where the menu says, not to its first button.** reka focuses the first focusable
+ * element on open, and in a menu that leads with something clickable — the Inside picker's path crumbs
+ * — that is a button, so typing after opening the pill went nowhere. A menu marks its field with
+ * `data-autofocus` and that is what takes the caret; a menu with none keeps reka's default.
+ */
+function focusMarkedField(event: Event): void {
+    const field = (event.target as HTMLElement | null)?.querySelector<HTMLElement>("[data-autofocus]");
+    if (field) {
+        event.preventDefault();
+        field.focus();
+    }
+}
+
 /** Rounded on both ends until the ✕ joins it, and then only on the left. */
 const triggerShape = computed(() => (active.value ? "min-w-0 rounded-l-full border-r-0" : "rounded-full"));
 </script>
@@ -78,7 +92,7 @@ const triggerShape = computed(() => (active.value ? "min-w-0 rounded-l-full bord
                     <ChevronDown class="size-3 shrink-0 opacity-60" />
                 </button>
             </PopoverTrigger>
-            <PopoverContent align="start" :class="menuClass">
+            <PopoverContent align="start" :class="menuClass" @open-auto-focus="focusMarkedField">
                 <slot />
             </PopoverContent>
         </Popover>

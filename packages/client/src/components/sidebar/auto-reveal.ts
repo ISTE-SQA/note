@@ -1,4 +1,11 @@
-import { containersById, ensureContainer, loadAncestors, reveal, selectedContainerId } from "@/state/containers";
+import {
+    containersById,
+    ensureContainer,
+    expanded,
+    loadAncestors,
+    reveal,
+    selectedContainerId
+} from "@/state/containers";
 import { activeContainerId } from "@/state/layout";
 import { nextTick, watch } from "vue";
 import { ROW_HEIGHT, type FlatRow } from "./flatten";
@@ -56,13 +63,72 @@ export function useAutoReveal(
      */
     let pass = 0;
 
+    /**
+     * The rows the last reveal opened that were shut before it — and that nobody has touched since.
+     *
+     * **A reveal the user did not use is taken back by the next one.** Opening one mail unfolds the
+     * account, the mailbox and a level of several thousand messages; switching to another tab used to
+     * leave all of that standing, and the only way to fold it was to scroll up and find the chevrons.
+     * So each reveal remembers exactly which rows it opened, and the next reveal — or a tab with nothing
+     * in the tree behind it — shuts them again before it opens its own. Rows that were already open are
+     * never in here: the tree only ever takes back what it did itself.
+     *
+     * **Any interaction with the tree keeps them.** A click, a key, a drag into it: the user has started
+     * using the place they were shown, and folding it under them would be the tree changing its mind.
+     * That is checked by listening on the sidebar rather than by comparing states, because "the user
+     * opened this row" and "the reveal opened this row" leave the same entry in `expanded`.
+     */
+    let openedByReveal: string[] = [];
+
+    function foldTheLastReveal(): void {
+        for (const key of openedByReveal) {
+            expanded.delete(key);
+        }
+        openedByReveal = [];
+    }
+
+    function keepTheLastReveal(event: Event): void {
+        // Shortcuts are not using the tree. Focus stays on a row after it is clicked, so switching tabs
+        // from the keyboard lands its keydown here — and would keep every reveal it sets off.
+        if (event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey || event.altKey)) {
+            return;
+        }
+        openedByReveal = [];
+    }
+
+    // Capture, so a row that stops the event for its own reasons still counts as having been used.
+    const interactions = ["pointerdown", "keydown", "dragenter"] as const;
+    watch(
+        tree,
+        (element, _before, onCleanup) => {
+            if (!element) {
+                return;
+            }
+            for (const type of interactions) {
+                element.addEventListener(type, keepTheLastReveal, true);
+            }
+            onCleanup(() => {
+                for (const type of interactions) {
+                    element.removeEventListener(type, keepTheLastReveal, true);
+                }
+            });
+        },
+        { immediate: true }
+    );
+
     watch(activeContainerId, (id) => void follow(id), { immediate: true });
 
     async function follow(id: string | undefined): Promise<void> {
         const token = ++pass;
         // A blank tab, the start page, the agent: nothing in the tree corresponds, so the tree keeps
-        // showing where the user was. Clearing the selection would lose it for no gain.
-        if (!id || standingOnALinkTo(id)) {
+        // showing where the user was. Clearing the selection would lose it for no gain — but the
+        // levels unfolded to get there go back, as they would for any other tab.
+        if (!id) {
+            foldTheLastReveal();
+            return;
+        }
+        // The user clicked the link in the tree, which has already kept whatever was open.
+        if (standingOnALinkTo(id)) {
             return;
         }
         try {
@@ -73,12 +139,21 @@ export function useAutoReveal(
             await loadAncestors(id);
         } catch {
             // Deleted, or somebody else's. The tab shows that itself; the tree just stays put.
+            if (token === pass) {
+                foldTheLastReveal();
+            }
             return;
         }
         if (token !== pass) {
             return;
         }
+        // Folded and reopened in the same tick, so a level both reveals need — the mailbox, when the
+        // user goes from one mail to the next — is never drawn shut in between, and is remembered as
+        // this reveal's to take back.
+        foldTheLastReveal();
+        const openBefore = new Set(expanded);
         reveal(id);
+        openedByReveal = [...expanded].filter((key) => !openBefore.has(key));
         await bringIntoView(id, token);
     }
 

@@ -14466,3 +14466,30 @@ had always been one step from failing took the step.
 Everything else is green: build, lint, format, every unit suite (server 643, and 1766 across
 client, ui, plugins, desktop, protocol and container-model) and `test:offline` at 23 of 23. The
 browser e2e suite was not run.
+
+## 2026-09-15 — RocketChat: a sent picture, the message box, and where an export is made
+
+Three reports from one screenshot of a chat, worked in a worktree and cherry-picked.
+
+- **The message box stopped at 12rem** (`f2082e3d5`). That is the editor's composer default, right
+  for a mail reply and a slot under a chat. The conversation now measures itself and hands both
+  composers `--note-composer-max` as half its height. **Not looked at in a browser.**
+- **A picture just sent read "This is not shared with you"** (`ef3319b27`). Pasted into the draft, it
+  was a `file` under the draft; sending exported it, which left an `export` reference on the file; the
+  draft was deleted; the chat reader draws an attachment as the container it was exported from, the
+  guard lets an owner read the trash, and so it drew a deleted container. The same bytes uploaded from
+  RocketChat are the same blob and went the same way once mirrored. `BlobService.exportedFrom` now
+  skips a source in the trash and one holding the bytes as its own content. Both rules have an
+  integration test, and each fails alone with its rule removed. The two broken attachments in the dev
+  database trace to nothing now.
+- **Sending an image rendered it in Chromium** (`809600081`, ADR 0171). Every export ran on the export
+  page in the render service, including a file's own bytes and an event's iCalendar. A container type
+  now declares the exports it makes without a browser: `file` answers with its stored blob at once,
+  `calendar-event` and `literature` are written by their services (`container.export`). Everything
+  else, and any service that does not answer, still renders; `toExportBytes` stays as that fallback.
+  Verified against the running stack as `e2e-w1`: a PNG file exported `done` in the same request with
+  its own blob id, an event's `.ics` arrived in 264 ms with `METHOD:PUBLISH`.
+
+Open: HyLiMo's SVG still needs Chromium. A service-written event's `DESCRIPTION` comes from the notes'
+text projection, not the document's markdown, and whether the calendar service may read the notes at
+all was not exercised by the probe (the probe event had none). The browser e2e suite was not run.

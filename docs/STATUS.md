@@ -2,6 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-15 (last), cluster6 on `v1.0.6`, and desktop 1.0.10 published.**
+
+`v1.0.6` is `2abb2fd4` (the server image's revision label) — every 2026-09-15 entry below. The tag and
+images already existed; this checkout's two unpushed commits (the v1.0.5 status entry and
+`desktop: 1.0.9`) were merged with `origin/main` first, the only conflict being this file. Applied by
+digest (`image_tag = "v1.0.6"` in `terraform.tfvars`): 12 Deployments rolled, the five Jobs ran as
+`*-v1-0-6` and completed, nothing destroyed, no gateway/certificate/route/namespace/StatefulSet/Postgres
+change in the plan. The render Deployment now carries `RENDER_SHELL_ORIGIN` (ADR 0161). `/api/health`
+answers 200 through the name. **Not verified:** that migrations `0001`–`0003` actually reached the
+database — the job printed `Migrations applied.`, which is also what it prints when it skips (§5 of
+CLAUDE.md), and a `psql` read was not permitted this session. `/api/storage` answering is the cheap check.
+
+**Desktop win-x64 1.0.10**, not 1.0.9: the published 1.0.9 was built from `v1.0.5`, and `origin/main`'s
+own `desktop: 1.0.9` bump (several windows, tray, storage breakdown) had never been published, so only
+a higher version reaches installed apps. Built with `--server https://note.cluster6.internal`; the dry
+run picked exactly `Note Setup 1.0.10.exe`; the feed says `version: 1.0.10` with `sha512` and size
+equal to the build; the installer downloaded through the name is byte-identical (130,830,669 bytes).
+The feed and download need a signed-in caller. The `releases:write` token was minted for a day and
+revoked (204).
+
 **2026-09-15, a notification comes from a workflow and is muted per workflow** (ADR 0167).
 
 - **Why:** the per-plugin switches in Settings → Notifications matched nothing. The runner emitted

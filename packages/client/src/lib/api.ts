@@ -39,6 +39,7 @@ import type {
     MoveContainerRequest,
     NotificationListResponse,
     NotificationMute,
+    NotificationSource,
     Passkey,
     PasskeyChallenge,
     PasskeySupport,
@@ -969,6 +970,11 @@ export class ApiClient {
     /** Empties the centre. Answers the new badge, which is always 0. */
     async clearNotifications(): Promise<{ unreadCount: number }> {
         return this.request<{ unreadCount: number }>("/api/notifications", { method: "DELETE" });
+    }
+
+    /** The workflows this account can read — everything that could notify it (ADR 0167). */
+    async notificationSources(): Promise<NotificationSource[]> {
+        return this.request<NotificationSource[]>("/api/notifications/sources");
     }
 
     async listNotificationMutes(): Promise<NotificationMute[]> {

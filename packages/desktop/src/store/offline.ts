@@ -349,6 +349,8 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     notificationMutes: "copy",
     notificationDelete: needsServer,
     notificationMutesSet: needsServer,
+    // Only the settings dialog asks, and without an answer it still lists what has notified or is muted.
+    notificationSources: needsServer,
     notificationReadCreate: needsServer,
     notificationsClear: needsServer,
 

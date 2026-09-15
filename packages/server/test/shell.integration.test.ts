@@ -446,6 +446,47 @@ describe("the notification centre", () => {
         });
     });
 
+    /**
+     * What the settings dialog lists. It was a filter-only search for a day, and on an instance where
+     * other accounts own hundreds of newer workflows that scan gave up before it reached this one's.
+     * Answered from the person's own trees, so a stranger's list is untouched by the member's workflow.
+     */
+    it("lists the workflows a person can read as their sources, and nobody else's", async () => {
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(member.token),
+            payload: { type: "workflow", parentId: rootId, title: `${prefix} tells me things` }
+        });
+        expect(created.statusCode).toBe(201);
+        const workflowId = created.json().id as string;
+
+        const mine = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications/sources",
+            headers: auth(member.token)
+        });
+        expect(mine.statusCode).toBe(200);
+        expect(mine.json()).toContainEqual({ workflowId, title: `${prefix} tells me things` });
+
+        const theirs = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications/sources",
+            headers: auth(stranger.token)
+        });
+        expect(theirs.statusCode).toBe(200);
+        expect(theirs.json().map((source: { workflowId: string }) => source.workflowId)).not.toContain(workflowId);
+
+        // In the trash it is not a source any more.
+        await db.execute(sql`update container set deleted_at = now() where id = ${workflowId}`);
+        const trashed = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications/sources",
+            headers: auth(member.token)
+        });
+        expect(trashed.json().map((source: { workflowId: string }) => source.workflowId)).not.toContain(workflowId);
+    });
+
     it("dismisses one and keeps the badge in step", async () => {
         await emit(member.id, { title: "Dismiss me" });
         const listed = await inbox(member.token);

@@ -7,6 +7,7 @@ import {
     notificationMuteSchema,
     notificationMutesSchema,
     notificationReadRequestSchema,
+    notificationSourceSchema,
     viewGroupCreateRequestSchema,
     viewGroupReorderRequestSchema,
     viewGroupSchema,
@@ -151,6 +152,19 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
             }
         },
         async (request) => app.notifications.mutes(request.principal!.userId)
+    );
+
+    /** The workflows this person can read, which are everything that could notify them (ADR 0167). */
+    routes.get(
+        "/api/notifications/sources",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["shell"],
+                response: { 200: z.array(notificationSourceSchema), 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.notifications.sources(request.principal!.userId)
     );
 
     routes.put(

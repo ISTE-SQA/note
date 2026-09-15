@@ -169,6 +169,7 @@ export const routes = {
     notificationMutes: { method: "GET", pattern: "/api/notifications/mutes", actor: "user" },
     notificationMutesSet: { method: "PUT", pattern: "/api/notifications/mutes", actor: "user" },
     notificationReadCreate: { method: "POST", pattern: "/api/notifications/read", actor: "user" },
+    notificationSources: { method: "GET", pattern: "/api/notifications/sources", actor: "user" },
     notifications: { method: "GET", pattern: "/api/notifications", actor: "user" },
     notificationsClear: { method: "DELETE", pattern: "/api/notifications", actor: "user" },
     pluginAssets: { method: "GET", pattern: "/api/plugins/:id/assets/*", actor: "public" },

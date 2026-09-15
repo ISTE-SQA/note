@@ -12,8 +12,9 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 - **Removed:** `POST /api/notifications`, `notificationEmitRequestSchema`, the `notificationCreate`
   catalogue/offline entries, `client.notify` in the plugin SDK, and the emit path's dedupe/actions.
   Columns stay, unwritten.
-- **Settings** lists workflows (search by type, plus any that notified or are muted) with a switch
-  each. **Migration `0003`** deletes mute rows that are not a workflow's; old notifications keep `shell`.
+- **Settings** lists every workflow the person can read (`GET /api/notifications/sources`, from their
+  own and shared trees — not search, whose instance-wide scan stopped at 1 of admin's 8 on the dev
+  instance because e2e accounts own ~900 newer workflows), plus any that notified or are muted. **Migration `0003`** deletes mute rows that are not a workflow's; old notifications keep `shell`.
 - **e2e:** `fixtures.ts` `notifyingWorkflow` writes a trigger→notify graph over the sync socket and
   `runWorkflow` starts it. The two notification tests in `shell.spec.ts` use it, and the first now
   mutes the workflow from the settings dialog.

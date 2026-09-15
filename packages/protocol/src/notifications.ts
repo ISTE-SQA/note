@@ -131,11 +131,21 @@ export const notificationMutesSchema = z.object({
     mutes: z.array(notificationMuteSchema).max(200)
 });
 
+/**
+ * A workflow that can put something in this person's centre: one they can read (ADR 0167). What the
+ * settings dialog lists a mute switch for.
+ */
+export const notificationSourceSchema = z.object({
+    workflowId: idSchema,
+    title: z.string()
+});
+
 export type Notification = z.infer<typeof notificationSchema>;
 export type NotificationAction = z.infer<typeof notificationActionSchema>;
 export type NotificationListQuery = z.infer<typeof notificationListQuerySchema>;
 export type NotificationListResponse = z.infer<typeof notificationListResponseSchema>;
 export type NotificationMute = z.infer<typeof notificationMuteSchema>;
+export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
 // --- the `notify` channel ---------------------------------------------------------------------------
 

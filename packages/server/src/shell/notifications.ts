@@ -3,13 +3,14 @@ import {
     type Notification,
     type NotificationListQuery,
     type NotificationListResponse,
-    type NotificationMute
+    type NotificationMute,
+    type NotificationSource
 } from "@note/protocol";
 import { and, count, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { AclService } from "../containers/acl.js";
 import type { Database } from "../db/index.js";
-import { notificationMutes, notifications, type NotificationRow } from "../db/schema.js";
+import { containers, notificationMutes, notifications, type NotificationRow } from "../db/schema.js";
 import { internal, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 
@@ -199,6 +200,60 @@ export class NotificationService {
     }
 
     // --- mutes ---------------------------------------------------------------------------------------
+
+    /**
+     * Every live workflow this person can read — the sources the settings dialog offers a switch for.
+     *
+     * Not search, which is what it was for a day: a filter-only search walks the whole instance's
+     * workflows newest first and applies the ACL batch by batch, for four batches. On the development
+     * instance the e2e accounts own 900 workflows newer than anybody's real ones, so the scan gave up
+     * before it reached them and the dialog listed one workflow out of eight.
+     *
+     * So it is asked from this person's end instead: the trees they own or were given
+     * (`resolveRoots`), plus the trees anything else shared with them sits in, then the workflows in
+     * those trees through the one guard. The cost tracks what this account can see, not the instance.
+     */
+    async sources(userId: string): Promise<NotificationSource[]> {
+        const rootIds = new Set((await this.acl.resolveRoots(userId)).keys());
+        const shared = await this.acl.sharedWithUser(userId);
+        if (shared.length > 0) {
+            const sharedRoots = await this.db
+                .selectDistinct({ rootId: containers.rootId })
+                .from(containers)
+                .where(
+                    inArray(
+                        containers.id,
+                        shared.map((entry) => entry.containerId)
+                    )
+                );
+            for (const row of sharedRoots) {
+                rootIds.add(row.rootId);
+            }
+        }
+        if (rootIds.size === 0) {
+            return [];
+        }
+
+        const rows = await this.db
+            .select({ id: containers.id, title: containers.title })
+            .from(containers)
+            .where(
+                and(
+                    eq(containers.type, "workflow"),
+                    isNull(containers.deletedAt),
+                    inArray(containers.rootId, [...rootIds])
+                )
+            );
+        // A tree somebody shared one folder of is otherwise theirs, so the guard decides row by row.
+        const readable = await this.acl.filterReadable(
+            userId,
+            rows.map((row) => row.id)
+        );
+        return rows
+            .filter((row) => readable.has(row.id))
+            .map((row) => ({ workflowId: row.id, title: row.title }))
+            .sort((a, b) => a.title.localeCompare(b.title));
+    }
 
     async mutes(userId: string): Promise<NotificationMute[]> {
         const rows = await this.db

@@ -23,9 +23,10 @@ import { computed, onMounted, ref } from "vue";
  *
  * Muting drops what the workflow sends; the run still happens and still shows the step as done.
  *
- * The workflows offered are the ones this account can find by type, plus any that have already sent
- * something or are already muted — the second list is what keeps a mute on a workflow the search no
- * longer finds (moved out of reach, unshared) removable rather than invisible.
+ * The workflows offered are every one this account can read (`GET /api/notifications/sources` — not
+ * search, whose instance-wide scan gave up before it reached them), plus any that have already sent
+ * something or are already muted: the second list is what keeps a mute on a workflow that has since
+ * gone out of reach (deleted, unshared) removable rather than invisible.
  */
 const saving = ref(false);
 const found = ref(new Map<string, string>());
@@ -37,8 +38,8 @@ onMounted(async () => {
     void ensureMutesLoaded();
     void ensureNotificationsLoaded();
     try {
-        const result = await api.search({ q: "", type: "workflow", limit: 50 });
-        found.value = new Map(result.hits.map((hit) => [hit.containerId, hit.title]));
+        const sources = await api.notificationSources();
+        found.value = new Map(sources.map((source) => [source.workflowId, source.title]));
     } catch (error) {
         logger.warn("could not list workflows for the notification settings", error);
     } finally {
@@ -46,7 +47,7 @@ onMounted(async () => {
     }
 });
 
-/** Workflow ids named by a mute or a received notification but not by the search. */
+/** Workflow ids named by a mute or a received notification but not among the readable workflows. */
 const mentioned = computed(() => {
     const ids = new Set<string>();
     for (const source of [...mutes.value.map((mute) => mute.source), ...notifications.value.map((n) => n.source)]) {

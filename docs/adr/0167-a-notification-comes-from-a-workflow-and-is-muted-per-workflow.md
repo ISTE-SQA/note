@@ -53,3 +53,17 @@ them that they cannot edit — could not be expressed.
   own path, since `workflow` is a platform type with no service write) and starts a run.
 - `appearance.ts` still picks the default glyph by `kind`, because rows from before this ADR say
   `shell` while their kind already said `workflow.notify`.
+
+## Amendment, same day: the list is not a search
+
+Item 4 first listed workflows with `GET /api/search?type=workflow`. On the development instance that
+showed one of the account's eight workflows. A filter-only search walks every workflow on the instance
+newest first and applies the ACL per batch, for four batches, and the e2e accounts own 925 workflows
+newer than the account's samples, so the scan gave up before reaching them.
+
+`GET /api/notifications/sources` replaces it. It collects the trees the person owns or was granted,
+plus the trees holding anything else shared with them, then the live workflows in those trees through
+`filterReadable`. Its cost follows what one account can see. The fallback for workflows that have
+notified or are muted stays.
+
+Search has the same limit for any rare type on a busy instance. That is not fixed here.

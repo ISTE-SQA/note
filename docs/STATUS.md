@@ -2,7 +2,50 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-15 (latest), a desktop window draws the tree from its copy first** (ADR 0172). Asked for:
+**2026-09-15 (latest), cluster6 on `v1.0.8`, and desktop 1.0.11 published.**
+
+`v1.0.8` is `61ee1d98` (the server image's revision label), which is this checkout's `HEAD` — so every
+2026-09-15 entry below, up to and including ADR 0172, is now deployed. The tag and its twelve images
+already existed; the registry holds `v1.0.6` and `v1.0.8` and nothing else. Applied by digest
+(`image_tag = "v1.0.8"` in `terraform.tfvars`): 12 Deployments rolled, the five Jobs ran as
+`*-v1-0-8` and completed, nothing destroyed, no gateway/certificate/route/namespace/StatefulSet/Postgres
+change in the plan. `/api/health` answers 200 through the name and `plugins-sync` adopted 3 rebuilt
+plugins. **Not verified:** that the migrations reached the database — the job printed
+`Migrations applied.`, which is also what it prints when it skips (§5 of CLAUDE.md).
+
+**Two things the apply needed that this box did not have**, and both fail by naming something else.
+`kube_context` in `terraform.tfvars` was `cluster6`, which is the _cluster's_ name — the context is
+`cluster6-context`, and both providers refuse with `context "cluster6" does not exist` before any
+diff is shown. And `scripts/image-digests.sh` needs `jq`, which was not installed; it is now in
+`C:\Users\nikla\bin`. There is no `tofu` on this machine either — the directory is initialised with
+HashiCorp `terraform` (v1.12.0), which is what applied.
+
+**Desktop win-x64 1.0.11**, because `v1.0.8` changes the main process (`main.ts`, `origin.ts`,
+`sync/gateway.ts`) and the published 1.0.10 reaches none of it. `nativeContract` is unchanged at 5.
+Built with `--server https://note.cluster6.internal`; the dry run picked exactly
+`Note Setup 1.0.11.exe`; the feed says `version: 1.0.11` with `sha512` and size equal to the build,
+and the installer downloaded through the name is byte-identical (130,869,807 bytes). The
+`releases:write` tokens were minted for a day and revoked (204).
+
+**The first build of 1.0.11 failed, and would have failed on any machine** — the pipeline included.
+`packages/desktop/scripts/verify-package.mjs` finds imports with a regex whose clause between the
+keyword and `from` was `[^;]*?`, so `z.discriminatedUnion("from", [` in `@note/protocol` (added by
+`80960008`, which is _in_ `v1.0.8`) matched as a re-export: it ran from the `export` through the
+string literal and captured the text up to the apostrophe in `blob's` as a package name. The
+installer had been built and signed by then, and was rejected for a hole that does not exist. Fixed
+in `b9853e9d` by forbidding a quote in that clause (`[^;"']*?`). Nothing imports this script — it
+runs only from `package.mjs` inside the Docker build — so no test covers it, and no unit test could
+have: the input is a packaged asar, not a source tree.
+
+**Not run:** `test:e2e`. `npm run check` does not reach the tests on this box — `deps:audit` fails
+because the npm here is 10.9.2 and `min-release-age` needs 11.10.0, which is exactly the failure that
+script exists to make loud, so the cooldown is not in force locally. It **is** in force where a
+release is built: the build image runs npm 11.12.1. `npm test` run directly is 17 failures, 16 of
+them proven pre-existing by re-running with the fix stashed — `shell-source` (`EISDIR` reading a
+directory), `vpn` (`spawn EFTYPE`) and `system-ca` (`tls.setDefaultCACertificates` missing on Node
+22.16.0). All Windows/Node environment rather than the tree.
+
+**2026-09-15, a desktop window draws the tree from its copy first** (ADR 0172). Asked for:
 with a slow connection a connected desktop app waited for the server on every folder, holding every
 row on disk.
 

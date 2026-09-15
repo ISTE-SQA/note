@@ -317,21 +317,26 @@ ENV NODE_ENV=production
 
 COPY --from=render-deps /app/node_modules ./node_modules
 COPY package.json ./
+
+# Out of $HOME and into a path of its own, because the process that installs the browser is root and
+# the process that launches it is not. Playwright's own image uses this location for the same reason.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# Before the `COPY --from=build` lines, not after them. A cached RUN's key covers everything above it
+# in the stage, and `build` changes on every release, so below those lines this — the largest layer in
+# the file, Chromium and its apt packages — was rebuilt and pushed to the layer cache on every tag
+# although it depends on nothing but the lockfile.
+RUN npx playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* /root/.npm \
+    && useradd --create-home --user-group pwuser \
+    && chown -R pwuser:pwuser /ms-playwright
+
 COPY --from=build /app/packages/protocol/package.json       packages/protocol/
 COPY --from=build /app/packages/protocol/dist               packages/protocol/dist/
 COPY --from=build /app/packages/editor-model/package.json   packages/editor-model/
 COPY --from=build /app/packages/editor-model/dist           packages/editor-model/dist/
 COPY --from=build /app/packages/render-service/package.json packages/render-service/
 COPY --from=build /app/packages/render-service/dist         packages/render-service/dist/
-
-# Out of $HOME and into a path of its own, because the process that installs the browser is root and
-# the process that launches it is not. Playwright's own image uses this location for the same reason.
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-
-RUN npx playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/* /root/.npm \
-    && useradd --create-home --user-group pwuser \
-    && chown -R pwuser:pwuser /ms-playwright
 
 USER pwuser
 CMD ["node", "packages/render-service/dist/index.js"]

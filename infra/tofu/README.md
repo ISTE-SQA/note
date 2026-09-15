@@ -222,15 +222,17 @@ date, keeps the two newest and deletes the rest — then lists again and prints 
 there. By date rather than by version, so it needs to know nothing about the tag convention;
 `latest` is an alias and is never counted or deleted. It uses per-tag deletes rather than GitLab's
 bulk `keep_n` endpoint, which is asynchronous and rate-limited to one call per repository per hour
-and so can be neither verified nor re-run. The `ci-cache` repository is the exception — its tags are
-content hashes nobody chooses and keeping "the two latest" would mean a cold cache every release, so
-it is pruned by age with the one bulk call.
+and so can be neither verified nor re-run. The `ci-cache` repository is cut differently, to exactly
+the layers the release used: its tags are content hashes that say nothing about which step they
+belong to, so every kaniko job hands the cleanup job the keys it used (as `cache-keys/` artifacts)
+and every other cache tag is deleted. If no keys arrive the job fails rather than emptying the cache.
 
 **It needs a token the job token cannot replace.** Deleting a registry tag wants `api` scope and
-Maintainer: a project (or group) access token, in a **masked and protected** CI/CD variable named
-`REGISTRY_CLEANUP_TOKEN`. Protected matters — this pipeline only ever runs on tags, and an
-unprotected variable is not exposed to a protected tag's pipeline. Without it the cleanup job fails
-loudly rather than leaving the registry to grow by 1.2 GB a release in silence.
+Maintainer: a project (or group) access token, in a **masked** CI/CD variable named
+`REGISTRY_CLEANUP_TOKEN`. Mark it protected only if the release tags are protected tags — a protected
+variable reaches protected refs alone, so on a project without a protected-tag rule it never reaches
+this pipeline. Without it the cleanup job fails loudly rather than leaving the registry to grow by
+1.2 GB a release in silence.
 
 **What it does not do is run the tests.** The gate is run before the tag is cut; a whole-workspace
 `npm test` is OOM-killed on the machines this is developed on, and re-running it here would make

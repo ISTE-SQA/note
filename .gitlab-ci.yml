@@ -121,11 +121,10 @@ variables:
   # repository inside this project's registry like any other, which is why the cleanup job below has
   # to know to leave it alone.
   CACHE_REPO: $CI_REGISTRY_IMAGE/ci-cache
-  # The same thirty days said twice, because kaniko wants a Go duration and GitLab's API wants its
-  # own spelling. The first stops a build reusing a stale layer; the second is what the cleanup job
-  # deletes by.
+  # How old a cached layer may be before kaniko rebuilds it anyway. It no longer decides what is
+  # deleted — the cleanup job keeps exactly the layers the latest release used — so this only bounds
+  # how long a layer every release hits (`npm ci`, Chromium) goes without being built afresh.
   CACHE_TTL: 720h
-  CACHE_PRUNE_AGE: 30d
 
   # How many releases stay in the registry. Two: the one deployed and the one to roll back to.
   KEEP_RELEASES: "2"
@@ -140,9 +139,31 @@ variables:
     name: $KANIKO_IMAGE
     entrypoint: [""]
   before_script:
-    - mkdir -p /kaniko/.docker
+    - mkdir -p /kaniko/.docker "$CI_PROJECT_DIR/cache-keys"
     - |
       echo "{\"auths\":{\"$CI_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+    - |
+      # Runs kaniko and writes down every layer-cache key it used, for the cleanup job: whatever no job
+      # of this release names is deleted there. kaniko logs a key in one of two lines — `Checking for
+      # cached layer <repo>:<key>...` while it is still finding hits, `Pushing layer <repo>:<key> to
+      # cache now` for each step from the first miss on, which it no longer checks — and the tag in
+      # the cache repository *is* the key, so matching both covers every step exactly once.
+      #
+      # The log goes under the project directory because the debug image has no /tmp, and `pipefail`
+      # is what keeps a failed build from being reported as tee's success. Finding no key fails the
+      # job too: every target here runs cached steps, so none means the capture is broken, and a job
+      # that handed over nothing would have its layers deleted by the cleanup as unused.
+      kaniko_build() {
+        set -o pipefail
+        mkdir -p "$CI_PROJECT_DIR/cache-keys" || return 1
+        /kaniko/executor "$@" 2>&1 | tee "$CI_PROJECT_DIR/kaniko.log" || return 1
+        grep -oE "$CACHE_REPO:[0-9a-f]{64}" "$CI_PROJECT_DIR/kaniko.log" | grep -oE "[0-9a-f]{64}$" | sort -u \
+          > "$CI_PROJECT_DIR/cache-keys/$CI_JOB_ID" || { echo "no layer-cache keys in the kaniko log" >&2; return 1; }
+        echo "layer cache: $(wc -l < "$CI_PROJECT_DIR/cache-keys/$CI_JOB_ID") keys used"
+      }
+  artifacts:
+    paths: [cache-keys/]
+    expire_in: 1 week
   variables:
     # `redo` re-stats the filesystem after each command instead of hashing every file in it. On a
     # tree with 60,000 files under node_modules that is the difference between a build and a build
@@ -170,7 +191,7 @@ warm-cache:
   extends: .kaniko
   stage: prepare
   script:
-    - /kaniko/executor $KANIKO_ARGS --target build --no-push
+    - kaniko_build $KANIKO_ARGS --target build --no-push
 
 # ---------------------------------------------------------------------------------------------
 # build — the four platform images, then the eight plugin backends.
@@ -188,7 +209,7 @@ build:
       # The stage name and the image name are the same for these four.
       - TARGET: [server, client, plugin-origin, render]
   script:
-    - /kaniko/executor $KANIKO_ARGS
+    - kaniko_build $KANIKO_ARGS
       --target "$TARGET"
       --destination "$CI_REGISTRY_IMAGE/$TARGET:$CI_COMMIT_TAG"
       --destination "$CI_REGISTRY_IMAGE/$TARGET:latest"
@@ -205,7 +226,7 @@ build-plugin-service:
     matrix:
       - PLUGIN: *plugin_services
   script:
-    - /kaniko/executor $KANIKO_ARGS
+    - kaniko_build $KANIKO_ARGS
       --target plugin-service
       --build-arg PLUGIN="$PLUGIN"
       --label note.plugin="dev.note.$PLUGIN"
@@ -290,15 +311,19 @@ verify-plugin-service:
 # Per-tag deletes rather than the bulk `keep_n` endpoint, for the image repositories: the bulk one
 # is asynchronous and rate-limited to one request per repository per hour, so it can be neither
 # verified nor re-run. This lists what is there, deletes by name, and lists again — what the job
-# prints at the end is what the registry actually holds. The cache repository is the exception and
-# does use the bulk endpoint, because its tags are content hashes nobody chooses and there can be
-# hundreds of them.
+# prints at the end is what the registry actually holds.
+#
+# The layer cache is cut differently: to exactly the layers this release used. Its tags are content
+# hashes that say nothing about which step they belong to, so neither a count nor an age can tell a
+# live layer from a dead one — but every kaniko job above leaves the keys it used in `cache-keys/`,
+# and this job, which only runs once all of them succeeded, deletes every cache tag not named there.
+# One entry per step survives, the eight plugin installs included, and nothing else.
 #
 # **The job token cannot do this.** Deleting a registry tag needs a token with the `api` scope and
 # Maintainer on the project: a project access token, or a group one if several projects share it.
-# Put it in a masked, protected CI/CD variable named REGISTRY_CLEANUP_TOKEN — protected, because
-# this pipeline only ever runs on tags, and an unprotected variable is not exposed to a protected
-# tag's pipeline.
+# Put it in a masked CI/CD variable named REGISTRY_CLEANUP_TOKEN. Mark it protected only if the
+# release tags are protected tags: a protected variable is exposed to protected refs alone, so on a
+# project with no protected-tag rule it never reaches this pipeline.
 # ---------------------------------------------------------------------------------------------
 cleanup-registry:
   stage: cleanup
@@ -307,12 +332,22 @@ cleanup-registry:
     - apk add --no-cache curl jq
   script:
     - |
-      set -eu
+      set -euo pipefail
 
       if [ -z "${REGISTRY_CLEANUP_TOKEN:-}" ]; then
         echo "REGISTRY_CLEANUP_TOKEN is not set." >&2
-        echo "It needs the 'api' scope and Maintainer, and must be protected — this pipeline only" >&2
-        echo "runs on tags. Without it every release stays in the registry for ever." >&2
+        echo "It needs the 'api' scope and Maintainer. If it is marked protected, the release tags must" >&2
+        echo "be protected too, or it never reaches this pipeline. Without it every release stays in the" >&2
+        echo "registry for ever." >&2
+        exit 1
+      fi
+
+      # The layer-cache keys every build job of this release used. None at all means the capture is
+      # broken — a kaniko upgrade that rewords its log, say — and deleting against an empty list would
+      # empty the cache, so that is a failure rather than a clean-up.
+      cat cache-keys/* 2>/dev/null | sort -u > /tmp/used-keys || true
+      if [ ! -s /tmp/used-keys ]; then
+        echo "No layer-cache keys were handed over in cache-keys/; refusing to touch the cache." >&2
         exit 1
       fi
 
@@ -323,14 +358,25 @@ cleanup-registry:
       test -s /tmp/repos
 
       while read -r id path; do
-        # The layer cache. Its tags are content hashes — keeping "the two latest" would mean a cold
-        # cache on every release — so it is pruned by age instead, with the one bulk call.
+        # The layer cache: keep what this release used, delete the rest. It can hold hundreds of
+        # tags, so the listing is paged — a single page would leave the oldest ones there for ever.
         case "$path" in
           */ci-cache)
-            echo "== $path (cache): dropping entries older than $CACHE_PRUNE_AGE"
-            api -G -X DELETE "$base/$id/tags" \
-              --data-urlencode "name_regex_delete=.*" \
-              --data-urlencode "older_than=$CACHE_PRUNE_AGE" > /dev/null
+            echo "== $path (cache): keeping the $(wc -l < /tmp/used-keys) layers this release used"
+            : > /tmp/cache-tags
+            page=1
+            while :; do
+              api "$base/$id/tags?per_page=100&page=$page" | jq -r ".[].name" > /tmp/page
+              [ -s /tmp/page ] || break
+              cat /tmp/page >> /tmp/cache-tags
+              page=$((page + 1))
+            done
+            grep -vxF -f /tmp/used-keys /tmp/cache-tags > /tmp/drop || true
+            echo "   $(wc -l < /tmp/cache-tags) tags, deleting $(wc -l < /tmp/drop)"
+            while read -r name; do
+              api -X DELETE "$base/$id/tags/$name" > /dev/null
+            done < /tmp/drop
+            echo "   now:   $(api -I "$base/$id/tags?per_page=1" | tr -d '\r' | awk -F': ' 'tolower($1) == "x-total" {print $2}') tags"
             continue
             ;;
         esac

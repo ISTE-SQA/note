@@ -2,7 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-15 (last), cluster6 on `v1.0.6`, and desktop 1.0.10 published.**
+**2026-09-15 (last), the layer cache keeps only what the latest release used.** Not yet run in CI —
+the next tag is its first run.
+
+- **Why:** `ci-cache` had passed 100 tags. Its tags are content hashes, so neither an age (it was 30
+  days, which nothing from a two-day burst of seven tags had reached) nor a count can tell a live
+  layer from a dead one.
+- **How:** every kaniko job goes through `kaniko_build`, which writes the keys kaniko logged
+  (`Checking for cached layer …` for hits, `Pushing layer … to cache now` from the first miss on) to
+  `cache-keys/$CI_JOB_ID` as an artifact; `cleanup-registry` pages through the cache tags and deletes
+  every one not named. No keys at all fails the job instead of emptying the cache, and a build job
+  with no keys fails too. Verified locally against `registry:2` with the debug image's busybox: a
+  cold run, a partial hit, a failing build and a keyless build, plus the diff under Alpine.
+- **Render's Playwright install moved above `COPY --from=build`.** Below it, the largest layer in the
+  file was a new cache entry on every tag although it depends only on the lockfile.
+- **Still true:** `REGISTRY_CLEANUP_TOKEN` must be set for any of the cleanup to run, and deleted tags
+  free space only after registry garbage collection on the GitLab host.
+
+**2026-09-15, cluster6 on `v1.0.6`, and desktop 1.0.10 published.**
 
 `v1.0.6` is `2abb2fd4` (the server image's revision label) — every 2026-09-15 entry below. The tag and
 images already existed; this checkout's two unpushed commits (the v1.0.5 status entry and

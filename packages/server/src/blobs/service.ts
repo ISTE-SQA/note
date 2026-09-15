@@ -1,5 +1,5 @@
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
@@ -281,11 +281,26 @@ export class BlobService {
         const rows = await this.db
             .select({ containerId: blobReferences.containerId })
             .from(blobReferences)
+            .innerJoin(containers, eq(containers.id, blobReferences.containerId))
             .where(
                 and(
                     eq(blobReferences.blobId, blobId),
                     eq(blobReferences.role, "export"),
-                    eq(blobReferences.verified, true)
+                    eq(blobReferences.verified, true),
+                    // **Not a container in the trash.** The guard below lets the owner read their trash,
+                    // so a picture pasted into a chat draft — a `file` under the draft, deleted with it
+                    // once the message is sent — traced back to that file, and the reader drew a
+                    // deleted container: "This is not shared with you", under the message just sent.
+                    isNull(containers.deletedAt),
+                    // **Not the container that holds these bytes as its own.** A file asked for as its
+                    // own type exports itself, which used to leave an `export` reference beside its
+                    // `content` one; the picture it traces to is the picture it already is.
+                    sql`not exists (
+                        select 1 from ${blobReferences} own
+                        where own.blob_id = ${blobReferences.blobId}
+                          and own.container_id = ${blobReferences.containerId}
+                          and own.role <> 'export'
+                    )`
                 )
             );
 

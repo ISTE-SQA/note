@@ -520,6 +520,54 @@ describe("the two steps of an upload", () => {
     });
 });
 
+/**
+ * **What a picture is a picture of** (`BlobService.exportedFrom`), 2026-09-15.
+ *
+ * The chat's reader draws an attachment as the container it was exported from. A picture pasted into
+ * a chat draft is a `file` under the draft, the draft is deleted once the message is sent, and the
+ * guard lets an owner read their trash — so the trace led to a deleted file, and the message just sent
+ * read "This is not shared with you". The same picture uploaded from RocketChat is the same blob, and
+ * went the same way the moment the mirror stored it.
+ */
+describe("what a picture is a picture of", () => {
+    async function sourceOf(blobId: string, containerId: string): Promise<string | null> {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blobId}/source?containerId=${containerId}`,
+            headers: auth(owner.token)
+        });
+        expect(response.statusCode).toBe(200);
+        return (response.json() as { containerId: string | null }).containerId;
+    }
+
+    it("names the container it was exported from, and not once that container is in the trash", async () => {
+        const bytes = tinyPdf(`Exported ${prefix}`);
+        const attachment = await newContainer("A message's attachment");
+        const source = await newContainer("A pasted picture");
+        const blob = await upload(owner.token, attachment, bytes, "application/pdf");
+        await db
+            .insert(blobReferences)
+            .values({ id: uuidv7(), blobId: blob.id, containerId: source, role: "export", verified: true });
+        expect(await sourceOf(blob.id, attachment)).toBe(source);
+
+        await db.update(containers).set({ deletedAt: new Date() }).where(eq(containers.id, source));
+        expect(await sourceOf(blob.id, attachment)).toBeNull();
+    });
+
+    it("does not name a file as the export of the bytes it holds", async () => {
+        const bytes = tinyPdf(`Itself ${prefix}`);
+        const file = await newContainer("screenshot.png");
+        const attachment = await newContainer("A message's attachment");
+        await upload(owner.token, file, bytes, "application/pdf");
+        const blob = await upload(owner.token, attachment, bytes, "application/pdf");
+        // What exporting a file as its own type used to leave behind, beside its `content` reference.
+        await db
+            .insert(blobReferences)
+            .values({ id: uuidv7(), blobId: blob.id, containerId: file, role: "export", verified: true });
+        expect(await sourceOf(blob.id, attachment)).toBeNull();
+    });
+});
+
 describe("a blob is reached through a container, never on its own", () => {
     it("refuses an upload into a container the caller may not edit", async () => {
         const bytes = new TextEncoder().encode(`not allowed ${prefix}`);

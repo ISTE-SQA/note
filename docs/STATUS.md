@@ -14946,3 +14946,42 @@ which is the client.
 Open: **not run in a browser, and no desktop installer built** — `verify-package.mjs` is the only
 thing that sees whether `@note/compression` actually ships in the asar, and an undeclared sibling
 import has broken both installers before.
+
+## 2026-09-16 — a mirrored thing keeps its own dates (ADR 0182)
+
+The question that started it: can the agent find chat messages by when they were **sent**? It could
+not, and neither could anybody else. A room imported this afternoon writes nine years of messages
+whose rows are all stamped this afternoon, and every date in the product — the search filters, both
+listing sorts, the hit rows, the quick pick's recency, the agent's `from`/`to` — was the row's.
+
+`container.source_created_at` and `source_updated_at` now hold what the mirror knows, and
+`shownUpdatedAt = sourceUpdatedAt ?? sourceCreatedAt ?? updatedAt` is the one rule everything a person
+reads goes through. `updated_at` keeps the job ADR 0124 gave it and appears in no answer to a user.
+The search index stores the resolved pair in two columns of its own; the search panel has a second
+date pill; `search_containers` gained `createdFrom`/`createdTo`.
+
+**The backfill is the part that had to be got right.** A mirror only rewrites what upstream says has
+changed, so a room nobody has posted in since 2019 is never touched again. `0005_source_dates.sql`
+therefore reads what the plugins already stored in `config` — and was proved on a **clone of the
+development database** before it went near the real one: 11,225 chat messages, 310 conversations, 512
+rooms, 77 mails, 18 wiki pages and 75 attachments, in 2.3 seconds. The development instance has since
+been migrated.
+
+**The bug the tests could not see.** Everything was green — server integration tests, plugin suites,
+the filter pill's own state — and the feature did nothing in a browser: `ApiClient.search` builds its
+querystring by naming each parameter, so `createdFrom` never left the page. The pill read
+"Jan 1 – Jan 31" and the request beside it had no date in it at all. Found by driving the real shell
+against a server built from the branch, which is the only place the two halves meet. There is a URL
+test for it now, and it fails with the line removed.
+
+Verified the same way afterwards: a container made now and dated 2019 is the only hit for "created in
+2019", and its row reads **8 yr** rather than today.
+
+Two things noticed and deliberately not chased, both predating this work: the development stack has
+been logging `search_document` and `crdt_snapshot` foreign-key violations since 04:43 — a container
+deleted between a sweep's scan and its insert — and the upstream half of a search still declines to
+ask when a date filter is set, now only because `searchUpstream` has nowhere to put a range.
+
+Open: **not run through the e2e suite**, which on this box attaches to whichever stack is already
+running, and that is the main checkout's; and the desktop app's own copy is covered by its unit suites
+only.

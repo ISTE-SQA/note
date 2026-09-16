@@ -125,7 +125,7 @@ beforeEach(async () => {
      * that left them out would be exercising a wiring the product does not ship, and would have gone
      * on passing after container reads moved off the URL key. See `store/model.ts`.
      */
-    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    database = new LocalDatabase(dir, sealer, log);
     await database.open();
     projection = new Projection(database, store, documents, log);
 

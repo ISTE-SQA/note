@@ -99,23 +99,50 @@ export class ContainerTree {
         // is not here any more in every sense that matters — including that placing the container
         // back must make a new node rather than resurrect a tombstone whose parent is the trash.
         for (const node of this.tree.getNodes({ withDeleted: false })) {
-            const containerId = node.data.get("containerId");
-            if (typeof containerId === "string") {
+            const containerId = idOf(node);
+            if (containerId !== undefined) {
                 this.index.set(containerId, node.id);
             }
+            // See {@link release}: this loop is the expensive one, because it touches every node.
+            release(node);
         }
     }
 
-    /** The root node, created on first use so an empty document is a usable one. */
+    /**
+     * Lets go of the document this view was built over.
+     *
+     * Only the handle the constructor took; the nodes it walked are released as it goes, and the
+     * ones {@link node} and {@link root} hand out belong to whoever asked for them. Optional in the
+     * sense that a process which keeps its document for ever loses nothing by skipping it — and
+     * required of one that does not, which is the desktop app since ADR 0183.
+     */
+    free(): void {
+        release(this.tree);
+    }
+
+    /** The root node, created on first use so an empty document is a usable one. See {@link node}. */
     root(): LoroTreeNode<ContainerTreeData> {
         const existing = this.node(this.rootContainerId);
         if (existing) {
             return existing;
         }
         const created = this.tree.createNode();
-        created.data.set("containerId", this.rootContainerId);
+        const data = created.data;
+        data.set("containerId", this.rootContainerId);
         this.index.set(this.rootContainerId, created.id);
+        release(data);
         return created;
+    }
+
+    /**
+     * The node for a container, **owned by the caller**: it is a Loro handle, and one that is not
+     * released pins the whole document (see {@link release}). Prefer a method of this class that
+     * answers a question, because those let go of what they used; where the node itself is what is
+     * wanted, `free()` it when done.
+     */
+    /** Makes sure the root node exists, without handing out a handle to it. See {@link node}. */
+    ensureRoot(): void {
+        release(this.root());
     }
 
     node(containerId: string): LoroTreeNode<ContainerTreeData> | undefined {
@@ -124,7 +151,9 @@ export class ContainerTree {
     }
 
     has(containerId: string): boolean {
-        return this.node(containerId) !== undefined;
+        const node = this.node(containerId);
+        release(node);
+        return node !== undefined;
     }
 
     /**
@@ -140,14 +169,22 @@ export class ContainerTree {
         if (!parent) {
             throw new Error(`Not in this tree document: ${parentContainerId}`);
         }
-        const existing = this.node(containerId);
-        if (existing) {
-            existing.move(parent, index);
-            return;
+        try {
+            const existing = this.node(containerId);
+            if (existing) {
+                existing.move(parent, index);
+                release(existing);
+                return;
+            }
+            const created = parent.createNode(index);
+            const data = created.data;
+            data.set("containerId", containerId);
+            this.index.set(containerId, created.id);
+            release(data);
+            release(created);
+        } finally {
+            release(parent);
         }
-        const created = parent.createNode(index);
-        created.data.set("containerId", containerId);
-        this.index.set(containerId, created.id);
     }
 
     /**
@@ -160,7 +197,10 @@ export class ContainerTree {
         if (!node) {
             return;
         }
-        node.data.set("deletedAt", deletedAt);
+        const data = node.data;
+        data.set("deletedAt", deletedAt);
+        release(data);
+        release(node);
     }
 
     /**
@@ -175,9 +215,11 @@ export class ContainerTree {
         }
         for (const descendant of descendants(node)) {
             this.index.delete(idOf(descendant) ?? "");
+            release(descendant);
         }
         this.index.delete(containerId);
         this.tree.delete(node.id);
+        release(node);
     }
 
     /** Every container in the document, the root included, in no particular order. */
@@ -185,13 +227,13 @@ export class ContainerTree {
         const result: ContainerPlacement[] = [];
         for (const node of this.tree.getNodes({ withDeleted: false })) {
             const containerId = idOf(node);
-            if (containerId === undefined) {
-                // A node with no container id is a node some other peer half-wrote. Skipping it is
-                // right: the reconciler decides what SQL should say, and it can only say it about
-                // containers it can name.
-                continue;
+            if (containerId !== undefined) {
+                result.push(this.placementFor(node, containerId));
             }
-            result.push(this.placementFor(node, containerId));
+            // A node with no container id is a node some other peer half-wrote. Skipping it is
+            // right: the reconciler decides what SQL should say, and it can only say it about
+            // containers it can name. Either way the handle is this loop's to let go of.
+            release(node);
         }
         return result;
     }
@@ -207,7 +249,14 @@ export class ContainerTree {
      */
     placementOf(containerId: string): ContainerPlacement | undefined {
         const node = this.node(containerId);
-        return node === undefined ? undefined : this.placementFor(node, containerId);
+        if (node === undefined) {
+            return undefined;
+        }
+        try {
+            return this.placementFor(node, containerId);
+        } finally {
+            release(node);
+        }
     }
 
     /**
@@ -215,19 +264,50 @@ export class ContainerTree {
      * placement is.
      */
     private placementFor(node: LoroTreeNode<ContainerTreeData>, containerId: string): ContainerPlacement {
-        const deletedAt = node.data.get("deletedAt");
-        return {
-            containerId,
-            parentId: containerId === this.rootContainerId ? null : (idOf(node.parent()) ?? null),
-            sortKey: node.fractionalIndex() ?? unorderedSortKey,
-            deletedAt: typeof deletedAt === "string" ? deletedAt : null
-        };
+        const data = node.data;
+        const parent = containerId === this.rootContainerId ? undefined : node.parent();
+        try {
+            const deletedAt = data.get("deletedAt");
+            return {
+                containerId,
+                parentId: idOf(parent) ?? null,
+                sortKey: node.fractionalIndex() ?? unorderedSortKey,
+                deletedAt: typeof deletedAt === "string" ? deletedAt : null
+            };
+        } finally {
+            release(data);
+            release(parent);
+        }
     }
 }
 
+/**
+ * Lets go of a Loro handle, where the runtime has one to let go of.
+ *
+ * `getTree`, a tree node and a node's `data` are each a WebAssembly object holding a reference into
+ * Rust, and dropping the last JavaScript reference frees nothing until a finalizer runs — which may
+ * be never. Worse, a live handle **pins the whole document it came from**, so a caller that frees its
+ * `LoroDoc` still pays for it. Measured on this machine: building a view over a 3,000-node document
+ * a hundred times cost 423 MB that never came back, about 1.4 KB per node walked.
+ *
+ * Guarded rather than called directly because this package types Loro and does not depend on it, so
+ * the shape of what it is handed is the caller's build rather than this file's assumption.
+ */
+function release(handle: { free?: () => void } | undefined): void {
+    handle?.free?.();
+}
+
 function idOf(node: LoroTreeNode<ContainerTreeData> | undefined): string | undefined {
-    const value = node?.data.get("containerId");
-    return typeof value === "string" ? value : undefined;
+    if (node === undefined) {
+        return undefined;
+    }
+    const data = node.data;
+    try {
+        const value = data.get("containerId");
+        return typeof value === "string" ? value : undefined;
+    } finally {
+        release(data);
+    }
 }
 
 function descendants(node: LoroTreeNode<ContainerTreeData>): LoroTreeNode<ContainerTreeData>[] {

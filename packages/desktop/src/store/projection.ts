@@ -909,7 +909,7 @@ export class Projection {
             return undefined;
         }
         try {
-            return this.documents.open(containerId, "content").getText("content").toString();
+            return this.documents.text(containerId);
         } catch (error) {
             this.log.debug({ err: error, containerId }, "could not read a document for the index");
             return undefined;

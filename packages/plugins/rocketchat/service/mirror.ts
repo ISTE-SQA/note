@@ -634,7 +634,7 @@ export class ChatMirror {
                 siteUrl: settings.siteUrl,
                 selfUsername: self,
                 // What this server will take as an attachment, so the composer negotiates an export
-                // it can actually upload rather than one `rooms.upload` answers 400 to.
+                // it can actually upload rather than one `rooms.media` answers 400 to.
                 uploads: settings.uploads
             }
         });

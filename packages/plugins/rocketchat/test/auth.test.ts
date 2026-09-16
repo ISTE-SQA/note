@@ -78,7 +78,10 @@ describe("signing in to a chat server", () => {
         const stub = stubLogin();
         vi.stubGlobal("fetch", stub.fetch);
 
-        const settings = readSettings({ url: "http://chat.test", auth: "token" }, { token: "pat-123" });
+        // Its own server, because a session is shared by every source for one account and outlives the
+        // source that opened it — on `chat.test` this would count the login the test above already
+        // paid for and see none of its own. Same reason `ratelimit.test.ts` gives each case a host.
+        const settings = readSettings({ url: "http://handle.test", auth: "token" }, { token: "pat-123" });
         const source = new RocketChatSource(settings);
         expect(await source.whoami()).toBe("anna");
         // One login, and no `users.info` behind it: the session carried the answer.

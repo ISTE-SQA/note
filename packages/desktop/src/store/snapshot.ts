@@ -237,11 +237,11 @@ export class Snapshots {
             if (!this.documents.has(container.id, "content")) {
                 continue;
             }
-            const doc = this.documents.open(container.id, "content");
+            const text = this.documents.text(container.id);
             put(`documents/${container.id}.loro`, Buffer.from(this.documents.snapshot(container.id, "content")));
             // The same thing as text. A Loro snapshot needs Loro; a markdown file needs nothing, and
             // in twenty years that is the difference between a backup and a directory of bytes.
-            put(`documents/${container.id}.md`, doc.getText("content").toString());
+            put(`documents/${container.id}.md`, text);
             documents += 1;
         }
 

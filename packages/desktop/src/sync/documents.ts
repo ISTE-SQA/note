@@ -39,6 +39,27 @@ const snapshotAfterUpdates = 25;
 /** …and how long it may go without a fresh snapshot regardless of how quiet it is. */
 const snapshotAfterMs = 5_000;
 
+/**
+ * How many documents stay in memory (ADR 0183).
+ *
+ * {@link LocalDocuments.entries} is a cache — every entry is rebuilt from the store's snapshot and
+ * the log behind it — but for a long time it was a cache that never dropped anything, so it held
+ * every document this process had ever touched. The first copy touches all of them: `backfill`
+ * applies a snapshot per container, and the projection opens every content document to index its
+ * text. Memory therefore tracked the size of the instance rather than what anybody was reading,
+ * which is the same complaint ADR 0182 answered for the database.
+ *
+ * Measured on this machine with `loro-crdt` as installed, resident bytes per document held: 7.6 KB
+ * empty, 11.6 KB for a chat message, 33 KB for a five-kilobyte note, 120 KB for a thirty-kilobyte
+ * one. Fifty thousand old messages are most of a gigabyte before anybody has read one.
+ *
+ * 256 is far above any real working set — the windows that are open, plus one tree document per
+ * root for {@link LocalDocuments.trees} to walk — and is 8 MB of notes, 31 MB of the largest
+ * documents above. A miss costs one store read and one import, which is what opening a document
+ * has always cost on the launch after a restart.
+ */
+export const residentDocuments = 256;
+
 const key = (containerId: string, kind: DocKind): string => `crdt:${kind}:${containerId}`;
 /** Where an update waits until the next snapshot folds it in. Zero-padded so the keys sort in order. */
 const logPrefix = (containerId: string, kind: DocKind): string => `crdt-log:${kind}:${containerId}:`;
@@ -61,8 +82,34 @@ export function documentPaths(containerId: string): string[] {
  * still means there are operations the base has not got.
  */
 export function beyond(doc: LoroDoc, base: VersionVector): boolean {
-    const ordering = doc.oplogVersion().compare(base);
-    return ordering === undefined || ordering > 0;
+    const version = doc.oplogVersion();
+    try {
+        const ordering = version.compare(base);
+        return ordering === undefined || ordering > 0;
+    } finally {
+        // Every one of these is a WebAssembly object with a lifetime of its own. See {@link free}.
+        version.free();
+    }
+}
+
+/**
+ * Runs `use` on a Loro handle and frees it afterwards, whatever happens.
+ *
+ * **A handle is not a value.** `doc.getText(…)`, `doc.oplogVersion()` and `VersionVector.decode(…)`
+ * each return a WebAssembly object that holds a reference into Rust, and letting one go out of scope
+ * frees nothing until a finalizer runs — which may be never. A text handle is the expensive one,
+ * because it **pins the document it came from**: `doc.free()` then frees the handle's owner and the
+ * memory stays. Measured on this machine, 4,000 documents of 2 KB opened, read and dropped one at a
+ * time: 22 KB apiece resident for the life of the process with the handle left to the collector,
+ * and nothing measurable with it freed. That is the difference between a bounded cache and a cache
+ * that bounds nothing, which is how this was found (ADR 0183).
+ */
+function free<H extends { free: () => void }, T>(handle: H, use: (handle: H) => T): T {
+    try {
+        return use(handle);
+    } finally {
+        handle.free();
+    }
 }
 
 interface Entry {
@@ -87,6 +134,13 @@ interface Entry {
 }
 
 export class LocalDocuments {
+    /**
+     * The documents held in memory, coldest first.
+     *
+     * A `Map` keeps its insertion order, so re-inserting an entry on every use makes the first key
+     * the least recently used one and eviction O(1) without a second structure. See
+     * {@link residentDocuments} for why anything is dropped at all.
+     */
     private readonly entries = new Map<string, Entry>();
     /**
      * Told whenever a container's **text** actually moves, so the offline index can read it again
@@ -131,9 +185,27 @@ export class LocalDocuments {
         this.edited = listener;
     }
 
-    /** The document, loaded from the store the first time it is asked for. */
+    /**
+     * The document, loaded from the store the first time it is asked for.
+     *
+     * **Good until the next call into this class.** Since ADR 0183 the cache evicts, and eviction
+     * frees the WebAssembly object behind the document — so a caller that keeps one across another
+     * `documents.*` call is holding something that may have been freed under it. Read what is wanted
+     * and let go; {@link edit} is the door for changing one.
+     */
     open(containerId: string, kind: DocKind): LoroDoc {
         return this.entry(containerId, kind).doc;
+    }
+
+    /**
+     * The text of a container's content document.
+     *
+     * **The way to read a document's words**, rather than `open(…).getText(…)`, which leaks the whole
+     * document — see {@link free}. Three call sites did it the other way, one of them on every
+     * container of every projection pass, which is where most of a gigabyte was going.
+     */
+    text(containerId: string, name = "content"): string {
+        return free(this.entry(containerId, "content").doc.getText(name), (text) => text.toString());
     }
 
     has(containerId: string, kind: DocKind): boolean {
@@ -175,12 +247,17 @@ export class LocalDocuments {
     edit(containerId: string, kind: DocKind, mutate: (doc: LoroDoc) => void): boolean {
         const entry = this.entry(containerId, kind);
         const before = entry.doc.oplogVersion();
-        mutate(entry.doc);
-        entry.doc.commit();
-        if (!beyond(entry.doc, before)) {
-            return false;
+        let payload: Uint8Array;
+        try {
+            mutate(entry.doc);
+            entry.doc.commit();
+            if (!beyond(entry.doc, before)) {
+                return false;
+            }
+            payload = entry.doc.export({ mode: "update", from: before });
+        } finally {
+            before.free();
         }
-        const payload = entry.doc.export({ mode: "update", from: before });
         this.record(entry, payload, false);
         this.mark(entry);
         this.touch(entry);
@@ -205,7 +282,7 @@ export class LocalDocuments {
             return entry.doc.export({ mode: "snapshot" });
         }
         try {
-            return entry.doc.export({ mode: "update", from: VersionVector.decode(from) });
+            return free(VersionVector.decode(from), (vector) => entry.doc.export({ mode: "update", from: vector }));
         } catch {
             // A version vector we cannot parse is not worth failing over; a snapshot converges too.
             return entry.doc.export({ mode: "snapshot" });
@@ -213,7 +290,7 @@ export class LocalDocuments {
     }
 
     version(containerId: string, kind: DocKind): Uint8Array {
-        return this.entry(containerId, kind).doc.oplogVersion().encode();
+        return free(this.entry(containerId, kind).doc.oplogVersion(), (version) => version.encode());
     }
 
     /**
@@ -241,6 +318,11 @@ export class LocalDocuments {
         } catch {
             return entry.doc.export({ mode: "snapshot" });
         }
+        return free(vector, (against) => this.against(entry, against));
+    }
+
+    /** The half of {@link reconcile} that has a version vector to work with. */
+    private against(entry: Entry, vector: VersionVector): Uint8Array | undefined {
         if (!beyond(entry.doc, vector) && !entry.pending) {
             // Cleared only when there is genuinely nothing left here that the server has not got.
             // An operation Loro is holding for a dependency is invisible to a version vector — it is
@@ -307,6 +389,7 @@ export class LocalDocuments {
             if (entry) {
                 clearTimeout(entry.savingAt);
                 this.entries.delete(key(containerId, one));
+                entry.doc.free();
             }
             this.store.forget(key(containerId, one));
             for (const path of this.store.pathsUnder(logPrefix(containerId, one))) {
@@ -314,6 +397,14 @@ export class LocalDocuments {
             }
             this.store.forgetMeta(unsentKey(containerId, one));
         }
+    }
+
+    /**
+     * How many documents are in memory. For the tests that hold {@link residentDocuments} to its
+     * word, and worth having to hand when somebody next asks where the memory went.
+     */
+    resident(): number {
+        return this.entries.size;
     }
 
     /** Writes every document that has unsaved work. Called on quit. */
@@ -329,7 +420,12 @@ export class LocalDocuments {
 
     private fold(containerId: string, kind: DocKind, payload: Uint8Array, local: boolean): boolean {
         const entry = this.entry(containerId, kind);
-        const before = entry.doc.oplogVersion();
+        return free(entry.doc.oplogVersion(), (before) => this.foldAgainst(entry, before, payload, local));
+    }
+
+    /** The half of {@link fold} that has the version the document was at before. */
+    private foldAgainst(entry: Entry, before: VersionVector, payload: Uint8Array, local: boolean): boolean {
+        const { containerId, kind } = entry;
         let pending: boolean;
         try {
             // `pending` is Loro's own word for an operation whose dependency has not arrived: it is
@@ -395,6 +491,9 @@ export class LocalDocuments {
         const id = key(containerId, kind);
         const existing = this.entries.get(id);
         if (existing) {
+            // Moved to the end, which is what makes the first key the coldest. See {@link entries}.
+            this.entries.delete(id);
+            this.entries.set(id, existing);
             return existing;
         }
         const doc = new LoroDoc();
@@ -436,7 +535,56 @@ export class LocalDocuments {
             pending
         };
         this.entries.set(id, entry);
+        // After the insertion, never before: the document being asked for is the newest and so is
+        // never the one dropped, whatever the cache does with the rest.
+        this.evict();
         return entry;
+    }
+
+    /**
+     * Drops the coldest documents until {@link residentDocuments} are left.
+     *
+     * One pass is enough because exactly one entry has just been added. Deleting from a `Map` while
+     * iterating it is defined — the deleted keys are simply not visited — and nothing is added here,
+     * so the pass terminates.
+     */
+    private evict(): void {
+        for (const [id, entry] of this.entries) {
+            if (this.entries.size <= residentDocuments) {
+                return;
+            }
+            this.release(id, entry);
+        }
+    }
+
+    /**
+     * Writes one document down and drops it from memory.
+     *
+     * A cache drop and not a loss: everything that makes an entry is either in the store or derived
+     * from it — the snapshot, the log of what has happened since, the sequence number read back off
+     * the log's keys, the unsent mark in meta, and `pending`, which {@link entry} recomputes by
+     * replaying that log. The document rebuilds byte-identical the next time it is asked for.
+     *
+     * **A document whose snapshot could not be written stays where it is.** While the log holds
+     * updates no snapshot has folded in, {@link has} would answer for a document the store cannot
+     * produce, and the projection would index a container as empty. Keeping it resident costs one
+     * entry over the cap until the next pass tries again.
+     */
+    private release(id: string, entry: Entry): void {
+        if (entry.unsaved > 0 && !this.save(entry)) {
+            return;
+        }
+        clearTimeout(entry.savingAt);
+        this.entries.delete(id);
+        /*
+         * Loro's documents are WebAssembly objects, and dropping the reference only queues the
+         * allocation for a finalizer that may not run for a long time. Measured over four passes of
+         * 3,000 documents through this process: holding them 354 → 672 MB and still climbing,
+         * dropping them 353 → 385 MB, freeing them 258 → 273 MB. The WASM heap does not return
+         * pages to the operating system either way, so this is about what the *next* document can
+         * reuse rather than about the number in the activity monitor going down.
+         */
+        entry.doc.free();
     }
 
     private touch(entry: Entry): void {
@@ -453,7 +601,8 @@ export class LocalDocuments {
         }
     }
 
-    private save(entry: Entry): void {
+    /** Writes the snapshot and clears the log it folds in. Answers whether the snapshot was written. */
+    private save(entry: Entry): boolean {
         clearTimeout(entry.savingAt);
         entry.savingAt = undefined;
         const written = entry.nextSeq;
@@ -466,7 +615,7 @@ export class LocalDocuments {
         } catch (error) {
             this.log.error({ err: error, containerId: entry.containerId }, "could not save a document");
             // Left counted as unsaved, and the log left where it is: the next update tries again.
-            return;
+            return false;
         }
         entry.unsaved = 0;
         if (entry.pending) {
@@ -482,11 +631,17 @@ export class LocalDocuments {
             const probe = new LoroDoc();
             try {
                 probe.import(this.store.get(key(entry.containerId, entry.kind))?.body ?? new Uint8Array());
+                if (free(probe.oplogVersion(), (version) => beyond(entry.doc, version))) {
+                    // The snapshot is written; it simply does not carry everything, so the log stays.
+                    return true;
+                }
             } catch {
-                return;
-            }
-            if (beyond(entry.doc, probe.oplogVersion())) {
-                return;
+                return true;
+            } finally {
+                // The snapshot *was* written in every one of these paths, so this is only about the
+                // probe itself, which is a whole second copy of the document held in the WASM heap
+                // until a finalizer gets to it. See {@link release}.
+                probe.free();
             }
             entry.pending = false;
         }
@@ -496,5 +651,6 @@ export class LocalDocuments {
                 this.store.forget(path);
             }
         }
+        return true;
     }
 }

@@ -150,7 +150,6 @@ let copyingPlugins: ReturnType<typeof setInterval> | undefined;
 let courier: Courier | undefined;
 let vpn: VpnRoute | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
-let checkpointing: ReturnType<typeof setInterval> | undefined;
 /** The store's key, when the operating system will hold one. Absent means no local copy, ever. */
 let sealer: Sealer | undefined;
 /** Whose copy is open (ADR 0112). Undefined while nobody is signed in, or there is no keyring. */
@@ -162,10 +161,11 @@ let shuttingDown = false;
 /**
  * Whether an installer is waiting for this process to go (ADR 0104).
  *
- * It changes one decision, and the reasoning is worth keeping: the quit is normally held for a last
- * checkpoint of the index, and the index is a **cache** — it can be rebuilt from the copy on the next
- * launch. A running installer cannot wait, and an application that lingers in front of one is how a
- * half-replaced installation happens. So when these two want different things, the installer wins.
+ * It changes one decision, and the reasoning is worth keeping: the quit is normally held while the
+ * copy is closed in order — the outbox, the documents this peer has not sent, the database — and the
+ * database is a **cache** that can be rebuilt from the copy on the next launch. A running installer
+ * cannot wait, and an application that lingers in front of one is how a half-replaced installation
+ * happens. So when these two want different things, the installer wins.
  */
 let installing = false;
 
@@ -268,20 +268,6 @@ async function start(): Promise<void> {
         }
     }, 60_000);
     enforcing.unref?.();
-
-    /**
-     * The database's checkpoint (ADR 0061), on a timer for the same reason eviction is.
-     *
-     * A dump is the whole database compressed — about a quarter of a second for a few thousand rows —
-     * so it happens on a cadence rather than per write, and only when something has changed. What a
-     * crash costs is therefore up to this interval's worth of *cache*, which is a rebuild.
-     */
-    checkpointing = setInterval(() => {
-        void database?.checkpoint().catch((error: unknown) => {
-            log.warn({ err: error }, "could not checkpoint the local database");
-        });
-    }, 30_000);
-    checkpointing.unref?.();
 
     // The tunnel, if the settings ask for one. Awaited rather than left running, so that the shell
     // request below goes through it instead of failing and falling back to the bundled floor.
@@ -425,7 +411,9 @@ function openCopy(account: { id: string; email: string }): void {
      * and a cold boot is a second and a bit; neither is time a window should spend not existing.
      * Nothing on the launch path searches, and every query inside waits for the open on its own.
      */
-    database = new LocalDatabase(join(dir, "index.pglite"), key, log);
+    // The copy's directory, not a file: the database is a Postgres datadir whose blocks are sealed
+    // (ADR 0182), and it knows the two names inside it — the one it uses and the one it imports from.
+    database = new LocalDatabase(dir, key, log);
     projection = new Projection(database, store, documents, log);
     model = new ContainerModel(database);
     search = new LocalSearch(database);
@@ -1595,7 +1583,6 @@ app.on("will-quit", (event) => {
     }
     shuttingDown = true;
     clearInterval(enforcing);
-    clearInterval(checkpointing);
     // The helper exits on its own when this process goes — it watches the pipe — but saying so is
     // what makes the gateway free the session now rather than when it times out.
     vpn?.stop();

@@ -2,7 +2,142 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — a chat room is imported in order, and drawn a window at a time (ADR 0178, ADR 0179).**
+**2026-09-16 (latest) — RocketChat 8 removed the endpoint every attachment went through, and the one
+call that was never behind the rate limiter was the one being refused.**
+
+Sending an image to the production server failed with a bare `404` while reading and writing went on
+working, which reads as a credential problem and was not one. **RocketChat 8.0.0 deleted
+`rooms.upload/:rid`**, deprecated through 7.x in favour of `rooms.media/:rid`; the request was falling
+through to the API router's catch-all, and a removed route and a room that does not exist look exactly
+alike from the outside. Nothing caught it because `docker-compose.test.yaml` pinned 7.10.15, where the
+endpoint still answers — a test target a major version behind the thing it stands in for.
+
+The upload is two calls now: `rooms.media/:rid` takes the bytes and answers with a temporary file
+nobody in the room can see, and `rooms.mediaConfirm/:rid/:fileId` turns it into the message, with `msg`
+and `tmid` moving from form fields into that second body. `rooms.media` has existed since 6.6, so one
+path covers 7.x and 8.x. **What is no longer true is "a failed upload leaves nothing behind"**: a
+confirm that fails leaves an orphan in the server's temporary uploads, swept after 24 hours. Refusals
+now carry RocketChat's own `errorType` — `error-invalid-file-type` rather than a number — because
+`404` alone is what made this take an afternoon. Every other endpoint the plugin calls was checked
+against the 8.0.0 routes; `rooms.upload` was the only casualty.
+
+The same log carried 31 `429`s, and **none of them came from `chat.syncMessages`** — ADR 0154 is
+working. All 31 came from `/api/v1/login`, the one call that cannot go through `request` because
+`request` begins by awaiting it, and so the one call never behind the limiter. It was called that
+often because a `RocketChatSource` lives for a single action: the mirror builds one per room it reads,
+every RPC action builds one and closes it in a `finally`, and the session was an instance field that
+`close` threw away. Realtime coalesces per room, so a minute in which 28 rooms each said something was
+28 sign-ins against a budget of ten. The session moves to a module-level map beside `allowedAt`, keyed
+by server, method, username and a **digest** of the credential — never the credential itself. `close`
+keeps the session; a 401 drops it for every source at once, which is the revocation check the old line
+stood in for at the cost of a refused call rather than a sign-in per action. The retry loop comes out
+of `request` as `limited` so `authenticate` can use it too.
+
+**The test container was not standing in for anything, in two ways**, and both are fixed: it is
+RocketChat 8.8.1 on Mongo 8.0 now (8 refuses to start against Mongo 7), and
+`API_Enable_Rate_Limiter` is on. Measured against it: `rooms.upload` answers 404, the new upload
+lands text and attachment, and fifteen sends on fifteen sources cost **one** sign-in instead of
+fifteen. One trap worth knowing — **the limiter does not engage until the container's second start**:
+RocketChat reads the two `_Limit_` settings once when the API module loads and registers a per-route
+limiter only if they are already set, which on a freshly created database they are not. After
+`down -v && up -d`, restart the RocketChat container once or every route is registered without a
+limiter and the setting is true over an empty dictionary. The compose file says so at the setting.
+
+**2026-09-16 — the desktop app stops holding every document it has ever touched, and a Loro
+handle stops pinning the document behind it (ADR 0183).**
+
+The follow-on the previous entry named as "the other gigabyte", and it turned out to be two faults
+where one was expected.
+
+`LocalDocuments.entries` was a cache that never dropped anything: `forget()` fires when a container is
+deleted, not when a document goes cold, so every document the process had ever touched stayed — and the
+first copy touches all of them, because `backfill` applies a snapshot per container and the projection
+opens every content document to index its text. Held, a document costs 7.6 KB **empty**, 11.6 KB for a
+chat message, 33 KB for a five-kilobyte note. Fifty thousand old messages are most of a gigabyte before
+anybody reads one.
+
+Bounding that cache to 256 documents, least-recently-used, changed **nothing** — 20,000 documents still
+reached 1.1 GB, all of it in Node's `external` with the V8 heap flat at 12 MB. The reason is the second
+fault: **a Loro handle is not a value**. `doc.getText(…)`, `oplogVersion()`, `VersionVector.decode(…)`,
+a tree node and a node's `.data` are each WebAssembly objects, dropping one frees nothing until a
+finalizer that may never run, and a text handle **pins the whole document** — so freeing the document
+returns nothing at all. Measured: 22 KB per document for a `getText` left to the collector, against
+0.7 KB freed. Three call sites read text as `open(id, "content").getText("content").toString()`, one of
+them on every container of every projection pass. `ContainerTree` was worse, because its constructor
+walks every node: a hundred views over a 3,000-node document cost 423 MB that never came back.
+
+What is there now: the cache evicts and frees; a `free(handle, use)` helper and a
+`LocalDocuments.text(containerId)` that is the way to read a document's words; `ContainerTree` releases
+every node it walks and has a `free()` of its own. Measured end to end through a real `LocalStore` —
+apply a snapshot per container, then read every container's text the way the projection does:
+
+| documents of 2 KB | before      | after      |
+| ----------------- | ----------- | ---------- |
+| 20 000            | 603 MB      | **228 MB** |
+| 60 000            | **1473 MB** | **262 MB** |
+
+The trade is that a full sweep of every document is slower — 60,000 read in 7.4 s rather than 0.9 s,
+0.12 ms each, which is one store read and one import. Nothing a person waits on does that.
+
+Both memory claims are tested, against `external` rather than `rss` (in a test worker `rss` is mostly
+uncollected JavaScript: the same four thousand documents move `external` by 7 MB and `rss` by 135 MB).
+Put the faults back by hand: an unfreed text handle fails the desktop memory test at 95 MB against a
+bound of 40, no eviction fails five tests, a `release` that does nothing fails the container-model one
+at 130 MB against 20.
+
+**2026-09-16 — the desktop app stops holding the copy in memory (ADR 0182), and stops
+re-deriving what it already knows.**
+
+Reported: the app takes "absurd amounts of memory, in particular after startup (up to 5G)", plus heavy
+disk and CPU while idle with no window open. The developer tools had already ruled out the renderer,
+which was right — all of it was the main process.
+
+Three things, all of which scaled with the size of the copy rather than with what anybody was looking
+at. Measured here with the repo's own schema and pglite 0.5.7:
+
+- **The projection database was held entirely in the WebAssembly heap** and written out every thirty
+  seconds as one gzipped, sealed file. At 100,000 containers that is 415 MB of heap for the life of the
+  process, and a checkpoint of **940 ms of CPU and 13 MB written because one row arrived**. PGlite's
+  heap also stops at 2 GiB, which is a copy that cannot open at all.
+- **`size()` was `select sum(bytes) from response`** — an unindexed scan of a multi-gigabyte SQLite
+  file, run by the eviction **every sixty seconds for the life of the process**. `held()` was the same
+  scan with `glob` and `substr` per row, twice a minute while the settings panel was open, and then
+  sent the id of every container in the copy into PGlite as one array parameter.
+- **The file sweep asked "do I hold this" once per file**, on every welcome frame — so every launch and
+  every reconnection, which on a link that flaps is every few seconds.
+
+What is there now: a `SealedFilesystem` under PGlite that seals every 8 KiB page with AES-256-GCM, so
+the database is a directory on disk and memory is flat — **366 MB at 20,000 containers and 371 MB at
+100,000**, 4 ms for a changed row, single-digit milliseconds for a search, and no checkpoint timer at
+all. A `held` table in the store, maintained by triggers, so both sums are a read of one row per
+container: 44 ms → 4.6 ms at 240,000 rows, and it no longer grows. The eviction pages through the
+oldest rows instead of reading every path in the table into one array. The sweep asks about 500 paths
+per statement, and the breakdown remembers the type of each container, which cannot change.
+
+ADR 0061 declined the sealing filesystem because "its failure mode is silent". Half right, and the half
+that is wrong is why this was buildable: the corruption half is loud (PGlite runs `data_checksums = on`,
+Postgres seeds a page's checksum with its own block number, the block index is in the additional data).
+What is genuinely silent is a reused nonce and a gap in what is sealed, so both have a test that cannot
+pass by accident — writing one block twice and demanding the stored bytes differ, and running a real
+Postgres on it, then grepping every byte of the datadir. Put the bugs back by hand: the nonce test
+fails alone, the no-op cipher fails four.
+
+**Open, and worth knowing.**
+
+- **None of this reaches an installed app until an installer is built and published** (ADR 0101). No
+  version bump has been made. The first launch of that installer is the one that migrates
+  `index.pglite` onto the new filesystem — it is loaded through PGlite's own `loadDataDir` and deleted
+  only after it has opened and answered, because since ADR 0137 the push writes rows nothing re-fetches.
+- **`e2e-offline` has one failing test, and it is not from this work**: "comes online after starting
+  with no server, with nobody touching the window" fails identically on the commit before it (checked
+  by stashing). 25 of 26 pass.
+- ~~**The Loro document cache is still unbounded**~~ — done by ADR 0183, see the entry above.
+- **`safeStorage` is not checked for its backend.** On Linux with no keyring Electron falls back to
+  `basic_text`, which encrypts with a hardcoded password while `isEncryptionAvailable()` still answers
+  true — so on such a machine everything sealed here is openable by anyone with the file, and the app
+  believes otherwise. `getSelectedStorageBackend()` is the check, and nothing calls it.
+
+**2026-09-16 — a chat room is imported in order, and drawn a window at a time (ADR 0178, ADR 0179).**
 
 Reported against the deployed instance: a message arrived in a channel, was findable by search and had
 fired a notification, and the transcript did not draw it. Clicking the search hit hung for about six

@@ -131,7 +131,7 @@ beforeAll(async () => {
     peer.commit();
     documents.apply(meeting, "content", peer.export({ mode: "snapshot" }));
 
-    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    database = new LocalDatabase(dir, sealer, log);
     await database.open();
     const projection = new Projection(database, store, documents, log);
     documents.onChanged((containerId) => projection.touched(containerId));
@@ -351,10 +351,11 @@ describe("searching with no server", () => {
  *
  * Under ADR 0044 this was impossible in principle — the index lived in a `:memory:` SQLite database
  * built on the first search of every launch, because an FTS index over sealed values is not an index.
- * The database is sealed as one file now, so the second launch reads it back rather than rebuilding.
+ * The database is a directory of sealed blocks now (ADR 0182), so the second launch opens it rather
+ * than rebuilding.
  */
 describe("across a restart", () => {
-    it("comes back from its checkpoint, with no harvest", async () => {
+    it("comes back from the disk, with no harvest", async () => {
         const restartDir = tempDir("note-search-restart-");
         const restartSession = new Session(join(restartDir, "session.json"), box, log);
         const sealer = loadKey(box, restartSession.storeKey(), (value) => restartSession.rememberStoreKey(value))!;
@@ -366,14 +367,13 @@ describe("across a restart", () => {
             body: listing()
         });
 
-        const file = join(restartDir, "index.pglite");
-        const first = new LocalDatabase(file, sealer, log);
+        const first = new LocalDatabase(restartDir, sealer, log);
         expect((await first.open()).loaded).toBe(false);
         await new Projection(first, restartStore, restartDocuments, log).rebuild();
         await first.close();
 
-        // A second launch: the checkpoint opens, and what is in it is what the first one harvested.
-        const second = new LocalDatabase(file, sealer, log);
+        // A second launch: the database opens, and what is in it is what the first one harvested.
+        const second = new LocalDatabase(restartDir, sealer, log);
         expect((await second.open()).loaded).toBe(true);
         const search = new LocalSearch(second);
         // Nothing has run a harvest in this process — the rows came off the disk.
@@ -386,15 +386,15 @@ describe("across a restart", () => {
     /**
      * The launch does not wait for this, so the first search may arrive before the database is up.
      *
-     * Opening is a quarter of a second from a checkpoint and over a second cold — time a window
-     * should not spend not existing. The queries wait instead, which only works if a search issued
-     * during the boot queues rather than throwing.
+     * Opening is about half a second from the disk and over a second cold — time a window should not
+     * spend not existing. The queries wait instead, which only works if a search issued during the
+     * boot queues rather than throwing.
      */
     it("answers a search that arrives while it is still opening", async () => {
         const raceDir = tempDir("note-search-race-");
         const raceSession = new Session(join(raceDir, "session.json"), box, log);
         const sealer = loadKey(box, raceSession.storeKey(), (value) => raceSession.rememberStoreKey(value))!;
-        const database = new LocalDatabase(join(raceDir, "index.pglite"), sealer, log);
+        const database = new LocalDatabase(raceDir, sealer, log);
         const search = new LocalSearch(database);
 
         // Started, deliberately not awaited — exactly what `main.ts` does.
@@ -405,15 +405,15 @@ describe("across a restart", () => {
         await database.close();
     });
 
-    it("starts again rather than guessing when the checkpoint will not open", async () => {
+    it("starts again rather than guessing when what is on disk will not open", async () => {
         const brokenDir = tempDir("note-search-broken-");
         const brokenSession = new Session(join(brokenDir, "session.json"), box, log);
         const sealer = loadKey(box, brokenSession.storeKey(), (value) => brokenSession.rememberStoreKey(value))!;
-        const file = join(brokenDir, "index.pglite");
-        // A file that is not a sealed dump: a half-finished write, a different key, a different build.
-        writeFileSync(file, Buffer.from("this is not a database"));
+        // A datadir written by another key, or half-finished: `PG_VERSION` is there and unreadable.
+        mkdirSync(join(brokenDir, "index.pgdata"), { recursive: true });
+        writeFileSync(join(brokenDir, "index.pgdata", "PG_VERSION"), Buffer.from("this is not a database"));
 
-        const database = new LocalDatabase(file, sealer, log);
+        const database = new LocalDatabase(brokenDir, sealer, log);
         expect((await database.open()).loaded).toBe(false);
         // And it is usable, which is the whole point of not treating this as an error.
         const search = new LocalSearch(database);

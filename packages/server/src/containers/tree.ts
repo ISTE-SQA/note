@@ -413,7 +413,7 @@ export class TreeService {
 
         const placed: ContainerPlacement[] = [];
         await this.write(docId, (tree) => {
-            tree.root();
+            tree.ensureRoot();
             // Breadth first from the root, so a parent is always in the document before its children.
             const queue = [docId];
             const known = new Set([docId]);

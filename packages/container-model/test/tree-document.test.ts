@@ -190,3 +190,48 @@ describe("the tree document", () => {
         );
     });
 });
+
+/**
+ * That a view lets go of the document it was built over (ADR 0183).
+ *
+ * Every node this class touches is a WebAssembly handle holding a reference into Rust, and a handle
+ * that is left to the collector **pins the whole document**: freeing the `LoroDoc` then returns
+ * nothing. It is invisible in behaviour and was worth 423 MB across a hundred views of a
+ * three-thousand-node document, so the only way to hold the discipline is to measure it.
+ *
+ * `external` is the number to watch — it counts what lives outside V8's heap, which is where a Loro
+ * document lives — rather than `rss`, which in a test worker is mostly uncollected JavaScript.
+ */
+describe("what a view holds on to", () => {
+    it("lets the document go when it and the view are freed", () => {
+        const seed = new LoroDoc();
+        const built = new ContainerTree(seed, root);
+        built.ensureRoot();
+        for (let i = 0; i < 2_000; i += 1) {
+            built.place(`container-${i}`, root);
+        }
+        seed.commit();
+        const bytes = seed.export({ mode: "snapshot" });
+        built.free();
+        seed.free();
+
+        const outside = (): number => process.memoryUsage().external / 1048576;
+        const round = (): void => {
+            const doc = new LoroDoc();
+            doc.import(bytes);
+            const tree = new ContainerTree(doc, root);
+            expect(tree.has("container-1999")).toBe(true);
+            expect(tree.placements()).toHaveLength(2_001);
+            tree.free();
+            doc.free();
+        };
+
+        round();
+        const settled = outside();
+        for (let i = 0; i < 40; i += 1) {
+            round();
+        }
+        // Leaked, one round pins its whole document: about 2.8 MB apiece, 110 MB over forty.
+        expect(outside() - settled).toBeLessThan(20);
+    }, 60_000);
+});

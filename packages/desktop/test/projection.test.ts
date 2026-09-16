@@ -71,7 +71,7 @@ beforeEach(async () => {
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
     documents = new LocalDocuments(store, log);
-    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    database = new LocalDatabase(dir, sealer, log);
     await database.open();
     projection = new Projection(database, store, documents, log);
 });

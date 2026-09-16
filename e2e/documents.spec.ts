@@ -1726,17 +1726,25 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **A refusal is an absence, and an absence is not final.**
+     * **An embed asks for its container; it does not wait to be told about it** (ADR 0170).
      *
      * `/table` creates a container and writes the embed for it into the document in the same
      * keystroke, and the two reach another window of the same account by different roads: the text on
      * the document's sync, the row on the change feed. When the text wins, the card is drawn about a
-     * container this window's copy has not been told about — and since ADR 0141 a container that is
-     * not in the copy is reported as *not shared with you*, which is the right answer to the wrong
-     * question. It was asked once, on mount, so that placeholder stayed until the tab was reloaded.
+     * container this window has not been told about.
      *
-     * The ordering is made deterministic rather than waited for: this window holds every container
-     * frame that follows its copy for six seconds, which is the same race with the volume turned up.
+     * Under ADR 0141 that was answered out of the copy, so the honest answer to "is this shared with
+     * me" was *no* — reported once, on mount, and left on screen until the tab was reloaded. This
+     * test asserted that refusal appeared and then cleared. ADR 0170 took the full copy away: a
+     * container reached by id is fetched when somebody asks for it, so the card resolves over HTTP
+     * and the refusal has no moment to exist in. Keeping the old assertion would have meant keeping
+     * a placeholder alive to be asserted on.
+     *
+     * The ordering is still made deterministic rather than waited for: this window holds every
+     * container frame that follows its copy for fifteen seconds, which is the same race with the
+     * volume turned up. **The assertion's timeout is well inside that hold on purpose** — the card
+     * that appears cannot have been drawn from the pushed row, because the pushed row is not there
+     * yet.
      */
     test("draws an embed in a second window whose container is still on its way", async ({ browser }) => {
         test.setTimeout(90_000);
@@ -1753,7 +1761,7 @@ test.describe("the document editor", () => {
             // Not a second `type`: that clicks the first line to focus, which would put the caret in
             // the middle of a sentence, and a slash command only opens at the start of an empty one.
 
-            await pageTwo.addInitScript(holdContainerFrames, 6_000);
+            await pageTwo.addInitScript(holdContainerFrames, 15_000);
             await signIn(pageTwo);
             await openFixtures(pageTwo, title);
             (await shownRow(pageTwo, title)).click();
@@ -1766,12 +1774,12 @@ test.describe("the document editor", () => {
             await command.click();
             await expect(shown(pageOne).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
 
-            // The text has arrived and the row has not, which is the whole of the bug: this is what
-            // the reader saw, and went on seeing.
-            await expect(shown(pageTwo).getByTestId("embed-denied")).toBeVisible({ timeout: 15_000 });
+            // The text has arrived and the row is still held back — and the card is a table anyway,
+            // fetched by the id the embed names. Ten seconds against a fifteen-second hold: what is
+            // on screen cannot have come from the pushed row.
+            await expect(shown(pageTwo).locator("td[data-cell]").first()).toBeVisible({ timeout: 10_000 });
 
-            // And then the row lands, and the card is a table — with no reload, and nothing re-asking.
-            await expect(shown(pageTwo).locator("td[data-cell]").first()).toBeVisible({ timeout: 30_000 });
+            // And at no point the refusal, which is what a reader used to see and go on seeing.
             await expect(shown(pageTwo).getByTestId("embed-denied")).toHaveCount(0);
         } finally {
             await first.close();

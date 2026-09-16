@@ -135,21 +135,28 @@ async function createDirectoryIn(page: Page, parent: string, name: string): Prom
 
 test.describe("the container tree", () => {
     /**
-     * **The tree is drawn out of the copy, and lists nothing** (ADR 0141).
+     * **A level is listed when it is opened, and not before** (ADR 0170).
      *
-     * This used to assert the opposite and was right at the time: a level was `GET
-     * /api/containers/:id/children`, fetched when its chevron was pressed and not before, and the
-     * proof was which ids appeared in the request log. ADR 0141 moved every container read in the
-     * shell onto a copy the socket fills, so the request the assertion waited for stopped being made
-     * — and the test then passed only when something else on the page happened to ask for a level
-     * inside the window it was watching, which is why it failed in a full run and passed alone.
+     * This assertion has now been turned over twice, which is worth the paragraph, because each
+     * version was right about the shell it was written against and silently wrong about the next one.
      *
-     * What is worth asserting is what replaced it, and it is a stronger claim than the old one:
-     * opening a level costs **no request at all**, at any depth, and the rows are nonetheless right.
-     * `/children` is still a route — the export shell reads it (ADR 0141), and so does a plugin
-     * service — so this watches the *browser's* requests rather than the server's log.
+     * Originally: a level was `GET /api/containers/:id/children`, fetched when its chevron was
+     * pressed, and the proof was which ids appeared in the request log. ADR 0141 then moved every
+     * container read onto a copy the socket fills, the request stopped being made, and the test
+     * passed only when something else on the page happened to ask for a level inside the window it
+     * was watching. It was rewritten to assert the opposite — that opening a level costs no request
+     * at all.
+     *
+     * ADR 0170 superseded ADR 0141 for the shell: a full copy was 11 MB and four seconds on a real
+     * account, so the browser loads on demand again — roots and the one level under this account's
+     * root when the sidebar mounts, every other level when it is opened, 500 at a time. So the "no
+     * request at all" claim became false the day that landed, and this is the claim that replaces it.
+     *
+     * It is deliberately two-sided. That a level is listed when opened is the cheap half; that a
+     * level nobody opened is **not** listed is the half that fails if the shell ever goes back to
+     * walking the tree eagerly, which is the cost ADR 0170 exists to avoid.
      */
-    test("draws every level out of the copy, without listing one over HTTP", async ({ page }) => {
+    test("lists a level when it is opened, and not before", async ({ page }) => {
         const admin = await adminApi();
         // Since Milestone 5 the shell restores the layout it was left in, and a restored container
         // lists whatever its plugin needs. That is a legitimate fetch, and it would make the
@@ -161,28 +168,35 @@ test.describe("the container tree", () => {
         const leaf = `Leaf ${stamp}`;
         const testsId = await testsRootId(admin);
         const branchId = await createContainer(admin, testsId, "directory", branch);
-        await createContainer(admin, branchId, "directory", leaf);
+        const leafId = await createContainer(admin, branchId, "directory", leaf);
         await admin.api.dispose();
 
-        const childRequests: string[] = [];
+        const listed: string[] = [];
         page.on("request", (request) => {
-            if (request.url().includes("/children")) {
-                childRequests.push(request.url());
+            const match = /\/api\/containers\/([^/]+)\/children/.exec(request.url());
+            if (match) {
+                listed.push(match[1]!);
             }
         });
 
         await signIn(page);
 
-        // The top level, out of the copy: the private root is not drawn and so can never be opened,
-        // and its contents are on screen anyway.
+        // The top level, from the listing the sidebar makes on mount. The private root is not drawn
+        // and so can never be opened; its contents are on screen anyway.
         await expect(row(page, testsRoot)).toBeVisible();
+        expect(listed, "the branch's own level is not listed before anybody opens it").not.toContain(branchId);
 
-        // One chevron per level, each drawing the level under it.
+        // One chevron per level, each listing the level under it — once.
         await expand(page, testsRoot, branch);
-        await expand(page, branch, leaf);
+        await expect.poll(() => listed.filter((id) => id === testsId).length).toBe(1);
+        expect(listed, "and still nothing from inside the branch").not.toContain(branchId);
 
-        // And the whole walk, with the tree three levels deep, asked the server for no listing.
-        expect(childRequests, "the tree is drawn out of the copy, not out of listings").toEqual([]);
+        await expand(page, branch, leaf);
+        await expect.poll(() => listed.filter((id) => id === branchId).length).toBe(1);
+
+        // The leaf's chevron was never pressed, so its level is nobody's business: a shell that walks
+        // ahead is the 11 MB ADR 0170 removed, and it would read here as one extra id.
+        expect(listed, "a level nobody opened is never listed").not.toContain(leafId);
     });
 
     test("pins a container to the favourites and takes it off again", async ({ page }) => {

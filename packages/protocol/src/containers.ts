@@ -930,6 +930,30 @@ export const purgeResultSchema = z.object({
 
 export type PurgeResult = z.infer<typeof purgeResultSchema>;
 
+/**
+ * What a mirror drops when it is about to import a container's children again (ADR 0177).
+ *
+ * **The types, not the ids.** A mirror asking this has no list to give: the whole reason it is
+ * re-importing is that what is stored is not what it wants stored, and enumerating eight thousand
+ * children to name them back one at a time is the cost this exists to avoid. It names what it mirrors
+ * instead, and the platform holds it to the types its plugin declared — the same rule that governs
+ * `by-type`, so this reaches nothing a service could not already reach one id at a time.
+ */
+export const discardChildrenRequestSchema = z.object({
+    /** Every child of this type goes, with its subtree. Must be the calling service's own types. */
+    types: z.array(z.string().min(1).max(120)).min(1).max(20)
+});
+
+export type DiscardChildrenRequest = z.infer<typeof discardChildrenRequestSchema>;
+
+/** What a discard did. Counted rather than listed, like a purge: the ids are gone. */
+export const discardResultSchema = z.object({
+    /** Containers destroyed, including everything beneath the children that matched. */
+    discarded: z.number().int().min(0)
+});
+
+export type DiscardResult = z.infer<typeof discardResultSchema>;
+
 // --- the change feed (ADR 0124) -----------------------------------------------------------------------
 
 /**

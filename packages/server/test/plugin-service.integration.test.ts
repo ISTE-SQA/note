@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { uuidv7 } from "uuidv7";
@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { containers, identities, users } from "../src/db/schema.js";
+import { containerRemovals, containers, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 
 /**
@@ -525,5 +525,119 @@ describe("the user path through the same routes", () => {
 
         const anonymous = await app.server.inject({ method: "GET", url: `/api/containers/${accountId}` });
         expect(anonymous.statusCode).toBe(401);
+    });
+});
+
+/**
+ * ADR 0177. A mirror that is about to write a room's messages again has to get the old ones out of
+ * the way, and a soft delete is the wrong instrument: it would leave a second copy of the room in
+ * somebody's trash for a week. What is being proved here is that the rows are *gone* — not trashed,
+ * not orphaned — and that the capability stops at the calling plugin's own types.
+ */
+describe("a service discarding the children it is about to import again", () => {
+    /**
+     * An account of this block's own, because a discard is defined over *everything* under a parent
+     * and the shared fixture has been collecting messages since the first test in this file. Counting
+     * what a sweep swept means owning what it sweeps.
+     */
+    let ownAccountId = "";
+
+    beforeAll(async () => {
+        const account = await createAsUser(member.token, {
+            type: "stest-account",
+            parentId: rootId,
+            title: "Discard fixture"
+        });
+        ownAccountId = account.id as string;
+    });
+
+    /** A message of the service's own type, with a note of the paired type underneath it. */
+    async function seedMessage(title: string): Promise<{ messageId: string; noteId: string }> {
+        const message = await createAsService({ type: "stest-message", parentId: ownAccountId, title });
+        expect(message.statusCode).toBe(201);
+        const messageId = message.json().id as string;
+        const note = await createAsService({ type: "stest-note", parentId: messageId, title: `${title} note` });
+        expect(note.statusCode).toBe(201);
+        return { messageId, noteId: note.json().id as string };
+    }
+
+    function discard(parentId: string, types: string[], token = serviceToken) {
+        return app.server.inject({
+            method: "POST",
+            url: `/api/containers/${parentId}/discard`,
+            headers: auth(token),
+            payload: { types }
+        });
+    }
+
+    async function rowCount(id: string): Promise<number> {
+        const rows = await db.select({ id: containers.id }).from(containers).where(eq(containers.id, id));
+        return rows.length;
+    }
+
+    it("destroys the matching children with their subtrees, leaving nothing in the trash", async () => {
+        const first = await seedMessage("First");
+        const second = await seedMessage("Second");
+
+        const response = await discard(ownAccountId, ["stest-message"]);
+        expect(response.statusCode).toBe(200);
+        // Two messages and the note under each: the subtree goes whole, which is the difference
+        // between this and a purge (a purge stops at anything still alive underneath).
+        expect(response.json().discarded).toBe(4);
+
+        for (const id of [first.messageId, first.noteId, second.messageId, second.noteId]) {
+            expect(await rowCount(id)).toBe(0);
+        }
+
+        // ADR 0125: the only place a row is destroyed is also the place that records it going, or a
+        // copy that has read the log would never learn these ids are gone.
+        const tombstones = await db
+            .select({ containerId: containerRemovals.containerId })
+            .from(containerRemovals)
+            .where(inArray(containerRemovals.containerId, [first.messageId, first.noteId]));
+        expect(tombstones).toHaveLength(2);
+    });
+
+    it("takes a child the mirror had already soft-deleted", async () => {
+        const { messageId } = await seedMessage("Withdrawn upstream");
+        const deleted = await app.server.inject({
+            method: "DELETE",
+            url: `/api/containers/${messageId}`,
+            headers: auth(serviceToken)
+        });
+        expect(deleted.statusCode).toBe(204);
+
+        // In the trash, so still a row, and still this mirror's to drop.
+        expect(await rowCount(messageId)).toBe(1);
+        const response = await discard(ownAccountId, ["stest-message"]);
+        expect(response.statusCode).toBe(200);
+        expect(await rowCount(messageId)).toBe(0);
+    });
+
+    it("refuses a type the calling plugin did not declare, and leaves it alone", async () => {
+        const widget = await createAsUser(member.token, {
+            type: "stest-widget",
+            parentId: ownAccountId,
+            title: "Somebody else's"
+        });
+
+        const response = await discard(ownAccountId, ["stest-widget"]);
+        expect(response.statusCode).toBe(403);
+        expect(await rowCount(widget.id)).toBe(1);
+
+        // Named beside a type it may have, the whole request is refused rather than half-applied.
+        const { messageId } = await seedMessage("Beside it");
+        const mixed = await discard(ownAccountId, ["stest-message", "stest-widget"]);
+        expect(mixed.statusCode).toBe(403);
+        expect(await rowCount(messageId)).toBe(1);
+        expect(await rowCount(widget.id)).toBe(1);
+    });
+
+    it("is refused to a person, however much of the tree is theirs", async () => {
+        const { messageId } = await seedMessage("Mine");
+        const response = await discard(ownAccountId, ["stest-message"], member.token);
+        // `service` only: a person wanting a room's history gone deletes the room.
+        expect(response.statusCode).toBe(401);
+        expect(await rowCount(messageId)).toBe(1);
     });
 });

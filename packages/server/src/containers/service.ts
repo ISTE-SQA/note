@@ -44,6 +44,16 @@ const linkType = "link";
 const rescueLimit = 50;
 
 /**
+ * How many levels {@link ContainerService.discardChildren} descends before it refuses.
+ *
+ * A mirror's own subtree is shallow by construction — a message, its uploads, and nothing below that
+ * — so this is not a limit anything legitimate approaches. It is here because the walk is a loop over
+ * a frontier the database fills in, and a loop like that with no bound is one cycle away from never
+ * returning.
+ */
+const maxDiscardDepth = 32;
+
+/**
  * A listing filter on the title a reader actually **sees**.
  *
  * A `link` stores no title of its own and shows its target's (§2.3, and `ContainerRow` in the shell
@@ -1076,6 +1086,25 @@ export class ContainerService {
             }
         }
 
+        return this.destroy(doomed);
+    }
+
+    /**
+     * Destroys rows, with the links that point at them — **the only place a container row is
+     * destroyed**, which is what ADR 0125's promise rests on.
+     *
+     * Its callers decide *which* rows; the difference between them is entirely in that choice, and
+     * none of it belongs here. {@link purgeSubtree} descends only through the trash and rescues what
+     * is alive underneath; {@link discardChildren} takes a mirror's own children whole. Both then
+     * need the same five things done in the same order — the links collected, the tree documents told,
+     * the blobs dereferenced, the tombstones written inside the delete's own transaction, and the
+     * events emitted afterwards — and a second copy of that list is a second chance to leave one out.
+     */
+    private async destroy(doomed: { id: string; parent_id: string | null }[]): Promise<number> {
+        if (doomed.length === 0) {
+            return 0;
+        }
+
         // The links that point at what is going. `link_target_id` is `on delete cascade`, so these
         // would be deleted by the database whether or not they were named here — collecting them is
         // what lets them be detached from **their** documents and announced to their own owners.
@@ -1092,13 +1121,12 @@ export class ContainerService {
             /*
              * **The tombstones, in the same transaction as the delete** (ADR 0125).
              *
-             * This is the only place on the instance where a container row is destroyed, which is what
-             * makes one insert here equivalent to a promise: a copy that has read the removals log up
-             * to `rev` has been told about every container that has ever gone, and therefore never has
-             * to enumerate what is left to find out. Written before the delete and inside the same
-             * transaction, so there is no instant in which the row is gone and the record of it going
-             * is not — a reader that landed there would advance its watermark past a removal it was
-             * never told about, and no later pass would mention it again.
+             * This is what makes one insert here equivalent to a promise: a copy that has read the
+             * removals log up to `rev` has been told about every container that has ever gone, and
+             * therefore never has to enumerate what is left to find out. Written before the delete and
+             * inside the same transaction, so there is no instant in which the row is gone and the
+             * record of it going is not — a reader that landed there would advance its watermark past
+             * a removal it was never told about, and no later pass would mention it again.
              */
             await tx.insert(containerRemovals).values(ids.map((id) => ({ containerId: id })));
             await tx.delete(containers).where(inArray(containers.id, ids));
@@ -1111,6 +1139,77 @@ export class ContainerService {
             this.emit({ containerId: link.id, parentId: link.parentId, change: "deleted" });
         }
         return ids.length;
+    }
+
+    /**
+     * Drops every child of `parentId` whose type a mirror named, with everything beneath it, without
+     * the trash (ADR 0177).
+     *
+     * **Why a mirror may destroy rather than delete.** A soft delete is an offer to change your mind,
+     * and nobody can change their mind about this: the rows are a copy of somebody else's system, the
+     * mirror is about to write the same conversation again, and a week of retention would be a second
+     * copy of a room sitting in a trash listing nobody asked to be shown. Eight thousand of them, for
+     * one room, on the instance this was written for.
+     *
+     * **Whole, not down to the trash line.** `purgeSubtree` stops at anything still alive underneath,
+     * because there it is deleting a region somebody trashed and a live descendant is somebody else's.
+     * Here the subtree *is* the mirror's — a message's uploads are the message's — so the walk goes
+     * all the way down. That is also why this is not `purgeSubtree` with a flag: they disagree about
+     * the one question that matters, and a flag would let a caller ask for the wrong answer.
+     *
+     * Bounded by the types the calling service's plugin declared, and by `edit` on the parent.
+     */
+    async discardChildren(actor: ServiceActor, parentId: string, types: string[]): Promise<number> {
+        for (const type of types) {
+            this.acl.requireServiceType(actor.service, type);
+        }
+        await this.acl.requireActor(actor, parentId, "edit");
+
+        const seeds = await this.db
+            .select({ id: containers.id, parentId: containers.parentId })
+            .from(containers)
+            .where(and(eq(containers.parentId, parentId), inArray(containers.type, types)));
+
+        /*
+         * **Descended one level at a time in the application, not with a recursive CTE.**
+         *
+         * Postgres estimates a recursive term at ten times its seed, and the seed here is every message
+         * in the room — eight thousand of them on the instance this was written for. Against an
+         * estimate like that the planner stops using the index on `parent_id` and sequentially scans
+         * the container table once per level, which is a cliff rather than a slope: the identical
+         * query is fast for a room with one message and slow only for the rooms this feature exists
+         * for. A frontier bound as a single array (`sql.param`, not a spread) is costed for what it
+         * actually is at each level.
+         *
+         * `deleted_at` is not consulted anywhere in the walk. A message the mirror soft-deleted when
+         * it went upstream is still the mirror's, still a parent, and still going.
+         */
+        const doomed = seeds.map((row) => ({ id: row.id, parent_id: row.parentId }));
+        let frontier = seeds.map((row) => row.id);
+        for (let depth = 0; depth < maxDiscardDepth && frontier.length > 0; depth += 1) {
+            const below = await this.db
+                .select({ id: containers.id, parentId: containers.parentId })
+                .from(containers)
+                .where(sql`${containers.parentId} = any(${sql.param(frontier)})`);
+            doomed.push(...below.map((row) => ({ id: row.id, parent_id: row.parentId })));
+            frontier = below.map((row) => row.id);
+        }
+        if (frontier.length > 0) {
+            this.log.error(
+                { parentId, types },
+                "refusing to discard: the children are nested deeper than the walk goes"
+            );
+            throw badRequest("Those children are nested too deeply to discard");
+        }
+
+        const discarded = await this.destroy(doomed);
+        if (discarded > 0) {
+            this.log.info(
+                { parentId, types, discarded },
+                "a mirror discarded the children it is about to import again"
+            );
+        }
+        return discarded;
     }
 
     /** Destroys the credentials held anywhere under a container. See {@link SecretStore.forget}. */

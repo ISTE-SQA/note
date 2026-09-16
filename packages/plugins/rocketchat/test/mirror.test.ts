@@ -93,6 +93,30 @@ function fakePlatform() {
         async deleteContainer(id: string) {
             containers.delete(id);
         },
+        async discardChildren(parentId: string, types: string[]) {
+            // The subtree, whole — a message's uploads go with it, and they are another plugin's type
+            // rather than one this service could name (ADR 0177).
+            const doomed: string[] = [];
+            const descend = (id: string): void => {
+                for (const child of containers.values()) {
+                    if (child.parentId === id) {
+                        doomed.push(child.id);
+                        descend(child.id);
+                    }
+                }
+            };
+            for (const child of [...containers.values()]) {
+                if (child.parentId === parentId && types.includes(child.type)) {
+                    doomed.push(child.id);
+                    descend(child.id);
+                }
+            }
+            for (const id of doomed) {
+                containers.delete(id);
+                content.delete(id);
+            }
+            return doomed.length;
+        },
         async writeContent(id: string, text: string) {
             content.set(id, text);
             return text.length;
@@ -272,7 +296,7 @@ async function open(
     title = "general"
 ): Promise<{ added: number; reachedStart: boolean }> {
     const room = ofType(platform, "rocketchat-channel").find((container) => container.title === title)!;
-    return mirror.loadHistory(server.id, room.id);
+    return mirror.importRoom(server.id, room.id, { depth: "window" });
 }
 
 describe("mirroring a chat server", () => {
@@ -803,40 +827,92 @@ describe("mirroring a chat server", () => {
         expect((room.config as { lastSync?: string }).lastSync).toBe("2026-08-01T10:00:00.000Z");
     });
 
-    it("takes the page above the oldest message it has when a reader scrolls up", async () => {
+    /**
+     * ADR 0177, and the whole of it in one assertion.
+     *
+     * A container is appended after its siblings and cannot be given a position, so the only thing
+     * that can make a room's tree order its chronological order is the order the writes go in. The
+     * old backfill wrote a page of 2019 *after* two months of 2026 and left the browser to sort it
+     * out, which worked exactly as long as the browser read every message in the room.
+     *
+     * `before` is what the fake source was asked for, so it also pins the other half: the fetching
+     * still walks backwards from the newest page. It is the writing that goes the other way.
+     */
+    it("writes a whole room oldest first, whatever order the pages arrived in", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
         const { source, before } = fakeSource([
-            message("m1", "2026-08-01T09:00:00.000Z", "Oldest"),
-            message("m2", "2026-08-01T10:00:00.000Z", "Newer")
+            message("m1", "2019-01-01T09:00:00.000Z", "The beginning"),
+            message("m2", "2022-06-01T10:00:00.000Z", "The middle"),
+            message("m3", "2026-08-01T11:00:00.000Z", "The newest")
         ]);
         const mirror = mirrorFor(platform, source);
         await mirror.syncServer(server.id);
 
-        // A first page that holds only the newest message: `recent` is one here, so the second call
-        // is the only way m1 can arrive.
+        // One message a page, so the room can only be assembled by walking back three times.
         const room = ofType(platform, "rocketchat-channel")[0]!;
         await platform.client.updateContainer(server.id, {
             config: { url: "http://chat.test", username: "anna", recent: 1 }
         });
-        await mirror.loadHistory(server.id, room.id);
-        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
 
-        const older = await mirror.loadHistory(server.id, room.id);
+        const report = await mirror.importRoom(server.id, room.id, { depth: "full" });
 
-        expect(before).toEqual(["2026-08-01T10:00:00.000Z"]);
-        expect(older.added).toBe(1);
-        expect(ofType(platform, "rocketchat-message")).toHaveLength(2);
-        // A full page is not the beginning: there may be another one above it, and the reader is not
-        // told to stop until a page comes back short.
-        expect(older.reachedStart).toBe(false);
+        expect(report.added).toBe(3);
+        expect(report.reachedStart).toBe(true);
+        // Fetched newest first, walking backwards — the cursor is the oldest `at` of the page before.
+        expect(before).toEqual(["2026-08-01T11:00:00.000Z", "2022-06-01T10:00:00.000Z", "2019-01-01T09:00:00.000Z"]);
+        // Written oldest first, which is what the tree order now *is*.
+        expect(ofType(platform, "rocketchat-message").map((child) => child.title)).toEqual([
+            "The beginning",
+            "The middle",
+            "The newest"
+        ]);
+    });
 
-        const beginning = await mirror.loadHistory(server.id, room.id);
-        expect(before).toEqual(["2026-08-01T10:00:00.000Z", "2026-08-01T09:00:00.000Z"]);
-        // `oldest` is the cursor the next call would use — how far back this room has been *looked*,
-        // which is what tells a whole-room fetch that asking again would ask the same question.
-        expect(beginning).toEqual({ added: 0, reachedStart: true, oldest: "2026-08-01T09:00:00.000Z" });
-        expect((platform.containers.get(room.id)!.config as { reachedStart?: boolean }).reachedStart).toBe(true);
+    it("drops what it had before it writes, so a second import does not double the room", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "Morning"),
+            message("m2", "2026-08-01T10:01:00.000Z", "Coffee?")
+        ]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
+        const first = ofType(platform, "rocketchat-message").map((child) => child.id);
+        expect(first).toHaveLength(2);
+
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
+        const second = ofType(platform, "rocketchat-message");
+        expect(second).toHaveLength(2);
+        // New containers, not the old ones updated in place: the old ones were discarded.
+        expect(second.map((child) => child.id)).not.toEqual(first);
+    });
+
+    it("leaves the room alone when the fetching is cancelled", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "Morning"),
+            message("m2", "2026-08-01T10:01:00.000Z", "Coffee?")
+        ]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
+        const before = ofType(platform, "rocketchat-message").map((child) => child.id);
+
+        // Collecting happens before discarding, which is what makes this safe rather than lossy.
+        const report = await mirror.importRoom(server.id, room.id, {
+            depth: "full",
+            job: { cancelled: true, pace: async () => undefined, progress: () => undefined }
+        });
+
+        expect(report.cancelled).toBe(true);
+        expect(report.added).toBe(0);
+        expect(ofType(platform, "rocketchat-message").map((child) => child.id)).toEqual(before);
     });
 
     it("says a room has no more past when its first page comes back short", async () => {
@@ -1107,7 +1183,7 @@ describe("mirroring one message on demand", () => {
         expect(ofType(platform, "rocketchat-group")[0]!.title).toBe("Channels");
     });
 
-    it("does not move how far back the room has been read", async () => {
+    it("does not steer an import", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
         const { source, before } = fakeSource([
@@ -1121,20 +1197,22 @@ describe("mirroring one message on demand", () => {
         await platform.client.updateContainer(server.id, {
             config: { url: "http://chat.test", username: "anna", recent: 1 }
         });
-        await mirror.loadHistory(server.id, room.id);
-        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Newer"]);
 
-        // A hit from 2023, clicked. It lands in the room like any other message.
+        // A hit from 2023, clicked. It lands in the room like any other message (ADR 0062).
         await mirror.storeOne(server.id, "GENERAL", "ancient");
-        expect(ofType(platform, "rocketchat-message")).toHaveLength(2);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
 
-        await mirror.loadHistory(server.id, room.id);
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
 
-        // The page above what has been *paged to* — 10:00 — and not the page above 2023. Counting a
-        // message that arrived by a click would step the cursor over three years of this room and
-        // scrolling up would silently skip all of it.
-        expect(before).toEqual(["2026-08-01T10:00:00.000Z"]);
-        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toContain("Oldest");
+        /*
+         * **The newest page, not the page above 2023.** This used to be a hazard worth a guard: the
+         * backfill took its cursor from the oldest message *stored*, so one click on a three-year-old
+         * search hit moved it past everything in between and scrolling up silently skipped three
+         * years of the room. An import has no cursor to poison — it walks back from the newest page
+         * every time — so the guard is gone along with the thing it guarded.
+         */
+        expect(before).toEqual([]);
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Newer"]);
     });
 });
 
@@ -1177,7 +1255,7 @@ describe("fetching a whole room", () => {
         await mirror.syncServer(server.id);
         const room = ofType(platform, "rocketchat-channel")[0]!;
 
-        const report = await mirror.fetchWholeRoom(server.id, room.id, fakeJob());
+        const report = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob() });
 
         expect(report).toEqual({ added: 120, reachedStart: true, cancelled: false });
         expect(ofType(platform, "rocketchat-message")).toHaveLength(120);
@@ -1186,7 +1264,7 @@ describe("fetching a whole room", () => {
         expect(before).toHaveLength(2);
     });
 
-    it("stops when it is told to, and the next run carries on rather than starting over", async () => {
+    it("stops when it is told to, and leaves the room as it found it", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
         const { source } = fakeSource(longRoom(120));
@@ -1194,12 +1272,15 @@ describe("fetching a whole room", () => {
         await mirror.syncServer(server.id);
         const room = ofType(platform, "rocketchat-channel")[0]!;
 
-        const stopped = await mirror.fetchWholeRoom(server.id, room.id, fakeJob(50));
-        expect(stopped).toMatchObject({ added: 50, cancelled: true });
-        expect(ofType(platform, "rocketchat-message")).toHaveLength(50);
+        const stopped = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob(50) });
+        // Nothing written and nothing dropped: an import collects before it discards, so stopping it
+        // costs the fetching that was done and nothing that was already in the room. It does not
+        // resume either — there is no half-imported state for a second run to carry on from.
+        expect(stopped).toMatchObject({ added: 0, cancelled: true });
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
 
-        const resumed = await mirror.fetchWholeRoom(server.id, room.id, fakeJob());
-        expect(resumed).toMatchObject({ added: 70, reachedStart: true, cancelled: false });
+        const resumed = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob() });
+        expect(resumed).toMatchObject({ added: 120, reachedStart: true, cancelled: false });
         expect(ofType(platform, "rocketchat-message")).toHaveLength(120);
     });
 
@@ -1223,7 +1304,7 @@ describe("fetching a whole room", () => {
         await mirror.syncServer(server.id);
         const room = ofType(platform, "rocketchat-channel")[0]!;
 
-        const report = await mirror.fetchWholeRoom(server.id, room.id, fakeJob());
+        const report = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob() });
 
         expect(report.cancelled).toBe(false);
         expect(ofType(platform, "rocketchat-message")).toHaveLength(50);

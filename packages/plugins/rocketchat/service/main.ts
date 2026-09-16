@@ -715,11 +715,18 @@ const rpc = serveRpc({
         },
 
         /**
-         * One more page of a room's past, or its first one.
+         * A room's newest page, for a room that has none.
          *
-         * Called by the conversation when it is opened on a room nothing has been mirrored for, and
-         * again whenever the reader scrolls to the top of what is here. The service is where the
-         * bound lives: the browser asks for "more", not for "everything before 2019".
+         * Called by the conversation when it is opened on a room nothing has been mirrored for. It is
+         * **not** what scrolling to the top does any more, and it no longer fetches "the page above
+         * what is here": since ADR 0177 a room is imported in one ordered pass, and there is no
+         * operation that inserts an older message beside a newer one.
+         *
+         * Idempotent to the point of being a no-op on a room that already holds messages, which is
+         * what keeps it safe for the agent to hold: importing discards before it writes, and a pull
+         * operation must never be able to cost somebody a room (ADR 0035 — pull, never push, and
+         * pulling is not destroying). Asking for more than the window is {@link reimport}, which the
+         * manifest does not declare.
          */
         history: async (envelope: PluginRpcEnvelope) => {
             const room = await service.client.getContainer(envelope.containerId);
@@ -728,7 +735,58 @@ const rpc = serveRpc({
             }
             const server = await serverOf(room.id);
             mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
-            return mirror.loadHistory(server.id, room.id);
+            // `lastSync` is what "this room has been read" means everywhere else in this service
+            // (`worthReading`, `queueFirstPages`), and it is written by the import itself.
+            if (textAt(room, "lastSync")) {
+                const config = (room.config as Record<string, unknown> | null) ?? {};
+                return { added: 0, reachedStart: config.reachedStart === true, cancelled: false };
+            }
+            return mirror.importRoom(server.id, room.id, { depth: "window" });
+        },
+
+        /**
+         * This room again, from RocketChat, in the order it was said (ADR 0177).
+         *
+         * What "import more history" is: the mirrored messages are dropped and the room is written
+         * again, oldest first. `full` walks back to the room's first message, paced and stoppable;
+         * without it the account's configured window is what arrives.
+         *
+         * **Not in the manifest, on purpose.** An unlisted action costs `edit` and the agent has no
+         * way to reach it at all, which is the right footing for the one operation in this plugin that
+         * throws mirrored messages away before it replaces them.
+         */
+        reimport: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { full?: boolean };
+            const room = await service.client.getContainer(envelope.containerId);
+            if (room.type !== "rocketchat-channel") {
+                throw new Error("reimport must be called on a channel");
+            }
+            if (jobs.isRunning(room.id)) {
+                return { message: `${room.title} is already being imported` };
+            }
+            const depth = payload.full === true ? "full" : "window";
+            const server = await serverOf(room.id);
+            mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
+            const running = mirror;
+
+            void jobs
+                .start(room.id, (job) => running.importRoom(server.id, room.id, { depth, job }))
+                .then((report) => {
+                    logger.info(
+                        `${report.cancelled ? "stopped importing" : "imported"} ${room.title}: ${report.added} messages` +
+                            (report.reachedStart ? ", back to the start of the room" : "")
+                    );
+                })
+                .catch((error: unknown) => {
+                    logger.warn(`could not import ${room.title}`, error);
+                });
+
+            return {
+                message:
+                    depth === "full"
+                        ? `Importing the whole of ${room.title} — this runs in the background`
+                        : `Importing ${room.title}`
+            };
         },
 
         /**
@@ -793,7 +851,7 @@ const rpc = serveRpc({
             // precisely the sort of unasked-for line that decision is about. What the person watches
             // is the room filling in, which is a container update they are already subscribed to.
             void jobs
-                .start(room.id, (job) => running.fetchWholeRoom(server.id, room.id, job))
+                .start(room.id, (job) => running.importRoom(server.id, room.id, { depth: "full", job }))
                 .then((report) => {
                     logger.info(
                         `${report.cancelled ? "stopped fetching" : "fetched"} ${room.title}: ${report.added} messages` +

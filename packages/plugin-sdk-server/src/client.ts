@@ -220,6 +220,21 @@ export class PluginServiceClient {
         await this.request<void>(`/api/containers/${encodeURIComponent(id)}`, { method: "DELETE", signal });
     }
 
+    /**
+     * Destroys every child of `parentId` of one of `types`, with its subtree — no trash (ADR 0177).
+     *
+     * For a mirror about to write the same children again. `deleteContainer` is the wrong instrument
+     * for that: it is an offer to change your mind, and it would leave a second copy of the room in
+     * somebody's trash listing for a week. Only this plugin's own types are accepted.
+     */
+    async discardChildren(parentId: string, types: string[], signal?: AbortSignal): Promise<number> {
+        const answer = await this.request<{ discarded: number }>(
+            `/api/containers/${encodeURIComponent(parentId)}/discard`,
+            { method: "POST", body: { types }, signal }
+        );
+        return answer.discarded;
+    }
+
     // --- content and credentials (ADR 0010) --------------------------------------------------------
 
     /**

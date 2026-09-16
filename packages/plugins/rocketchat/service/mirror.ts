@@ -9,6 +9,7 @@ import {
     groupOf,
     missingCredential,
     readSettings,
+    type ChatAccountSettings,
     type ChatMessage,
     type ChatRoom,
     type ChatSource,
@@ -46,17 +47,25 @@ export interface ChatMessageConfig {
     editedAt?: string;
 }
 
+/** How much of a room an import asks for (ADR 0177). */
+export type ImportDepth =
+    /** The account's configured window — `recent`, 100 by default. What opening a room costs. */
+    | "window"
+    /** From now back to the room's first message. Asked for by a person, paced, and slow. */
+    | "full";
+
 /**
- * What one call for history did, and where it left off.
+ * What one import did.
  *
- * `oldest` is the cursor rather than a fact about the room: it is how far back this mirror has now
- * *looked*, which a caller paging backwards needs in order to tell "there is more" from "asking
- * again would ask the same question".
+ * `cancelled` is about the *fetching* only. Writing is not interruptible, and deliberately so: an
+ * import discards what was there before it writes, so a write stopped half way would leave a room
+ * holding its oldest messages and none of its newest — which is the shape of the bug this whole
+ * decision exists to remove.
  */
-export interface HistoryPage {
+export interface ImportReport {
     added: number;
     reachedStart: boolean;
-    oldest?: string;
+    cancelled: boolean;
 }
 
 /**
@@ -66,6 +75,9 @@ export interface HistoryPage {
  * loop that talks to somebody else's server has to have a number in it somewhere.
  */
 const MAX_PAGES = 2000;
+
+/** The container type a room's messages are. What an import discards, and what it writes again. */
+const messageType = "rocketchat-message";
 
 /** What a section container is: one of RocketChat's three sidebar groups, and its title. */
 const SECTIONS: Record<RoomGroup, { title: string; icon: string }> = {
@@ -796,7 +808,7 @@ export class ChatMirror {
                 if (!current || textAt(current, "lastSync")) {
                     return;
                 }
-                await this.readHistory(serverId, room.id);
+                await this.runImport(serverId, room.id, { depth: "window" });
             })
                 .catch((error: unknown) => {
                     this.deps.logger.warn(`could not fetch the first page of ${room.title}`, error);
@@ -829,66 +841,171 @@ export class ChatMirror {
     }
 
     /**
-     * One more page of a room's past — or its first page, which is the same operation from the other
-     * end (§7.7).
+     * Everything this room is going to hold, fetched and then written in the order it was said
+     * (ADR 0177).
      *
-     * This is what a reader asking for history looks like from down here: opening a room that has
-     * never been mirrored takes the newest page, and scrolling to the top of what is already here
-     * takes the page above it. Both are bounded, and neither has a version that fetches everything.
+     * **Three phases, and the order of them is the decision.** The messages are collected first, then
+     * what is stored is discarded, then the collection is written oldest-first. Writing last is what
+     * makes a room's tree order its chronological order: a container is appended after its siblings
+     * and cannot be given a position, so the only way for the tree to come out in time order is for
+     * the writes to go in in time order.
      *
-     * `reachedStart` is how the browser knows to stop asking: a page that comes back short is the
-     * beginning of the room, and there is nothing above it to load.
+     * That is also why there is no "one more page" any more. Paging backwards into a room that
+     * already holds newer messages is precisely the operation that put nine years of history *after*
+     * two months of it, and left everything said since the mirror was set up beyond the reader's
+     * reach. Reaching further back is this, with a bigger window.
+     *
+     * Collecting before discarding is what keeps a cancelled fetch harmless: nothing is dropped until
+     * there is something to put in its place.
      */
-    async loadHistory(serverId: string, roomContainerId: string): Promise<HistoryPage> {
-        return this.serialize(serverId, () => this.readHistory(serverId, roomContainerId));
+    async importRoom(
+        serverId: string,
+        roomContainerId: string,
+        options: { depth: ImportDepth; job?: JobControl } = { depth: "window" }
+    ): Promise<ImportReport> {
+        return this.serialize(serverId, () => this.runImport(serverId, roomContainerId, options));
+    }
+
+    private async runImport(
+        serverId: string,
+        roomContainerId: string,
+        options: { depth: ImportDepth; job?: JobControl }
+    ): Promise<ImportReport> {
+        const server = await this.deps.client.getContainer(serverId);
+        const secrets = await this.deps.client.getSecrets(serverId);
+        const settings = readSettings(configOf(server), secrets);
+        const container = await this.deps.client.getContainer(roomContainerId);
+        const room = roomOf(container);
+        if (!room.id) {
+            throw new Error("That room has no upstream id");
+        }
+
+        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        const speakers = new Set<string>();
+        try {
+            const { messages, reachedStart, cancelled, mark } = await this.collect(source, room, settings, options);
+            if (cancelled) {
+                // Nothing has been discarded yet, so the room is exactly as it was.
+                return { added: 0, reachedStart: false, cancelled: true };
+            }
+
+            await this.deps.client.discardChildren(container.id, [messageType]);
+
+            /*
+             * **Ascending, and this sort is the fix.** `toHistory` already answers each page oldest
+             * first, but a full import is many pages walked backwards, so the concatenation is not
+             * ordered until this puts it in order.
+             */
+            const ordered = [...messages.values()].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+            const stored = new Map<string, Container>();
+            let added = 0;
+            for (const message of ordered) {
+                if (message.username) {
+                    speakers.add(message.username);
+                }
+                try {
+                    await this.storeMessage(source, container, message, stored);
+                    added += 1;
+                } catch (error) {
+                    // One message refusing must not cost the rest of the room: the discard has already
+                    // happened, so stopping here would leave less behind than carrying on does.
+                    this.deps.logger.warn(`could not store message ${message.id} while importing ${room.name}`, error);
+                }
+            }
+
+            const config = configOf(container);
+            const patch: Record<string, unknown> = {
+                ...config,
+                reachedStart,
+                importedAt: new Date().toISOString(),
+                importedDepth: options.depth,
+                // The cursor the old backfill kept. Nothing reads it any more and a stale one would
+                // read as "this room has been paged back to 2019", so it goes with the mechanism.
+                oldestSeen: undefined,
+                // Everything up to `mark` is in hand, so the next pass asks only what has happened
+                // since. An empty room gets *now*: there is nothing behind it to ask about.
+                lastSync: mark || new Date().toISOString()
+            };
+            await this.deps.client.updateContainer(container.id, { config: patch });
+
+            const avatars = await this.syncAvatars(source, server, speakers);
+            const self = await source.whoami().catch(() => settings.username);
+            await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: true });
+            this.deps.logger.info(
+                `imported ${added} messages into ${room.name}` + (reachedStart ? ", back to the start of the room" : "")
+            );
+            return { added, reachedStart, cancelled: false };
+        } finally {
+            await source.close();
+        }
     }
 
     /**
-     * A room from now back to its first message, one page at a time (ADR 0023).
+     * The fetching half: pages walked backwards from the newest, into one set keyed by message id.
      *
-     * The deliberate exception to "never a sync-all path" (§7.7), and the shape of the exception is
-     * the point: it is the *same* paging the reader's scroll does, asked for by a person, with a wait
-     * between the pages and a way to stop. A room is fetched because somebody wants the whole of it
-     * searchable and in front of the agent — not because a mirror decided to have it.
+     * A set rather than a list because the pages overlap at their seams often enough to matter, and
+     * because the whole point of the phase is to know what the room holds before any of it is written.
      *
-     * It stops on three things, and the third one is the one that matters: the room's beginning, a
-     * cancellation, and a page that did not move the cursor. Without the last, a room whose oldest
-     * page is all join notices is a request repeated until somebody notices the traffic.
+     * Stops on four things: the window is full, the room's beginning, a cancellation, and a page that
+     * did not move the cursor. The last is the one that matters — a page whose messages are all join
+     * notices teaches this nothing older, and asking again would ask for exactly the same window.
      */
-    async fetchWholeRoom(
-        serverId: string,
-        roomContainerId: string,
-        job: JobControl
-    ): Promise<{ added: number; reachedStart: boolean; cancelled: boolean }> {
-        let added = 0;
+    private async collect(
+        source: ChatSource,
+        room: ChatRoom,
+        settings: ChatAccountSettings,
+        options: { depth: ImportDepth; job?: JobControl }
+    ): Promise<{ messages: Map<string, ChatMessage>; reachedStart: boolean; cancelled: boolean; mark: string }> {
+        const messages = new Map<string, ChatMessage>();
+        const pages = options.depth === "full" ? MAX_PAGES : 1;
         let cursor: string | undefined;
-        for (let page = 0; page < MAX_PAGES; page += 1) {
-            if (job.cancelled) {
-                return { added, reachedStart: false, cancelled: true };
+        let reachedStart = false;
+        let mark = "";
+
+        for (let page = 0; page < pages; page += 1) {
+            if (options.job?.cancelled) {
+                return { messages, reachedStart: false, cancelled: true, mark };
             }
-            await job.pace();
-            const answer = await this.loadHistory(serverId, roomContainerId);
-            added += answer.added;
-            job.progress(answer.added);
-            if (answer.reachedStart) {
-                return { added, reachedStart: true, cancelled: false };
+            if (page > 0) {
+                await options.job?.pace();
             }
-            if (answer.oldest && answer.oldest === cursor) {
-                // The page came back full but taught us nothing older — every message in it was one
-                // this mirror does not store. Asking again would ask for exactly the same window.
-                this.deps.logger.info(`${roomContainerId}: history stopped moving at ${answer.oldest}`);
-                return { added, reachedStart: false, cancelled: false };
+            const history = cursor
+                ? await source.fetchBefore(room, settings.recent, cursor)
+                : await source.fetchSince(room, settings.recent, undefined);
+
+            for (const message of history.messages) {
+                // A join notice is not what somebody came to read, and mirroring them fills a room's
+                // history with "user joined".
+                if (!message.system) {
+                    messages.set(message.id, message);
+                }
             }
-            cursor = answer.oldest;
+            // The newest page is the one that says how current this room now is; the pages behind it
+            // are older by construction and would only move the mark backwards.
+            mark = mark || history.mark;
+            options.job?.progress(history.messages.length);
+
+            if (history.messages.length < settings.recent) {
+                reachedStart = true;
+                break;
+            }
+            const oldest = history.messages
+                .map((message) => message.at)
+                .filter((at) => at.length > 0)
+                .sort()[0];
+            if (!oldest || oldest === cursor) {
+                break;
+            }
+            cursor = oldest;
         }
-        this.deps.logger.warn(`${roomContainerId}: stopping after ${MAX_PAGES} pages of history`);
-        return { added, reachedStart: false, cancelled: false };
+
+        return { messages, reachedStart, cancelled: false, mark };
     }
 
     /**
      * One message, fetched and filed because somebody clicked it in a search (ADR 0062).
      *
-     * The counterpart of {@link loadHistory} for a message that is nowhere near the window anybody has
+     * The counterpart of {@link importRoom} for a message that is nowhere near the window anybody has
      * paged to: an upstream search reaches the whole room, so what it finds is usually older than
      * everything mirrored, and clicking a result cannot mean "page backwards until you reach 2019".
      *
@@ -970,97 +1087,6 @@ export class ChatMirror {
             }
         }
         return { ...(room && { room }), sections };
-    }
-
-    private async readHistory(serverId: string, roomContainerId: string): Promise<HistoryPage> {
-        const server = await this.deps.client.getContainer(serverId);
-        const secrets = await this.deps.client.getSecrets(serverId);
-        const settings = readSettings(configOf(server), secrets);
-        const container = await this.deps.client.getContainer(roomContainerId);
-        const room = roomOf(container);
-        if (!room.id) {
-            throw new Error("That room has no upstream id");
-        }
-
-        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
-        const speakers = new Set<string>();
-        try {
-            const stored = await this.storedMessages(container.id);
-            const storedOldest = [...stored.values()]
-                // A message filed because somebody clicked a search result is **not** evidence that
-                // this room has been read back that far (ADR 0062): it can be from years before
-                // anything else here, and counting it would move the cursor past every page in
-                // between — which is how scrolling up would silently skip a decade of a room.
-                .filter((child) => configOf(child).viaSearch !== true)
-                .map((child) => textAt(child, "at") ?? "")
-                .filter((at) => at.length > 0)
-                .sort()[0];
-
-            /**
-             * How far back this room has been *read*, which is not the same as how far back it goes.
-             *
-             * The oldest stored message was the cursor before, and it stalls: a page whose messages
-             * are all join notices stores nothing, so the next request asks for the same window and
-             * gets the same answer, forever. `oldestSeen` remembers where the last page ended
-             * whether or not anything in it was worth keeping.
-             */
-            const cursor = [storedOldest, textAt(container, "oldestSeen")]
-                .filter((at): at is string => Boolean(at))
-                .sort()[0];
-
-            const history = cursor
-                ? await source.fetchBefore(room, settings.recent, cursor)
-                : await source.fetchSince(room, settings.recent, undefined);
-
-            let added = 0;
-            for (const message of history.messages) {
-                if (message.system || stored.has(message.id)) {
-                    continue;
-                }
-                if (message.username) {
-                    speakers.add(message.username);
-                }
-                // Created now, so a page of old messages lands after the newer ones in the tree's own
-                // order. The conversation sorts by when things were said and is unaffected; putting
-                // them back in place would be one move call per message for a row order nobody reads.
-                await this.storeMessage(source, container, message, stored);
-                added += 1;
-            }
-
-            // Short page, no more past: RocketChat was asked for a full one and had less to give.
-            const reachedStart = history.messages.length < settings.recent;
-            const pageOldest = history.messages
-                .map((message) => message.at)
-                .filter((at) => at.length > 0)
-                .sort()[0];
-            const oldest = [cursor, pageOldest].filter((at): at is string => Boolean(at)).sort()[0];
-            const config = configOf(container);
-            const patch: Record<string, unknown> = {
-                ...config,
-                reachedStart,
-                ...(oldest ? { oldestSeen: oldest } : {})
-            };
-            // The mark, if this room has not got one — which is the case whenever a page has been
-            // fetched and no later pass has run yet, not only on the very first one. Without it the
-            // room still reads as "never opened", and the next reader fetches the same page again.
-            // An empty room gets *now*: there is nothing behind it, and every later pass should ask
-            // only what has happened since.
-            if (!textAt(container, "lastSync")) {
-                patch.lastSync = history.mark || new Date().toISOString();
-            }
-            await this.deps.client.updateContainer(container.id, { config: patch });
-
-            const avatars = await this.syncAvatars(source, server, speakers);
-            // Asked of the same session as a pass: reading a room is where most people first appear, so
-            // it is also where "you" is first written on one. Only people not here yet — every room
-            // gets a page now, and a `users.info` per speaker per page is the rate limit spent on
-            // statuses the next pass refreshes anyway.
-            const self = await source.whoami().catch(() => settings.username);
-            await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: true });
-            return { added, reachedStart, oldest };
-        } finally {
-            await source.close();
-        }
     }
 
     /**
@@ -1161,7 +1187,7 @@ export class ChatMirror {
         extra: Record<string, unknown> = {}
     ): Promise<Container> {
         const container = await this.deps.client.createContainer({
-            type: "rocketchat-message",
+            type: messageType,
             parentId: room.id,
             title: titleOf(message),
             config: { ...(messageConfig(message) as unknown as Record<string, unknown>), ...extra }

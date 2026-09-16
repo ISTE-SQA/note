@@ -290,6 +290,9 @@ export const offline: Record<RouteName, OfflineAnswer> = {
     containerTrash: needsServer,
     containerTrashEmpty: needsServer,
     containerPurgeCreate: needsServer,
+    // Same reasoning as the purge above, and it never arrives here in any case: a plugin service is
+    // not something a window holds, so nothing in this process is ever the one asking.
+    containerDiscardCreate: needsServer,
     containerSearchCreate: needsServer,
     containerSecrets: needsServer,
     containerSecretsSet: needsServer,

@@ -123,6 +123,7 @@ export const routes = {
     containerContentSet: { method: "PUT", pattern: "/api/containers/:id/content", actor: "userOrService" },
     containerCopyCreate: { method: "POST", pattern: "/api/containers/:id/copy", actor: "userOrService" },
     containerCrdt: { method: "GET", pattern: "/api/containers/:id/crdt", actor: "userOrService" },
+    containerDiscardCreate: { method: "POST", pattern: "/api/containers/:id/discard", actor: "service" },
     containerCrdtBatch: { method: "GET", pattern: "/api/containers/crdt", actor: "userOrService" },
     containerCrdtSet: { method: "PUT", pattern: "/api/containers/:id/crdt", actor: "service" },
     containerCreate: { method: "POST", pattern: "/api/containers", actor: "userOrService" },

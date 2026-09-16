@@ -29,6 +29,8 @@ import {
     CONTENTS_LIMIT,
     copyContainerRequestSchema,
     createContainerRequestSchema,
+    discardChildrenRequestSchema,
+    discardResultSchema,
     embedCheckQuerySchema,
     embedCheckSchema,
     idSchema,
@@ -538,6 +540,38 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         async (request, reply) => {
             await containers.remove(actorOf(request), request.params.id);
             return reply.status(204).send(null);
+        }
+    );
+
+    /**
+     * Drops what a mirror put under a container, so it can put it there again (ADR 0177).
+     *
+     * **Its own route, for the reason the purge below has its own route.** The offline map answers per
+     * route name, `containerDelete` is `outbox`, and a destroy that replays off a queue is
+     * unrecoverable — so this cannot be a flag on it. It is `server`, and a mirror re-importing is
+     * something that happens with a server in any case.
+     *
+     * `service` only, and only for the types the calling plugin declared. A person wanting a room's
+     * history gone deletes the room.
+     */
+    routes.post(
+        "/api/containers/:id/discard",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: discardChildrenRequestSchema,
+                response: { 200: discardResultSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const discarded = await containers.discardChildren(
+                { service: request.service! },
+                request.params.id,
+                request.body.types
+            );
+            return { discarded };
         }
     );
 

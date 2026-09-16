@@ -2,6 +2,33 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-16 — eight reports from the Windows app, taken in parallel by four sessions.** The three
+above and below this line are part of it; what the batch as a whole leaves behind:
+
+- **RocketChat transcript** (ADR 0186, commits `3de9583d1`, `0625a64e3`): paging fires while the
+  reader keeps pushing at an edge, a row is shown once its height has settled, and the composer's
+  caret goes to the end rather than in front of a leading card (`embed-select.ts`, so every document
+  editor gets it).
+- **A long import is watched, not drawn** (ADR 0185, `181287513`, `adbb284b0`): the composer's
+  draft scan was re-reading the whole room 200 ms after every message an import wrote — through the
+  desktop's main process, which is why every window froze. Deletions are batched too.
+- **Right-click menus** (`5ed041679`) on the room list, mail folders and mail rows, from the actions
+  the plugins already declare; the mail move logic is now one module (`mail/src/lib/moves.ts`).
+- **Quit Note** in Settings → Desktop app (`798debbed`), hidden on an app too old to have the call.
+- **A frame is not owed to us** (`f2ca56793`): `settle` and `reveal`'s `nextFrame` awaited a bare
+  `requestAnimationFrame`, which in a hidden, minimised, occluded or headless window is a callback
+  that is never called. Reproduced in Chromium with no frame loop: the transcript never appeared
+  within six seconds, and appears in 0.6 s with the race in. This is the one to remember — the cap
+  `settle` already had could not govern it, because the cap is checked inside the loop the frame
+  gates.
+
+**Not verified, and it is the same gap each time:** nothing ran inside Electron (no display on this
+box), nothing ran against a real RocketChat import, and **no installer was built or published** — so
+every `packages/desktop` fix above reaches the user only on the next release. The plugin and shell
+halves reach them on the next launch. `npm run check` was not run as a whole (it would have taken the
+dev stack the sessions were sharing); lint, format, per-package typechecks and 2,125 unit tests
+across client, ui, desktop and plugins are green.
+
 **2026-09-16 — the desktop copy stops holding the main process, and the sync socket stops giving up on working handshakes (ADR 0188).**
 
 Reported from the Windows app: the first copy timed out several times, the shell lagged while it ran,

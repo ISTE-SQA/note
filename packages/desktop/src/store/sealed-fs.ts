@@ -96,6 +96,33 @@ const slotHeader = 4 + 12 + 4;
 /** At a fixed stride, so block *i* is at a computable offset rather than at a remembered one. */
 const blockStored = slotHeader + blockPlain + 16;
 
+/**
+ * The mode this filesystem reports, which is **never the operating system's**.
+ *
+ * PGlite mounts this under Emscripten's `FS`, and that layer enforces permissions itself from the mode
+ * `lstat` returns (`FS.ignorePermissions` is switched off once the runtime is up): looking anything up
+ * inside a directory needs an execute bit on it, and opening a file for writing needs a write bit.
+ *
+ * **Windows reports no execute bit on anything.** libuv builds `st_mode` out of file attributes —
+ * `0o666`, or `0o444` for a read-only file — so every directory of the datadir came back `drw-rw-rw-`,
+ * and the first lookup inside one was refused. Postgres answers that with
+ * `PANIC: could not open file "global/pg_control": Permission denied`, a PANIC is `abort()`, and all
+ * the log ever showed was `RuntimeError: Aborted()`. It only bit on a launch that *found* a database:
+ * a datadir Postgres creates in this process keeps the modes it was created with in Emscripten's own
+ * node cache and is never asked about, so the app worked for a whole session and could not open what
+ * that session had written — and threw it away, every launch, for an eighteen-second rebuild.
+ *
+ * The mode an owner-only datadir would have, then, whatever the disk says. `chmod` is ignored for the
+ * same reason (see {@link SealedFilesystem.chmod}): the files are this user's, in their own profile,
+ * and a bit the OS invents or withholds must not decide whether the app can read its own database.
+ */
+function modeOf(stats: { isDirectory(): boolean; mode: number }): number {
+    return stats.isDirectory() ? 0o040700 : 0o100600;
+}
+
+/** How many lines of Postgres's own output are kept, for the one message an `abort()` does not carry. */
+const outputLines = 40;
+
 /** An error shaped the way PGlite's filesystem adapter expects: `code` is the errno itself. */
 class FsError extends Error {
     constructor(
@@ -144,6 +171,8 @@ export class SealedFilesystem extends BaseFilesystem {
     /** By real path, so two descriptors on one file share a size — and one of them extending it is seen by the other. */
     private readonly byPath = new Map<string, Held>();
     private nextFd = 3;
+    /** The last lines Postgres wrote to its standard error. See {@link SealedFilesystem.output}. */
+    private readonly said: string[] = [];
 
     constructor(
         private readonly root: string,
@@ -152,6 +181,36 @@ export class SealedFilesystem extends BaseFilesystem {
     ) {
         super(root, { debug: options.debug ?? false });
         mkdirSync(root, { recursive: true });
+    }
+
+    /**
+     * Mounts as {@link BaseFilesystem} does, and **keeps what Postgres says on its way out**.
+     *
+     * PGlite only forwards the database's standard error to the console when it is in debug mode,
+     * and otherwise drops it. That is where the reason for a failed start is: a PANIC ends in
+     * `abort()`, and the `RuntimeError: Aborted()` that reaches JavaScript names no file, no errno and
+     * no cause. The tail is kept here so the caller can log it beside the error.
+     */
+    override async init(
+        pg: Parameters<BaseFilesystem["init"]>[0],
+        options: Parameters<BaseFilesystem["init"]>[1]
+    ): ReturnType<BaseFilesystem["init"]> {
+        const forward = options.printErr;
+        return super.init(pg, {
+            ...options,
+            printErr: (line: string) => {
+                this.said.push(line);
+                if (this.said.length > outputLines) {
+                    this.said.shift();
+                }
+                forward?.(line);
+            }
+        });
+    }
+
+    /** The last lines Postgres wrote to standard error, oldest first. */
+    output(): string[] {
+        return [...this.said];
     }
 
     // --- the shape of the tree ---------------------------------------------------------------------
@@ -242,7 +301,7 @@ export class SealedFilesystem extends BaseFilesystem {
         return {
             dev: 0,
             ino: 0,
-            mode: stats.mode,
+            mode: modeOf(stats),
             nlink: 1,
             uid: 0,
             gid: 0,
@@ -262,7 +321,7 @@ export class SealedFilesystem extends BaseFilesystem {
         return {
             dev: 0,
             ino: 0,
-            mode: stats.mode,
+            mode: modeOf(stats),
             nlink: 1,
             uid: 0,
             gid: 0,

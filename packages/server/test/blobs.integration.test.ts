@@ -184,7 +184,7 @@ beforeAll(async () => {
         // Nothing listens here, so `BullJobs.connect` falls back to in-process jobs immediately.
         REDIS_URL: "redis://127.0.0.1:6399",
         // Off by default, because a server of the previous version cannot read a compacted object
-        // and a rollout runs both at once (ADR 0176). This suite is the thing that tests it.
+        // and a rollout runs both at once (ADR 0181). This suite is the thing that tests it.
         BLOB_COMPACTION_ENABLED: "true",
         S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "noteaccess",
         S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "notesecret"
@@ -773,7 +773,7 @@ describe("the orphan collector", () => {
 });
 
 /**
- * Compaction (ADR 0176).
+ * Compaction (ADR 0181).
  *
  * The whole of the risk here is **silence**: a blob served without being decompressed is a corrupt
  * download rather than an error, and `size` drifting to mean the object rather than the file would be
@@ -954,7 +954,7 @@ describe("compaction", () => {
 });
 
 /**
- * The switch that makes the release introducing compaction safe to roll out (ADR 0176).
+ * The switch that makes the release introducing compaction safe to roll out (ADR 0181).
  *
  * A server from before this existed serves `storage_key` and has never heard of `encoding`, so a
  * compacted row reaches it as a zstd frame it will answer as though it were the file — a corrupt
@@ -1002,7 +1002,7 @@ describe("an instance that has not been told to compact", () => {
 });
 
 /**
- * The way back (ADR 0176, `docs/runbooks/enable-blob-compression.md`).
+ * The way back (ADR 0181, `docs/runbooks/enable-blob-compression.md`).
  *
  * `uncompact` is what an operator runs before returning to a release that cannot read `encoding`, so
  * "it restored the rows" is not the property that matters — "every object is once again exactly the

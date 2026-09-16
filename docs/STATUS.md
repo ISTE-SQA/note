@@ -14853,7 +14853,7 @@ fixtures that are uncompressed by construction. gzip-6 lands within 0.2 points o
 third of the speed. An AppImage saves 0.3%.
 
 The conclusion that shaped the design: **a media type does not tell you whether a file compresses**,
-except for the formats that are compressed by definition. So — ADR 0176 — a **denylist** of those
+except for the formats that are compressed by definition. So — ADR 0181 — a **denylist** of those
 (every raster codec, all video, entropy-coded audio, zip and every zip in a costume), an attempt on
 everything else, and the result kept only if it wins by **more than 1%**.
 

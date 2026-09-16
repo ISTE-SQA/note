@@ -9,7 +9,7 @@ import { Sealer } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 
 /**
- * The local copy stores what it can more cheaply (ADR 0176).
+ * The local copy stores what it can more cheaply (ADR 0181).
  *
  * Against a real store on a real file, because the two things that could go wrong here are both
  * invisible in a double: the order of compressing and sealing — sealed bytes do not compress, so

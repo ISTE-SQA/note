@@ -111,7 +111,7 @@ create table if not exists meta (key text primary key, value text not null) stri
  * so a schema change is an `alter table` and not a discard. `pragma table_info` is how it is made
  * idempotent; `alter table … add column` is not conditional in SQLite.
  *
- * `encoding` says how a row's body is stored (ADR 0176). Every row written before it existed is
+ * `encoding` says how a row's body is stored (ADR 0181). Every row written before it existed is
  * `identity`, which is the default and is also what it actually is.
  */
 const additions: { table: string; column: string; definition: string }[] = [
@@ -271,7 +271,7 @@ export class LocalStore {
     }
 
     /**
-     * Writes one answer, compressed when that is smaller (ADR 0176).
+     * Writes one answer, compressed when that is smaller (ADR 0181).
      *
      * **Compressed, then sealed, in that order.** AES-GCM output is indistinguishable from random, so
      * sealing first would leave nothing for the compressor to find — the two steps commute in neither

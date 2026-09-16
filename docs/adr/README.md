@@ -215,4 +215,4 @@ Nothing outstanding.
 | [0178](0178-a-mirrored-room-is-imported-in-order.md)                           | A mirrored room is imported in order, and never backfilled into                                          | accepted   |
 | [0179](0179-a-transcript-is-a-window-around-an-anchor.md)                      | A transcript is a bounded window around an anchor                                                        | accepted   |
 | [0180](0180-a-graph-is-written-blind-in-three-places.md)                       | A graph is written blind in three places                                                                 | accepted   |
-| [0176](0176-a-stored-file-is-compressed-when-that-is-smaller.md)               | A stored file is compressed when that is smaller                                                         | accepted   |
+| [0181](0181-a-stored-file-is-compressed-when-that-is-smaller.md)               | A stored file is compressed when that is smaller                                                         | accepted   |

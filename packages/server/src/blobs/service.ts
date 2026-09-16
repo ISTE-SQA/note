@@ -512,7 +512,7 @@ export class BlobService {
     }
 
     /**
-     * The bytes of a blob as the file they are, whatever the object in the bucket holds (ADR 0176).
+     * The bytes of a blob as the file they are, whatever the object in the bucket holds (ADR 0181).
      *
      * The one place the `encoding` column is acted on. An `identity` row is the store's own answer,
      * untouched — including the `Range`, which `BlobStorage` hands over without interpreting, because
@@ -619,7 +619,7 @@ export class BlobService {
         }
 
         /*
-         * Compressed here rather than left to the sweep (ADR 0176). This is the one write path that
+         * Compressed here rather than left to the sweep (ADR 0181). This is the one write path that
          * already holds the whole file in memory, so there is nothing to buffer and no length to
          * discover — `encode` answers both questions before the object is written, and the row can
          * say what is in the bucket in the same breath as putting it there.
@@ -780,7 +780,7 @@ export class BlobService {
     }
 
     /**
-     * Deletes the objects compaction replaced, once their grace period is up (ADR 0176).
+     * Deletes the objects compaction replaced, once their grace period is up (ADR 0181).
      *
      * Compaction repoints the row at a new key and leaves the old object where it is, precisely so
      * that a reader holding the old row reads the object that row describes. The old object then has
@@ -815,7 +815,7 @@ export class BlobService {
     }
 
     /**
-     * Stores what is already here more cheaply (ADR 0176). Returns how many blobs it compressed.
+     * Stores what is already here more cheaply (ADR 0181). Returns how many blobs it compressed.
      *
      * **A sweep rather than the upload path**, for two reasons that both point the same way. An
      * upload is a stream whose compressed length nobody knows until it ends, and `BlobStorage.write`
@@ -928,9 +928,9 @@ export class BlobService {
     }
 
     /**
-     * Puts compacted blobs back the way they arrived (ADR 0176). Returns how many it restored.
+     * Puts compacted blobs back the way they arrived (ADR 0181). Returns how many it restored.
      *
-     * The stated way out. ADR 0176 says reversing this is a script rather than a migration because
+     * The stated way out. ADR 0181 says reversing this is a script rather than a migration because
      * the key is derivable from the digest; this is that script, so that the claim is something the
      * repository can run rather than something it asserts. It is what an operator reaches for when a
      * release has to go back to a version that cannot read `encoding` — after which every object is
@@ -1078,7 +1078,7 @@ export class BlobService {
      */
     private async matchesStoredObject(row: BlobRow, body: Readable): Promise<boolean> {
         // What the *object* should weigh, which is not what the file weighs once it has been
-        // compacted (ADR 0176). Comparing the store's answer against `row.size` for a compressed row
+        // compacted (ADR 0181). Comparing the store's answer against `row.size` for a compressed row
         // would call every compacted blob corrupt and refuse every re-upload of one.
         const expected = storedBytes(row);
         if (expected > 0) {
@@ -1423,7 +1423,7 @@ const gcSweepIntervalMs = 60 * 60 * 1000;
 const gcBatchSize = 500;
 
 /**
- * How often compaction is enqueued, and how many blobs one sweep considers (ADR 0176).
+ * How often compaction is enqueued, and how many blobs one sweep considers (ADR 0181).
  *
  * Five minutes and two hundred, which is a deliberate pace rather than a cautious one. Every blob on
  * the instance passes through this once, so a fresh deployment has its whole history to work through

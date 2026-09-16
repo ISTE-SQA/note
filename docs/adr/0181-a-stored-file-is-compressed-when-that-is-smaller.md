@@ -1,4 +1,4 @@
-# 0176 — A stored file is compressed when that is smaller
+# 0181 — A stored file is compressed when that is smaller
 
 - **Status:** accepted
 - **Date:** 2026-09-16

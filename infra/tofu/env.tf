@@ -70,7 +70,7 @@ locals {
     # collaborator has to undo somebody else's tidying — and not a tuning knob.
     TRASH_RETENTION_DAYS = tostring(var.trash_retention_days)
 
-    # Whether this instance writes compressed objects (ADR 0176). Off until an operator says
+    # Whether this instance writes compressed objects (ADR 0181). Off until an operator says
     # otherwise, because a server built before that ADR cannot read one — see the variable, and
     # docs/runbooks/enable-blob-compression.md for the order to do it in.
     BLOB_COMPACTION_ENABLED = var.blob_compaction_enabled ? "true" : "false"

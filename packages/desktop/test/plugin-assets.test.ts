@@ -602,7 +602,7 @@ describe("copying the plugins' code", () => {
     it("is not evicted to make room for content", async () => {
         await plugins.run();
         // Something far over the limit, so the sort has to drop everything it is allowed to.
-        // Random, because the store compresses what it can (ADR 0176) and 64 KiB of one repeated
+        // Random, because the store compresses what it can (ADR 0181) and 64 KiB of one repeated
         // byte is a row too small to put any pressure on the limit at all.
         store.put("/api/containers/big", {
             status: 200,

@@ -10,7 +10,7 @@ import { BullJobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Stores this instance's existing files compressed, **now**, with somebody watching (ADR 0176).
+ * Stores this instance's existing files compressed, **now**, with somebody watching (ADR 0181).
  *
  *     npm run -w @note/server compact-blobs              # say what would happen, change nothing
  *     npm run -w @note/server compact-blobs --yes        # do it, to completion
@@ -19,7 +19,7 @@ import type { Logger } from "../logger.js";
  *
  * ### Why this exists rather than only the background sweep
  *
- * A server from before ADR 0176 reads `storage_key` and has never heard of `encoding`, so a compacted
+ * A server from before ADR 0181 reads `storage_key` and has never heard of `encoding`, so a compacted
  * row reaches it as a zstd frame it answers as though it were the PDF — a corrupt download with a 200
  * on it. That makes the *automatic* sweep unsafe during the one rollout that introduces the column,
  * because a deploy runs both versions at once, which is why `BLOB_COMPACTION_ENABLED` is off by
@@ -36,7 +36,7 @@ import type { Logger } from "../logger.js";
  *
  * ### What `--undo` is for
  *
- * Going back to a release that predates the column. ADR 0176 says reversing this is a script rather
+ * Going back to a release that predates the column. ADR 0181 says reversing this is a script rather
  * than a migration, because a blob's canonical key is a pure function of a digest the platform
  * verified on the way in; this is that script. Usually it is only a repoint — the object compaction
  * replaced is still in the bucket until the collector's grace period is up — and after that it

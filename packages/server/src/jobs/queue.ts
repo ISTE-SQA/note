@@ -22,7 +22,7 @@ export interface JobPayloads {
     /** Sweep unreferenced blobs. Enqueued on a repeating schedule, and by hand from tests. */
     gc: Record<string, never>;
     /**
-     * Store a batch of blobs more cheaply than they arrived (ADR 0176). Keyed, like `gc` and for the
+     * Store a batch of blobs more cheaply than they arrived (ADR 0181). Keyed, like `gc` and for the
      * same reason: several instances ticking should produce one sweep rather than one each, and a
      * sweep already queued does not need a second.
      */

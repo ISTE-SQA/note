@@ -61,7 +61,7 @@ const configSchema = z
             .min(60)
             .default(24 * 3600),
         /**
-         * Whether this instance **writes** compressed objects (ADR 0176) — the compaction sweep and
+         * Whether this instance **writes** compressed objects (ADR 0181) — the compaction sweep and
          * the inline compression in `BlobService.store` alike.
          *
          * **Off by default, and the reason is a rolling deploy.** A server from before this existed

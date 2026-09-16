@@ -1,11 +1,11 @@
-# Runbook — turning on blob compression (ADR 0176)
+# Runbook — turning on blob compression (ADR 0181)
 
 **Written for:** whoever runs this, person or agent, against a deployed instance. Every command is
 given in full. Nothing in it is reversible-by-accident, and the last section is how to go back.
 
 ## What this is, in one paragraph
 
-ADR 0176 stores a file compressed when that is at least 1% smaller. An instance does not do it on its
+ADR 0181 stores a file compressed when that is at least 1% smaller. An instance does not do it on its
 own until it is told to (`BLOB_COMPACTION_ENABLED`, default `false`), because **a server built before
 that ADR reads `storage_key` and has never heard of the `encoding` column** — handed a compacted row
 it answers a zstd frame as though it were the PDF, which is a corrupt download with a 200 on it. A
@@ -19,7 +19,7 @@ deployment that waited for one would be down for as long as the bucket is large.
 
 ## Before you start
 
-- [ ] The release you are deploying contains ADR 0176 (`packages/server/dist/cli/compact-blobs.js`
+- [ ] The release you are deploying contains ADR 0181 (`packages/server/dist/cli/compact-blobs.js`
       exists in the image — the check below proves it).
 - [ ] You know the namespace. It is `note` unless `var.namespace` was changed.
 - [ ] `kubectl` is pointed at the right cluster: `kubectl config current-context`.
@@ -190,7 +190,7 @@ checkout, another session's `npm run dev` — for exactly the reason Path A take
 
 ## Going back
 
-If the instance has to return to a release that predates ADR 0176, the objects have to be plain
+If the instance has to return to a release that predates ADR 0181, the objects have to be plain
 first. Take it down (Path A steps 4–5, with `--undo --yes` in place of `--yes`):
 
 ```

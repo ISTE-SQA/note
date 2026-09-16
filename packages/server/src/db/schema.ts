@@ -532,7 +532,7 @@ export const blobs = pgTable(
          */
         status: blobStatus("status").notNull().default("pending"),
         /**
-         * How the stored object is encoded (ADR 0176). `identity` is the file itself; `zstd` means the
+         * How the stored object is encoded (ADR 0181). `identity` is the file itself; `zstd` means the
          * object under {@link blobs.storageKey} is a zstd frame and every reader has to say so.
          *
          * Not a guess a reader may make from the bytes: the digest, the size and the quota all speak

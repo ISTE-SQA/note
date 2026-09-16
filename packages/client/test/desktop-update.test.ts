@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { desktopUpdate, refreshDesktopUpdate, type UpdateState } from "../src/lib/desktop-update";
+import {
+    desktopCanQuit,
+    desktopUpdate,
+    quitDesktop,
+    refreshDesktopUpdate,
+    type UpdateState
+} from "../src/lib/desktop-update";
 
 /**
  * Opening the Desktop app panel asks the updater, rather than showing what it last heard (the app
@@ -54,5 +60,30 @@ describe("refreshDesktopUpdate", () => {
         await settle();
         expect(update).toHaveBeenCalledTimes(1);
         expect(desktopUpdate.value).toEqual({ state: "current" });
+    });
+});
+
+/**
+ * Settings → Desktop app → Quit Note. The shell is newer than the app it runs in, so an app without
+ * `quit` must read as "cannot from here" rather than as a button that does nothing.
+ */
+describe("quitDesktop", () => {
+    it("is not offered in a browser", () => {
+        expect(desktopCanQuit()).toBeUndefined();
+        expect(() => quitDesktop()).not.toThrow();
+    });
+
+    it("says an app older than the bridge method cannot quit from here", () => {
+        (globalThis as { note?: unknown }).note = { desktop: true };
+        expect(desktopCanQuit()).toBe(false);
+        expect(() => quitDesktop()).not.toThrow();
+    });
+
+    it("asks the app to quit", () => {
+        const quit = vi.fn();
+        (globalThis as { note?: unknown }).note = { desktop: true, quit };
+        expect(desktopCanQuit()).toBe(true);
+        quitDesktop();
+        expect(quit).toHaveBeenCalledTimes(1);
     });
 });

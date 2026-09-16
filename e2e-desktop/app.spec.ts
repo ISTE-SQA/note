@@ -107,6 +107,7 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
         "onVpnChanged",
         "outbox",
         "platform",
+        "quit",
         "server",
         "setTheme",
         "survival",

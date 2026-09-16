@@ -34,6 +34,8 @@ interface Bridge {
     info?: () => Promise<DesktopInfo>;
     update?: (command?: { action: "check" | "download" | "install" }) => Promise<UpdateState>;
     onUpdateChanged?: (listener: (state: UpdateState) => void) => () => void;
+    /** Added after desktop 1.0.12: quits the whole application. Absent on an older app. */
+    quit?: () => void;
 }
 
 export const desktopBridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -92,5 +94,27 @@ export async function desktopVersion(): Promise<string | undefined> {
     } catch (error) {
         logger.warn("could not read the desktop version", error);
         return undefined;
+    }
+}
+
+/**
+ * Whether this app can be quit from the shell.
+ *
+ * `undefined` in a browser, where there is nothing to quit. `false` on a desktop app older than the
+ * `quit` bridge method — the shell is always the newer half — which still quits from its tray icon.
+ */
+export function desktopCanQuit(): boolean | undefined {
+    const bridge = desktopBridge();
+    if (bridge?.desktop !== true) {
+        return undefined;
+    }
+    return typeof bridge.quit === "function";
+}
+
+/** Quits the desktop app. Does nothing where {@link desktopCanQuit} is not `true`. */
+export function quitDesktop(): void {
+    const bridge = desktopBridge();
+    if (bridge?.desktop === true && typeof bridge.quit === "function") {
+        bridge.quit();
     }
 }

@@ -3,8 +3,10 @@ import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import {
     desktopBridge,
+    desktopCanQuit,
     desktopUpdate,
     desktopVersion,
+    quitDesktop,
     refreshDesktopUpdate,
     type UpdateState
 } from "@/lib/desktop-update";
@@ -13,7 +15,7 @@ import { reachability } from "@/state/reachability";
 import { Button } from "@note/ui/button";
 import { Progress } from "@note/ui/progress";
 import { releasePlatformLabels, type DesktopRelease, type ReleasePlatform } from "@note/protocol";
-import { Apple, Download, Loader2, Monitor, RefreshCw, Terminal } from "@lucide/vue";
+import { Apple, Download, Loader2, Monitor, Power, RefreshCw, Terminal } from "@lucide/vue";
 import { computed, onMounted, onUnmounted, ref, type Component } from "vue";
 
 /**
@@ -38,6 +40,13 @@ const icons: Record<ReleasePlatform, Component> = {
 };
 
 const isDesktop = computed(() => desktopBridge()?.desktop === true);
+
+/**
+ * Whether the button below can quit this app, or only say where to. Closing the window hides Note to
+ * the tray, so this is the one place inside the app that stops it; an app older than the bridge
+ * method still has the tray's own "Quit Note".
+ */
+const canQuit = desktopCanQuit() === true;
 
 /**
  * The version this copy is running.
@@ -235,6 +244,34 @@ onUnmounted(() => stop?.());
                 class="h-1.5"
                 data-testid="update-progress"
             />
+        </div>
+
+        <!--
+            Closing the window keeps Note running in the background, so notifications still arrive
+            (ADR 0053). This is the way to stop it entirely without hunting for the tray icon.
+        -->
+        <div
+            v-if="isDesktop"
+            class="flex items-center justify-between gap-3 rounded-lg border p-4"
+            data-testid="quit-panel"
+        >
+            <div class="min-w-0">
+                <div class="text-sm font-medium">Quit Note</div>
+                <div class="text-xs text-muted-foreground" data-testid="quit-status">
+                    <template v-if="canQuit">
+                        Closing the window keeps Note running in the background. Quitting closes every window and stops
+                        it completely, until you open it again.
+                    </template>
+                    <template v-else>
+                        Closing the window keeps Note running in the background. This version of the app quits from its
+                        icon in the notification area — right-click it and choose Quit Note.
+                    </template>
+                </div>
+            </div>
+            <Button v-if="canQuit" size="sm" variant="outline" data-testid="quit-app" @click="quitDesktop()">
+                <Power class="size-3.5" />
+                Quit Note
+            </Button>
         </div>
 
         <div class="flex flex-col gap-2">

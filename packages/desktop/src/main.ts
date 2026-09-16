@@ -1418,6 +1418,18 @@ function registerHandlers(): void {
         return updater.current();
     });
 
+    /**
+     * Settings → Desktop app → Quit Note: the tray's "Quit Note", for somebody who never finds the
+     * tray. Closing the last window only hides it, so without this a person has no way from inside
+     * the app to stop it. The flag is raised first for the same reason the install above raises it —
+     * nothing may hide instead of closing on the way out. A downloaded update still installs on this
+     * quit (ADR 0104), exactly as it does on the tray's.
+     */
+    ipcMain.on("note:quit", () => {
+        quitting = true;
+        app.quit();
+    });
+
     ipcMain.handle("note:info", () => ({
         contract: nativeContract,
         version: app.getVersion(),

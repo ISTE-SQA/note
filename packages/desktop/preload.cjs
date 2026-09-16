@@ -143,6 +143,13 @@ contextBridge.exposeInMainWorld("note", {
 
     update: (command) => ipcRenderer.invoke("note:update", command),
 
+    /**
+     * Quits the application — every window, the background process and the tray icon — as the tray's
+     * "Quit Note" does. Closing a window only hides it. Not a contract raise: the shell feature-detects
+     * it and says where to quit from on an app that predates it.
+     */
+    quit: () => ipcRenderer.send("note:quit"),
+
     /** Runs `listener` whenever the update state changes. Returns an unsubscribe. */
     onUpdateChanged: (listener) => {
         const wrapped = (_event, state) => listener(state);

@@ -398,6 +398,37 @@ describe("the projection", () => {
     });
 
     /**
+     * **A burst of forgets is a few statements, not five per container** (ADR 0185). The change feed
+     * reports a re-imported chat room as thousands of removals at once, and five queued deletes per
+     * container froze the main process for seconds. Gathered, they must still all go — and a row
+     * written again inside the same burst must survive it, as it did when each forget was its own
+     * statement queued ahead of the write.
+     */
+    it("forgets a burst together, and keeps a row written again inside it", async () => {
+        const ids = Array.from(
+            { length: 450 },
+            (_, index) => `01a00000-0000-7000-8000-${String(index).padStart(12, "0")}`
+        );
+        await projection.apply(ids.map((id) => container({ id })));
+
+        const write = database.write.bind(database);
+        let statements = 0;
+        database.write = (text, params) => {
+            statements += 1;
+            return write(text, params);
+        };
+        const forgetting = ids.map((id) => projection.forget(id));
+        const back = container({ id: ids[7]!, title: "restored" });
+        const applied = projection.apply([back]);
+        await Promise.all([...forgetting, applied]);
+
+        const left = await database.query<{ id: string; title: string }>("select id, title from container");
+        expect(left).toEqual([{ id: ids[7], title: "restored" }]);
+        // Three batches of five deletes, plus the one upsert — not 2,250 statements.
+        expect(statements).toBeLessThanOrEqual(16);
+    });
+
+    /**
      * **The database checkpoints itself after writing** (2026-09-16). PGlite has no checkpointer, so
      * nothing else ever does until a clean close — and a launch after anything else replayed the
      * whole session's log: 2.1 s of stall at 20,000 containers, against 0.19 s.

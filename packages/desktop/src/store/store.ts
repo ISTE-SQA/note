@@ -446,9 +446,10 @@ export class LocalStore {
      * escaping: a `like` pattern would have to quote `%` and `_`, and a path is somebody else's id.
      */
     pathsUnder(prefix: string): string[] {
-        const rows = this.db
-            .prepare("select path from response where path >= ? and path < ? order by rowid")
-            .all(prefix, ceiling(prefix)) as { path: string }[];
+        const rows = this.statement("select path from response where path >= ? and path < ? order by rowid").all(
+            prefix,
+            ceiling(prefix)
+        ) as { path: string }[];
         return rows.map((row) => row.path);
     }
 
@@ -465,6 +466,19 @@ export class LocalStore {
      * refcounting done by the only means a cache has.
      */
     blobsFor(containerId: string): string[] {
+        /*
+         * **Asked of `held` first, which is keyed by exactly this**, because the scan below is a pass
+         * over every file this copy holds — the range bounds it to blobs, and `instr` then reads each
+         * one. `forgetContainer` asks it once per container gone, so a change feed reporting a few
+         * thousand removals (a re-imported chat room, ADR 0178) was thousands of passes over the files
+         * on the main process, which is every window's thread: measured, 1,000 forgets against 20,000
+         * stored files held the event loop for 1.9 s. Nearly every container holds no file at all, and
+         * for those this is one primary-key lookup.
+         */
+        this.buildHeld();
+        if (!this.statement("select 1 from held where kind = 'file' and container_id = ?").get(containerId)) {
+            return [];
+        }
         const rows = this.db
             .prepare("select path from response where path >= ? and path < ? and instr(path, ?) > 0 order by rowid")
             .all(blobPrefix, ceiling(blobPrefix), `containerId=${containerId}`) as { path: string }[];

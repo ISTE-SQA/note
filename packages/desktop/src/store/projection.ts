@@ -323,6 +323,10 @@ export class Projection {
          * and a batch is only correct if every row in it is distinct.
          */
         const distinct = new Map(containers.map((container) => [container.id, container]));
+        // Written again after a forget that has not reached the database: the newer answer wins.
+        for (const id of distinct.keys()) {
+            this.forgetting.delete(id);
+        }
         const rows = [...distinct.values()];
         for (let at = 0; at < rows.length; at += rowsPerStatement) {
             const batch = rows.slice(at, at + rowsPerStatement);
@@ -511,11 +515,60 @@ export class Projection {
         this.texts.delete(containerId);
         this.attachments.delete(containerId);
         this.levels.delete(containerId);
-        await this.db.write("delete from container where id = $1", [containerId]);
-        await this.db.write("delete from container_text where container_id = $1", [containerId]);
-        await this.db.write("delete from container_blob where container_id = $1", [containerId]);
-        await this.db.write("delete from container_blob_listed where container_id = $1", [containerId]);
-        await this.db.write("delete from search_document where container_id = $1", [containerId]);
+        this.forgetting.add(containerId);
+        this.forgotten ??= this.forgetGathered();
+        await this.forgotten;
+    }
+
+    /**
+     * Containers asked to be forgotten and not yet deleted. See {@link forgetGathered}.
+     *
+     * A row {@link apply} writes again is taken back out, so a container that is deleted and restored
+     * in the same burst ends up present, exactly as it did when every forget was written at once.
+     */
+    private readonly forgetting = new Set<string>();
+    private forgotten: Promise<void> | undefined;
+
+    /**
+     * Every forget of one burst, as five statements per two hundred containers rather than five per
+     * container — **and off the turn that asked**.
+     *
+     * The main process is every window's thread, and PGlite runs each statement synchronously inside
+     * it. A change feed reporting thousands of removals at once (a re-imported chat room, ADR 0178)
+     * was five queued statements per container, chained through microtasks that never let the event
+     * loop in between: measured, 8,000 forgets froze the process for 2.6 s. Gathered for one
+     * `setImmediate`, and yielding between batches, the same burst is a handful of short statements.
+     */
+    private async forgetGathered(): Promise<void> {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        try {
+            while (this.forgetting.size > 0) {
+                const ids = [...this.forgetting].slice(0, rowsPerStatement);
+                for (const id of ids) {
+                    this.forgetting.delete(id);
+                }
+                try {
+                    await this.deleteRows(ids);
+                } catch (error) {
+                    // One id the batch would not take — the column is `uuid` — must not keep the rest.
+                    this.log.debug({ err: error, containers: ids.length }, "a batch of forgets went one at a time");
+                    for (const id of ids) {
+                        await this.deleteRows([id]).catch(() => undefined);
+                    }
+                }
+                await new Promise<void>((resolve) => setImmediate(resolve));
+            }
+        } finally {
+            this.forgotten = undefined;
+        }
+    }
+
+    private async deleteRows(ids: readonly string[]): Promise<void> {
+        await this.db.write("delete from container where id = any($1::uuid[])", [ids]);
+        await this.db.write("delete from container_text where container_id = any($1::uuid[])", [ids]);
+        await this.db.write("delete from container_blob where container_id = any($1::uuid[])", [ids]);
+        await this.db.write("delete from container_blob_listed where container_id = any($1::uuid[])", [ids]);
+        await this.db.write("delete from search_document where container_id = any($1::uuid[])", [ids]);
     }
 
     // --- internals --------------------------------------------------------------------------------

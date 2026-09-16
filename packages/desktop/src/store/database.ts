@@ -248,6 +248,29 @@ ${additions}
  */
 const settings = ["shared_buffers = 32MB", "work_mem = 4MB", "maintenance_work_mem = 32MB", "max_connections = 8"];
 
+/**
+ * Lets everything else this process is waiting on go first — once per statement.
+ *
+ * **PGlite never yields on its own**, and that is the reason this exists. A query runs Postgres to
+ * completion inside WebAssembly, reads and writes its pages through {@link SealedFilesystem} with
+ * synchronous file calls, and resolves a promise that is already settled — so a loop of `await`s over
+ * a thousand statements is one unbroken run of microtasks, and nothing queued behind it is served
+ * until the loop ends. Measured with a 5 ms timer beside it: applying 20,000 pushed rows was **one
+ * stall of 579 ms**, and projecting the same rows the way the walk does was **one stall of 1.6 s** —
+ * on this Linux box, before Windows puts a virus scanner under every page write.
+ *
+ * Nothing in that stall is idle work. It is the window's own requests to the loopback origin, the
+ * IPC it is waiting on, the sync socket's frames and the heartbeat's timers — which is the frontend
+ * "lagging horrendously" while a copy runs, and a pong the heartbeat then judges late.
+ *
+ * `setImmediate` rather than a zero timeout: it runs after the poll phase, so every socket and pipe
+ * with something to say is read before the next statement, and it costs microseconds rather than the
+ * millisecond clamp a timer has. The longest stall becomes the longest single statement.
+ */
+function turn(): Promise<void> {
+    return new Promise((resolve) => setImmediate(resolve));
+}
+
 export class LocalDatabase {
     private db: PGlite | undefined;
     /**
@@ -358,6 +381,7 @@ export class LocalDatabase {
             throw new Error("The local database was never opened");
         }
         await this.opening;
+        await turn();
         if (!this.db) {
             throw new Error("The local database is closed");
         }

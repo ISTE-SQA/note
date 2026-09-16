@@ -344,6 +344,59 @@ describe("the projection", () => {
         expect(listed.map((row) => row.id)).toEqual(expect.arrayContaining([early, late]));
     });
 
+    /**
+     * **A row the copy already holds, heard about again, is not written again** (2026-09-16).
+     *
+     * The copy hears the same rows constantly — each reconnection's push from its watermark, each walk
+     * page's sibling listings, each launch's catch-up — and an unconditional upsert wrote a new version
+     * of every one: 19 MB for 20,000 unchanged rows through the push and 89 MB through the walk, each
+     * page sealed on the way to disk. `xmin` is the transaction that wrote the version a read sees, so
+     * it standing still is the proof nothing was written; and a real change must still move it.
+     */
+    it("leaves a row it already holds alone, and still takes a change", async () => {
+        const version = async (table: string, key: string): Promise<string | undefined> =>
+            (await database.query<{ xmin: string }>(`select xmin::text from ${table} where ${key} = $1`, [note]))[0]
+                ?.xmin;
+        await projection.apply([container()]);
+        projection.absorb("application/json", json({ items: [container()] }));
+        await projection.flush();
+        await projection.markManyListed([note]);
+        const before = {
+            row: await version("container", "id"),
+            search: await version("search_document", "container_id")
+        };
+
+        await projection.apply([container()]);
+        projection.absorb("application/json", json({ items: [container()] }));
+        await projection.flush();
+        await projection.markManyListed([note]);
+        expect(await version("container", "id")).toBe(before.row);
+        expect(await version("search_document", "container_id")).toBe(before.search);
+
+        await projection.apply([container({ title: "Wednesday meeting" })]);
+        expect(await version("container", "id")).not.toBe(before.row);
+        expect((await rowFor(note))?.title).toBe("Wednesday meeting");
+        // And a level stays listed through a row being rewritten.
+        expect((await rowFor(note))?.listed).toBe(true);
+    });
+
+    /**
+     * **A long write lets the rest of the process in between its statements** (2026-09-16).
+     *
+     * PGlite resolves a query without ever giving the event loop a turn, so a copy's worth of
+     * statements was one unbroken stall — 579 ms for 20,000 pushed rows, 1.6 s for the walk's — during
+     * which the window's requests, the socket's frames and every timer waited. A `setImmediate` queued
+     * before the write runs only once the loop turns, so it having run by the end is the proof.
+     */
+    it("gives the event loop a turn while it writes", async () => {
+        let turned = false;
+        setImmediate(() => {
+            turned = true;
+        });
+        await projection.apply([container()]);
+        expect(turned).toBe(true);
+    });
+
     it("still makes a mentioned container findable", async () => {
         const peer = new LoroDoc();
         peer.getText("content").insert(0, "the hardware migration");

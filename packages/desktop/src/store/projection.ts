@@ -95,6 +95,32 @@ function inBatches<T>(items: readonly T[]): T[][] {
     return batches;
 }
 
+/**
+ * The condition every full container upsert is written under: **only when something is different.**
+ *
+ * `on conflict do update` with no condition writes a new version of the row whether or not a single
+ * column moved — a new heap tuple, an entry in every index on the table, and in `search_document` a
+ * recomputed `tsvector` into a GIN index and a trigram index — each of those pages then sealed and
+ * written by `SealedFilesystem`. And the copy hears about the same rows again constantly: every
+ * reconnection's push from its watermark, every walk page's listing of a changed container's
+ * siblings, every launch's catch-up. Measured, re-applying 20,000 rows that had not changed wrote
+ * **19 MB** through the push path and **89 MB** through the walk's, which is the disk being busy for
+ * a copy that has nothing to do.
+ *
+ * `is distinct from` rather than `<>`, so a null on either side compares as a value.
+ */
+const unchangedContainer = `(container.parent_id, container.type, container.plugin_id, container.title, container.icon,
+                    container.color, container.owner_id, container.sort_key, container.config, container.link_to,
+                    container.has_children, container.permission, container.complete, container.created_at,
+                    container.updated_at, container.source_created_at, container.source_updated_at,
+                    container.deleted_at)
+                   is distinct from
+                   (excluded.parent_id, excluded.type, excluded.plugin_id, excluded.title, excluded.icon,
+                    excluded.color, excluded.owner_id, excluded.sort_key, excluded.config, excluded.link_to,
+                    excluded.has_children, excluded.permission, true, excluded.created_at,
+                    excluded.updated_at, excluded.source_created_at, excluded.source_updated_at,
+                    excluded.deleted_at)`;
+
 export class Projection {
     private readonly queued = new Map<string, Harvested>();
     /** Containers whose text has changed under us and whose row needs its body read again. */
@@ -368,9 +394,17 @@ export class Projection {
          * app looking busy with nothing left to fetch.
          */
         for (const batch of inBatches(containerIds)) {
+            // Two statements rather than an upsert: `on conflict do update` locks every row it meets
+            // even when its condition then declines to change it, and a tuple lock is a page write.
+            // Measured at 20,000 levels that were already listed: 44 MB written as an unconditional
+            // upsert, 19 MB as a conditional one, and next to nothing as these two.
+            await this.db.write(`update container set listed = true where id = any($1::uuid[]) and not listed`, [
+                batch
+            ]);
             await this.db.write(
                 `insert into container (id, type, listed)
-                 select unnest($1::uuid[]), '', true
+                 select id, '', true from unnest($1::uuid[]) as fresh(id)
+                 where not exists (select 1 from container c where c.id = fresh.id)
                  on conflict (id) do update set listed = true`,
                 [batch]
             );
@@ -422,7 +456,8 @@ export class Projection {
     async markListed(containerId: string): Promise<void> {
         await this.db.write(
             `insert into container (id, type, listed) values ($1, '', true)
-             on conflict (id) do update set listed = true`,
+             on conflict (id) do update set listed = true
+             where not container.listed`,
             [containerId]
         );
     }
@@ -555,7 +590,9 @@ export class Projection {
                     `insert into container_text (container_id, text, source, truncated)
                      values ${tuples.join(", ")}
                      on conflict (container_id) do update set
-                        text = excluded.text, source = excluded.source, truncated = excluded.truncated`,
+                        text = excluded.text, source = excluded.source, truncated = excluded.truncated
+                     where (container_text.text, container_text.source, container_text.truncated)
+                           is distinct from (excluded.text, excluded.source, excluded.truncated)`,
                     params
                 );
             }
@@ -633,7 +670,8 @@ export class Projection {
                 await this.db.write(
                     `insert into search_document (container_id, type, title, body)
                      values ${tuples.join(", ")}
-                     on conflict (container_id) do update set body = excluded.body`,
+                     on conflict (container_id) do update set body = excluded.body
+                     where search_document.body is distinct from excluded.body`,
                     params
                 );
             }
@@ -676,7 +714,8 @@ export class Projection {
                 updated_at = excluded.updated_at,
                 source_created_at = excluded.source_created_at,
                 source_updated_at = excluded.source_updated_at,
-                deleted_at = excluded.deleted_at`,
+                deleted_at = excluded.deleted_at
+             where ${unchangedContainer}`,
             [
                 container.id,
                 container.parentId,
@@ -771,7 +810,8 @@ export class Projection {
                 updated_at = excluded.updated_at,
                 source_created_at = excluded.source_created_at,
                 source_updated_at = excluded.source_updated_at,
-                deleted_at = excluded.deleted_at`,
+                deleted_at = excluded.deleted_at
+             where ${unchangedContainer}`,
             params
         );
     }
@@ -796,7 +836,12 @@ export class Projection {
                 icon = excluded.icon,
                 deleted_at = excluded.deleted_at,
                 updated_at = excluded.updated_at
-             where not container.complete`,
+             where not container.complete
+               and (container.parent_id, container.type, container.title, container.icon,
+                    container.deleted_at, container.updated_at)
+                   is distinct from
+                   (excluded.parent_id, excluded.type, excluded.title, excluded.icon,
+                    excluded.deleted_at, excluded.updated_at)`,
             [
                 container.id,
                 container.parentId,
@@ -839,7 +884,12 @@ export class Projection {
                 icon = excluded.icon,
                 deleted_at = excluded.deleted_at,
                 updated_at = excluded.updated_at
-             where not container.complete`,
+             where not container.complete
+               and (container.parent_id, container.type, container.title, container.icon,
+                    container.deleted_at, container.updated_at)
+                   is distinct from
+                   (excluded.parent_id, excluded.type, excluded.title, excluded.icon,
+                    excluded.deleted_at, excluded.updated_at)`,
             params
         );
     }
@@ -877,7 +927,12 @@ export class Projection {
                 title = excluded.title,
                 updated_at = excluded.updated_at,
                 shown_created_at = excluded.shown_created_at,
-                shown_updated_at = excluded.shown_updated_at`,
+                shown_updated_at = excluded.shown_updated_at
+             where (search_document.type, search_document.title, search_document.updated_at,
+                    search_document.shown_created_at, search_document.shown_updated_at)
+                   is distinct from
+                   (excluded.type, excluded.title, excluded.updated_at,
+                    excluded.shown_created_at, excluded.shown_updated_at)`,
             params
         );
     }

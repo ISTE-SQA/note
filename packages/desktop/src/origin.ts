@@ -278,6 +278,21 @@ const probePath = "/api/health";
  * platform's error is what arrives rather than this proxy's guess.
  */
 const pluginRpcMs = 130_000;
+
+/**
+ * How long the **copy's own** requests may wait for the server to begin answering.
+ *
+ * Not {@link firstByteMs}, which is about a person waiting on a window. Nobody waits on these, and they
+ * are the heaviest reads the platform serves: a hundred containers' text projections — each a plugin
+ * composing a mail or a chat room — a hundred documents exported up to an 8 MB budget, a thousand rows
+ * of the ACL-scoped first copy. Ten seconds for those, and **including the body**, is what ended first
+ * copies over a VPN with "The operation was aborted due to timeout": an 8 MB answer needs more than
+ * 800 KB/s to arrive inside it. And the impatient two seconds a window earns after a failure does not
+ * apply either, because it is a promise about what a person will sit through.
+ */
+const walkFirstByteMs = 60_000;
+/** And how long an answer that has begun may go silent between two pieces of its body. */
+const walkBodyIdleMs = 30_000;
 const pluginRpcPath = /^\/api\/plugins\/[^/]+\/rpc$/;
 
 /**
@@ -1900,12 +1915,42 @@ export class LocalOrigin {
         }
         // The backfill's own deadline. It runs on a timer and nobody is watching it, which is exactly
         // why a hung request here is worth refusing: a walk that stops on one socket stops for good.
+        // On the first byte and then on silence, never on the whole body — see `walkFirstByteMs`.
         const target = new URL(path, remote);
+        const deadline = new AbortController();
+        let timer = setTimeout(
+            () => deadline.abort(new DOMException("The server did not begin answering in time", "TimeoutError")),
+            pluginRpcPath.test(target.pathname) ? pluginRpcMs : walkFirstByteMs
+        );
+        const quiet = (): void => {
+            clearTimeout(timer);
+            timer = setTimeout(
+                () => deadline.abort(new DOMException("The server stopped sending the answer", "TimeoutError")),
+                walkBodyIdleMs
+            );
+        };
+        try {
+            return await this.readUpstream(store, path, target, bearer, keep, deadline.signal, quiet);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    private async readUpstream(
+        store: LocalStore,
+        path: string,
+        target: URL,
+        bearer: string,
+        keep: boolean,
+        signal: AbortSignal,
+        quiet: () => void
+    ): Promise<WarmedResponse | undefined> {
         const upstream = await fetch(target, {
             headers: { authorization: `Bearer ${bearer}`, accept: "*/*" },
             redirect: "manual",
-            signal: AbortSignal.timeout(this.deadlineFor(target))
+            signal
         });
+        quiet();
         this.reached();
         // What the server says is left of this caller's budget, so a walk can spend it rather than
         // guess at it. `@fastify/rate-limit` sends these on every answer, including the 429.
@@ -1941,6 +1986,7 @@ export class LocalOrigin {
         // and has been for years, and the DOM lib this project compiles against does not say so.
         const incoming = (upstream.body ?? []) as unknown as AsyncIterable<Uint8Array>;
         for await (const chunk of incoming) {
+            quiet();
             total += chunk.length;
             if (total > storableBytes) {
                 this.options.log.debug({ path }, "too big for the local copy; left on the server");

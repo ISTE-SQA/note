@@ -433,6 +433,18 @@ const freshFor = 24 * 60 * 60 * 1000;
 /** What the walk waits when the server says the bucket is empty and does not say for how long. */
 const defaultBackoffMs = 60_000;
 
+/**
+ * How long to wait before asking again after a request **did not come back at all** — a timeout, a
+ * reset connection, a tunnel that dropped for a moment. One entry per retry; after the last, the pass
+ * stands down and the next tick carries on from where it got to.
+ *
+ * A pass used to end `failed` on the first of these. On a first copy that is every body batch in
+ * flight thrown away along with the pager, a watermark never written, and the whole copy started
+ * again from its first page a minute later — reported as "the initial fetch ran into a timeout several
+ * times". A server that is slow for a moment is the ordinary case over a VPN, not a failure.
+ */
+const unansweredBackoffMs = [2_000, 10_000, 30_000];
+
 /** What is left for the interactive session: a tenth of the limit, and never a trivial number. */
 function reserveFor(limit: number): number {
     return Math.max(20, Math.floor(limit * 0.1));
@@ -667,7 +679,11 @@ export class Backfill {
             }
             rows += feed.rows.length;
             removed += feed.removed.length;
+            // Heard of before it is applied, so the panel is not left on "starting…" for the whole of a
+            // long catch-up — a launch after a busy day is many pages, and nothing moved until the end.
+            this.report({ ...this.progressState, discovered: this.progressState.discovered + feed.rows.length });
             await this.apply(feed);
+            this.report({ ...this.progressState, containers: this.progressState.containers + feed.rows.length });
             /*
              * **The watermark is written per page, not at the end.**
              *
@@ -686,7 +702,11 @@ export class Backfill {
         // The one disappearance the feed cannot report, and the only request this adds to a quiet pass.
         const shares = await this.reconcileShares();
 
-        this.report({ ...this.progressState, containers: rows, discovered: rows });
+        this.report({
+            ...this.progressState,
+            containers: Math.max(this.progressState.containers, rows),
+            discovered: Math.max(this.progressState.discovered, rows)
+        });
         this.options.log.info(
             { since, to: this.options.store.meta(watermarkKey), pages, rows, removed, shares },
             "the local copy caught up from the change feed"
@@ -863,6 +883,12 @@ export class Backfill {
 
         if (await this.copyEverything()) {
             this.options.store.setMeta(sharesKey, JSON.stringify((shares?.withMe ?? []).map((row) => row.id)));
+            return;
+        }
+        // A first copy that stood down is not an instance too old for the route: walking instead
+        // would start the whole copy again the slow way, against a server that has just stopped
+        // answering.
+        if (this.cancelled) {
             return;
         }
 
@@ -1636,7 +1662,10 @@ export class Backfill {
      */
     private async request(path: string, keep = true): Promise<{ status: number; body: Buffer } | undefined> {
         await this.pace();
-        const answer = keep ? await this.options.warm(path) : await this.options.peek(path);
+        const answer = await this.attempt(path, keep);
+        if (answer === "unanswered") {
+            return undefined;
+        }
         this.spent(answer);
         this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
         if (!answer) {
@@ -1654,12 +1683,49 @@ export class Backfill {
                 return undefined;
             }
             await this.pace();
-            const again = keep ? await this.options.warm(path) : await this.options.peek(path);
+            const again = await this.attempt(path, keep);
+            if (again === "unanswered") {
+                return undefined;
+            }
             this.spent(again);
             this.report({ ...this.progressState, requests: this.progressState.requests + 1 });
             return again;
         }
         return answer;
+    }
+
+    /**
+     * One request, asked again with a backoff when **nothing** comes back.
+     *
+     * A thrown fetch — a deadline, a reset, a network that blinked — is not an answer, so it is not the
+     * server refusing and not a reason to fail the pass. It is tried {@link unansweredBackoffMs} more
+     * times; after that the pass stands down with a reason and keeps what it has, and the next tick
+     * resumes it. `"unanswered"` is that stand-down, already reported.
+     */
+    private async attempt(path: string, keep: boolean): Promise<WarmedAnswer | undefined | "unanswered"> {
+        for (let retry = 0; ; retry += 1) {
+            try {
+                return keep ? await this.options.warm(path) : await this.options.peek(path);
+            } catch (error) {
+                const wait = unansweredBackoffMs[retry];
+                if (wait === undefined || this.cancelled) {
+                    this.options.log.warn(
+                        { err: error, path: path.split("?", 1)[0], attempts: retry + 1 },
+                        "the server did not answer the local copy; standing down until the next pass"
+                    );
+                    this.stop("The server did not answer in time. The copy carries on from here shortly.");
+                    return "unanswered";
+                }
+                this.options.log.info(
+                    { err: error, path: path.split("?", 1)[0], retry: retry + 1, wait },
+                    "a request of the local copy got no answer; asking again"
+                );
+                await this.sleep(wait);
+                if (this.cancelled) {
+                    return "unanswered";
+                }
+            }
+        }
     }
 
     /** Remembers what the server said is left, which is what the pacing below spends. */

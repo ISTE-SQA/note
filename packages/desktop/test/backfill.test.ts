@@ -92,6 +92,10 @@ interface Harness {
         status?: (path: string) => number;
         /** Every report the pass made, for a test about what it says rather than what it copies. */
         onProgress?: (progress: BackfillProgress) => void;
+        /** Whether this request gets no answer at all — a timeout, a reset — rather than a status. */
+        unanswered?: (path: string) => boolean;
+        /** The pass's own sleeps, for a test about how long it waited. */
+        sleep?: (ms: number) => Promise<void>;
     }): Backfill;
 }
 
@@ -217,6 +221,9 @@ function harness(): Harness {
             const rows = overrides.rows ?? server();
             const answer = (path: string, keep: boolean) => {
                 asked.push(path);
+                if (overrides.unanswered?.(path)) {
+                    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+                }
                 const status = overrides.status?.(path);
                 if (status && status !== 200) {
                     return { status, body: Buffer.from("{}") };
@@ -272,7 +279,7 @@ function harness(): Harness {
                 // a share withdrawn leaves every row where it was and only stops it being readable.
                 descendants: async (id) => [id, ...[...known].filter((child) => child.startsWith(`${id}/`))],
                 log,
-                sleep: async () => {},
+                sleep: overrides.sleep ?? (async () => {}),
                 burstPerSecond: 1000,
                 ...(overrides.onProgress && { onProgress: overrides.onProgress })
             });
@@ -984,6 +991,38 @@ describe("the local copy's clock", () => {
      * renamed on another machine was simply not refreshed by a catch-up at all, because the only thing
      * that ever fetched one was the first walk.
      */
+    /**
+     * **A catch-up says it is moving while it moves** (2026-09-16). Its counts were set once, at the
+     * end, so a launch after a busy day sat on "starting…" — nothing discovered, nothing copied — for
+     * the whole of what could be many pages of work.
+     */
+    it("counts a catch-up's rows while it is still running", async () => {
+        const it_ = harness();
+        it_.meta.set(watermarkKey, "900");
+        it_.meta.set(walkKey, String(walkVersion));
+        const rows = server();
+        rows.set("/api/containers/changes?limit=500&since=900", {
+            rows: [{ container: { id: "root", type: "directory", title: "Renamed", parentId: null }, rev: 950 }],
+            documents: [],
+            removed: [],
+            watermark: 950,
+            now: 950,
+            complete: true
+        });
+        const seen: BackfillProgress[] = [];
+        const backfill = it_.make({ rows, onProgress: (progress) => seen.push({ ...progress }) });
+        backfill.start();
+        await settle(backfill);
+
+        expect(
+            seen.some(
+                (one) =>
+                    one.state === "running" && one.phase === "changes" && one.discovered === 1 && one.containers === 0
+            )
+        ).toBe(true);
+        expect(backfill.progress()).toMatchObject({ state: "done", containers: 1, discovered: 1 });
+    });
+
     it("files a renamed root from the feed, which no listing would have carried", async () => {
         const it_ = harness();
         it_.meta.set(watermarkKey, "900");
@@ -1293,6 +1332,41 @@ describe("the local copy's clock", () => {
      * worth pinning: an interrupted first copy must not leave behind a watermark claiming it finished,
      * or every later pass reads the feed over a copy that holds a fraction of the instance.
      */
+    /**
+     * **A request that gets no answer is asked again, not the end of the pass** (2026-09-16).
+     *
+     * A timeout threw straight out of the pass, which reported `failed` and threw away every body in
+     * flight — and on a first copy, the pager with them, so the next pass started again from page one.
+     * Reported as "fetching the initial set of containers ran into a timeout several times".
+     */
+    it("asks again when a request gets no answer, and finishes", async () => {
+        const it_ = harness();
+        const waits: number[] = [];
+        let refusals = 2;
+        const backfill = it_.make({
+            unanswered: (path) => path.startsWith("/api/containers/texts") && refusals-- > 0,
+            sleep: async (ms) => void waits.push(ms)
+        });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().state).toBe("done");
+        expect(waits).toEqual(expect.arrayContaining([2_000, 10_000]));
+        expect(it_.meta.get(watermarkKey)).toBeDefined();
+    });
+
+    it("stands down rather than failing when the server keeps not answering", async () => {
+        const it_ = harness();
+        const backfill = it_.make({ unanswered: (path) => path.startsWith("/api/containers/texts") });
+        backfill.start();
+        await settle(backfill);
+
+        expect(backfill.progress().state).toBe("idle");
+        expect(backfill.progress().message).toMatch(/did not answer in time/);
+        // Nothing claimed: the next pass has to come back for what this one could not get.
+        expect(it_.meta.get(watermarkKey)).toBeUndefined();
+    });
+
     it("claims no watermark from a pass that was stopped early", async () => {
         const it_ = harness();
         const backfill = it_.make();

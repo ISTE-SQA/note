@@ -2,7 +2,15 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — cluster6 on `v1.0.10`, and desktop 1.0.15 published.**
+**2026-09-16 (latest) — desktop 1.0.16 published.**
+
+Carries `d2a04c44` (a quit that has closed the copy exits, whatever else objects) on top of 1.0.15.
+Same procedure as the entry below: built in Docker for `https://note.cluster6.internal`, the package
+check passed, the dry run picked exactly `Note Setup 1.0.16.exe`, the feed's `sha512` equals the
+build, the download through the name is byte-identical (130,966,040 bytes), and the one-day
+`releases:write` token was revoked (204). Server side unchanged, still `v1.0.10`.
+
+**2026-09-16 — cluster6 on `v1.0.10`, and desktop 1.0.15 published.**
 
 `v1.0.10` is `6ba13a2f` (the server image's revision label), so every 2026-09-16 entry below is
 deployed. The tag and its twelve images already existed. Planned from this box with `terraform`

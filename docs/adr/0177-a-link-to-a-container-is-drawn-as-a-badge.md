@@ -37,9 +37,12 @@ person spends their time in is the editor.
 
 ## Decision
 
-1. **A `Link` whose href is this instance's `/c/<id>` is replaced by the reference widget**, the same
-   `EmbedWidget` an `!embed[…]{mode=link}` gets, asking the shell for its `reference` render mode.
-   One badge, drawn in one place, whichever spelling the source uses.
+1. **A container reference is a badge in all three spellings it can be written in**, replaced by the
+   same `EmbedWidget` an `!embed[…]{mode=link}` gets, asking the shell for its `reference` render
+   mode: `[label](/c/<id>)`, a bare `https://…/c/<id>` that GFM linkifies, and the `<https://…/c/<id>>`
+   form. One badge, drawn in one place, whichever spelling the source uses.
+   _"I just do not want these URL-like things for container references; for external pages it is
+   fine."_
 2. **Always a reference, never a block card.** This is the one place the editor deliberately differs
    from `render/nodes.ts`, where a link alone in a paragraph becomes a full embed. A page holding a
    lone link to _itself_ would mount itself for ever, and unlike `!embed[…]` — which `canEmbed` is
@@ -55,6 +58,16 @@ person spends their time in is the editor.
 5. **Nothing is rewritten in any document.** A link stays a link in the source and is drawn as a
    badge, exactly as ADR 0176 left stored references alone. The source is one edit away from either
    spelling.
+6. **A URL that is its own text stays on screen.** `HIDDEN_MARKS` hides the `URL` of a `[label](…)`,
+   because the label is what the reader sees instead. A bare URL has no label to fall back to, so
+   hiding it left a gap: `Bare https://example.com/x here.` drew as `Bare  here.` — every bare URL in
+   every document, container or not, invisible. `spelledOut` is the distinction: hide a `URL` inside a
+   `Link` or an `Image`, and keep it everywhere else. It is styled `cm-note-link` like the other two,
+   because it is the same thing — a link whose text is where it goes.
+
+   Found while fixing the rule above rather than reported, and fixed here rather than filed because
+   the two share one branch and one line of the same function: the container case cannot be right
+   while the general one hides the node it depends on.
 
 ## Consequences
 
@@ -64,9 +77,11 @@ person spends their time in is the editor.
   `[title](/c/<id>)`, and every one of them now draws as the badge it should have been.
 - An external link, and a link to another instance's `/c/`, are untouched and still underlined. That
   is asserted, because the rule is easy to widen by accident.
-- **Not fixed here, and worth somebody's time: a bare URL is invisible in the editor.** `HIDDEN_MARKS`
-  hides `URL` nodes, and a bare URL that GFM linkifies is a link whose entire visible content _is_ the
-  URL — so `Bare https://example.com/x here.` renders as `Bare  here.`, a gap with nothing in it.
-  Measured on 2026-09-16 on `b4ad7309d`, before this change, for container URLs and external ones
-  alike. It is a general live-preview defect rather than a container one, and fixing it means deciding
-  what a bare URL should render as, so it is reported rather than folded in.
+- **Every bare URL in every document was invisible, and is not any more.** Measured on `b4ad7309d`
+  before this change, for container URLs and external ones alike. What a bare URL should render as was
+  put to the user and answered — "the URL itself" for an external one, a badge for a container — which
+  is what decided the split above.
+- GFM only linkifies a bare URL whose **domain has a dot in it**, so `http://localhost:4242/c/<id>`
+  pasted from a development address bar stays plain text while `http://127.0.0.1:4242/c/<id>` becomes
+  a badge. That is markdown's rule and not one this makes; it is written down because it made a unit
+  test pass against nothing until jsdom was pointed at a dotted origin.

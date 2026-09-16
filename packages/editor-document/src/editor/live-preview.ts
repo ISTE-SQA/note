@@ -542,7 +542,14 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         return;
     }
 
-    if (name === "Link" && containerLink(node, state, out, options)) {
+    // Every shape a container reference can be written in, before any of them is drawn as a URL.
+    if (
+        (name === "Link" || name === "Autolink") &&
+        containerLink(node, node.node.getChild("URL"), state, out, options)
+    ) {
+        return false;
+    }
+    if (name === "URL" && spelledOut(node) && containerLink(node, node, state, out, options)) {
         return false;
     }
 
@@ -552,9 +559,16 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         return;
     }
 
-    if (name === "URL" && node.node.parent?.name === "Autolink") {
-        // `<https://example.com>` is a link whose URL *is* its text. Hiding it the way a `[label](url)`
-        // tail is hidden would leave an empty line behind.
+    if (name === "URL" && spelledOut(node)) {
+        // **A URL that is its own text stays on screen** (ADR 0177). `HIDDEN_MARKS` hides the `URL` of
+        // a `[label](…)`, where the label is what the reader sees instead — but a bare
+        // `https://example.com/x`, which GFM linkifies into a lone `URL` node under the paragraph, has
+        // no label to fall back to, so hiding it left a gap: `Bare https://example.com/x here.` drew
+        // as `Bare  here.` The `<https://…>` form is the same thing with delimiters and was already
+        // spared; this is the case nobody had met, and every bare URL in every document was invisible.
+        //
+        // Styled like the other two, because it is the same thing: a link whose text is where it goes.
+        out.style(Decoration.mark({ class: "cm-note-link" }).range(node.from, node.to));
         return;
     }
 
@@ -721,12 +735,26 @@ function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
  * nobody types. That is the same rule this file applies everywhere else, and it is why the link is
  * still editable at all.
  */
-function containerLink(node: SyntaxNodeRef, state: EditorState, out: Sink, options: LivePreviewOptions): boolean {
-    if (lineIsActive(state, node.from)) {
-        return false;
-    }
-    const url = node.node.getChild("URL");
-    if (!url) {
+/**
+ * Whether a `URL` node is the text the reader sees, rather than the tail of something with a label.
+ *
+ * `[label](url)` and `![alt](url)` put the URL behind something else, and hiding it is what makes
+ * them render. Everywhere else — a bare URL that GFM linkified, the `<…>` form — the URL *is* the
+ * content, and hiding it hides the whole thing.
+ */
+function spelledOut(node: SyntaxNodeRef): boolean {
+    const parent = node.node.parent?.name;
+    return parent !== "Link" && parent !== "Image";
+}
+
+function containerLink(
+    node: SyntaxNodeRef,
+    url: { from: number; to: number } | null,
+    state: EditorState,
+    out: Sink,
+    options: LivePreviewOptions
+): boolean {
+    if (!url || lineIsActive(state, node.from)) {
         return false;
     }
     const containerId = containerIdOfLink(state.doc.sliceString(url.from, url.to));

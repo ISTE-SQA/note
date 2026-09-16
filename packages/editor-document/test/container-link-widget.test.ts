@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+// @vitest-environment-options { "url": "http://note.example/" }
+//
+// A host with a dot in it, deliberately: GFM only linkifies a bare URL whose domain has one, so
+// jsdom's default `localhost:3000` would make the bare-URL cases below test nothing at all.
 import { activeUnit, trackFocus } from "../src/editor/active";
 import { livePreview } from "../src/editor/live-preview";
 import { markdown } from "@codemirror/lang-markdown";
@@ -49,6 +53,21 @@ describe("a link to a container in the editor", () => {
         view.destroy();
     });
 
+    it("draws a bare container URL as a badge too", () => {
+        // How one arrives from the address bar. GFM linkifies it into a lone `URL` node with no label
+        // in front of it, which is a different shape from `[label](url)` and was reaching neither the
+        // badge rule nor the screen.
+        const { view, embed } = mount(`Filed under ${window.location.origin}/c/${id} today.`);
+        expect(embed).toHaveBeenCalledWith(id, expect.anything(), expect.objectContaining({ mode: "reference" }));
+        view.destroy();
+    });
+
+    it("draws an angle-bracket container URL as a badge too", () => {
+        const { view, embed } = mount(`Filed under <${window.location.origin}/c/${id}> today.`);
+        expect(embed).toHaveBeenCalledWith(id, expect.anything(), expect.objectContaining({ mode: "reference" }));
+        view.destroy();
+    });
+
     it("leaves a link to anywhere else a link", () => {
         const { view, embed } = mount("Read [the guide](https://example.com/guide) first.");
         expect(view.dom.querySelector(".cm-note-link")).not.toBeNull();
@@ -69,6 +88,26 @@ describe("a link to a container in the editor", () => {
      * `lineIsActive` requires the view to be focused, which is view state jsdom does not have; the
      * comment at the top of `active.test.ts` is the same limit met from the other side.
      */
+    /**
+     * A bare URL is its own text, and hiding it left a gap where every bare URL in every document
+     * stood — container or not. Found while fixing the badge rule above; see ADR 0177.
+     */
+    it("keeps a bare URL to anywhere else on screen, as a link", () => {
+        const doc = "Bare https://example.com/x here.";
+        const { view, embed } = mount(doc);
+        expect(view.dom.querySelector(".cm-note-link")?.textContent).toBe("https://example.com/x");
+        expect(view.dom.textContent).toContain("https://example.com/x");
+        expect(embed).not.toHaveBeenCalled();
+        view.destroy();
+    });
+
+    it("still hides the url behind a label, which is what makes a link render", () => {
+        const { view } = mount("Read [the guide](https://example.com/guide) first.");
+        expect(view.dom.textContent).not.toContain("https://example.com/guide");
+        expect(view.dom.textContent).toContain("Read the guide first.");
+        view.destroy();
+    });
+
     it("asks the same question of the reveal rule that every other construct does", () => {
         const doc = `Filed under [Trip plan](/c/${id}) today.`;
         const unit = activeUnit(EditorState.create({ doc, extensions: [language] }), doc.indexOf("[Trip"));

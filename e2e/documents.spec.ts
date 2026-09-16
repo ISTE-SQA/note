@@ -1615,6 +1615,42 @@ test.describe("the document editor", () => {
         });
     });
 
+    /**
+     * A **bare** container URL is the same badge, and a bare URL to anywhere else is its own text.
+     *
+     * The second half is a defect this found rather than caused: a bare URL is a lone `URL` node with
+     * no label in front of it, `HIDDEN_MARKS` hid it like the tail of a `[label](url)`, and every bare
+     * URL in every document was therefore an empty gap. `Bare https://example.com/x here.` drew as
+     * `Bare  here.` (ADR 0177).
+     */
+    test("draws a bare container URL as a badge, and a bare external URL as itself", async ({ page }) => {
+        const stamp = Date.now();
+        const target = `Bare target ${stamp}`;
+        const admin = await adminApi();
+        const targetId = await createContainer(admin, await testsRootId(admin), "directory", target);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await createDocument(page, `Bare ${stamp}`);
+
+        const origin = new URL(page.url()).origin;
+        await focusEditor(page);
+        await page.keyboard.insertText(`Filed under ${origin}/c/${targetId} today.`);
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+        await page.keyboard.insertText("Bare https://example.com/guide here.");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+        await page.keyboard.insertText("After.");
+
+        const badge = shown(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(badge).toContainText(target);
+        // The container's URL is gone from the text; the external one is still all there.
+        await expect(content(page)).not.toContainText(`/c/${targetId}`);
+        await expect(content(page)).toContainText("Bare https://example.com/guide here.");
+    });
+
     /** A link to anywhere else is still a link — the rule above is about this instance's `/c/` only. */
     test("leaves a link that is not to a container alone", async ({ page }) => {
         await signIn(page);
@@ -1628,6 +1664,9 @@ test.describe("the document editor", () => {
 
         await expect(shown(page).locator(".cm-note-link").first()).toBeVisible({ timeout: 15_000 });
         await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
+        // A label still stands in for its url, which is what makes a link a link.
+        await expect(content(page)).not.toContainText("https://example.com/guide");
+        await expect(content(page)).toContainText("Read the guide first.");
     });
 
     /** `/reference` searches from inside the menu and leaves a badge, not a card (§7.1). */

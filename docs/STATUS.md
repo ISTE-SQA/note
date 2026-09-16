@@ -65,15 +65,23 @@ undid that; this is the other half.
 - **No document is rewritten.** The pages the agent filled with `[title](/c/<id>)` during ADR 0159's
   day need no migration — they simply draw as badges now.
 
-**Reported, not fixed: a bare URL is invisible in the editor.** `HIDDEN_MARKS` hides `URL` nodes, and
-a GFM-linkified bare URL is a link whose whole visible content is the URL, so
-`Bare https://example.com/x here.` renders as `Bare  here.` Measured on `b4ad7309d` before this
-change, for container and external URLs alike — a general live-preview defect, and fixing it means
-deciding what a bare URL should render as.
+- **All three spellings are the badge**: `[label](/c/<id>)`, a bare `https://…/c/<id>`, and the
+  `<https://…/c/<id>>` form. _"I just do not want these URL-like things for container references; for
+  external pages it is fine."_
+- **And every bare URL in every document was invisible.** `HIDDEN_MARKS` hides the `URL` of a
+  `[label](…)` because the label stands in for it; a bare URL has no label, so hiding it left a gap —
+  `Bare https://example.com/x here.` drew as `Bare  here.`, on `b4ad7309d` and long before. `spelledOut`
+  now hides a `URL` only inside a `Link` or an `Image`. Found while fixing the rule above, and fixed
+  with it because they are one branch of one function.
+- Worth knowing: **GFM only linkifies a bare URL whose domain has a dot**, so a pasted
+  `http://localhost:4242/c/<id>` stays plain text while `http://127.0.0.1:4242/c/<id>` becomes a badge.
+  That is markdown's rule, and it made a unit test pass against nothing until jsdom was pointed at a
+  dotted origin.
 
-Run: `tsc -b`, the new `container-link-widget` unit tests (5), the editor/document/agent suites, and
-6 document e2e specs including the two new ones. Verified on screen before and after: the same
-sentence drawn as underlined text with a raw uuid, then as a badge with its folder icon and title.
+Run: `tsc -b`, the new `container-link-widget` unit tests (9), the editor/document/client suites, and
+the document and sharing e2e (46 passed; the one failure, "still on its way", fails identically on
+`c995b1001` and is not this). Verified on screen, four spellings in one page: markdown link and bare
+container URL both badges, bare external URL visible as itself, labelled external link unchanged.
 
 **2026-09-16 — a document makes references again (ADR 0176).**
 

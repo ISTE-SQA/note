@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger
+} from "@note/ui/context-menu";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { centreIn } from "@note/ui/lib/reveal";
 import MailAvatar from "../components/MailAvatar.vue";
@@ -10,6 +17,7 @@ import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../
 import { readSummary, summarise, type ThreadSummary } from "../lib/thread";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { roleOf, type FolderRole } from "../lib/folders";
+import { copyLink, emptyFolder, fromMenu, moveLabel, moveMail, movesFor } from "../lib/moves";
 import { maybeContainer } from "@note/plugin-api";
 import type { ContainerContext, SearchScope } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -104,19 +112,12 @@ watch(
 );
 const emptying = ref(false);
 
-async function emptyFolder(): Promise<void> {
-    const name = folderRole.value === "junk" ? "Junk" : "Trash";
-    const sure = await props.ctx.ui.confirm(`Empty ${name}?`, {
-        description: `Every mail in ${name} is deleted from the server for good. This cannot be undone.`,
-        confirmLabel: "Empty"
-    });
-    if (!sure) {
-        return;
-    }
+async function emptyThisFolder(): Promise<void> {
     emptying.value = true;
     try {
-        await props.ctx.rpc({ containerId: folderId.value, action: "emptyFolder" });
-        await load();
+        if (await emptyFolder(props.ctx, folderId.value, folderRole.value)) {
+            await load();
+        }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -762,6 +763,58 @@ function closeReader(): void {
     selectedSubject.value = "";
 }
 
+/**
+ * The row a right-click landed on, for the one menu the list has.
+ *
+ * One `ContextMenu` around the list rather than one per row — a folder draws hundreds — with the row
+ * found from the element that was clicked. A right-click between rows is `preventDefault`ed, which is
+ * what reka's trigger checks before opening, so it opens nothing rather than an empty menu.
+ */
+const menuRow = shallowRef<Row>();
+const canEdit = computed(() => props.ctx.permission.value !== "view");
+
+function pickMenuRow(event: MouseEvent): void {
+    // The listener is inside this plugin's shadow root, so the target is the element itself.
+    const id = (event.target as Element | null)?.closest?.("[data-row]")?.getAttribute("data-row");
+    menuRow.value = id ? rows.value.find((row) => row.id === id) : undefined;
+    if (!menuRow.value) {
+        event.preventDefault();
+    }
+}
+
+/** A conversation or a mail — what `read`, `trash`, `junk` and `notJunk` accept. A draft is neither. */
+function isMail(row: Row): boolean {
+    return row.container.type === "mail-thread" || row.container.type === "mail-message";
+}
+
+/**
+ * "Mark as read" from the menu: the same `read` opening the mail sends (`lib/read.ts`), but awaited
+ * and reported, because here somebody asked for it. The bold row goes out with the change that
+ * follows.
+ */
+function markRowRead(row: Row): Promise<void> {
+    return fromMenu(props.ctx, "Marking as read", () =>
+        props.ctx.rpc({ containerId: row.container.id, action: "read" })
+    );
+}
+
+function moveRow(row: Row, action: "trash" | "junk" | "notJunk"): Promise<void> {
+    return fromMenu(props.ctx, moveLabel(action, folderRole.value), () =>
+        moveMail(props.ctx, row.container.id, action, folderRole.value)
+    );
+}
+
+/** An unsent mail thrown away. The service takes it out of the server's drafts mailbox too. */
+async function discardDraft(row: Row): Promise<void> {
+    const sure = await props.ctx.ui.confirm("Discard this draft?", {
+        description: "The unsent mail is deleted, here and in the mailbox's drafts.",
+        confirmLabel: "Discard"
+    });
+    if (sure) {
+        await fromMenu(props.ctx, "Discarding the draft", () => props.ctx.containers.remove(row.container.id));
+    }
+}
+
 /** Out to a tab, from the reader's own header: the one control that escalates a glance to a place. */
 function openInTab(): void {
     if (selected.value) {
@@ -1048,7 +1101,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                     size="sm"
                     type="button"
                     :disabled="emptying"
-                    @click="emptyFolder"
+                    @click="emptyThisFolder"
                     >Empty</Button
                 >
                 <Button
@@ -1090,41 +1143,102 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                         No thread matches “{{ filter }}”{{ filling ? ", so far — the folder is still loading" : "" }}.
                     </p>
 
-                    <ul v-else class="mail-rows">
-                        <li v-for="row in drawn" :key="row.id">
-                            <button
-                                class="mail-row"
-                                type="button"
-                                draggable="true"
-                                :data-row="row.id"
-                                :data-unread="row.unread || undefined"
-                                :data-selected="row.container.id === reading || undefined"
-                                :aria-current="row.container.id === reading ? 'true' : undefined"
-                                @click="openThread(row)"
-                                @dragstart="startMailDrag($event, row.reference, row.subject)"
-                            >
-                                <MailAvatar :info="row.info" />
-
-                                <span class="mail-row-from">
-                                    <!-- Said on the row, because a folder is where you go looking for the
-                                     reply you never finished. -->
-                                    <span
-                                        v-if="row.draft"
-                                        class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
-                                        >Draft</span
+                    <ContextMenu v-else>
+                        <ContextMenuTrigger as-child>
+                            <ul class="mail-rows" @contextmenu="pickMenuRow">
+                                <li v-for="row in drawn" :key="row.id">
+                                    <button
+                                        class="mail-row"
+                                        type="button"
+                                        draggable="true"
+                                        :data-row="row.id"
+                                        :data-unread="row.unread || undefined"
+                                        :data-selected="row.container.id === reading || undefined"
+                                        :aria-current="row.container.id === reading ? 'true' : undefined"
+                                        @click="openThread(row)"
+                                        @dragstart="startMailDrag($event, row.reference, row.subject)"
                                     >
-                                    {{ row.from }}
-                                </span>
-                                <span class="mail-row-subject">{{ row.subject }}</span>
-                                <span class="mail-row-preview">{{ row.preview }}</span>
+                                        <MailAvatar :info="row.info" />
 
-                                <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
+                                        <span class="mail-row-from">
+                                            <!-- Said on the row, because a folder is where you go looking for the
+                                     reply you never finished. -->
+                                            <span
+                                                v-if="row.draft"
+                                                class="mr-[0.35rem] rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
+                                                >Draft</span
+                                            >
+                                            {{ row.from }}
+                                        </span>
+                                        <span class="mail-row-subject">{{ row.subject }}</span>
+                                        <span class="mail-row-preview">{{ row.preview }}</span>
+
+                                        <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
                              that shoves the time sideways from row to row. -->
-                                <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
-                                <span class="mail-row-when" :data-tip="row.fullWhen">{{ row.when }}</span>
-                            </button>
-                        </li>
-                    </ul>
+                                        <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
+                                        <span class="mail-row-when" :data-tip="row.fullWhen">{{ row.when }}</span>
+                                    </button>
+                                </li>
+                            </ul>
+                        </ContextMenuTrigger>
+                        <!-- The row's menu (see `menuRow`): what the buttons under an open mail do, for a
+                             mail that is not open. -->
+                        <ContextMenuContent v-if="menuRow" class="w-56" data-testid="mail-row-menu">
+                            <ContextMenuItem @select="openThread(menuRow)">
+                                <component :is="ctx.ui.icon('mail-open')" class="size-4 text-muted-foreground" />
+                                Open
+                            </ContextMenuItem>
+                            <ContextMenuItem @select="ctx.ui.open(menuRow.reference, { exact: true })">
+                                <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
+                                Open in a tab
+                            </ContextMenuItem>
+                            <template v-if="isMail(menuRow)">
+                                <ContextMenuSeparator />
+                                <ContextMenuItem :disabled="!canEdit || !menuRow.unread" @select="markRowRead(menuRow)">
+                                    <component :is="ctx.ui.icon('check-check')" class="size-4 text-muted-foreground" />
+                                    Mark as read
+                                </ContextMenuItem>
+                                <ContextMenuItem
+                                    v-for="action in movesFor(folderRole)"
+                                    :key="action"
+                                    :disabled="!canEdit"
+                                    :variant="action === 'trash' ? 'destructive' : 'default'"
+                                    @select="moveRow(menuRow, action)"
+                                >
+                                    <component
+                                        :is="
+                                            ctx.ui.icon(
+                                                action === 'trash'
+                                                    ? 'trash-2'
+                                                    : action === 'junk'
+                                                      ? 'shield-alert'
+                                                      : 'inbox'
+                                            )
+                                        "
+                                        class="size-4"
+                                        :class="action !== 'trash' && 'text-muted-foreground'"
+                                    />
+                                    {{ moveLabel(action, folderRole) }}
+                                </ContextMenuItem>
+                            </template>
+                            <template v-else-if="menuRow.container.type === 'mail-draft'">
+                                <ContextMenuSeparator />
+                                <ContextMenuItem
+                                    :disabled="!canEdit"
+                                    variant="destructive"
+                                    @select="discardDraft(menuRow)"
+                                >
+                                    <component :is="ctx.ui.icon('trash-2')" class="size-4" />
+                                    Discard draft
+                                </ContextMenuItem>
+                            </template>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem @select="copyLink(ctx, menuRow.reference)">
+                                <component :is="ctx.ui.icon('link')" class="size-4 text-muted-foreground" />
+                                Copy link
+                            </ContextMenuItem>
+                        </ContextMenuContent>
+                    </ContextMenu>
 
                     <!--
                         A folder that is still arriving says so, at the end, where somebody who has

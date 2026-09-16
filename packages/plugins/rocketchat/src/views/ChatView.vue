@@ -2,6 +2,13 @@
 import { Button } from "@note/ui/button";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger
+} from "@note/ui/context-menu";
 import Conversation from "./Conversation.vue";
 import NewChannelDialog from "../components/NewChannelDialog.vue";
 import RoomFace from "../components/RoomFace.vue";
@@ -9,6 +16,7 @@ import { readAvatars, readSelf } from "../lib/config";
 import { registerNavigator } from "../lib/navigators";
 import { drawnIndexOf, sectionsOf, unreadIn, windowOf, type GroupedRooms, type RoomRow } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
+import { copyRoomLink, markRoomRead, mayRun, roomActions, runRoomAction } from "../lib/room-menu";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import { centreIn, settles } from "@note/ui/lib/reveal";
 import { everyChild } from "@note/plugin-api";
@@ -143,6 +151,31 @@ props.ctx.onDispose(
         }
     })
 );
+
+/**
+ * The room a right-click landed on, for the one menu the rail has.
+ *
+ * One `ContextMenu` around the whole list rather than one per row: the rail draws hundreds of rooms,
+ * and reka's trigger already anchors the menu at the pointer, so all a row has to say is which room
+ * it is. A right-click that is not on a room — a section heading, the space under the last room — is
+ * `preventDefault`ed here, which is what reka's trigger checks (after a tick) before opening, so it
+ * opens nothing rather than an empty menu.
+ */
+const menuRoom = shallowRef<RoomRow>();
+
+function pickMenuRoom(event: MouseEvent): void {
+    // Inside this shadow root the target is not retargeted: the listener is on the rail's own element.
+    const id = (event.target as Element | null)?.closest?.("[data-room-id]")?.getAttribute("data-room-id");
+    menuRoom.value = id
+        ? sections.value.flatMap((section) => section.rooms).find((entry) => entry.container.id === id)
+        : undefined;
+    if (!menuRoom.value) {
+        event.preventDefault();
+    }
+}
+
+/** A reader with `view` on somebody else's account may not mark its rooms read upstream. */
+const canMarkRead = computed(() => props.ctx.permission.value !== "view");
 
 /** The "new channel" dialog. One at a time, and the rail is the only place it opens from. */
 const makingChannel = ref(false);
@@ -656,17 +689,24 @@ async function onDrop(event: DragEvent): Promise<void> {
                  pane takes a container dropped anywhere on it, and "anywhere" has to include the part
                  of a short list that is not rooms. -->
             <ScrollArea class="scroll-area-fill min-h-0 flex-1" @scroll.capture="onRailScroll">
-                <nav class="flex flex-1 flex-col pb-3" aria-label="Rooms">
-                    <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                    <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">Loading…</p>
-                    <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
-                        Nothing mirrored yet. “Check now” asks the server for the rooms this account is in.
-                    </p>
-                    <p v-else-if="sections.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
-                        No room matches “{{ filter }}”.
-                    </p>
+                <ContextMenu>
+                    <ContextMenuTrigger as-child>
+                        <nav class="flex flex-1 flex-col pb-3" aria-label="Rooms" @contextmenu="pickMenuRoom">
+                            <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+                            <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
+                                Loading…
+                            </p>
+                            <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
+                                Nothing mirrored yet. “Check now” asks the server for the rooms this account is in.
+                            </p>
+                            <p
+                                v-else-if="sections.length === 0"
+                                class="mt-[0.4rem] px-4 text-muted-foreground select-none"
+                            >
+                                No room matches “{{ filter }}”.
+                            </p>
 
-                    <!--
+                            <!--
                 A section's heading is a heading *among* others: it separates this group of rooms from
                 the next one and folds it away when you want the next one nearer. Opened on its own —
                 which is what a `rocketchat-group` container is — there is no next one. The heading
@@ -675,90 +715,130 @@ async function onDrop(event: DragEvent): Promise<void> {
 
                 So the rail is the rooms, and nothing else.
             -->
-                    <!--
+                            <!--
                 `px-1.5` is the sidebar's gutter (`ContainerTree.vue`), and it is here for the same
                 reason: a selected row is a filled, rounded box, and a rounded box that touches both
                 walls of its column reads as a band across the rail with two corners cut off it. The
                 rooms are the same kind of list as the tree beside them and are indented the same
                 amount, so the two columns line up when they are on screen together.
             -->
-                    <section
-                        v-for="section in drawnSections"
-                        :key="section.group"
-                        class="px-1.5"
-                        :class="isSection ? 'mt-1' : 'mt-2'"
-                    >
-                        <div v-if="!isSection" class="group/section flex items-center gap-1 px-0.5">
-                            <button
-                                class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
-                                type="button"
-                                :aria-expanded="!isCollapsed(section.group)"
-                                @click="toggleSection(section.group)"
+                            <section
+                                v-for="section in drawnSections"
+                                :key="section.group"
+                                class="px-1.5"
+                                :class="isSection ? 'mt-1' : 'mt-2'"
                             >
-                                <span
-                                    class="inline-block text-[0.7rem] transition-transform duration-[120ms] ease-in-out data-[open]:rotate-90"
-                                    :data-open="!isCollapsed(section.group) || undefined"
-                                    aria-hidden="true"
-                                    >▸</span
-                                >
-                                {{ section.title }}
-                                <span
-                                    v-if="isCollapsed(section.group) && unreadIn(section) > 0"
-                                    class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
-                                    >{{ unreadIn(section) }}</span
-                                >
-                            </button>
-                            <!-- A section is a container: it can be opened, and then it is this view again
-                         with only these rooms in it. -->
-                            <Button
-                                v-if="!isSection && sectionContainer(section.group)"
-                                class="size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
-                                variant="ghost"
-                                size="icon"
-                                type="button"
-                                :aria-label="`Open ${section.title} in a tab`"
-                                :data-tip="`Open ${section.title} in a tab`"
-                                @click="ctx.ui.open(sectionContainer(section.group)!.id, { exact: true })"
-                            >
-                                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                                    <path
-                                        d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        stroke-width="2"
-                                        stroke-linecap="round"
-                                        stroke-linejoin="round"
-                                    />
-                                </svg>
-                            </Button>
-                        </div>
-
-                        <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
-                            <li v-for="row in section.rooms" :key="row.container.id">
-                                <button
-                                    class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 px-2 py-[0.3rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
-                                    type="button"
-                                    draggable="true"
-                                    :data-selected="row.container.id === showing || undefined"
-                                    :data-unread="row.info.unread > 0 || undefined"
-                                    :aria-current="row.container.id === showing ? 'true' : undefined"
-                                    @click="openRoom(row.container)"
-                                    @dragstart="startChatDrag($event, row.container.id, row.container.title)"
-                                >
-                                    <RoomFace v-bind="faceOf(row)" />
-                                    <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
-                                        row.container.title
-                                    }}</span>
-                                    <span
-                                        v-if="row.info.unread > 0"
-                                        class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
-                                        >{{ row.info.unread }}</span
+                                <div v-if="!isSection" class="group/section flex items-center gap-1 px-0.5">
+                                    <button
+                                        class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
+                                        type="button"
+                                        :aria-expanded="!isCollapsed(section.group)"
+                                        @click="toggleSection(section.group)"
                                     >
-                                </button>
-                            </li>
-                        </ul>
-                    </section>
-                </nav>
+                                        <span
+                                            class="inline-block text-[0.7rem] transition-transform duration-[120ms] ease-in-out data-[open]:rotate-90"
+                                            :data-open="!isCollapsed(section.group) || undefined"
+                                            aria-hidden="true"
+                                            >▸</span
+                                        >
+                                        {{ section.title }}
+                                        <span
+                                            v-if="isCollapsed(section.group) && unreadIn(section) > 0"
+                                            class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
+                                            >{{ unreadIn(section) }}</span
+                                        >
+                                    </button>
+                                    <!-- A section is a container: it can be opened, and then it is this view again
+                         with only these rooms in it. -->
+                                    <Button
+                                        v-if="!isSection && sectionContainer(section.group)"
+                                        class="size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
+                                        variant="ghost"
+                                        size="icon"
+                                        type="button"
+                                        :aria-label="`Open ${section.title} in a tab`"
+                                        :data-tip="`Open ${section.title} in a tab`"
+                                        @click="ctx.ui.open(sectionContainer(section.group)!.id, { exact: true })"
+                                    >
+                                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                                            <path
+                                                d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                stroke-width="2"
+                                                stroke-linecap="round"
+                                                stroke-linejoin="round"
+                                            />
+                                        </svg>
+                                    </Button>
+                                </div>
+
+                                <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
+                                    <li v-for="row in section.rooms" :key="row.container.id">
+                                        <button
+                                            class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 px-2 py-[0.3rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
+                                            type="button"
+                                            draggable="true"
+                                            :data-room-id="row.container.id"
+                                            :data-selected="row.container.id === showing || undefined"
+                                            :data-unread="row.info.unread > 0 || undefined"
+                                            :aria-current="row.container.id === showing ? 'true' : undefined"
+                                            @click="openRoom(row.container)"
+                                            @dragstart="startChatDrag($event, row.container.id, row.container.title)"
+                                        >
+                                            <RoomFace v-bind="faceOf(row)" />
+                                            <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
+                                                row.container.title
+                                            }}</span>
+                                            <span
+                                                v-if="row.info.unread > 0"
+                                                class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
+                                                >{{ row.info.unread }}</span
+                                            >
+                                        </button>
+                                    </li>
+                                </ul>
+                            </section>
+                        </nav>
+                    </ContextMenuTrigger>
+                    <!-- The room's menu (see `menuRoom`). What the sidebar's menu on the same room offers
+                     that is about the room — its declared actions — plus what only a rail can mean:
+                     open it here, or on its own. -->
+                    <ContextMenuContent v-if="menuRoom" class="w-60" data-testid="chat-room-menu">
+                        <ContextMenuItem @select="openRoom(menuRoom.container)">
+                            <component :is="ctx.ui.icon('message-square')" class="size-4 text-muted-foreground" />
+                            Open
+                        </ContextMenuItem>
+                        <ContextMenuItem @select="ctx.ui.open(menuRoom.container.id, { exact: true })">
+                            <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
+                            Open in a tab
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem
+                            :disabled="!canMarkRead || menuRoom.info.unread === 0"
+                            @select="markRoomRead(ctx, menuRoom.container)"
+                        >
+                            <component :is="ctx.ui.icon('check-check')" class="size-4 text-muted-foreground" />
+                            Mark as read
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                            v-for="action in roomActions"
+                            :key="action.id"
+                            :disabled="!mayRun(ctx, menuRoom.container, action)"
+                            :data-tip="action.description"
+                            data-tip-side="right"
+                            @select="runRoomAction(ctx, menuRoom.container, action)"
+                        >
+                            <component :is="ctx.ui.icon(action.icon)" class="size-4 text-muted-foreground" />
+                            {{ action.name }}
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem @select="copyRoomLink(ctx, menuRoom.container)">
+                            <component :is="ctx.ui.icon('link')" class="size-4 text-muted-foreground" />
+                            Copy link
+                        </ContextMenuItem>
+                    </ContextMenuContent>
+                </ContextMenu>
             </ScrollArea>
         </div>
 

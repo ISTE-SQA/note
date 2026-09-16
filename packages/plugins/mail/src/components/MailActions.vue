@@ -7,6 +7,7 @@ import type { Container } from "@note/protocol";
 import type { ComposeMode } from "../lib/compose";
 import { CONTENT } from "@note/editor-document";
 import { roleOf, type FolderRole } from "../lib/folders";
+import { moveLabel, moveMail, movesFor, type MoveAction } from "../lib/moves";
 import { computed, onMounted, ref } from "vue";
 
 /**
@@ -108,35 +109,17 @@ onMounted(async () => {
 });
 
 /**
- * Delete, Junk and Not junk (ADR 0164). The service moves the mail on the server and takes it out of
- * this conversation; where it went arrives with the next check, a moment later.
+ * Delete, Junk and Not junk (ADR 0164), asked the way every other place that offers them asks
+ * (`lib/moves.ts`). A refusal is said on the line above the buttons.
  */
-async function move(action: "trash" | "junk" | "notJunk"): Promise<void> {
+async function move(action: MoveAction): Promise<void> {
     if (busy.value || !canEdit.value) {
         return;
-    }
-    const forGood = action === "trash" && role.value === "trash";
-    if (forGood) {
-        const sure = await props.ctx.ui.confirm("Delete this mail for good?", {
-            description: "It is removed from the server, not moved to Trash. This cannot be undone.",
-            confirmLabel: "Delete"
-        });
-        if (!sure) {
-            return;
-        }
     }
     busy.value = true;
     failure.value = "";
     try {
-        await props.ctx.rpc({ containerId: props.container.id, action });
-        const said = forGood
-            ? "Deleted"
-            : action === "trash"
-              ? "Moved to Trash"
-              : action === "junk"
-                ? "Moved to Junk"
-                : "Moved to Inbox";
-        props.ctx.ui.toast(said, { kind: "success" });
+        await moveMail(props.ctx, props.container.id, action, role.value);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -156,26 +139,15 @@ async function move(action: "trash" | "junk" | "notJunk"): Promise<void> {
             <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('forward')"
                 >Forward</Button
             >
-            <Button variant="outline" size="sm" type="button" :disabled="busy" @click="move('trash')">{{
-                role === "trash" ? "Delete for good" : "Delete"
-            }}</Button>
             <Button
-                v-if="role === 'junk'"
+                v-for="action in movesFor(role)"
+                :key="action"
                 variant="outline"
                 size="sm"
                 type="button"
                 :disabled="busy"
-                @click="move('notJunk')"
-                >Not junk</Button
-            >
-            <Button
-                v-else-if="role !== 'trash' && role !== 'sent' && role !== 'drafts'"
-                variant="outline"
-                size="sm"
-                type="button"
-                :disabled="busy"
-                @click="move('junk')"
-                >Junk</Button
+                @click="move(action)"
+                >{{ moveLabel(action, role) }}</Button
             >
         </template>
     </div>

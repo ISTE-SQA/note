@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import MailList from "./MailList.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger
+} from "@note/ui/context-menu";
+import { copyLink, emptiable, emptyFolder, fromMenu } from "../lib/moves";
 import { draftConfig } from "../lib/draft";
 import { railEntries, type RailEntry } from "../lib/folders";
 import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
@@ -98,6 +106,37 @@ function select(entry: RailEntry): void {
     // before this view existed and is still a perfectly good place for it. `exact` (ADR 0087) — this
     // view is the account that captures the folder, and it is here because it cannot show it.
     props.ctx.ui.open(entry.container.id, { exact: true });
+}
+
+/**
+ * The folder a right-click landed on, for the rail's one menu — found from the tile, so the rail needs
+ * no menu per folder. Anywhere else on the rail (the write tile, the gap under the last folder) is
+ * `preventDefault`ed, which keeps reka's trigger from opening an empty menu.
+ */
+const menuEntry = shallowRef<RailEntry>();
+
+function pickMenuEntry(event: MouseEvent): void {
+    const id = (event.target as Element | null)?.closest?.("[data-folder-id]")?.getAttribute("data-folder-id");
+    menuEntry.value = id ? entries.value.find((entry) => entry.container.id === id) : undefined;
+    if (!menuEntry.value) {
+        event.preventDefault();
+    }
+}
+
+/** "Check for new mail now" — the list's refresh button, asked of the folder's account. */
+function checkFolder(entry: RailEntry): Promise<void> {
+    return fromMenu(props.ctx, "Checking for new mail", async () => {
+        await props.ctx.rpc({ containerId: entry.container.id, action: "refresh" });
+        props.ctx.ui.toast("Checked for new mail", { kind: "success" });
+    });
+}
+
+function emptyFromMenu(entry: RailEntry): Promise<void> {
+    return fromMenu(props.ctx, `Emptying ${entry.label}`, async () => {
+        if (await emptyFolder(props.ctx, entry.container.id, entry.role)) {
+            props.ctx.ui.toast(`Emptied ${entry.label}`, { kind: "success" });
+        }
+    });
 }
 
 /**
@@ -344,41 +383,84 @@ const WRITE_TILE =
                     —
                 </p>
 
-                <ul v-else class="m-0 flex w-full list-none flex-col items-center gap-1 p-0">
-                    <li v-for="entry in entries" :key="entry.container.id">
-                        <!--
+                <ContextMenu v-else>
+                    <ContextMenuTrigger as-child>
+                        <ul
+                            class="m-0 flex w-full list-none flex-col items-center gap-1 p-0"
+                            @contextmenu="pickMenuEntry"
+                        >
+                            <li v-for="entry in entries" :key="entry.container.id">
+                                <!--
                         A folder is a container: it is dragged into a document like anything else, and
                         it opens as a tab of its own from the tree. Here it selects, which is what a
                         rail is for.
                     -->
-                        <button
-                            :class="RAIL_TILE"
-                            type="button"
-                            draggable="true"
-                            :data-selected="entry.container.id === showing || undefined"
-                            :aria-current="entry.container.id === showing ? 'true' : undefined"
-                            :aria-label="entry.label"
-                            :data-tip="entry.label"
-                            data-tip-side="right"
-                            @click="select(entry)"
-                            @dragstart="startMailDrag($event, entry.container.id, entry.label)"
+                                <button
+                                    :class="RAIL_TILE"
+                                    type="button"
+                                    draggable="true"
+                                    :data-folder-id="entry.container.id"
+                                    :data-selected="entry.container.id === showing || undefined"
+                                    :aria-current="entry.container.id === showing ? 'true' : undefined"
+                                    :aria-label="entry.label"
+                                    :data-tip="entry.label"
+                                    data-tip-side="right"
+                                    @click="select(entry)"
+                                    @dragstart="startMailDrag($event, entry.container.id, entry.label)"
+                                >
+                                    <svg
+                                        v-if="entry.icon"
+                                        viewBox="0 0 24 24"
+                                        width="18"
+                                        height="18"
+                                        aria-hidden="true"
+                                    >
+                                        <path
+                                            v-for="(d, index) in entry.icon"
+                                            :key="index"
+                                            :d="d"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            stroke-width="2"
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                        />
+                                    </svg>
+                                    <span v-else class="leading-none" aria-hidden="true">{{ entry.initial }}</span>
+                                </button>
+                            </li>
+                        </ul>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent v-if="menuEntry" class="w-56" data-testid="mail-folder-menu">
+                        <ContextMenuItem @select="select(menuEntry)">
+                            <component :is="ctx.ui.icon('folder-open')" class="size-4 text-muted-foreground" />
+                            Open
+                        </ContextMenuItem>
+                        <ContextMenuItem @select="ctx.ui.open(menuEntry.container.id, { exact: true })">
+                            <component :is="ctx.ui.icon('external-link')" class="size-4 text-muted-foreground" />
+                            Open in a tab
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem @select="checkFolder(menuEntry)">
+                            <component :is="ctx.ui.icon('refresh-cw')" class="size-4 text-muted-foreground" />
+                            Check for new mail
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                            v-if="emptiable(menuEntry.role)"
+                            :disabled="!canEdit"
+                            variant="destructive"
+                            @select="emptyFromMenu(menuEntry)"
                         >
-                            <svg v-if="entry.icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                                <path
-                                    v-for="(d, index) in entry.icon"
-                                    :key="index"
-                                    :d="d"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="2"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                            </svg>
-                            <span v-else class="leading-none" aria-hidden="true">{{ entry.initial }}</span>
-                        </button>
-                    </li>
-                </ul>
+                            <component :is="ctx.ui.icon('trash-2')" class="size-4" />
+                            Empty {{ menuEntry.label }}
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem @select="copyLink(ctx, menuEntry.container.id)">
+                            <component :is="ctx.ui.icon('link')" class="size-4 text-muted-foreground" />
+                            Copy link
+                        </ContextMenuItem>
+                    </ContextMenuContent>
+                </ContextMenu>
             </nav>
         </ScrollArea>
 

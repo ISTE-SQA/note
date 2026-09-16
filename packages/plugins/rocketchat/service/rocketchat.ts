@@ -595,10 +595,32 @@ export class RocketChatSource implements ChatSource {
     }
 
     /**
-     * Uploads a file, with the message that goes with it in the same call.
+     * Uploads a file and posts the message that carries it.
      *
-     * One call rather than two so the file and the sentence explaining it cannot be separated by
-     * somebody else's message arriving between them — and so a failed upload leaves nothing behind.
+     * **Two calls, because RocketChat 8.0.0 removed the one.** `rooms.upload/:rid` did the whole thing
+     * in a single multipart POST and was deprecated in 7.x in favour of `rooms.media/:rid`; 8.0.0
+     * deleted the route, so the request fell through to the API router's catch-all and the only sign
+     * of it was a bare `404` — no error body, no `errorType`, nothing to distinguish "this endpoint is
+     * gone" from "this room is". Reads and writes went on working the whole time, which is what made
+     * it look like a permission problem rather than a removal. `rooms.media` exists from 6.6 onward,
+     * so this one path is right for every server new enough to matter and there is nothing to sniff.
+     *
+     * The shape the replacement imposes:
+     *
+     * 1. `rooms.media/:rid` takes the bytes and answers with a **temporary** file — it posts nothing
+     *    and nobody in the room sees it. Unconfirmed, it expires after 24 hours and is discarded.
+     * 2. `rooms.mediaConfirm/:rid/:fileId` turns that file into the message. The body is passed
+     *    through as the message's own fields, so `msg` and `tmid` mean here exactly what they meant
+     *    as form fields before — except `description`, which the endpoint peels off as the file's
+     *    caption. We do not send one: the composer's text is the message, not a caption under it.
+     *
+     * What that costs is the old comment's promise, and it is worth being exact about which half
+     * survives. A message and its picture still cannot be separated by somebody else's line arriving
+     * between them — the message does not exist until step 2, and step 2 makes it whole. What is gone
+     * is "a failed upload leaves nothing behind": a confirm that fails leaves an orphan in the
+     * server's temporary uploads, invisible in the room and swept in a day. That is the better of the
+     * two failures — the alternative is bytes in a room with no sentence explaining them — but it is
+     * no longer nothing, so the error says which step fell over.
      */
     async upload(
         roomId: string,
@@ -611,23 +633,37 @@ export class RocketChatSource implements ChatSource {
         const bytes = new Uint8Array(file.content.byteLength);
         bytes.set(file.content);
         form.append("file", new Blob([bytes.buffer], { type: file.contentType }), file.filename);
-        if (options.markdown) {
-            form.append("msg", options.markdown);
+        const room = encodeURIComponent(roomId);
+        const sent = await this.request(`api/v1/rooms.media/${room}`, { method: "POST", body: form }, 120_000);
+        if (!sent.ok) {
+            throw new Error(`RocketChat refused the upload (${await refusal(sent)})`);
         }
-        if (options.threadId) {
-            form.append("tmid", options.threadId);
+        const stored = (await sent.json().catch(() => undefined)) as { file?: { _id?: string } } | undefined;
+        const fileId = stored?.file?._id;
+        if (!fileId) {
+            throw new Error("RocketChat took the upload and did not say which file it is");
         }
-        const response = await this.request(
-            `api/v1/rooms.upload/${encodeURIComponent(roomId)}`,
-            { method: "POST", body: form },
-            120_000
+        const confirmed = await this.request(
+            `api/v1/rooms.mediaConfirm/${room}/${encodeURIComponent(fileId)}`,
+            {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    ...(options.markdown ? { msg: options.markdown } : {}),
+                    ...(options.threadId ? { tmid: options.threadId } : {})
+                })
+            },
+            60_000
         );
-        if (!response.ok) {
-            throw new Error(`RocketChat refused the upload (${response.status})`);
+        if (!confirmed.ok) {
+            // Named apart from the upload above: the bytes did reach the server and are sitting in its
+            // temporary uploads until they expire, which is a different thing to look for than a file
+            // that never arrived.
+            throw new Error(`RocketChat took the upload and refused to post it (${await refusal(confirmed)})`);
         }
         // As in `send`: the id of the message the upload became, for the caller that wants to point at
         // it afterwards. A body this cannot read is not a reason to call a successful upload failed.
-        const body = (await response.json().catch(() => undefined)) as { message?: { _id?: string } } | undefined;
+        const body = (await confirmed.json().catch(() => undefined)) as { message?: { _id?: string } } | undefined;
         return body?.message?._id;
     }
 
@@ -762,6 +798,23 @@ export class RocketChatSource implements ChatSource {
         // does not reuse one that may have been revoked while it was idle.
         this.auth = undefined;
     }
+}
+
+/**
+ * How a refusal should read in a log line: the status, and RocketChat's own word for it when there
+ * is one.
+ *
+ * `404` alone is the whole of what this file's upload said while `rooms.upload` was gone from the
+ * server, and it was indistinguishable from a room that does not exist — an afternoon went into
+ * suspecting the token, which was fine. RocketChat answers a refusal it meant with
+ * `{ success: false, errorType, error }` — `error-invalid-file-type` for a type outside the server's
+ * whitelist, say — and answers a route it does not have with a bare page. Printing whichever is
+ * there is the difference between "the server said no, and why" and "something said 404".
+ */
+async function refusal(response: Response): Promise<string> {
+    const body = (await response.json().catch(() => undefined)) as { error?: unknown; errorType?: unknown } | undefined;
+    const said = [body?.errorType, body?.error].find((part) => typeof part === "string" && part.trim());
+    return said ? `${response.status} ${String(said).trim()}` : String(response.status);
 }
 
 /** How often one call is retried after a 429, and the longest one wait may be. */

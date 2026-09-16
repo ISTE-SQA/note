@@ -670,10 +670,95 @@ export class ImapMailProvider implements MailProvider {
             .compile()
             .build();
 
+        await this.transmit(raw, { from, to: [...message.to, ...message.cc] });
+
+        try {
+            return { messageId, appended: await this.fileCopy(raw) };
+        } catch (error) {
+            // Reported, never raised. The mail has left; a rejection here would tell the person it did
+            // not, and the next thing anybody does about that is send it again.
+            return { messageId, appendError: error instanceof Error ? error.message : String(error) };
+        }
+    }
+
+    /**
+     * Which of TLS's two shapes this account's server was last reached with, once one of them worked.
+     *
+     * Held here rather than written back to the account: which handshake a server wants is a property
+     * of the connection, and editing somebody's configuration behind them — from a service, while they
+     * are looking at the form — is not this file's to do. Remembering it costs nothing and means the
+     * wasted attempt below happens once per service rather than once per mail.
+     */
+    private implicitTls: boolean | undefined;
+
+    /**
+     * Hands the composed bytes to the SMTP server, over whichever of TLS's two shapes it speaks.
+     *
+     * A submission port takes TLS one of two ways and they are not interchangeable: 465 expects the
+     * handshake **first**, while 587 expects a plaintext conversation upgraded by `STARTTLS`. Choosing
+     * the wrong one is the commonest mistake in a mail setup — "SMTP over TLS" reads like a question
+     * about whether the connection is encrypted, when both of them are — and what it produces says
+     * nothing about ports. A handshake against 587 reads the server's `220 … ESMTP` greeting as a TLS
+     * record and dies with OpenSSL's `wrong version number`; a plaintext greeting never arrives on 465,
+     * because the server is waiting for a ClientHello, so the connection dies on the greeting timeout.
+     * Neither names the checkbox that caused it, and the second attempt of the day looks identical.
+     *
+     * So a mismatch is corrected rather than reported. **Only at the connection stage**, and that is
+     * the property which makes a retry safe rather than reckless: `command: "CONN"` means the greeting
+     * was never completed, so no envelope was offered and no `DATA` was sent, and the far end holds
+     * nothing that a second attempt could deliver twice. Every later failure — a refused recipient, a
+     * connection dropped mid-body — is raised untouched, because a mail that *may* have arrived must
+     * never be sent again ({@link send}'s reasoning about the `Sent` copy, for the same reason).
+     */
+    private async transmit(raw: Buffer, envelope: { from: string; to: string[] }): Promise<void> {
+        const preferred = this.implicitTls ?? this.settings.smtpSecure;
+        try {
+            await this.transmitOver(raw, envelope, preferred);
+            this.implicitTls = preferred;
+            return;
+        } catch (error) {
+            if (!isTlsShapeMismatch(error, preferred)) {
+                throw error;
+            }
+            const wanted = preferred ? "STARTTLS" : "TLS from the first byte";
+            this.log?.(
+                `${this.settings.smtpHost}:${this.settings.smtpPort} wants ${wanted}, not what this account asks ` +
+                    `for; sending that way instead. Switch this account's "Implicit TLS (port 465)" ` +
+                    `${preferred ? "off" : "on"} to save the failed attempt.`
+            );
+        }
+        await this.transmitOver(raw, envelope, !preferred);
+        this.implicitTls = !preferred;
+    }
+
+    /**
+     * One attempt at submission, with TLS taken the given way.
+     *
+     * **`requireTLS` only where this file chose the way**, which is the narrow half of a rule that
+     * ought to be wider. Without `secure`, nodemailer upgrades when the server offers `STARTTLS` and
+     * otherwise carries on in the clear — so a plaintext conversation this *fell back to*, having been
+     * told to use TLS, could end up carrying the account's password in the open, which would make the
+     * correction above worse than the failure it repairs. Where the account asked for `STARTTLS` in so
+     * many words the behaviour is left exactly as it was, because a local test server is configured
+     * that way and has no `STARTTLS` to offer (GreenMail's plain port), and breaking every development
+     * mailbox is not this fix's to do. A deployment that wants cleartext refused everywhere is a
+     * setting this does not have yet.
+     *
+     * `MAIL_TLS_INSECURE` lifts it, as it lifts the certificate check, and for the same reason: a
+     * server on this machine with a self-signed certificate and no `STARTTLS` is the one place where
+     * there is nothing to protect.
+     */
+    private async transmitOver(
+        raw: Buffer,
+        envelope: { from: string; to: string[] },
+        implicitTls: boolean
+    ): Promise<void> {
+        const corrected = implicitTls !== this.settings.smtpSecure;
         const transport = createTransport({
             host: this.settings.smtpHost,
             port: this.settings.smtpPort,
-            secure: this.settings.smtpSecure,
+            secure: implicitTls,
+            requireTLS: corrected && !implicitTls && process.env.MAIL_TLS_INSECURE !== "true",
             // A server that offers no authentication — the local test one — must not be sent
             // credentials, and a real one must.
             ...(this.settings.password ? { auth: { user: this.settings.username, pass: this.settings.password } } : {}),
@@ -696,20 +781,9 @@ export class ImapMailProvider implements MailProvider {
         try {
             // The envelope has to be spelled out beside a raw message: nodemailer builds one from the
             // fields it composed, and there are none here for it to read.
-            await transport.sendMail({
-                raw,
-                envelope: { from, to: [...message.to, ...message.cc] }
-            });
+            await transport.sendMail({ raw, envelope });
         } finally {
             transport.close();
-        }
-
-        try {
-            return { messageId, appended: await this.fileCopy(raw) };
-        } catch (error) {
-            // Reported, never raised. The mail has left; a rejection here would tell the person it did
-            // not, and the next thing anybody does about that is send it again.
-            return { messageId, appendError: error instanceof Error ? error.message : String(error) };
         }
     }
 
@@ -768,6 +842,31 @@ export class ImapMailProvider implements MailProvider {
 function htmlOf(markdown: string, html?: string): string {
     const body = html ?? astToHtml(toAst(markdown));
     return `<!doctype html><html><body style="font-family:sans-serif;font-size:14px;line-height:1.5">${body}</body></html>`;
+}
+
+/**
+ * Whether a failed connection is the one failure worth trying the other way round.
+ *
+ * Both shapes of it are the server's first bytes being read by something expecting the other protocol,
+ * and both happen before the conversation has begun. Matched on nodemailer's own `code` **and**
+ * `command` rather than on the message alone: `CONN` is what says nothing was offered to the server
+ * yet, so an error raised from any later stage — where a retry could deliver a mail twice — cannot
+ * reach the fallback however its text reads.
+ */
+function isTlsShapeMismatch(error: unknown, implicitTls: boolean): boolean {
+    if (!(error instanceof Error)) {
+        return false;
+    }
+    const { code, command } = error as Error & { code?: string; command?: string };
+    if (command !== "CONN") {
+        return false;
+    }
+    return implicitTls
+        ? // A handshake sent to a server that answered `220 …`: OpenSSL reads the greeting as a record
+          // header, and the version it finds in it is the letters of the word.
+          code === "ESOCKET" && /wrong version number/i.test(error.message)
+        : // A plaintext greeting that never comes, because the server is waiting for a ClientHello.
+          code === "ETIMEDOUT" && /greeting never received/i.test(error.message);
 }
 
 /** Long enough for a slow server, short enough that a send nobody can reach does not hang the composer. */

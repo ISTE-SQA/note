@@ -254,8 +254,31 @@ run: there is no such operation, in a graph or anywhere else.`
                     username: { type: "string", title: "Username" },
                     password: { type: "string", title: "Password" },
                     smtpHost: { type: "string", title: "SMTP host" },
-                    smtpPort: { type: "integer", title: "SMTP port", default: 587 },
-                    smtpSecure: { type: "boolean", title: "SMTP over TLS", default: false },
+                    smtpPort: {
+                        type: "integer",
+                        title: "SMTP port",
+                        description: "587 for STARTTLS, 465 for TLS from the first byte.",
+                        default: 587
+                    },
+                    /**
+                     * Named for what it decides rather than for what it sounds like.
+                     *
+                     * "SMTP over TLS" is a question about whether the connection is encrypted, and the
+                     * answer everyone wants to give is yes — but both settings are encrypted, and the
+                     * only thing this picks is *when* the handshake happens. Ticked beside the default
+                     * port of 587 it produced a TLS handshake against a server waiting to say
+                     * `220 … ESMTP`, and every send failed with an OpenSSL sentence about record
+                     * headers. The port it belongs to is in the name so the pair can be read together.
+                     */
+                    smtpSecure: {
+                        type: "boolean",
+                        title: "Implicit TLS (port 465)",
+                        description:
+                            "On for a server that expects TLS from the first byte, which is what port 465 is " +
+                            "for. Off for port 587, where the connection starts in the clear and is upgraded " +
+                            "with STARTTLS before anything is sent. Either way it is encrypted.",
+                        default: false
+                    },
                     /**
                      * The mirror's depth. Not "sync everything": the risk register's line about bulk
                      * loading melting the upstream server is the reason this exists and has a modest

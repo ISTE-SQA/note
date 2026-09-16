@@ -357,6 +357,7 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         typeof config[key] === "boolean" ? config[key] : fallback;
 
     const host = text("host");
+    const smtpPort = number("smtpPort", 587);
     return {
         address: text("address"),
         host,
@@ -367,8 +368,13 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         // An account that gave no SMTP host almost always sends through the same server it reads
         // from, and asking twice for the same answer is how a form gets abandoned.
         smtpHost: text("smtpHost", host),
-        smtpPort: number("smtpPort", 587),
-        smtpSecure: flag("smtpSecure", false),
+        smtpPort,
+        // 465 means TLS from the first byte and 587 means STARTTLS, so an account that named a port and
+        // said nothing about TLS means whichever that port is for. An account that *did* say is obeyed,
+        // and corrected on the wire when the server disagrees (`imap.ts`, `transmit`) — because the
+        // answer people give here is usually to the question they think is being asked, which is
+        // whether the connection is encrypted rather than when the handshake happens.
+        smtpSecure: flag("smtpSecure", smtpPort === 465),
         recent: Math.min(Math.max(number("recent", 50), 1), 500)
     };
 }

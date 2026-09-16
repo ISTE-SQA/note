@@ -2,7 +2,22 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — a plugin view is drawn from the copy first too (ADR 0173).**
+**2026-09-16 (latest) — oxlint and oxfmt, and the secure-context shims are gone.**
+
+`npm run lint:check` was two minutes sixteen seconds of ESLint and is now 0.04 s of `oxlint`;
+`format:check` was seventeen seconds of prettier and is now a second of `oxfmt` plus five of prettier
+over md/yaml/json/css, which oxfmt does not do with this repo's 2-space rule. CLAUDE.md §5 has the
+whole of it, including what the swap gave up. Config: `.oxlintrc.json`, `.oxfmtrc.json`, both pinned
+to exact tool versions on purpose.
+
+The one rule with no oxlint equivalent was the `no-restricted-syntax` ban on `crypto.randomUUID`,
+`crypto.subtle` and `navigator.clipboard`. **That ban is gone deliberately** — the user's call: this
+app is served over localhost or HTTPS and nothing else. So the three shims that existed for it went
+too: `@note/ui/lib/ids` deleted (seven call sites now say `crypto.randomUUID()`), `sha256.ts` down to
+a hex wrapper over `crypto.subtle`, `clipboard.ts` without its `execCommand` textarea. Do not put any
+of this back; there is a memory saying so.
+
+**2026-09-16 — a plugin view is drawn from the copy first too (ADR 0173).**
 
 ADR 0172 stopped at the sidebar because a plugin is handed one promise per call. It now takes an
 `onUpdate` on `children`, `content` and `contents`: given one, the shell asks the desktop copy, draws

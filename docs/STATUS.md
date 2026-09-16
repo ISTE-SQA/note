@@ -14810,3 +14810,28 @@ was looked at.
 The ADR was written as 0178, then 0179, and is **0180**: the other session in this tree was writing
 two of its own at the same time and landed them first. Renumbering in the branch before the
 cherry-pick, rather than after it, is what kept there from being two of any number.
+
+### And then `npm run check`, which had not been run in days
+
+Green now — build, `oxlint`, both formatters, `deps:audit`, **3439 unit tests**, and the browser suite
+at 160 passed. Four things were in the way, and three of them were tests that had gone quietly stale:
+
+- **Two specs still asserted ADR 0141.** ADR 0170 superseded it for the shell on 2026-09-15 and the
+  browser suite was not run that day, so `containers.spec` was still asserting that opening a level
+  costs no HTTP request (it lists on demand again, 500 at a time) and `documents.spec` was still
+  asserting that a second window shows "not shared with you" while an embed's row is in flight (there
+  is no copy to miss from; the card is fetched by id). Both now assert what replaced them, in a form
+  that fails if the old behaviour comes back — the tree spec checks that a level nobody opened is
+  **not** listed, and the embed spec gives itself ten seconds against a fifteen-second frame hold.
+- **A drag waited 700 ms for a section to exist.** It failed every parallel run and passed alone every
+  time. It polls for the container now.
+- **`storage.integration` counted the whole `storage_usage_delta` table**, so a dev stack on the same
+  database moved the number under it.
+
+What is left is a **population of load-sensitive browser tests, one or two per run, never the same
+ones**: a HyLiMo drag, the service worker on a second load, the reveal-fold in `shell.spec`. Each
+passes alone. Run a suspect on its own before believing it broke.
+
+**Let `playwright.config.ts` choose the worker count.** It computes one from free memory and picked 8
+here; a run forced to `--workers=4` on a busy box ended `14 failed, 40 did not run` at **exit code 0**,
+which is the truncation the config's own comment warns about and reads exactly like a pass.

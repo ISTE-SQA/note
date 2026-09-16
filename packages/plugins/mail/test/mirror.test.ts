@@ -288,7 +288,7 @@ describe("mirroring a mailbox", () => {
     });
 
     /**
-     * **A mail is dated when it was sent** (ADR 0182), and a conversation by the first and the last
+     * **A mail is dated when it was sent** (ADR 0184), and a conversation by the first and the last
      * thing in it — not by the afternoon a mailbox was mirrored, which is one afternoon for however
      * many years of mail an account holds.
      *

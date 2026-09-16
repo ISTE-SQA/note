@@ -1,5 +1,5 @@
 /**
- * Which of a container's four dates a person is shown, in one place (ADR 0182).
+ * Which of a container's four dates a person is shown, in one place (ADR 0184).
  *
  * `@note/protocol` states the same rule over the wire shape, for the shell and for the desktop copy;
  * this is it over a database row, whose dates are `Date`s and whose source pair may be null. Two

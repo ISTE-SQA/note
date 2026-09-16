@@ -53,7 +53,7 @@ function fakePlatform() {
             permission: "edit",
             createdAt: new Date(0).toISOString(),
             updatedAt: new Date(0).toISOString(),
-            // What the writer claims about the upstream, kept and handed back (ADR 0182).
+            // What the writer claims about the upstream, kept and handed back (ADR 0184).
             sourceCreatedAt: (input.sourceCreatedAt as string | undefined) ?? null,
             sourceUpdatedAt: (input.sourceUpdatedAt as string | undefined) ?? null,
             deletedAt: null
@@ -101,7 +101,7 @@ function fakePlatform() {
                 title: patch.title ?? existing.title,
                 config: patch.config ? jsonbOrder(patch.config) : existing.config,
                 // The platform keeps what a mirror claims about the upstream and leaves it alone when
-                // a patch says nothing about it (ADR 0182).
+                // a patch says nothing about it (ADR 0184).
                 sourceCreatedAt: patch.sourceCreatedAt === undefined ? existing.sourceCreatedAt : patch.sourceCreatedAt,
                 sourceUpdatedAt: patch.sourceUpdatedAt === undefined ? existing.sourceUpdatedAt : patch.sourceUpdatedAt
             };
@@ -177,7 +177,7 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                     uploadedAt: "2026-08-12T09:00:00Z"
                 }));
         },
-        /** When the page was created. One call per page the mirror stores text for (ADR 0182). */
+        /** When the page was created. One call per page the mirror stores text for (ADR 0184). */
         async firstEditedAt(title: string): Promise<string | undefined> {
             firstEdits.push(title);
             return "2019-03-04T11:00:00Z";
@@ -392,7 +392,7 @@ describe("the wiki mirror", () => {
     });
 
     /**
-     * **A page has two dates and they are the wiki's** (ADR 0182): when somebody created it, and the
+     * **A page has two dates and they are the wiki's** (ADR 0184): when somebody created it, and the
      * revision it is at now. Neither is when this instance happened to list or read it, which is the
      * same minute for every page of a site somebody added this morning.
      *
@@ -811,7 +811,7 @@ describe("fetching a whole wiki", () => {
         expect(file).toMatchObject({ parentId: media.id, title: "Diagram.png" });
         expect(wiki.downloaded).toEqual(["Diagram.png"]);
         // Dated by the upload the wiki reports, not by the afternoon the bytes were fetched — a
-        // drawer of pictures sorted by date is otherwise every picture at once (ADR 0182).
+        // drawer of pictures sorted by date is otherwise every picture at once (ADR 0184).
         expect(file.sourceCreatedAt).toBe("2026-08-12T09:00:00Z");
         expect(file.sourceUpdatedAt).toBe("2026-08-12T09:00:00Z");
         for (const title of ["Export pipeline", "Deployment runbook"]) {

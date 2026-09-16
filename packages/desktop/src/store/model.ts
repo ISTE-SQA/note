@@ -61,7 +61,7 @@ interface ContainerRow {
     permission: string | null;
     created_at: Date | string;
     updated_at: Date | string;
-    /** The source's own dates, where this container is mirrored from another system (ADR 0182). */
+    /** The source's own dates, where this container is mirrored from another system (ADR 0184). */
     source_created_at: Date | string | null;
     source_updated_at: Date | string | null;
     deleted_at: Date | string | null;
@@ -148,7 +148,7 @@ function sortExpression(sort: ChildrenSort): string {
     switch (sort) {
         case "title":
             return `(${displayedTitle} ${titleCollation})`;
-        // The shown dates, exactly as the server orders them (ADR 0182): a folder of mirrored
+        // The shown dates, exactly as the server orders them (ADR 0184): a folder of mirrored
         // messages is ordered by when they were said, online and off.
         case "updated":
             return "coalesce(c.source_updated_at, c.source_created_at, c.updated_at)";

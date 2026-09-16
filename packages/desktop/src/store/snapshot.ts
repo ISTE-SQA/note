@@ -77,7 +77,7 @@ export interface StoredContainer {
     parentId: string | null;
     updatedAt: string;
     /**
-     * The source's own dates, where the container is mirrored from another system (ADR 0182).
+     * The source's own dates, where the container is mirrored from another system (ADR 0184).
      *
      * Carried because a restore can put them back — `POST /api/containers` takes them, as it takes
      * the id — and a copy restored without them would date nine years of mirrored mail by the

@@ -641,7 +641,7 @@ describe("breadcrumbs", () => {
 });
 
 /**
- * **A date filter is about the thing, not about our copy of it** (ADR 0182).
+ * **A date filter is about the thing, not about our copy of it** (ADR 0184).
  *
  * The case the whole change exists for: a chat room opened this afternoon writes nine years of
  * messages whose rows are all stamped today, so "what was said last week" answered with every one of

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp, h, nextTick, type App } from "vue";
 
 /**
- * The date a listing shows is the thing's own, not the day we copied it (ADR 0182).
+ * The date a listing shows is the thing's own, not the day we copied it (ADR 0184).
  *
  * This column is there to explain the order the rows are in, and the server orders them by
  * `coalesce(source_updated_at, source_created_at, updated_at)` — so a message sent in 2019 and

@@ -102,7 +102,7 @@ export interface ContainerSearchFilters {
      * `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out.
      *
      * Two ranges: when a thing last changed, and when it was made — both about the thing itself and
-     * not about when this instance copied it (ADR 0182).
+     * not about when this instance copied it (ADR 0184).
      */
     from?: string;
     to?: string;
@@ -596,7 +596,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         /**
          * A **date** filter is one this door has nowhere to put, so the upstream is not asked.
          *
-         * Since ADR 0182 the filter is no longer a statement about this instance: it narrows by the
+         * Since ADR 0184 the filter is no longer a statement about this instance: it narrows by the
          * date a thing has *where it came from*, which is exactly the date an upstream knows and
          * several of them can search by. What is missing is the way to say so — `searchUpstream` takes
          * a query and a scope and has no range in it, and a plugin given one would have to translate

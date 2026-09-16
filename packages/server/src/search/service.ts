@@ -246,7 +246,7 @@ export class SearchService {
         // Cast rather than bound as a Date: `execute` goes through postgres.js's `unsafe`, which
         // serialises parameters as text and refuses a Date outright. The DTO has already established
         // that these are ISO timestamps.
-        // **The shown dates, never the row's own** (ADR 0182): a question about when something
+        // **The shown dates, never the row's own** (ADR 0184): a question about when something
         // changed is a question about the thing, and for anything mirrored the row's timestamp is the
         // minute a sync pass happened to write it.
         if (from) {
@@ -476,7 +476,7 @@ export class SearchService {
             // after a rename (see {@link sweep}), and that is now the whole of its job.
             updatedAt: row.updatedAt,
             // What every date filter and the wordless ranking compare against: the source's dates
-            // where this container is mirrored from one, ours otherwise (ADR 0182). Resolved here so
+            // where this container is mirrored from one, ours otherwise (ADR 0184). Resolved here so
             // that the two databases that answer a search — Postgres and the copy's PGlite — compare
             // a column and not an expression each has to spell the same way.
             shownCreatedAt: shownCreatedAt(row),

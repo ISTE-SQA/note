@@ -110,7 +110,7 @@ function sortExpression(sort: ChildrenSort): SQL {
 }
 
 /**
- * The two date orderings, as the reader means them (ADR 0182).
+ * The two date orderings, as the reader means them (ADR 0184).
  *
  * `coalesce` in the `order by` rather than a column, because these are the only two queries in the
  * server that ask a container for a date and neither has ever had an index to lose: a level is paged
@@ -519,7 +519,7 @@ export class ContainerService {
                 ownerId,
                 config,
                 linkTargetId,
-                // The writer's claim about the system this stands for, or nothing (ADR 0182). A
+                // The writer's claim about the system this stands for, or nothing (ADR 0184). A
                 // mirror sets them; everything made here leaves them null and is dated by the two
                 // columns above.
                 sourceCreatedAt: asInstant(request.sourceCreatedAt),
@@ -573,7 +573,7 @@ export class ContainerService {
                 ...(patch.color !== undefined && { color: patch.color }),
                 ...(patch.config !== undefined && { config }),
                 // Absent leaves the source's dates alone, which is what every patch that is not about
-                // the upstream must do: a rename is not an edit somebody made on a wiki (ADR 0182).
+                // the upstream must do: a rename is not an edit somebody made on a wiki (ADR 0184).
                 ...(patch.sourceCreatedAt !== undefined && { sourceCreatedAt: asInstant(patch.sourceCreatedAt) }),
                 ...(patch.sourceUpdatedAt !== undefined && { sourceUpdatedAt: asInstant(patch.sourceUpdatedAt) }),
                 updatedAt: new Date()

@@ -186,7 +186,7 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
 
 /**
  * Whether a patch would move either of the source's dates, so a pass that learnt nothing writes
- * nothing (ADR 0182).
+ * nothing (ADR 0184).
  *
  * The same rule `same` applies to configuration, one level out: this mirror runs a listing pass every
  * fifteen minutes over every room, and a patch that rewrites a date to the value it already holds is
@@ -232,7 +232,7 @@ export function roomOf(container: Container): ChatRoom {
         // alongside two the room was already paying for.
         lastAt: textAt(container, "lastAt"),
         // Read back off the container rather than out of `config`: the room's creation date is one of
-        // the platform's own columns now (ADR 0182), and a second copy in the configuration would be
+        // the platform's own columns now (ADR 0184), and a second copy in the configuration would be
         // a second answer to keep in step.
         createdAt: container.sourceCreatedAt ?? undefined
     };
@@ -425,7 +425,7 @@ export class ChatMirror {
             patch.lastAt = hints.lastAt;
         }
         // The same time on the platform's own column, so a room that has just been spoken in sorts and
-        // filters as having changed just now without anybody reading its configuration (ADR 0182).
+        // filters as having changed just now without anybody reading its configuration (ADR 0184).
         const dates = typeof patch.lastAt === "string" ? { sourceUpdatedAt: patch.lastAt } : {};
         if (Object.keys(patch).length === 0) {
             return room;
@@ -690,7 +690,7 @@ export class ChatMirror {
             ...(room.memberCount ? { memberCount: room.memberCount } : {})
         };
         /**
-         * The room's own dates, on the platform's columns rather than in the configuration (ADR 0182).
+         * The room's own dates, on the platform's columns rather than in the configuration (ADR 0184).
          *
          * A room was made when RocketChat says it was made and last changed when somebody last spoke
          * in it — not when a sync pass happened to list it, which is the same instant for every room
@@ -1170,7 +1170,7 @@ export class ChatMirror {
                 config: config as unknown as Record<string, unknown>,
                 // An edit upstream is the one thing that moves a message's own "last changed", and a
                 // message this mirror has held since before there were columns for it gets its sent
-                // date written the first time a pass looks at it again (ADR 0182).
+                // date written the first time a pass looks at it again (ADR 0184).
                 ...dates
             });
         }
@@ -1255,7 +1255,7 @@ export class ChatMirror {
             title: titleOf(message),
             config: { ...(messageConfig(message) as unknown as Record<string, unknown>), ...extra },
             // When it was said, and when it was corrected — the dates every reader of this container
-            // is shown and every date filter compares against (ADR 0182). `at` is in `config` as well
+            // is shown and every date filter compares against (ADR 0184). `at` is in `config` as well
             // because the transcript reads it from a listing it already has; this is the same fact
             // where the platform can sort and filter by it.
             ...sourceDates(message)

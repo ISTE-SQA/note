@@ -299,7 +299,7 @@ export const containers = pgTable(
         createdAt,
         updatedAt,
         /**
-         * **The dates of the thing itself, where it is from** (ADR 0182), and null for anything that
+         * **The dates of the thing itself, where it is from** (ADR 0184), and null for anything that
          * is from here.
          *
          * The two above are this instance's own and stay that way: `updated_at` is what the search
@@ -777,7 +777,7 @@ export const searchDocuments = pgTable(
         updatedAt,
         /**
          * The dates the reader is shown and filters by: `coalesce(container.source_*, container.*)`,
-         * resolved once at index time rather than per query (ADR 0182).
+         * resolved once at index time rather than per query (ADR 0184).
          *
          * Stored rather than coalesced in the `where`, because these carry every date filter and the
          * wordless ranking, and an expression index is one more thing that has to be written the same

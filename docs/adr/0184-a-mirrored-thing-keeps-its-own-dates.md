@@ -1,4 +1,4 @@
-# 0182 — A mirrored thing keeps its own dates
+# 0184 — A mirrored thing keeps its own dates
 
 - **Status:** accepted
 - **Date:** 2026-09-16

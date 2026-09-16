@@ -42,7 +42,7 @@ function fakePlatform() {
             createdAt: new Date(0).toISOString(),
             updatedAt: new Date(0).toISOString(),
             // The platform stores what the writer claims about the upstream and hands it straight
-            // back (ADR 0182). A fake that dropped them would make every guarded pass look like a
+            // back (ADR 0184). A fake that dropped them would make every guarded pass look like a
             // change, which is a write per room per pass and no test to catch it.
             sourceCreatedAt: (input.sourceCreatedAt as string | undefined) ?? null,
             sourceUpdatedAt: (input.sourceUpdatedAt as string | undefined) ?? null,
@@ -471,7 +471,7 @@ describe("mirroring a chat server", () => {
     });
 
     /**
-     * **When it was said, on the container** (ADR 0182).
+     * **When it was said, on the container** (ADR 0184).
      *
      * The case this platform column exists for: a room opened today writes messages whose rows are
      * all stamped today, so every date a reader sees, sorts and filters by was the minute of the

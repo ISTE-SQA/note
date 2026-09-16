@@ -527,7 +527,7 @@ export class WikiMirror {
                 parentId: siteId,
                 title: stub.title,
                 icon: "file-text",
-                // The revision the listing reports, as the page's own last change (ADR 0182). When it
+                // The revision the listing reports, as the page's own last change (ADR 0184). When it
                 // was *created* costs a request of its own and is asked once, the first time the
                 // page's text is stored — see `storePage`.
                 ...(stub.editedAt ? { sourceUpdatedAt: stub.editedAt } : {}),
@@ -551,7 +551,7 @@ export class WikiMirror {
         // The edit the listing reports, where it is newer than the one this row was stamped with.
         // Guarded like the configuration beside it: this pass runs over every page in the window on a
         // timer, and a patch that writes the date the row already holds is a revision per page per
-        // pass (ADR 0182).
+        // pass (ADR 0184).
         const edited = movedOn(existing.sourceUpdatedAt, stub.editedAt);
         if (existing.title !== stub.title || !same(configOf(existing), merged) || edited) {
             return this.deps.client.updateContainer(existing.id, {
@@ -838,7 +838,7 @@ export class WikiMirror {
                 name,
                 await this.deps.client.updateContainer(folder.id, {
                     // When the wiki's own `Category:` page was last edited, which is the only date a
-                    // category folder has of its own (ADR 0182).
+                    // category folder has of its own (ADR 0184).
                     ...(content.editedAt ? { sourceUpdatedAt: content.editedAt } : {}),
                     config: {
                         ...configOf(folder),
@@ -1135,7 +1135,7 @@ export class WikiMirror {
         };
 
         /**
-         * When the page was created, asked for **once per page, ever** (ADR 0182).
+         * When the page was created, asked for **once per page, ever** (ADR 0184).
          *
          * Storing a page's text is already a request for that page, and a wiki page is the one thing
          * in this product with a genuinely useful creation date — "what has been written since March"
@@ -1266,7 +1266,7 @@ class WikiFiles {
         await this.deps.client.updateContainer(container.id, {
             title: file.name,
             /**
-             * When the wiki says this file was uploaded (ADR 0182), and not when we fetched it.
+             * When the wiki says this file was uploaded (ADR 0184), and not when we fetched it.
              *
              * `imageinfo` answers with the timestamp of the **current** version, so a picture
              * re-uploaded in 2024 is dated 2024 even if it first appeared in 2019 — the same

@@ -108,7 +108,7 @@ describe("query serialisation", () => {
             // Inclusive bounds: "to the 31st" has to include everything that happened on the 31st.
             from: "2026-03-01T00:00:00.000Z",
             to: "2026-03-31T23:59:59.999Z",
-            // The second pair, on when a thing was made rather than when it last changed (ADR 0182).
+            // The second pair, on when a thing was made rather than when it last changed (ADR 0184).
             createdFrom: "2019-01-01T00:00:00.000Z",
             createdTo: "2019-12-31T23:59:59.999Z",
             limit: 10,
@@ -146,7 +146,7 @@ describe("query serialisation", () => {
      * time — and a field added to `SearchQuery` that nobody names here is simply dropped between the
      * filter pill and the server. That is how `createdFrom` shipped and did nothing: the pill said
      * "Jan 1 – Jan 31", the request went out without it, and the answer was a list that looked like a
-     * filter with nothing in range (ADR 0182).
+     * filter with nothing in range (ADR 0184).
      */
     it("sends all four date bounds, which is the half the filter pills cannot check", async () => {
         const fetchMock = vi.fn(

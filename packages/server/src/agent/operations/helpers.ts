@@ -29,7 +29,7 @@ function stamp(updatedAt: string): string {
 }
 
 /**
- * When a container last changed, **where it is really from** (ADR 0182).
+ * When a container last changed, **where it is really from** (ADR 0184).
  *
  * A mirrored container's own row was written when a sync pass happened to run, which is the same
  * minute for every message of an import and orders nothing. The source's date is the one a listing

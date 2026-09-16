@@ -495,7 +495,7 @@ onBeforeUnmount(() => {
                                 the tree's own order it falls back to when the row was last edited,
                                 which is the freshness question people ask of a folder.
 
-                                **The thing's own dates, not ours** (ADR 0182) — the same rule the
+                                **The thing's own dates, not ours** (ADR 0184) — the same rule the
                                 server sorted these rows by. A message from 2019 mirrored this
                                 afternoon is in the 2019 place in the order, and a column reading "2 h"
                                 beside it would be the one number on screen contradicting the order it

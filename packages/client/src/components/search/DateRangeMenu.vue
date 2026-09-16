@@ -6,7 +6,7 @@ import { Label } from "@note/ui/label";
 /**
  * The inside of a date pill: four ranges people actually mean, and two fields for the ones they do not.
  *
- * One component for both pills (ADR 0182). "Changed" and "Created" ask different questions of the
+ * One component for both pills (ADR 0184). "Changed" and "Created" ask different questions of the
  * index and are the same control, and the alternative — the markup twice — is two places to keep the
  * awkward bits in step: the native field that will not shrink below 158px, and the day widening.
  *

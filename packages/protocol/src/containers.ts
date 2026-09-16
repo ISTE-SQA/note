@@ -212,7 +212,7 @@ export const containerSchema = z.object({
     updatedAt: z.iso.datetime(),
     /**
      * **When the thing this container stands for was made, where it is really from** — and null for
-     * everything that is really from here (ADR 0182).
+     * everything that is really from here (ADR 0184).
      *
      * A mirrored container has two pairs of dates and they answer different questions. `createdAt`
      * and `updatedAt` above are this instance's: when the row was written and when it last changed
@@ -303,7 +303,7 @@ export const createContainerRequestSchema = z.object({
      */
     linkTo: idSchema.nullable().default(null),
     /**
-     * The source's own dates, for a container that stands for something in another system (ADR 0182).
+     * The source's own dates, for a container that stands for something in another system (ADR 0184).
      *
      * Set by the mirror that is writing the row, because it is the only participant that knows them:
      * the platform sees a container being created now and has no way to tell that what is in it was
@@ -392,7 +392,7 @@ const queryBoolean = z
  * **`updated` and `created` are the shown dates** ({@link shownUpdatedAt}), not the row's own: a
  * folder of mirrored messages sorted by "when it last changed" is sorted by when each message was
  * said, because the afternoon they were all written here is the same afternoon for all of them and
- * orders nothing (ADR 0182).
+ * orders nothing (ADR 0184).
  */
 export const childrenSorts = ["tree", "title", "updated", "created"] as const;
 export type ChildrenSort = (typeof childrenSorts)[number];

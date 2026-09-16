@@ -41,7 +41,7 @@ export interface ThreadSummary {
      * Only the date: nothing draws the first message's sender or its opening words, and a second copy
      * of an entry nobody reads is bytes in every folder listing. It is here rather than derived when
      * needed because the incremental path ({@link withMessage}) never sees the other messages, and
-     * because it is what the thread container's `sourceCreatedAt` is written from (ADR 0182).
+     * because it is what the thread container's `sourceCreatedAt` is written from (ADR 0184).
      *
      * Absent on a conversation summarised before this existed, and on one holding only a draft.
      */
@@ -169,7 +169,7 @@ export function withSummary(container: Container, summary: ThreadSummary): Recor
 }
 
 /**
- * A conversation's own dates, out of the same summary (ADR 0182): when it started, and when the last
+ * A conversation's own dates, out of the same summary (ADR 0184): when it started, and when the last
  * thing in it was sent.
  *
  * Written beside `config` on every path that writes a summary, because they are the same fact and

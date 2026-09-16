@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { shownCreatedAt, shownUpdatedAt } from "../src/containers.js";
 
 /**
- * Which of a container's four dates a person is shown (ADR 0182).
+ * Which of a container's four dates a person is shown (ADR 0184).
  *
  * The rule itself is three `??`s, and it is tested because it is written out **four times** — here,
  * over a database row in the server, as SQL in two listing sorts, and as a resolver over whatever
@@ -38,7 +38,7 @@ describe("the dates a reader is shown", () => {
 
     /**
      * And a container whose mirror has learnt only half of it — a wiki page listed but never read,
-     * which knows its latest revision and not when it was created (ADR 0182).
+     * which knows its latest revision and not when it was created (ADR 0184).
      */
     it("takes each date on its own where the source knows only one of them", () => {
         const listed = { ...ours, sourceCreatedAt: null, sourceUpdatedAt: "2026-03-01T08:00:00Z" };

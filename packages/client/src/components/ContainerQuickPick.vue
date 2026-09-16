@@ -243,7 +243,7 @@ function rowOf(container: Container, origin: Origin): Row {
         where: pathOf(container),
         origin,
         // What a person means by "the one I was just in": for anything mirrored that is when it was
-        // last said or edited upstream, not when a sync pass wrote the row (ADR 0182).
+        // last said or edited upstream, not when a sync pass wrote the row (ADR 0184).
         updatedAt: shownUpdatedAt(container),
         place,
         // A folder is worth going into even when it is empty: standing in it is how it gets chosen.

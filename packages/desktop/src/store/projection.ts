@@ -54,7 +54,7 @@ interface Harvested {
     updatedAt: string;
     /**
      * The dates a reader is shown and a date filter compares against: the source's where this stands
-     * for something in another system, ours otherwise (ADR 0182).
+     * for something in another system, ours otherwise (ADR 0184).
      *
      * Resolved in {@link harvest} rather than here, because what an answer carries differs by shape —
      * a container has all four dates, a search hit has the two the server already resolved — and the

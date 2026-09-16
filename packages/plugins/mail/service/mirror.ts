@@ -1701,7 +1701,7 @@ export class MailMirror {
             parentId: parent.id,
             title: message.subject,
             config: config as unknown as Record<string, unknown>,
-            // When it was sent, on the platform's own column (ADR 0182). There is no second date: a
+            // When it was sent, on the platform's own column (ADR 0184). There is no second date: a
             // mail is not edited after it leaves, so `shownUpdatedAt` falls through to this one and a
             // mailbox imported this afternoon is dated by its mail rather than by the import.
             ...(message.date ? { sourceCreatedAt: message.date } : {})

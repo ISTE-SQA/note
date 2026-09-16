@@ -58,7 +58,7 @@ export interface LocalSearchQuery {
     type: string[];
     /** A subtree to search inside — the container search panel's whole question. */
     container?: string;
-    /** Bounds on when it last changed and on when it was made, both on the shown dates (ADR 0182). */
+    /** Bounds on when it last changed and on when it was made, both on the shown dates (ADR 0184). */
     from?: string;
     to?: string;
     createdFrom?: string;
@@ -155,7 +155,7 @@ export class LocalSearch {
                 conditions.push(`sd.type = any(${bind(query.type)}::text[])`);
             }
             // The shown dates, never the row's own — the server's columns and the server's rule, so
-            // the same filter answers the same offline (ADR 0182).
+            // the same filter answers the same offline (ADR 0184).
             if (query.from) {
                 conditions.push(`sd.shown_updated_at >= ${bind(query.from)}::timestamptz`);
             }

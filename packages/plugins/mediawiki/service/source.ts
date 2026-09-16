@@ -60,7 +60,7 @@ export interface WikiFileInfo {
      *
      * Free — `iiprop` carries it in the same request as the URL and the hash — and it is what dates
      * the mirrored file container, so a picture uploaded in 2019 is not filed under the afternoon it
-     * was downloaded here (ADR 0182).
+     * was downloaded here (ADR 0184).
      */
     uploadedAt: string;
     /** The picture's own dimensions, when it has any: a viewer that knows them does not jump. */
@@ -157,7 +157,7 @@ export interface WikiSource {
     /** The wikitext of specific pages, fetched in batches. Only ever called for pages that changed. */
     fetchPages(titles: string[]): Promise<WikiPageContent[]>;
     /**
-     * When one page was **created** — the timestamp of its first revision (ADR 0182).
+     * When one page was **created** — the timestamp of its first revision (ADR 0184).
      *
      * Its own call, and one page at a time, because MediaWiki allows `rvlimit` only with a single
      * title: asking for the oldest revision of fifty pages is an error rather than a batch. So the

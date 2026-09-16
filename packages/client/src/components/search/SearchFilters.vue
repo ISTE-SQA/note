@@ -118,7 +118,7 @@ function label(value: string): string {
  * What a date pill says when it is set: one range, or one open end of one.
  *
  * A function over a pair rather than a computed per pill, because there are two of them now — when a
- * thing last changed, and when it was made (ADR 0182) — and they read identically.
+ * thing last changed, and when it was made (ADR 0184) — and they read identically.
  */
 function dateChips(start: string | undefined, end: string | undefined): string[] {
     if (start && end) {
@@ -267,7 +267,7 @@ function chooseSubtree(id: string): void {
 
         <!--
             When it was **made**, which for anything mirrored is when it was written where it came
-            from (ADR 0182). A second pill rather than a mode on the first, because the two are asked
+            from (ADR 0184). A second pill rather than a mode on the first, because the two are asked
             together: everything written in March, touched since April.
         -->
         <FilterBadge

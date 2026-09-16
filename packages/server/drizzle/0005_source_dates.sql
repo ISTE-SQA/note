@@ -1,4 +1,4 @@
--- The dates of the thing itself, where it is from (ADR 0182).
+-- The dates of the thing itself, where it is from (ADR 0184).
 --
 -- Two nullable columns on `container` for what a mirror knows and the platform cannot: when a
 -- message was sent, when a wiki page was last edited. Two on `search_document` for the resolved

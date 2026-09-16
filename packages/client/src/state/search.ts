@@ -58,7 +58,7 @@ export interface SearchFilters {
      * `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out.
      *
      * Two ranges, on two different questions: when a thing last changed, and when it was made. Both
-     * are about the **thing** and not about this instance's copy of it (ADR 0182) — a mail sent in
+     * are about the **thing** and not about this instance's copy of it (ADR 0184) — a mail sent in
      * March is found by March however long it sat on the server before anybody mirrored it.
      */
     from?: string;

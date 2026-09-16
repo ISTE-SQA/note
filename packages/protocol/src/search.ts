@@ -26,7 +26,7 @@ export const searchQuerySchema = z.object({
     /** Restrict to a subtree — the container itself and everything beneath it. */
     container: idSchema.optional(),
     /**
-     * Inclusive bounds on when it last changed — **where it is really from** (ADR 0182).
+     * Inclusive bounds on when it last changed — **where it is really from** (ADR 0184).
      *
      * `shownUpdatedAt`: the source's date for anything mirrored from another system, this instance's
      * for everything else. A search for what changed last week therefore finds the mail that arrived
@@ -69,7 +69,7 @@ export const searchHitSchema = z.object({
     rank: z.number(),
     /**
      * When it last changed and when it was made, **as the reader is shown them** — the source's
-     * dates where the hit is mirrored from another system, this instance's otherwise (ADR 0182).
+     * dates where the hit is mirrored from another system, this instance's otherwise (ADR 0184).
      *
      * The row's own `updated_at` is not here and has no reason to be: it says when this instance
      * last wrote the row, which is a fact about our storage and not about the thing that was found.

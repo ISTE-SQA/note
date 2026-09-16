@@ -91,7 +91,7 @@ const schemaVersion = 6;
 const additions = `
 create table if not exists container_blob_listed (container_id uuid primary key);
 
--- The source's dates, and the copy's resolved answer (ADR 0182). Columns rather than a new schema
+-- The source's dates, and the copy's resolved answer (ADR 0184). Columns rather than a new schema
 -- version for the reason stated above: a bump throws the checkpoint away, and these start empty
 -- meaning "not known yet", which is exactly what a container that has never been re-sent should say.
 alter table container add column if not exists source_created_at timestamptz;

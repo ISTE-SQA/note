@@ -237,7 +237,7 @@ export function readOperations(deps: OperationDeps): Operation[] {
                             title: child.title,
                             hasChildren: child.hasChildren,
                             // The dates of the things themselves, which for a folder of mirrored
-                            // messages is the only ordering that means anything (ADR 0182).
+                            // messages is the only ordering that means anything (ADR 0184).
                             updatedAt: shownUpdatedAt(child),
                             createdAt: shownCreatedAt(child)
                         }))
@@ -390,7 +390,7 @@ export function readOperations(deps: OperationDeps): Operation[] {
                 // The dates a person would be shown: the source's own where this container stands for
                 // something in another system, ours otherwise. When it reached *us* is said out loud
                 // only in that case, because it is a fact about a mirror rather than about the thing,
-                // and for everything else it would be the same two dates twice (ADR 0182).
+                // and for everything else it would be the same two dates twice (ADR 0184).
                 const mirrored = container.sourceCreatedAt !== null || container.sourceUpdatedAt !== null;
                 const lines = [
                     `title: ${container.title || "(untitled)"}`,

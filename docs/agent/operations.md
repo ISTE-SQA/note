@@ -95,7 +95,7 @@ four date bounds as ISO instants — `from` / `to` on when a thing last changed,
 local index and nothing else — no request leaves the deployment, and a container you may not read is
 not in the result, because the same permission walk that guards a click guards the query.
 
-**The dates are the thing's own, not ours** (ADR 0182). For anything mirrored from somewhere else they
+**The dates are the thing's own, not ours** (ADR 0184). For anything mirrored from somewhere else they
 are the source's: a mail is dated when it was sent, a chat message when it was said, a wiki page when
 it was last edited — not the afternoon a sync pass copied it here. So "what came in last week" is a
 filter and not a reading exercise, and an import of nine years of chat does not answer it. Every hit

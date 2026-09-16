@@ -409,7 +409,7 @@ describe("the tree", () => {
         expect(restNewest.items.map((item) => item.title)).toEqual(["Charlie"]);
 
         /**
-         * **A mirrored row is ordered by the source's dates** (ADR 0182), and this is the case that
+         * **A mirrored row is ordered by the source's dates** (ADR 0184), and this is the case that
          * shows it: Alpha stands for something said in 2019 and its row was written here first of the
          * three, so every ordering the row itself can offer puts it at one end and the honest answer
          * puts it at the other.

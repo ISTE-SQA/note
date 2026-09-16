@@ -50,13 +50,29 @@ async function currentSchema(): Promise<string> {
  *
  * Its tables are the few this test reads rather than the whole projection — what is being proved is
  * that the bytes cross over, are readable afterwards, and that the old file is then gone.
+ *
+ * The exception is whatever `additions` in `database.ts` reaches: those statements run against a
+ * checkpoint the moment it opens, and one of them failing is not a failed statement but a **discarded
+ * copy** — `bringUp` treats a database it cannot bring up to date as unusable and starts again, which
+ * is right for a real installation and silently turns this test into one about an empty database. So
+ * the columns those statements name are here, minimal but present, exactly as a real checkpoint has
+ * them (ADR 0184 added the source dates to that list).
  */
 async function legacyDump(rows: { id: string; title: string }[]): Promise<Buffer> {
     const old = new PGlite({ extensions: { pg_trgm } });
     await old.waitReady;
     await old.exec(`
         create table meta (key text primary key, value text not null);
-        create table container (id uuid primary key, title text not null default '');
+        create table container (
+            id uuid primary key,
+            title text not null default '',
+            created_at timestamptz not null default now(),
+            updated_at timestamptz not null default now()
+        );
+        create table search_document (
+            container_id uuid primary key,
+            updated_at timestamptz not null default '-infinity'
+        );
     `);
     await old.query("insert into meta (key, value) values ('schema', $1)", [await currentSchema()]);
     for (const row of rows) {

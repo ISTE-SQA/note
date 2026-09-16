@@ -224,3 +224,4 @@ Nothing outstanding.
 | [0188](0188-the-copy-must-not-hold-the-main-process.md)                        | The copy must not hold the main process                                                                  | accepted   |
 | [0189](0189-the-local-database-reports-its-own-modes.md)                       | The local database reports its own modes, and is set aside rather than deleted                           | accepted   |
 | [0190](0190-a-sent-chat-message-is-its-draft.md)                               | A sent chat message is its draft, shown at once and as written                                           | accepted   |
+| [0191](0191-an-incoming-message-does-not-wait-for-a-pass.md)                   | An incoming chat message does not wait for a pass                                                        | accepted   |

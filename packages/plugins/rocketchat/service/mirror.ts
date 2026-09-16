@@ -353,6 +353,17 @@ export interface MirrorDeps {
  */
 const rereadQuietRoomMs = 60 * 60_000;
 
+/** Which end of a server's queue a turn joins; see `ChatMirror.queues`. */
+type Lane = "now" | "later";
+
+interface ServerQueue {
+    busy: boolean;
+    now: (() => Promise<void>)[];
+    later: (() => Promise<void>)[];
+    /** Told when the queue next has nothing running and nothing waiting. */
+    drained: (() => void)[];
+}
+
 export class ChatMirror {
     /**
      * Which rooms a pass has read, and what their last message was when it did.
@@ -366,22 +377,65 @@ export class ChatMirror {
     /** One pass per server at a time; see the mail mirror, where the overlapping-pass bug was found. */
     private readonly running = new Map<string, Promise<void>>();
     /**
-     * Everything else that writes about one server, in a queue of its own.
+     * Everything that writes messages for one server, one turn at a time.
      *
-     * Two things ask for messages now — the poll and a reader opening or scrolling a room — and they
-     * must not be in the same room at the same time. Both read "what is already stored", decide what
-     * is missing and create it, so overlapping them stores the same page twice: a hundred and forty
-     * messages mirrored as three hundred, which is what this looked like before the queue existed.
+     * Two things ask for messages — a pass and a reader opening or scrolling a room — and they must not
+     * be in the same room at the same time. Both read "what is already stored", decide what is missing
+     * and create it, so overlapping them stores the same page twice: a hundred and forty messages
+     * mirrored as three hundred, which is what this looked like before the queue existed.
+     *
+     * **Two lanes, because one made messages minutes late** (ADR 0191). A message the socket announced
+     * waited behind whatever was queued, and what was queued could be a pass asking about every person
+     * at ten requests a minute, or a whole room's history. `now` is somebody waiting: an event, a room
+     * being opened, a search hit. `later` is a pass and the first pages it queues, a turn per room so
+     * that a message waits for one room's read and not for all of them. A turn is never interrupted.
      */
-    private readonly chain = new Map<string, Promise<unknown>>();
+    private readonly queues = new Map<string, ServerQueue>();
+    /**
+     * Faces, people and the server's settings: a pass's slow end, in a line of its own.
+     *
+     * It writes no message, so it has no reason to hold the queue — and `users.info` for everybody the
+     * account has seen, at ten a minute, was the three minutes every incoming message sat behind.
+     */
+    private readonly peopleLine = new Map<string, Promise<unknown>>();
+    /** The first pages a pass queued, fetched one room after another, per server. */
+    private readonly firstPageLine = new Map<string, Promise<unknown>>();
 
     constructor(private readonly deps: MirrorDeps) {}
 
-    /** Runs `work` after everything else queued for this server, whether that succeeded or not. */
-    private serialize<T>(serverId: string, work: () => Promise<T>): Promise<T> {
-        const previous = this.chain.get(serverId) ?? Promise.resolve();
+    /** Runs `work` alone among this server's turns, after the `now` turns queued before it. */
+    private serialize<T>(serverId: string, work: () => Promise<T>, lane: Lane = "now"): Promise<T> {
+        const queue = this.queues.get(serverId) ?? { busy: false, now: [], later: [], drained: [] };
+        this.queues.set(serverId, queue);
+        return new Promise<T>((resolve, reject) => {
+            queue[lane].push(() => Promise.resolve().then(work).then(resolve, reject));
+            this.nextTurn(queue);
+        });
+    }
+
+    private nextTurn(queue: ServerQueue): void {
+        if (queue.busy) {
+            return;
+        }
+        const turn = queue.now.shift() ?? queue.later.shift();
+        if (!turn) {
+            for (const done of queue.drained.splice(0)) {
+                done();
+            }
+            return;
+        }
+        queue.busy = true;
+        void turn().finally(() => {
+            queue.busy = false;
+            this.nextTurn(queue);
+        });
+    }
+
+    /** Runs `work` after what is already in this line for this server, whether that succeeded or not. */
+    private inLine<T>(line: Map<string, Promise<unknown>>, serverId: string, work: () => Promise<T>): Promise<T> {
+        const previous = line.get(serverId) ?? Promise.resolve();
         const next = previous.then(work, work);
-        this.chain.set(
+        line.set(
             serverId,
             next.catch(() => undefined)
         );
@@ -421,20 +475,32 @@ export class ChatMirror {
      * under, what it is called and whether it is a discussion are things only a listing knows.
      */
     async syncOneRoom(serverId: string, roomId: string, hints: RoomHints = {}): Promise<void> {
-        return this.serialize(serverId, () => this.readOneRoom(serverId, roomId, hints));
+        const read = await this.serialize(serverId, () => this.readOneRoom(serverId, roomId, hints));
+        if (read === "unknown room") {
+            await this.syncServer(serverId);
+            return;
+        }
+        if (read) {
+            // After the turn, not inside it: the message is already stored, and a person the account
+            // has never seen is one `users.info` that may be waiting on the limiter.
+            await this.meetSpeakers(serverId, read, { onlyNew: true });
+        }
     }
 
-    private async readOneRoom(serverId: string, roomId: string, hints: RoomHints): Promise<void> {
+    private async readOneRoom(
+        serverId: string,
+        roomId: string,
+        hints: RoomHints
+    ): Promise<Set<string> | "unknown room" | undefined> {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
         if (missingCredential(settings)) {
-            return;
+            return undefined;
         }
         const { room } = await this.findRoom(serverId, roomId);
         if (!room) {
-            await this.readServer(serverId);
-            return;
+            return "unknown room";
         }
 
         const container = await this.applyHints(room, hints);
@@ -442,22 +508,52 @@ export class ChatMirror {
             // Nobody has opened this room, so there is no window to extend — §7.7's rule, and it holds
             // however the news arrived. The unread count above is the whole of what a room like this
             // learns from an event, and it is what the sidebar badge is drawn from.
-            return;
+            return undefined;
         }
 
         const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
         try {
             const speakers = new Set<string>();
             await this.syncRoom(source, roomOf(container), container, settings.recent, speakers, server);
-            const self = await source.whoami().catch(() => settings.username);
-            const avatars = await this.syncAvatars(source, server, speakers);
-            // Only people who are not here yet. A pass refreshes everybody's status, and doing that on
-            // every incoming message would be a request per participant per message — the one way a
-            // socket could cost more traffic than the poll it replaced.
-            await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: true });
+            return speakers;
         } finally {
             await source.close();
         }
+    }
+
+    /**
+     * Faces and people for whoever was just heard from, in the people line rather than the queue.
+     *
+     * `onlyNew` asks only about people there is no container for yet — what an event or an import
+     * wants, because a request per participant per message is the one way a socket could cost more
+     * than the poll it replaced. A pass asks about everybody, which is what keeps a status from going
+     * stale, and refreshes the server's settings while it is here.
+     */
+    private meetSpeakers(
+        serverId: string,
+        speakers: Set<string>,
+        options: { onlyNew?: boolean; settings?: boolean }
+    ): Promise<void> {
+        return this.inLine(this.peopleLine, serverId, async () => {
+            // Read now rather than handed in: avatars are written onto this container, and a copy taken
+            // before the wait would put back whatever changed on it meanwhile.
+            const server = await this.deps.client.getContainer(serverId);
+            const secrets = await this.deps.client.getSecrets(serverId);
+            const settings = readSettings(configOf(server), secrets);
+            const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+            try {
+                // Asked of the session rather than read off the config: a token account has no username
+                // stored anywhere (ADR 0033), and this is what tells it which messages are its own.
+                const self = await source.whoami().catch(() => settings.username);
+                const avatars = await this.syncAvatars(source, server, speakers);
+                await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: options.onlyNew ?? false });
+                if (options.settings) {
+                    await this.syncSettings(source, serverId, self);
+                }
+            } finally {
+                await source.close();
+            }
+        });
     }
 
     /**
@@ -551,21 +647,75 @@ export class ChatMirror {
         if (running) {
             return running;
         }
-        const pass = this.serialize(serverId, () => this.readServer(serverId)).finally(() =>
-            this.running.delete(serverId)
-        );
+        const pass = this.readServer(serverId).finally(() => this.running.delete(serverId));
         this.running.set(serverId, pass);
         return pass;
     }
 
+    /**
+     * A pass: the listing in one `later` turn, each room's new messages in a `later` turn of its own,
+     * and the people after, in their line (ADR 0191).
+     *
+     * Split so that nothing anybody is waiting for sits behind it. An event that arrives mid-pass is
+     * read after the room being read now, not after every room there is — which, once an hour, is
+     * every room this account has opened, at ten `chat.syncMessages` a minute.
+     */
     private async readServer(serverId: string): Promise<void> {
+        const listing = await this.serialize(serverId, () => this.listServer(serverId), "later");
+        if (!listing) {
+            return;
+        }
+        const { settings, source, listed, speakers, server } = listing;
+        try {
+            for (const { room, containerId } of listed) {
+                await this.serialize(
+                    serverId,
+                    async () => {
+                        // Read again: a turn that ran since the listing may have moved this room's mark.
+                        const container = await this.deps.client.getContainer(containerId).catch(() => undefined);
+                        if (!container || !this.worthReading(room, container)) {
+                            return;
+                        }
+                        try {
+                            await this.syncRoom(source, room, container, settings.recent, speakers, server);
+                        } catch (error) {
+                            // One room refusing — a 429 that outlasted its retries, a room this account
+                            // was just removed from — is that room's problem. Its mark has not moved, so
+                            // the next pass asks the same question again.
+                            this.deps.logger.warn(`could not read new messages in ${room.name}`, error);
+                        }
+                    },
+                    "later"
+                );
+            }
+            if (this.deps.firstPages) {
+                this.queueFirstPages(serverId, listing.containers);
+            }
+        } finally {
+            await source.close();
+        }
+        await this.meetSpeakers(serverId, speakers, { settings: true });
+    }
+
+    /** The first turn of a pass: every room's row, created, moved or renamed to match the listing. */
+    private async listServer(serverId: string): Promise<
+        | {
+              server: Container;
+              settings: ChatAccountSettings;
+              source: ChatSource;
+              listed: { room: ChatRoom; containerId: string }[];
+              containers: Container[];
+              speakers: Set<string>;
+          }
+        | undefined
+    > {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
         const missing = missingCredential(settings);
         if (missing) {
             this.deps.logger.warn(`${server.title} is not configured yet: ${missing}; skipping`);
-            return;
+            return undefined;
         }
 
         const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
@@ -598,49 +748,27 @@ export class ChatMirror {
 
             /** Everybody who said something in this pass, so their faces can be fetched once at the end. */
             const speakers = new Set<string>();
-            const listed: { room: ChatRoom; container: Container }[] = [];
+            const listed: { room: ChatRoom; containerId: string }[] = [];
+            const containers: Container[] = [];
             // Every room's row first, and its messages after. The row carries what the rail sorts by,
             // and it used to be written room by room between message reads — so one room's read
             // failing ended the pass there, and every room after it kept a stale `lastAt` and sat in
             // the wrong place in the rail until some later pass happened to get further.
             for (const room of rooms) {
                 const section = await this.ensureSection(serverId, groupOf(room), sections);
-                listed.push({ room, container: await this.ensureRoom(room, section, existing.get(room.id)) });
+                const container = await this.ensureRoom(room, section, existing.get(room.id));
+                listed.push({ room, containerId: container.id });
+                containers.push(container);
                 // The other side of a direct message, whether or not they have said anything that is
                 // mirrored: the rail draws their face and their status, and both come from here.
                 for (const member of room.kind === "d" ? (room.members ?? []) : []) {
                     speakers.add(member);
                 }
             }
-            for (const { room, container } of listed) {
-                if (!this.worthReading(room, container)) {
-                    continue;
-                }
-                try {
-                    await this.syncRoom(source, room, container, settings.recent, speakers, server);
-                } catch (error) {
-                    // One room refusing — a 429 that outlasted its retries, a room this account was
-                    // just removed from — is that room's problem. Its mark has not moved, so the next
-                    // pass asks the same question again.
-                    this.deps.logger.warn(`could not read new messages in ${room.name}`, error);
-                }
-            }
-            if (this.deps.firstPages) {
-                this.queueFirstPages(
-                    serverId,
-                    listed.map((entry) => entry.container)
-                );
-            }
-
-            // Asked of the session rather than read off the config: a token account has no username
-            // stored anywhere (ADR 0033), and this is what tells it which messages are its own.
-            const self = await source.whoami().catch(() => settings.username);
-
-            const avatars = await this.syncAvatars(source, server, speakers);
-            await this.syncPeople(source, server, speakers, avatars, self);
-            await this.syncSettings(source, serverId, self);
-        } finally {
+            return { server, settings, source, listed, containers, speakers };
+        } catch (error) {
             await source.close();
+            throw error;
         }
     }
 
@@ -902,12 +1030,13 @@ export class ChatMirror {
     }
 
     /**
-     * The newest page of every room that has none yet, queued behind the pass (§7.7, ADR 0154).
+     * The newest page of every room that has none yet, fetched behind the pass (§7.7, ADR 0154).
      *
-     * One room per turn of the queue rather than one job for all of them, so a reader opening a room or
-     * sending a message waits for one page and not for forty. Newest room first, because that is the
-     * order a person looks at them in. A room somebody opened in the meantime already has its page, and
-     * is left alone: fetching "the first page" of a room with a cursor would fetch an older one.
+     * One room after another, and each room's writing is a `later` turn of its own, so a reader opening
+     * a room or a message arriving waits for one room's page and not for forty. Newest room first,
+     * because that is the order a person looks at them in. A room somebody opened in the meantime
+     * already has its page, and is left alone: fetching "the first page" of a room with a cursor would
+     * fetch an older one.
      */
     private queueFirstPages(serverId: string, rooms: Container[]): void {
         const waiting = rooms
@@ -915,13 +1044,9 @@ export class ChatMirror {
             .sort((left, right) => (textAt(right, "lastAt") ?? "").localeCompare(textAt(left, "lastAt") ?? ""));
         for (const room of waiting) {
             this.queued.add(room.id);
-            void this.serialize(serverId, async () => {
-                const current = await this.deps.client.getContainer(room.id).catch(() => undefined);
-                if (!current || textAt(current, "lastSync")) {
-                    return;
-                }
-                await this.runImport(serverId, room.id, { depth: "window" });
-            })
+            void this.inLine(this.firstPageLine, serverId, () =>
+                this.runImport(serverId, room.id, { depth: "window" }, { lane: "later", unopenedOnly: true })
+            )
                 .catch((error: unknown) => {
                     this.deps.logger.warn(`could not fetch the first page of ${room.title}`, error);
                 })
@@ -929,12 +1054,24 @@ export class ChatMirror {
         }
     }
 
-    /** Resolves once nothing is queued for this server — including work queued while waiting. */
+    /** Resolves once nothing is queued or lined up for this server — including work added while waiting. */
     async idle(serverId: string): Promise<void> {
         for (;;) {
-            const tail = this.chain.get(serverId);
-            await tail;
-            if (this.chain.get(serverId) === tail) {
+            const lines = [this.firstPageLine.get(serverId), this.peopleLine.get(serverId)];
+            const queue = this.queues.get(serverId);
+            await Promise.all([
+                ...lines,
+                queue && (queue.busy || queue.now.length > 0 || queue.later.length > 0)
+                    ? new Promise<void>((resolve) => queue.drained.push(resolve))
+                    : undefined
+            ]);
+            const settled =
+                this.firstPageLine.get(serverId) === lines[0] &&
+                this.peopleLine.get(serverId) === lines[1] &&
+                !queue?.busy &&
+                !queue?.now.length &&
+                !queue?.later.length;
+            if (settled) {
                 return;
             }
         }
@@ -976,20 +1113,37 @@ export class ChatMirror {
      *
      * Collecting before discarding is what keeps a cancelled fetch harmless: nothing is dropped until
      * there is something to put in its place.
+     *
+     * **Only the writing holds the queue** (ADR 0191). The collecting is requests to RocketChat and
+     * nothing else, and a whole room's history is minutes of them; holding the queue for all of it held
+     * every other room's incoming messages for as long. A room read while its own pages were being
+     * fetched is caught up inside the writing turn, before anything is discarded.
      */
     async importRoom(
         serverId: string,
         roomContainerId: string,
         options: ImportOptions = { depth: "window" }
     ): Promise<ImportReport> {
-        return this.serialize(serverId, () => this.runImport(serverId, roomContainerId, options));
+        return this.runImport(serverId, roomContainerId, options, { lane: "now" });
     }
 
-    private async runImport(serverId: string, roomContainerId: string, options: ImportOptions): Promise<ImportReport> {
+    private async runImport(
+        serverId: string,
+        roomContainerId: string,
+        options: ImportOptions,
+        how: { lane: Lane; unopenedOnly?: boolean }
+    ): Promise<ImportReport> {
+        const skipped = { added: 0, reachedStart: false, cancelled: false };
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
-        const container = await this.deps.client.getContainer(roomContainerId);
+        const container = await this.deps.client.getContainer(roomContainerId).catch(() => undefined);
+        if (how.unopenedOnly && (!container || textAt(container, "lastSync"))) {
+            return skipped;
+        }
+        if (!container) {
+            throw new Error("That room is no longer here");
+        }
         const room = roomOf(container);
         if (!room.id) {
             throw new Error("That room has no upstream id");
@@ -998,78 +1152,125 @@ export class ChatMirror {
         const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
         const speakers = new Set<string>();
         try {
-            const { messages, reachedStart, cancelled, mark } = await this.collect(source, room, settings, options);
-            if (cancelled) {
+            const collected = await this.collect(source, room, settings, options);
+            if (collected.cancelled) {
                 // Nothing has been discarded yet, so the room is exactly as it was.
                 return { added: 0, reachedStart: false, cancelled: true };
             }
-
-            // Messages sent from Note hold what was written and the containers embedded in it, and
-            // the discard below would take both (ADR 0190). Their children wait in the room.
-            const written = await this.setAsideWritten(container);
-            await this.deps.client.discardChildren(container.id, [messageType]);
-
-            /*
-             * **Ascending, and this sort is the fix.** `toHistory` already answers each page oldest
-             * first, but a full import is many pages walked backwards, so the concatenation is not
-             * ordered until this puts it in order.
-             */
-            const ordered = [...messages.values()].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
-            const stored = new Map<string, Container>();
-            let added = 0;
-            options.progress?.({ phase: "writing", read: messages.size, written: 0, total: ordered.length });
-            for (const message of ordered) {
-                if (message.username) {
-                    speakers.add(message.username);
-                }
-                if (written.absorbed.has(message.id)) {
-                    continue;
-                }
-                try {
-                    const kept = written.byId.get(message.id);
-                    const stored_ = await this.storeMessage(source, container, message, stored, {}, kept);
-                    if (kept) {
-                        await this.putBackWritten(stored_, kept);
+            const report = await this.serialize(
+                serverId,
+                async () => {
+                    const current = await this.deps.client.getContainer(roomContainerId);
+                    if (how.unopenedOnly && textAt(current, "lastSync")) {
+                        return undefined;
                     }
-                    added += 1;
-                    options.progress?.({
-                        phase: "writing",
-                        read: messages.size,
-                        written: added,
-                        total: ordered.length
+                    return this.writeImport(source, current, room, settings, options, collected, {
+                        markBefore: textAt(container, "lastSync"),
+                        speakers
                     });
-                } catch (error) {
-                    // One message refusing must not cost the rest of the room: the discard has already
-                    // happened, so stopping here would leave less behind than carrying on does.
-                    this.deps.logger.warn(`could not store message ${message.id} while importing ${room.name}`, error);
-                }
-            }
-
-            const config = configOf(container);
-            const patch: Record<string, unknown> = {
-                ...config,
-                reachedStart,
-                importedAt: new Date().toISOString(),
-                importedDepth: options.depth,
-                // The cursor the old backfill kept. Nothing reads it any more and a stale one would
-                // read as "this room has been paged back to 2019", so it goes with the mechanism.
-                oldestSeen: undefined,
-                // Everything up to `mark` is in hand, so the next pass asks only what has happened
-                // since. An empty room gets *now*: there is nothing behind it to ask about.
-                lastSync: mark || new Date().toISOString()
-            };
-            await this.deps.client.updateContainer(container.id, { config: patch });
-
-            const avatars = await this.syncAvatars(source, server, speakers);
-            const self = await source.whoami().catch(() => settings.username);
-            await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: true });
-            this.deps.logger.info(
-                `imported ${added} messages into ${room.name}` + (reachedStart ? ", back to the start of the room" : "")
+                },
+                how.lane
             );
-            return { added, reachedStart, cancelled: false };
+            if (!report) {
+                return skipped;
+            }
+            await this.meetSpeakers(serverId, speakers, { onlyNew: true });
+            this.deps.logger.info(
+                `imported ${report.added} messages into ${room.name}` +
+                    (report.reachedStart ? ", back to the start of the room" : "")
+            );
+            return report;
         } finally {
             await source.close();
         }
+    }
+
+    /** The writing half of an import: one turn of the queue, from the discard to the new mark. */
+    private async writeImport(
+        source: ChatSource,
+        container: Container,
+        room: ChatRoom,
+        settings: ChatAccountSettings,
+        options: ImportOptions,
+        collected: { messages: Map<string, ChatMessage>; reachedStart: boolean; mark: string },
+        context: { markBefore: string | undefined; speakers: Set<string> }
+    ): Promise<ImportReport> {
+        const { messages, reachedStart } = collected;
+        const speakers = context.speakers;
+        let mark = collected.mark;
+        if (textAt(container, "lastSync") !== context.markBefore) {
+            // The room was read while its pages were being fetched, so it holds messages the collection
+            // may not: whatever arrived after the newest page. They are about to be discarded, so they
+            // are asked for again and written with the rest.
+            const since = await source.fetchSince(room, settings.recent, mark || context.markBefore);
+            for (const message of since.messages) {
+                if (!message.system) {
+                    messages.set(message.id, message);
+                }
+            }
+            for (const id of since.deletedIds) {
+                messages.delete(id);
+            }
+            mark = since.mark || mark;
+        }
+
+        // Messages sent from Note hold what was written and the containers embedded in it, and
+        // the discard below would take both (ADR 0190). Their children wait in the room.
+        const written = await this.setAsideWritten(container);
+        await this.deps.client.discardChildren(container.id, [messageType]);
+
+        /*
+         * **Ascending, and this sort is the fix.** `toHistory` already answers each page oldest
+         * first, but a full import is many pages walked backwards, so the concatenation is not
+         * ordered until this puts it in order.
+         */
+        const ordered = [...messages.values()].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+        const stored = new Map<string, Container>();
+        let added = 0;
+        options.progress?.({ phase: "writing", read: messages.size, written: 0, total: ordered.length });
+        for (const message of ordered) {
+            if (message.username) {
+                speakers.add(message.username);
+            }
+            if (written.absorbed.has(message.id)) {
+                continue;
+            }
+            try {
+                const kept = written.byId.get(message.id);
+                const stored_ = await this.storeMessage(source, container, message, stored, {}, kept);
+                if (kept) {
+                    await this.putBackWritten(stored_, kept);
+                }
+                added += 1;
+                options.progress?.({
+                    phase: "writing",
+                    read: messages.size,
+                    written: added,
+                    total: ordered.length
+                });
+            } catch (error) {
+                // One message refusing must not cost the rest of the room: the discard has already
+                // happened, so stopping here would leave less behind than carrying on does.
+                this.deps.logger.warn(`could not store message ${message.id} while importing ${room.name}`, error);
+            }
+        }
+
+        const config = configOf(container);
+        const patch: Record<string, unknown> = {
+            ...config,
+            reachedStart,
+            importedAt: new Date().toISOString(),
+            importedDepth: options.depth,
+            // The cursor the old backfill kept. Nothing reads it any more and a stale one would
+            // read as "this room has been paged back to 2019", so it goes with the mechanism.
+            oldestSeen: undefined,
+            // Everything up to `mark` is in hand, so the next pass asks only what has happened
+            // since. An empty room gets *now*: there is nothing behind it to ask about.
+            lastSync: mark || new Date().toISOString()
+        };
+        await this.deps.client.updateContainer(container.id, { config: patch });
+
+        return { added, reachedStart, cancelled: false };
     }
 
     /**

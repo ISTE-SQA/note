@@ -1335,7 +1335,7 @@ describe("fetching a whole room", () => {
         await mirror.syncServer(server.id);
         const room = ofType(platform, "rocketchat-channel")[0]!;
 
-        const report = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob() });
+        const report = await mirror.importRoom(server.id, room.id, { depth: "full" });
 
         expect(report).toEqual({ added: 120, reachedStart: true, cancelled: false });
         expect(ofType(platform, "rocketchat-message")).toHaveLength(120);
@@ -1381,7 +1381,7 @@ describe("fetching a whole room", () => {
         expect(stopped).toMatchObject({ added: 0, cancelled: true });
         expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
 
-        const resumed = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob() });
+        const resumed = await mirror.importRoom(server.id, room.id, { depth: "full" });
         expect(resumed).toMatchObject({ added: 120, reachedStart: true, cancelled: false });
         expect(ofType(platform, "rocketchat-message")).toHaveLength(120);
     });
@@ -1406,7 +1406,7 @@ describe("fetching a whole room", () => {
         await mirror.syncServer(server.id);
         const room = ofType(platform, "rocketchat-channel")[0]!;
 
-        const report = await mirror.importRoom(server.id, room.id, { depth: "full", job: fakeJob() });
+        const report = await mirror.importRoom(server.id, room.id, { depth: "full" });
 
         expect(report.cancelled).toBe(false);
         expect(ofType(platform, "rocketchat-message")).toHaveLength(50);
@@ -1695,5 +1695,161 @@ describe("a message written in Note", () => {
         expect(platform.content.get(rewritten.id)).toBe(table);
         expect(ofType(platform, "table").map((entry) => entry.parentId)).toEqual([rewritten.id]);
         expect(ofType(platform, "file")).toHaveLength(0);
+    });
+});
+
+/** A promise a test opens when it chooses: what holds a piece of work at the moment under test. */
+function gate() {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+}
+
+/** Waits until `check` holds, or fails the test with `what` — never an unbounded loop. */
+async function until(check: () => boolean, what: string): Promise<void> {
+    for (let turn = 0; turn < 200; turn += 1) {
+        if (check()) {
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`timed out waiting for ${what}`);
+}
+
+const titles = (platform: ReturnType<typeof fakePlatform>, parentId?: string): string[] =>
+    ofType(platform, "rocketchat-message")
+        .filter((entry) => !parentId || entry.parentId === parentId)
+        .map((entry) => entry.title);
+
+/**
+ * ADR 0191: messages arrived minutes late because a socket's event queued behind slow work for the
+ * same account. Each test holds one kind of slow work still with a gate, delivers a message over the
+ * "socket", and checks it is stored before the gate opens.
+ */
+describe("what an incoming message waits behind", () => {
+    it("is not held by a pass asking about every person", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const { source } = fakeSource(messages);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const people = gate();
+        let asking = false;
+        const asked = source.fetchUsers;
+        source.fetchUsers = async (usernames) => {
+            asking = true;
+            await people.opened;
+            return asked(usernames);
+        };
+        const pass = mirror.syncServer(server.id);
+        // Said once the pass has read the room, so only the event can bring it in.
+        await until(() => asking, "the pass to reach the people");
+        messages.push(message("m2", "2026-08-01T10:05:00.000Z", "Just said this"));
+        void mirror.syncOneRoom(server.id, "GENERAL");
+
+        await until(() => titles(platform).includes("Just said this"), "the message while people are asked about");
+        people.open();
+        await pass;
+        await mirror.idle(server.id);
+    });
+
+    it("goes ahead of the rooms a pass has still to read", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const rooms: ChatRoom[] = ["A", "B", "GENERAL"].map((id) => ({ ...GENERAL, id, name: id.toLowerCase() }));
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const fake = fakeSource(messages, rooms);
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        for (const room of rooms) {
+            await open(platform, mirror, server, room.name);
+        }
+
+        const read: string[] = [];
+        const first = gate();
+        const fetchSince = fake.source.fetchSince;
+        fake.source.fetchSince = async (room, limit, since) => {
+            read.push(room.id);
+            if (room.id === "A") {
+                await first.opened;
+            }
+            return fetchSince(room, limit, since);
+        };
+        const pass = mirror.syncServer(server.id);
+        await until(() => read.length === 1, "the pass to start on the first room");
+        const event = mirror.syncOneRoom(server.id, "GENERAL");
+        first.open();
+        await Promise.all([pass, event]);
+
+        // One room's read, then the event, then the rest of the pass — which no longer needs to ask the
+        // room the event has just read.
+        expect(read).toEqual(["A", "GENERAL", "B"]);
+    });
+
+    it("is not held by another room's history being fetched", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const other: ChatRoom = { ...GENERAL, id: "OTHER", name: "other" };
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const fake = fakeSource(messages, [GENERAL, other]);
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const history = gate();
+        const fetchSince = fake.source.fetchSince;
+        fake.source.fetchSince = async (room, limit, since) => {
+            const answer = await fetchSince(room, limit, since);
+            if (room.id === "OTHER") {
+                await history.opened;
+            }
+            return answer;
+        };
+        const room = ofType(platform, "rocketchat-channel").find((entry) => entry.title === "other")!;
+        const importing = mirror.importRoom(server.id, room.id, { depth: "full" });
+        messages.push(message("m2", "2026-08-01T10:05:00.000Z", "Just said this"));
+        void mirror.syncOneRoom(server.id, "GENERAL");
+
+        const general = ofType(platform, "rocketchat-channel").find((entry) => entry.title === "general")!;
+        await until(
+            () => titles(platform, general.id).includes("Just said this"),
+            "the message while another room is fetched"
+        );
+        history.open();
+        await importing;
+    });
+
+    it("survives arriving in the room whose history is being fetched", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const fake = fakeSource(messages);
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        // The collection is taken before the message is said, and handed over only after it is stored.
+        const history = gate();
+        const fetchSince = fake.source.fetchSince;
+        fake.source.fetchSince = async (chat, limit, since) => {
+            const answer = await fetchSince(chat, limit, since);
+            if (!since) {
+                await history.opened;
+            }
+            return answer;
+        };
+        const importing = mirror.importRoom(server.id, room.id, { depth: "full" });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        messages.push(message("m2", "2026-08-01T10:05:00.000Z", "Just said this"));
+        await mirror.syncOneRoom(server.id, "GENERAL");
+        expect(titles(platform, room.id)).toEqual(["Morning", "Just said this"]);
+
+        history.open();
+        await importing;
+        expect(titles(platform, room.id)).toEqual(["Morning", "Just said this"]);
     });
 });

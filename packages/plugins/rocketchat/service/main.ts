@@ -11,7 +11,7 @@ import {
     type Logger
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
-import { ChatMirror, roomsToSearch, titleOf } from "./mirror.js";
+import { ChatMirror, roomsToSearch, titleOf, type ImportProgress } from "./mirror.js";
 import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
@@ -79,6 +79,22 @@ let mirror: ChatMirror | undefined;
 let realtime: ChatRealtime | undefined;
 /** Whole-room fetches in flight, one per room, paced and cancellable. */
 const jobs = new BulkJobs({ paceMs: bulkPaceMs });
+/** How far each of those has got, by room. See `importStatus`. */
+const importing = new Map<string, ImportProgress>();
+
+/** Runs one room's import as its job, keeping {@link importing} up to date for as long as it runs. */
+function startImport(room: Container, serverId: string, depth: "window" | "full", running: ChatMirror) {
+    importing.set(room.id, { phase: "reading", read: 0, written: 0, total: 0 });
+    return jobs
+        .start(room.id, (job) =>
+            running.importRoom(serverId, room.id, {
+                depth,
+                job,
+                progress: (state) => importing.set(room.id, state)
+            })
+        )
+        .finally(() => importing.delete(room.id));
+}
 /** When each server was last read in full, so a connected one still gets one now and then. */
 const lastFullPass = new Map<string, number>();
 
@@ -769,8 +785,7 @@ const rpc = serveRpc({
             mirror ??= new ChatMirror({ client: service.client, logger, firstPages: true });
             const running = mirror;
 
-            void jobs
-                .start(room.id, (job) => running.importRoom(server.id, room.id, { depth, job }))
+            void startImport(room, server.id, depth, running)
                 .then((report) => {
                     logger.info(
                         `${report.cancelled ? "stopped importing" : "imported"} ${room.title}: ${report.added} messages` +
@@ -850,8 +865,7 @@ const rpc = serveRpc({
             // centre unless they asked for one in a workflow, and "your room finished fetching" was
             // precisely the sort of unasked-for line that decision is about. What the person watches
             // is the room filling in, which is a container update they are already subscribed to.
-            void jobs
-                .start(room.id, (job) => running.importRoom(server.id, room.id, { depth: "full", job }))
+            void startImport(room, server.id, "full", running)
                 .then((report) => {
                     logger.info(
                         `${report.cancelled ? "stopped fetching" : "fetched"} ${room.title}: ${report.added} messages` +
@@ -863,6 +877,20 @@ const rpc = serveRpc({
                 });
 
             return { message: `Fetching ${room.title} — this runs in the background` };
+        },
+
+        /**
+         * Whether this room is being imported, and how far it has got (ADR 0185).
+         *
+         * What the conversation asks, every couple of seconds while an import runs, so that it can
+         * say so instead of taking every message the import writes as a change to draw. Answered from
+         * this process's memory and nothing else — no platform call, no RocketChat call — because it
+         * is asked on a timer. Not in the manifest, like `reimport`: it describes an operation the
+         * agent cannot start.
+         */
+        importStatus: async (envelope: PluginRpcEnvelope) => {
+            const progress = importing.get(envelope.containerId);
+            return progress ? { running: true, ...progress } : { running: false };
         },
 
         /**

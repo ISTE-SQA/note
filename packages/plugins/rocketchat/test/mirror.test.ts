@@ -2,7 +2,7 @@ import { jsonbOrder } from "@note/plugin-sdk-server";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
-import { ChatMirror, maxSearchRooms, roomsToSearch } from "../service/mirror.js";
+import { ChatMirror, maxSearchRooms, roomsToSearch, type ImportProgress } from "../service/mirror.js";
 import type { ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
 
 /**
@@ -1342,6 +1342,28 @@ describe("fetching a whole room", () => {
         // Fifty a page, upwards, which is exactly what scrolling does: 120 messages is two full pages
         // and a short one, and the short one is what ends it.
         expect(before).toHaveLength(2);
+    });
+
+    it("says how far it has got, reading and then writing (ADR 0185)", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource(longRoom(120));
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        const seen: ImportProgress[] = [];
+        await mirror.importRoom(server.id, room.id, {
+            depth: "full",
+            job: fakeJob(),
+            progress: (state) => seen.push(state)
+        });
+
+        const reading = seen.filter((state) => state.phase === "reading");
+        expect(reading.map((state) => state.read)).toEqual([50, 100, 120]);
+        const writing = seen.filter((state) => state.phase === "writing");
+        expect(writing[0]).toEqual({ phase: "writing", read: 120, written: 0, total: 120 });
+        expect(writing.at(-1)).toEqual({ phase: "writing", read: 120, written: 120, total: 120 });
     });
 
     it("stops when it is told to, and leaves the room as it found it", async () => {

@@ -69,12 +69,35 @@ export interface ImportReport {
 }
 
 /**
+ * Where a running import has got to, for the conversation to say so (ADR 0185).
+ *
+ * `reading` is the paced walk back through RocketChat; `writing` begins with the discard and counts
+ * the messages written again, out of `total`. Reported rather than written onto the room: a count
+ * that moves every second would be a container update per second to every window watching the room,
+ * which is precisely the kind of traffic this is meant to keep off them.
+ */
+export interface ImportProgress {
+    phase: "reading" | "writing";
+    read: number;
+    written: number;
+    total: number;
+}
+
+/**
  * The backstop on a whole-room fetch: fifty messages a page, so this is a hundred thousand of them.
  *
  * Not a limit anybody should reach — a room that long is a room whose beginning nobody needs — but a
  * loop that talks to somebody else's server has to have a number in it somewhere.
  */
 const MAX_PAGES = 2000;
+
+/** What {@link ChatMirror.importRoom} is asked. */
+export interface ImportOptions {
+    depth: ImportDepth;
+    job?: JobControl;
+    /** Told as the import moves, so a person watching the room can be shown how far it has got. */
+    progress?: (state: ImportProgress) => void;
+}
 
 /** The container type a room's messages are. What an import discards, and what it writes again. */
 const messageType = "rocketchat-message";
@@ -913,16 +936,12 @@ export class ChatMirror {
     async importRoom(
         serverId: string,
         roomContainerId: string,
-        options: { depth: ImportDepth; job?: JobControl } = { depth: "window" }
+        options: ImportOptions = { depth: "window" }
     ): Promise<ImportReport> {
         return this.serialize(serverId, () => this.runImport(serverId, roomContainerId, options));
     }
 
-    private async runImport(
-        serverId: string,
-        roomContainerId: string,
-        options: { depth: ImportDepth; job?: JobControl }
-    ): Promise<ImportReport> {
+    private async runImport(serverId: string, roomContainerId: string, options: ImportOptions): Promise<ImportReport> {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
@@ -951,6 +970,7 @@ export class ChatMirror {
             const ordered = [...messages.values()].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
             const stored = new Map<string, Container>();
             let added = 0;
+            options.progress?.({ phase: "writing", read: messages.size, written: 0, total: ordered.length });
             for (const message of ordered) {
                 if (message.username) {
                     speakers.add(message.username);
@@ -958,6 +978,12 @@ export class ChatMirror {
                 try {
                     await this.storeMessage(source, container, message, stored);
                     added += 1;
+                    options.progress?.({
+                        phase: "writing",
+                        read: messages.size,
+                        written: added,
+                        total: ordered.length
+                    });
                 } catch (error) {
                     // One message refusing must not cost the rest of the room: the discard has already
                     // happened, so stopping here would leave less behind than carrying on does.
@@ -1006,7 +1032,7 @@ export class ChatMirror {
         source: ChatSource,
         room: ChatRoom,
         settings: ChatAccountSettings,
-        options: { depth: ImportDepth; job?: JobControl }
+        options: ImportOptions
     ): Promise<{ messages: Map<string, ChatMessage>; reachedStart: boolean; cancelled: boolean; mark: string }> {
         const messages = new Map<string, ChatMessage>();
         const pages = options.depth === "full" ? MAX_PAGES : 1;
@@ -1036,6 +1062,7 @@ export class ChatMirror {
             // are older by construction and would only move the mark backwards.
             mark = mark || history.mark;
             options.job?.progress(history.messages.length);
+            options.progress?.({ phase: "reading", read: messages.size, written: 0, total: 0 });
 
             if (history.messages.length < settings.recent) {
                 reachedStart = true;

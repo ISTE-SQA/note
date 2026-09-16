@@ -1272,9 +1272,12 @@ async function pageTowards(end: End): Promise<boolean> {
  * above what is here is exactly the operation that put nine years of backfill after two months of
  * live messages and hid everything said since.
  *
- * Answered immediately and watched rather than waited on: the fetch is paced to about a page a
- * second and outlives this call, so what the reader sees is the room filling in — a container change
- * at a time, through the same subscription everything else here uses.
+ * Answered immediately, and **watched as a job rather than as a stream of changes** (ADR 0185). The
+ * import runs in the plugin's service; what this view does while it runs is ask how far it has got,
+ * every couple of seconds, and say so. Every message the import writes is still a change on this
+ * room, and taking each one as something to draw — a read, a text fetch, a row mounted and one
+ * dropped — was a request pair per message through the desktop app's main process for as long as the
+ * import lasted. The transcript is read again once, when it is over.
  */
 const importing = ref(false);
 
@@ -1282,16 +1285,99 @@ async function importWholeRoom(): Promise<void> {
     importing.value = true;
     try {
         await props.ctx.rpc({ containerId: roomId.value, action: "reimport", payload: { full: true } });
-        // The room empties before it refills, so the window in hand is about to describe nothing.
-        messages.value = [];
-        atOldest.value = false;
-        await load();
+        await checkImport();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         importing.value = false;
     }
 }
+
+/** What the service says about an import of this room (`importStatus`), while one is running. */
+interface ImportRun {
+    phase: "reading" | "writing";
+    read: number;
+    written: number;
+    total: number;
+}
+const importRun = ref<ImportRun | undefined>();
+let importPoll: ReturnType<typeof setTimeout> | undefined;
+
+async function checkImport(): Promise<void> {
+    clearTimeout(importPoll);
+    const asking = roomId.value;
+    let run: ImportRun | undefined;
+    try {
+        const answer = (await props.ctx.rpc({ containerId: asking, action: "importStatus" })) as
+            | ({ running?: boolean } & Partial<ImportRun>)
+            | undefined;
+        if (answer?.running) {
+            run = {
+                phase: answer.phase === "writing" ? "writing" : "reading",
+                read: answer.read ?? 0,
+                written: answer.written ?? 0,
+                total: answer.total ?? 0
+            };
+        }
+    } catch (error) {
+        // A service that predates the question, a reader who may not ask it, no network: nothing to say.
+        props.ctx.log.debug("could not ask whether this room is being imported", { error: String(error) });
+    }
+    if (roomId.value !== asking) {
+        return;
+    }
+    const wasRunning = importRun.value !== undefined;
+    importRun.value = run;
+    if (run) {
+        importPoll = setTimeout(() => void checkImport(), 2000);
+    } else if (wasRunning) {
+        // Over: the room holds what was imported and nothing this window was showing before it.
+        await load();
+    }
+}
+
+async function stopImport(): Promise<void> {
+    try {
+        await props.ctx.rpc({ containerId: roomId.value, action: "stopFetching" });
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    }
+}
+
+watch(
+    roomId,
+    () => {
+        importRun.value = undefined;
+        void checkImport();
+    },
+    { immediate: true }
+);
+onBeforeUnmount(() => clearTimeout(importPoll));
+
+/**
+ * An import started from somewhere else — the tree's "Fetch the whole history", another window —
+ * is noticed by the messages it writes: while they arrive, whether one is running is asked again, at
+ * most every five seconds.
+ */
+let importAskedAt = 0;
+function arrivalsMayBeAnImport(): void {
+    if (Date.now() - importAskedAt < 5000) {
+        return;
+    }
+    importAskedAt = Date.now();
+    void checkImport();
+}
+
+const importLine = computed(() => {
+    const run = importRun.value;
+    if (!run) {
+        return "";
+    }
+    if (run.phase === "writing") {
+        return `Importing the whole history: writing ${run.written.toLocaleString()} of ${run.total.toLocaleString()} messages…`;
+    }
+    return `Importing the whole history: ${run.read.toLocaleString()} messages read from RocketChat so far…`;
+});
 
 /**
  * Back to the present, from wherever the reader has paged to.
@@ -1851,6 +1937,13 @@ onMounted(() => {
      */
     const stop = props.ctx.containers.onChanged((event) => {
         if (event.parentId === roomId.value) {
+            // An import is rewriting the room, a message at a time; it is read again once it is done.
+            if (importRun.value) {
+                return;
+            }
+            if (event.change === "created") {
+                arrivalsMayBeAnImport();
+            }
             if (event.change === "deleted") {
                 messages.value = messages.value.filter((row) => row.container.id !== event.containerId);
                 return;
@@ -2207,6 +2300,25 @@ defineExpose({
                 <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
                     <!-- The reader's own input is listened for on the whole scroll area, scrollbar
                      included, because it — and not the scroll event — is what gives up the pin. -->
+                    <!-- An import running on the server (ADR 0185): said once, here, instead of being
+                     drawn a message at a time. -->
+                    <div
+                        v-if="importRun"
+                        class="flex items-center gap-2 bg-muted/60 px-4 py-1.5 text-[0.75rem] text-muted-foreground"
+                        data-slot="chat-importing"
+                        role="status"
+                    >
+                        <span class="min-w-0 flex-1 truncate select-none">{{ importLine }}</span>
+                        <Button
+                            v-if="importRun.phase === 'reading'"
+                            variant="ghost"
+                            size="sm"
+                            class="h-6 text-[0.75rem]"
+                            @click="stopImport()"
+                        >
+                            Stop
+                        </Button>
+                    </div>
                     <ScrollArea
                         class="min-h-0 flex-1"
                         data-slot="chat-log"
@@ -2257,7 +2369,7 @@ defineExpose({
                                 <Button
                                     variant="outline"
                                     size="sm"
-                                    :disabled="importing"
+                                    :disabled="importing || importRun !== undefined"
                                     class="h-7 text-[0.75rem]"
                                     @click="importWholeRoom()"
                                 >

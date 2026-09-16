@@ -170,11 +170,16 @@ onMounted(() => {
         // A sibling appearing or going: the one that is attached is unaffected, but the row of arrows
         // above it counts them, so `2/3` would go on saying 3 after somebody in another window sent
         // one of the three.
-        if (
-            event.parentId === props.roomId &&
-            (event.change === "created" || event.change === "restored" || event.change === "deleted")
-        ) {
-            draftsMayHaveChanged();
+        if (event.parentId !== props.roomId) {
+            return;
+        }
+        if (event.change === "deleted") {
+            // Only a draft this box knows about can change what it counts; a message going is not one.
+            if (drafts.value.some((candidate) => candidate.id === event.containerId)) {
+                draftsMayHaveChanged();
+            }
+        } else if (event.change === "created" || event.change === "restored") {
+            siblingAppeared(event.containerId);
         }
     });
 });
@@ -612,6 +617,45 @@ function draftsMayHaveChanged(): void {
     }, 200);
 }
 
+/**
+ * Something new in the room — and **almost never a draft**, so it is looked at before the room is.
+ *
+ * `load` lists every child of the room, because a draft can sit anywhere in it. Answering each
+ * creation with that listing was the desktop app freezing during "Import the whole history": the
+ * import writes thousands of messages into the room a few a second, every one of them re-listed the
+ * whole room five hundred rows at a time, the listings overlapped once the room was large enough for
+ * one to outlast the 200 ms debounce, and in the desktop app every page went through the main
+ * process's copy — 598 listings of 500 rows for 100 messages into a 6,000-message room, 13 s of main
+ * process CPU in 23 s. Now the new rows are read by id, together, and the room is listed only when
+ * one of them is a draft.
+ */
+const appeared = new Set<string>();
+let pendingLook: ReturnType<typeof setTimeout> | undefined;
+
+function siblingAppeared(containerId: string): void {
+    appeared.add(containerId);
+    clearTimeout(pendingLook);
+    pendingLook = setTimeout(() => void lookAtAppeared(), 200);
+}
+
+async function lookAtAppeared(): Promise<void> {
+    const ids = [...appeared];
+    appeared.clear();
+    if (ids.length === 0) {
+        return;
+    }
+    try {
+        const rows = await props.ctx.containers.many(ids);
+        if ([...rows.values()].some((row) => row.type === "rocketchat-draft")) {
+            draftsMayHaveChanged();
+        }
+    } catch (error) {
+        // Could not tell: list the room, which is what every creation used to cost.
+        props.ctx.log.debug("could not read what appeared in the room", { error: String(error) });
+        draftsMayHaveChanged();
+    }
+}
+
 /** Clicking the inert box: the container is made, and the caret goes into the editor that replaces it. */
 async function begin(): Promise<void> {
     if (draft.value || starting.value || props.ctx.permission.value === "view") {
@@ -875,6 +919,7 @@ onBeforeUnmount(() => {
     stopTyping();
     release?.();
     clearTimeout(pendingLoad);
+    clearTimeout(pendingLook);
     if (scheduled !== undefined) {
         cancelAnimationFrame(scheduled);
     }

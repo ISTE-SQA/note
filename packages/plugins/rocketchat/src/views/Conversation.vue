@@ -23,6 +23,7 @@ import {
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import { recordBodies, unsettled, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
+import { absorb, extend, PAGE, transcriptRows, type End, type Stored } from "../lib/window";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
@@ -89,14 +90,7 @@ interface Entry {
     day: string;
 }
 
-interface Stored {
-    container: Container;
-    info: MessageInfo;
-}
-
-/** How many messages are on screen to begin with, and how many more each step upwards adds. */
-const PAGE = 40;
-/** How close to the top counts as "at the top", in pixels. A page arrives before the reader lands. */
+/** How close to an end counts as "at" it, in pixels. A page arrives before the reader lands. */
 const NEAR_TOP = 240;
 
 const room = shallowRef<Container>();
@@ -131,8 +125,16 @@ const reachedStart = ref(false);
  * describe `#random`, and must not clear a flag `#random` has since set for itself.
  */
 const fetchingRoom = ref<string>();
-/** How many of the mirrored messages are drawn, counted from the newest. */
-const shown = ref(PAGE);
+/**
+ * Whether the window reaches the room's newest message, and its oldest (ADR 0178).
+ *
+ * `atNewest` is what decides whether a message arriving over the socket belongs on screen. A reader
+ * who has paged back into last year must not have today's chat appended under what they are reading,
+ * and a transcript that quietly stopped following the present while still looking live is worse than
+ * one that says so — which is what the jump-to-present button below the transcript is for.
+ */
+const atNewest = ref(true);
+const atOldest = ref(false);
 
 /** Which message's thread is open beside the transcript. View state: it survives a pane being split. */
 const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId ?? props.ctx.containerId}`, undefined);
@@ -291,13 +293,15 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
 /** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
 const self = computed(() => readSelf(server.value));
 
-/** Everything said in the room itself — a thread's replies live in the panel, not in the channel. */
-const channel = computed(() => messages.value.filter((entry) => !entry.info.threadId));
-/** Whether anything above what is drawn can still be reached, here or on the server. */
-const hasOlder = computed(() => shown.value < channel.value.length || !reachedStart.value);
+/** Everything in the window that belongs in the transcript — see `lib/window.ts` for what does not. */
+const channel = computed(() => transcriptRows(messages.value));
+/** Whether anything above what is drawn can still be reached. */
+const hasOlder = computed(() => !atOldest.value);
+/** Whether the reader has paged away from the present, and can be taken back to it. */
+const hasNewer = computed(() => !atNewest.value);
 
 const transcript = computed<Entry[]>(() => {
-    const rows = channel.value.slice(Math.max(0, channel.value.length - shown.value));
+    const rows = channel.value;
     return rows.map((entry, index) => ({
         container: entry.container,
         info: entry.info,
@@ -703,13 +707,19 @@ onBeforeUnmount(() => clearTimeout(landingLight));
 /**
  * Showing a message somebody found somewhere else (ADR 0059, ADR 0060).
  *
- * Three things stand between a search hit and the reader seeing it, and each is why this is not
- * simply `jumpTo`:
+ * **Two requests, however far back it is** (ADR 0178). The window is loaded *around* the message —
+ * the page before it and the page after it, by keyset — and that is the whole operation. What it
+ * replaced widened the transcript to include everything between the newest message and the target and
+ * then waited for all of it to arrive: on the room that reported this, a hit 5,881 messages back
+ * meant reading and mounting all 5,881, and what the reader saw was six seconds of nothing followed
+ * by the message opening in a tab instead.
+ *
+ * Three things still stand between a hit and the reader seeing it:
  *
  * - **the room may not be loaded yet.** A reveal arrives with the view, not after it, so the first
  *   step is to wait for the transcript rather than to conclude the message is not there;
- * - **it may be above the window.** Only the newest {@link shown} messages are drawn, so a message
- *   further up has no row to scroll to until the window is widened to include it;
+ * - **it may be outside the window**, which is now the ordinary case rather than the deep one, and is
+ *   what loading around it is for;
  * - **it may be a thread reply**, which is deliberately not in the channel at all — it lives in the
  *   panel beside it, and the panel has to be opened on the right parent first.
  *
@@ -717,7 +727,9 @@ onBeforeUnmount(() => clearTimeout(landingLight));
  * then opens it in a tab, which is what a link to something out of reach has always done here.
  */
 async function revealMessage(containerId: string): Promise<boolean> {
-    const entry = await settles(() => messages.value.find((row) => row.container.id === containerId));
+    // The room's own read has to have happened; the message itself need not be in the window.
+    await settles(() => (loading.value ? undefined : true));
+    const entry = messages.value.find((row) => row.container.id === containerId) ?? (await loadAround(containerId));
     if (!entry) {
         return false;
     }
@@ -735,34 +747,14 @@ async function revealMessage(containerId: string): Promise<boolean> {
          */
         const parent = messages.value.find((row) => row.info.messageId === entry.info.threadId);
         if (!parent) {
-            // The reply is mirrored but the message it answers is not — history fetched from the
-            // middle. There is no thread to open, and the shell's tab is the honest answer.
+            // The reply is mirrored but the message it answers is not — a window that does not reach
+            // it. There is no thread to open, and the shell's tab is the honest answer.
             return false;
         }
         threadOf.value = parent.container.id;
         panel.value = "threads";
-        /**
-         * The panel's rows, like the transcript's, draw nothing until their text is in hand — and
-         * `visible` only counts a thread's replies once `threadOf` names it, which is why this is
-         * after the assignment rather than beside it.
-         */
-        await loadBodies(visible(messages.value, shown.value));
-    } else {
-        const at = channel.value.findIndex((row) => row.container.id === containerId);
-        if (at === -1) {
-            return false;
-        }
-        // Counted from the newest, which is what `shown` means; widening is never narrowing.
-        shown.value = Math.max(shown.value, channel.value.length - at);
-        /**
-         * **Before scrolling, not after.**
-         *
-         * Widening the window admits rows whose text is not in hand, and this transcript deliberately
-         * draws nothing until it is. So the rows appear in a batch some time after `shown` changes,
-         * each one adding height *above* the target — and a scroll issued before that lands on
-         * whatever happened to be at that offset, which in practice was the bottom of the room.
-         */
-        await loadBodies(visible(messages.value, shown.value));
+        // The panel's rows, like the transcript's, draw nothing until their text is in hand.
+        await loadBodies(messages.value.filter((row) => row.info.threadId === parent.info.messageId));
     }
 
     /**
@@ -819,41 +811,63 @@ if (props.roomId === undefined) {
 }
 
 /**
- * Every mirrored message in the room, in the order it was said.
+ * One page of a room, from whichever end the reader is reaching for (ADR 0178).
  *
- * Paged through to the end, because the newest are at the end: children come back oldest first, and
- * the last page is the one a conversation opens on. The cap is a backstop against a room somebody has
- * scrolled a very long way up — what bounds this in practice is the mirror, which only holds what has
- * been asked for.
+ * **Keyset paging over the tree's own order**, which since ADR 0177 *is* the order the messages were
+ * said in. That is the whole reason this is three lines rather than the twelve-page sweep it replaces:
+ * "the newest fifty" is a query the platform can answer, and so is "the fifty before this one" and
+ * "the fifty after it", each at the same cost regardless of how far back it is.
+ *
+ * `desc` answers newest first, so a page taken from the older end arrives backwards and is turned
+ * round here — the window is always oldest-first, because that is the order it is drawn in.
  */
-async function readMessages(): Promise<Stored[]> {
-    const rows: Stored[] = [];
-    let after: string | undefined;
-    for (let page = 0; page < 12; page += 1) {
-        /*
-         * **This machine's own copy first, where there is one** (ADR 0173).
-         *
-         * A transcript is up to twelve of these one after another, and on a slow connection that is
-         * twelve round trips before a single message is on screen — for messages this app is holding
-         * on disk. So the copy answers, the room draws, and the platform is asked behind it; a page
-         * the server says differently about comes back through `reloadSoon`, which re-reads the room.
-         */
-        const answer = await props.ctx.containers.children(roomId.value, {
-            limit: 200,
-            after,
-            onUpdate: reloadSoon
-        });
-        for (const child of answer.items) {
-            if (child.type === "rocketchat-message") {
-                rows.push({ container: child, info: readMessage(child) });
-            }
-        }
-        if (!answer.nextCursor) {
-            break;
-        }
-        after = answer.nextCursor;
+async function readPage(options: { before?: string; after?: string }): Promise<{ rows: Stored[]; more: boolean }> {
+    const descending = options.after === undefined;
+    const answer = await props.ctx.containers.children(roomId.value, {
+        limit: PAGE,
+        dir: descending ? "desc" : "asc",
+        ...(descending ? (options.before ? { after: options.before } : {}) : { after: options.after })
+    });
+    const rows = answer.items
+        .filter((child) => child.type === "rocketchat-message")
+        .map((child) => ({ container: child, info: readMessage(child) }));
+    return { rows: descending ? rows.reverse() : rows, more: answer.nextCursor !== null };
+}
+
+/**
+ * The window moved to sit around one message, wherever in the room it is (ADR 0178).
+ *
+ * **Two requests and a lookup**, and the cost does not depend on the distance: keyset paging asks
+ * "the page before this id" and "the page after this id" directly, so a message 6,000 back costs what
+ * one 6 back costs. That is the whole of the fix for a search hit that used to take six seconds and
+ * then give up.
+ *
+ * The message itself is read rather than assumed: it may not be a child of this room at all — a hit
+ * on another room, a container that has since been discarded by an import — and every one of those
+ * ends the same way, with `undefined` and the shell opening it in a tab.
+ */
+async function loadAround(containerId: string): Promise<Stored | undefined> {
+    const container = await maybeContainer(props.ctx.containers, containerId);
+    if (!container || container.type !== "rocketchat-message" || container.parentId !== roomId.value) {
+        return undefined;
     }
-    return rows.sort((left, right) => Date.parse(left.info.at) - Date.parse(right.info.at));
+    const target: Stored = { container, info: readMessage(container) };
+
+    const [before, after] = await Promise.all([
+        readPage({ before: containerId }).catch(() => ({ rows: [], more: true })),
+        readPage({ after: containerId }).catch(() => ({ rows: [], more: true }))
+    ]);
+    const rows = [...before.rows, target, ...after.rows];
+    await loadBodies(rows);
+    messages.value = rows;
+    atOldest.value = !before.more;
+    atNewest.value = !after.more;
+    return target;
+}
+
+/** The oldest and newest containers in the window — the cursors every page is asked for against. */
+function edges(): { oldest?: Stored; newest?: Stored } {
+    return { oldest: messages.value[0], newest: messages.value.at(-1) };
 }
 
 /**
@@ -932,34 +946,41 @@ function scheduleBodyRetry(rows: BodyRow[]): void {
         }
     }
     const delay = bodiesFailed.value ? Math.min(30_000, 1000 * 2 ** bodyFailures) : 2000;
-    bodyRetry = setTimeout(() => void loadBodies(visible(messages.value, shown.value)), delay);
+    bodyRetry = setTimeout(() => void loadBodies(inSight()), delay);
 }
 
 onBeforeUnmount(() => clearTimeout(bodyRetry));
 
-/** The messages that will be on screen: the visible tail, plus whatever an open thread holds. */
-function visible(rows: Stored[], count: number): Stored[] {
-    const channelRows = rows.filter((entry) => !entry.info.threadId);
-    const tail = channelRows.slice(Math.max(0, channelRows.length - count));
+/**
+ * The messages that will be on screen: the window, plus whatever an open thread holds.
+ *
+ * Since ADR 0178 the window *is* what is drawn, so this no longer has to work out a tail — the only
+ * thing it adds is the panel, whose replies are deliberately not in the transcript.
+ */
+function inSight(): Stored[] {
+    const rows = messages.value;
     const parent = rows.find((entry) => entry.container.id === threadOf.value);
     if (!parent) {
-        return tail;
+        return transcriptRows(rows);
     }
-    return [...tail, parent, ...rows.filter((entry) => entry.info.threadId === parent.info.messageId)];
+    return [...transcriptRows(rows), parent, ...rows.filter((entry) => entry.info.threadId === parent.info.messageId)];
 }
 
 /**
- * Opening a room, and every reload after that.
+ * Opening a room: the newest page of it, and the room's own row.
  *
  * **Nothing here talks to RocketChat.** What is on screen comes from the platform's own copy — the
  * room row, its messages, their text — so opening a conversation costs what reading our database
  * costs, and a chat server that is slow, unreachable or asleep cannot make this pane slow. Fetching
  * is `opened()`'s job, after the transcript is up.
  *
- * The order still matters within that: the messages, their text and the faces are all in hand before
- * any of them is drawn, which is the whole of the "no flicker" story.
+ * **One page, not the room.** This used to page every child of the room — twelve requests of two
+ * hundred — and sort them here. On a room with eight thousand messages that read the oldest 2,400 and
+ * silently dropped the rest, which is the bug ADR 0177 and ADR 0178 exist to remove. The newest page
+ * is now one request, and it is the same one request whether the room holds fifty messages or fifty
+ * thousand.
  */
-async function load(options: { keepShown?: boolean } = {}): Promise<void> {
+async function load(): Promise<void> {
     failure.value = "";
     try {
         const container = await props.ctx.containers.get(roomId.value);
@@ -967,21 +988,22 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
 
         // The server is for the faces and the header, not for the messages: a lookup that failed is
         // drawn without them, and the next reload asks again, rather than failing the whole room.
-        const [rows, owner] = await Promise.all([
-            readMessages(),
+        const [page, owner] = await Promise.all([
+            readPage({}),
             findServer(container).catch((error: unknown) => {
                 props.ctx.log.debug("could not find the server above a room", { error: String(error) });
                 return undefined;
             })
         ]);
-        if (!options.keepShown) {
-            shown.value = PAGE;
-        }
-        await loadBodies(visible(rows, shown.value));
+        await loadBodies(page.rows);
 
         room.value = container;
         server.value = owner;
-        messages.value = rows;
+        messages.value = page.rows;
+        atNewest.value = true;
+        // A newest page with nothing above it is the whole room, whatever the room's row says about
+        // how far back the mirror has been.
+        atOldest.value = !page.more;
         void loadServerParts(owner);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -991,18 +1013,60 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
 }
 
 /**
- * Reading the room again, once, for a burst of reasons to.
+ * A message that has just changed, put into the window — **without re-reading the room**.
  *
- * Coalesced, because a page of history arrives as forty separate creations in the space of a second
- * and each one of them is a change on this room. Forty reloads of the same conversation is work
- * nobody sees the result of, and while they were in flight the view spent the second re-reading
- * containers rather than drawing them. The copy-first reads above call this too (ADR 0173): a
- * transcript is several pages, and the server can disagree about each of them.
+ * This is what replaced a reload on every container change, and on a big room it is the difference
+ * between a message arriving and the pane spending a second re-reading eight thousand containers to
+ * find it. The event names the container; the window takes it from there.
+ *
+ * Three cases, and the middle one is the one that used to be wrong:
+ *
+ * - **already in the window** — an edit, a reaction, a reply count. Replaced in place.
+ * - **new, and the window is at the present** — appended. This is a message arriving.
+ * - **new, and the reader has paged away** — *ignored*. Somebody reading last year does not want
+ *   today's chat spliced in underneath, and the button that says "jump to the present" is how they
+ *   come back to it.
+ */
+async function absorbChange(containerId: string): Promise<void> {
+    const known = messages.value.some((row) => row.container.id === containerId);
+    if (!known && !atNewest.value) {
+        return;
+    }
+    const container = await maybeContainer(props.ctx.containers, containerId);
+    if (!container || container.type !== "rocketchat-message") {
+        return;
+    }
+    const arrival = { container, info: readMessage(container) };
+    if (arrival.info.viaSearch && !known) {
+        // Filed by a click on a search hit, so it is not part of this room's window and would draw
+        // itself as the newest message however old it is (`lib/window.ts`).
+        return;
+    }
+    await loadBodies([arrival]);
+    messages.value = absorb(messages.value, arrival);
+}
+
+/**
+ * The room's own row, and anything the window has been told about, read again once for a burst.
+ *
+ * Coalesced, because a page of history arrives as fifty separate creations in the space of a second
+ * and each one of them is a change on this room. What is coalesced is now much smaller than it was:
+ * the *messages* are spliced in one at a time by {@link absorbChange}, and this is left with the
+ * room's row — the unread count, the topic, the editing policy — plus the copy-first re-reads
+ * (ADR 0173).
  */
 let reloadPending: ReturnType<typeof setTimeout> | undefined;
 function reloadSoon(): void {
     clearTimeout(reloadPending);
-    reloadPending = setTimeout(() => void load({ keepShown: true }), 300);
+    reloadPending = setTimeout(() => {
+        void (async () => {
+            const container = await maybeContainer(props.ctx.containers, roomId.value);
+            if (container) {
+                room.value = container;
+                reachedStart.value = readRoom(container).reachedStart;
+            }
+        })();
+    }, 300);
 }
 
 onBeforeUnmount(() => clearTimeout(reloadPending));
@@ -1035,30 +1099,71 @@ async function pull(): Promise<boolean> {
 }
 
 /**
- * Scrolling upwards: more of what is mirrored, and then more of what is not.
+ * Scrolling to an end: one page from it, and one page off the other end.
  *
- * The reader's place is kept by measuring from the *bottom* — content is being inserted above them,
- * so the distance to the end is the thing that has not changed. Scroll position measured from the top
- * would move by exactly the height of what just arrived, which is the classic version of this bug.
+ * **The dropping is the point.** A transcript that only ever grew was the other half of what made a
+ * big room unusable — eight thousand `MessageRow`s mounted, each with its avatar, its reactions and
+ * possibly an embedded container, none of them ever released. Paging up now drops what is off the
+ * bottom and paging down drops what is off the top, so the DOM is a fixed cost whatever the reader
+ * does (ADR 0178).
+ *
+ * The reader's place is kept by measuring from the **far** end — the one nothing is being inserted
+ * at. Going up, content arrives above, so the distance to the bottom is what has not changed; going
+ * down it is the other way round. Measuring from the top while inserting above is the classic version
+ * of this bug, and it moves the view by exactly the height of what arrived.
  */
-async function showOlder(): Promise<boolean> {
-    if (paging.value || loading.value || !hasOlder.value) {
+async function pageTowards(end: End): Promise<boolean> {
+    if (paging.value || loading.value) {
         return false;
     }
+    if (end === "older" ? atOldest.value : atNewest.value) {
+        return false;
+    }
+    const { oldest, newest } = edges();
+    const cursor = end === "older" ? oldest?.container.id : newest?.container.id;
+    if (!cursor) {
+        return false;
+    }
+
     paging.value = true;
     const element = log.value;
-    const fromBottom = element ? element.scrollHeight - element.scrollTop : 0;
-    const before = shown.value;
+    // Going up, hold the distance to the bottom; going down, hold the distance to the top.
+    const fromFarEnd = element ? (end === "older" ? element.scrollHeight - element.scrollTop : element.scrollTop) : 0;
     try {
-        if (shown.value >= channel.value.length) {
-            reachedStart.value = await pull();
-            await load({ keepShown: true });
+        const page = await readPage(end === "older" ? { before: cursor } : { after: cursor });
+        if (page.rows.length === 0) {
+            // Nothing above (or below) after all. Said once and remembered, or the scroll position
+            // that triggered this asks again on every frame.
+            if (end === "older") {
+                atOldest.value = true;
+            } else {
+                atNewest.value = true;
+            }
+            return false;
         }
-        shown.value = Math.min(shown.value + PAGE, channel.value.length);
-        await loadBodies(visible(messages.value, shown.value));
+        await loadBodies(page.rows);
+        const windowed = extend(messages.value, page.rows, end);
+        messages.value = windowed.rows;
+        if (end === "older") {
+            atOldest.value = !page.more;
+            // Rows came off the bottom, so the present is no longer on screen — and the reader has to
+            // be able to get back to it.
+            if (windowed.trimmed) {
+                atNewest.value = false;
+            }
+        } else {
+            atNewest.value = !page.more;
+            if (windowed.trimmed) {
+                atOldest.value = false;
+            }
+        }
+
         await nextTick();
         if (element) {
-            element.scrollTop = element.scrollHeight - fromBottom;
+            element.scrollTop =
+                end === "older"
+                    ? element.scrollHeight - fromFarEnd
+                    : Math.max(0, Math.min(fromFarEnd, element.scrollHeight));
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -1067,7 +1172,48 @@ async function showOlder(): Promise<boolean> {
     } finally {
         paging.value = false;
     }
-    return shown.value > before;
+    return true;
+}
+
+/**
+ * "Import the whole history", from the top of the transcript (ADR 0177).
+ *
+ * The room is read again from RocketChat, from now back to its first message, and what is mirrored
+ * now is replaced by it. That is a re-import rather than a page above what is here, because a page
+ * above what is here is exactly the operation that put nine years of backfill after two months of
+ * live messages and hid everything said since.
+ *
+ * Answered immediately and watched rather than waited on: the fetch is paced to about a page a
+ * second and outlives this call, so what the reader sees is the room filling in — a container change
+ * at a time, through the same subscription everything else here uses.
+ */
+const importing = ref(false);
+
+async function importWholeRoom(): Promise<void> {
+    importing.value = true;
+    try {
+        await props.ctx.rpc({ containerId: roomId.value, action: "reimport", payload: { full: true } });
+        // The room empties before it refills, so the window in hand is about to describe nothing.
+        messages.value = [];
+        atOldest.value = false;
+        await load();
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        importing.value = false;
+    }
+}
+
+/**
+ * Back to the present, from wherever the reader has paged to.
+ *
+ * The counterpart of the window being bounded: once rows have been dropped off the bottom there is no
+ * amount of scrolling that reaches the newest message, so there has to be a way back that is not
+ * scrolling. It is the same operation as opening the room.
+ */
+async function toPresent(): Promise<void> {
+    await load();
+    await stickToBottom(true);
 }
 
 /**
@@ -1092,7 +1238,7 @@ async function fillTheView(): Promise<void> {
         if (element.scrollHeight > element.clientHeight + NEAR_TOP) {
             return;
         }
-        if (!(await showOlder())) {
+        if (!(await pageTowards("older"))) {
             return;
         }
     }
@@ -1117,7 +1263,11 @@ function onScroll(): void {
         pinned.value = false;
     }
     if (element.scrollTop < NEAR_TOP) {
-        void showOlder();
+        void pageTowards("older");
+    } else if (element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_TOP) {
+        // Reaching the bottom of a window that has been paged away from the present asks for the page
+        // below it, which is the only way back down through a room a page at a time.
+        void pageTowards("newer");
     }
 }
 
@@ -1171,7 +1321,7 @@ async function refresh(): Promise<void> {
     refreshing.value = true;
     try {
         await props.ctx.rpc({ containerId: roomId.value, action: "refresh" });
-        await load({ keepShown: true });
+        await load();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -1402,7 +1552,7 @@ async function opened(): Promise<void> {
         fetchingRoom.value = opening;
         try {
             await pull();
-            await load({ keepShown: true });
+            await load();
             await stickToBottom(true);
         } catch (error) {
             failure.value = error instanceof Error ? error.message : String(error);
@@ -1441,17 +1591,32 @@ watch(roomId, () => {
 onMounted(() => {
     void opened();
 
-    // Reloading when the mirror writes something — coalesced by `reloadSoon`, which says why.
+    /*
+     * What the mirror writes, taken one container at a time.
+     *
+     * **A message is spliced, not reloaded**, and that is the difference between a message arriving
+     * and the pane re-reading the room to find it. The room this was reported on holds 8,281 of them,
+     * and every single incoming message cost forty-two requests and a full re-sort before anything
+     * changed on screen; a message that had been discarded from the window never appeared at all.
+     *
+     * The room's own row still goes through `reloadSoon`, because a burst of message creations is
+     * also a burst of changes to the room — and because what it carries is the unread count and the
+     * editing policy, where one read for the burst is exactly right.
+     */
     const stop = props.ctx.containers.onChanged((event) => {
+        if (event.parentId === roomId.value) {
+            if (event.change === "deleted") {
+                messages.value = messages.value.filter((row) => row.container.id !== event.containerId);
+                return;
+            }
+            void absorbChange(event.containerId);
+            return;
+        }
         // The **server** container as well as the room: it is where the mirror writes the editing
         // policy, and an open conversation that never re-read it went on offering Edit for hours
         // after an administrator turned editing off. Measured: the menu still offered it four seconds
         // after `Message_AllowEditing` went false and the mirror had written the change.
-        if (
-            event.parentId !== roomId.value &&
-            event.containerId !== roomId.value &&
-            event.containerId !== server.value?.id
-        ) {
+        if (event.containerId !== roomId.value && event.containerId !== server.value?.id) {
             return;
         }
         reloadSoon();
@@ -1817,9 +1982,12 @@ defineExpose({
                             Nothing has been said in here yet.
                         </p>
 
-                        <!-- The top of what is loaded. Reaching it *is* the request for more, so there is
-                         nothing to press here: either a page is on its way, or this is the beginning
-                         of the room and there is no page to ask for. -->
+                        <!-- The top of what is loaded. Reaching it is the request for the page above,
+                         so there is nothing to press for *that*. What there can be something to press
+                         for is the other end of it: the top of what was **imported** is not the top of
+                         the room, and since ADR 0177 reaching past it is a re-import rather than a
+                         page — an explicit act, because it re-reads somebody else's server. Scrolling
+                         is not consent to read a company's RocketChat back to 2017. -->
                         <p
                             v-else-if="paging"
                             class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
@@ -1827,10 +1995,25 @@ defineExpose({
                             <span class="select-none">Loading earlier messages…</span>
                         </p>
                         <p
-                            v-else-if="!hasOlder"
+                            v-else-if="!hasOlder && reachedStart"
                             class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
                         >
                             <span class="select-none">The beginning of the conversation</span>
+                        </p>
+                        <p
+                            v-else-if="!hasOlder"
+                            class="mt-1 mb-3 flex flex-col items-center gap-1 text-[0.75rem] text-muted-foreground"
+                        >
+                            <span class="select-none">This is as far back as was imported.</span>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                :disabled="importing"
+                                class="h-7 text-[0.75rem]"
+                                @click="importWholeRoom()"
+                            >
+                                {{ importing ? "Importing…" : "Import the whole history" }}
+                            </Button>
                         </p>
 
                         <template v-for="entry in transcript" :key="entry.container.id">
@@ -1873,6 +2056,23 @@ defineExpose({
                         </p>
                     </div>
                 </ScrollArea>
+
+                <!-- The way back to the present (ADR 0178).
+                     A bounded window means scrolling down does not always reach the newest message:
+                     once rows have been dropped off the bottom there is nothing below to scroll to.
+                     So there has to be a way back that is not scrolling, and it has to be visible
+                     exactly when the window has left the present — otherwise a transcript that has
+                     quietly stopped following the room still looks like one that is. -->
+                <div v-if="hasNewer" class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        class="pointer-events-auto h-7 gap-1 rounded-full shadow-md"
+                        @click="toPresent()"
+                    >
+                        Jump to the present
+                    </Button>
+                </div>
 
                 <Composer
                     ref="composer"

@@ -288,12 +288,14 @@ export const manifest = {
                     id: "fetchAll",
                     /** Reads the room back to its first message. Always asks, in either mode. */
                     risk: "confirm",
-                    name: "Fetch the whole history",
+                    name: "Import the whole history",
                     icon: "history",
-                    description: "Reads this room back to its first message, a page at a time.",
+                    description: "Reads this room back to its first message and imports it in order.",
                     confirm:
-                        "This reads the entire room from RocketChat, a page every second or so. A " +
-                        "busy room can take a long time; it runs in the background and you can stop it."
+                        "This reads the entire room from RocketChat, a page every second or so, and " +
+                        "then replaces the messages mirrored here with it (ADR 0177). A busy room can " +
+                        "take a long time; it runs in the background and you can stop it while it is " +
+                        "still reading."
                 },
                 {
                     id: "stopFetching",

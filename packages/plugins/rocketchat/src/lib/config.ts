@@ -21,6 +21,16 @@ export interface MessageInfo {
     replyCount: number;
     reactions: Reaction[];
     editedAt: string;
+    /**
+     * Mirrored because somebody clicked it in an upstream search (ADR 0062), rather than because it
+     * was in the window this room imported.
+     *
+     * Written by the mirror since that decision and read back only since ADR 0178, which is the point
+     * at which it started to matter: such a message is written *now* however old it is, so it sits at
+     * the end of the tree's order and the transcript has to leave it out rather than draw a message
+     * from 2023 under today's.
+     */
+    viaSearch: boolean;
 }
 
 export interface RoomInfo {
@@ -73,7 +83,8 @@ export function readMessage(container: Container): MessageInfo {
         threadId: text(raw, "threadId"),
         replyCount: count(raw, "replyCount"),
         reactions: reactions.filter((reaction) => typeof reaction?.emoji === "string"),
-        editedAt: text(raw, "editedAt")
+        editedAt: text(raw, "editedAt"),
+        viaSearch: raw.viaSearch === true
     };
 }
 

@@ -719,7 +719,7 @@ const rpc = serveRpc({
          *
          * Called by the conversation when it is opened on a room nothing has been mirrored for. It is
          * **not** what scrolling to the top does any more, and it no longer fetches "the page above
-         * what is here": since ADR 0177 a room is imported in one ordered pass, and there is no
+         * what is here": since ADR 0178 a room is imported in one ordered pass, and there is no
          * operation that inserts an older message beside a newer one.
          *
          * Idempotent to the point of being a no-op on a room that already holds messages, which is
@@ -745,7 +745,7 @@ const rpc = serveRpc({
         },
 
         /**
-         * This room again, from RocketChat, in the order it was said (ADR 0177).
+         * This room again, from RocketChat, in the order it was said (ADR 0178).
          *
          * What "import more history" is: the mirrored messages are dropped and the room is written
          * again, oldest first. `full` walks back to the room's first message, paced and stoppable;

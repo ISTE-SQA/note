@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { absorb, extend, MOUNTED_MAX, transcriptRows, type Stored } from "../src/lib/window.js";
 
 /**
- * ADR 0178. The window is the virtualisation: what the reader can see is what is mounted, and paging
+ * ADR 0179. The window is the virtualisation: what the reader can see is what is mounted, and paging
  * one way drops rows off the other end. These are the rules that keeps it bounded and in order.
  */
 

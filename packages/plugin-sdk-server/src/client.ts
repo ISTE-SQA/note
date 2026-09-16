@@ -221,7 +221,7 @@ export class PluginServiceClient {
     }
 
     /**
-     * Destroys every child of `parentId` of one of `types`, with its subtree — no trash (ADR 0177).
+     * Destroys every child of `parentId` of one of `types`, with its subtree — no trash (ADR 0178).
      *
      * For a mirror about to write the same children again. `deleteContainer` is the wrong instrument
      * for that: it is an offer to change your mind, and it would leave a second copy of the room in

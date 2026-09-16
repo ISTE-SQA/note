@@ -931,7 +931,7 @@ export const purgeResultSchema = z.object({
 export type PurgeResult = z.infer<typeof purgeResultSchema>;
 
 /**
- * What a mirror drops when it is about to import a container's children again (ADR 0177).
+ * What a mirror drops when it is about to import a container's children again (ADR 0178).
  *
  * **The types, not the ids.** A mirror asking this has no list to give: the whole reason it is
  * re-importing is that what is stored is not what it wants stored, and enumerating eight thousand

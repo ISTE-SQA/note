@@ -544,7 +544,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * Drops what a mirror put under a container, so it can put it there again (ADR 0177).
+     * Drops what a mirror put under a container, so it can put it there again (ADR 0178).
      *
      * **Its own route, for the reason the purge below has its own route.** The offline map answers per
      * route name, `containerDelete` is `outbox`, and a destroy that replays off a queue is

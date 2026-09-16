@@ -126,7 +126,7 @@ const reachedStart = ref(false);
  */
 const fetchingRoom = ref<string>();
 /**
- * Whether the window reaches the room's newest message, and its oldest (ADR 0178).
+ * Whether the window reaches the room's newest message, and its oldest (ADR 0179).
  *
  * `atNewest` is what decides whether a message arriving over the socket belongs on screen. A reader
  * who has paged back into last year must not have today's chat appended under what they are reading,
@@ -707,7 +707,7 @@ onBeforeUnmount(() => clearTimeout(landingLight));
 /**
  * Showing a message somebody found somewhere else (ADR 0059, ADR 0060).
  *
- * **Two requests, however far back it is** (ADR 0178). The window is loaded *around* the message —
+ * **Two requests, however far back it is** (ADR 0179). The window is loaded *around* the message —
  * the page before it and the page after it, by keyset — and that is the whole operation. What it
  * replaced widened the transcript to include everything between the newest message and the target and
  * then waited for all of it to arrive: on the room that reported this, a hit 5,881 messages back
@@ -811,9 +811,9 @@ if (props.roomId === undefined) {
 }
 
 /**
- * One page of a room, from whichever end the reader is reaching for (ADR 0178).
+ * One page of a room, from whichever end the reader is reaching for (ADR 0179).
  *
- * **Keyset paging over the tree's own order**, which since ADR 0177 *is* the order the messages were
+ * **Keyset paging over the tree's own order**, which since ADR 0178 *is* the order the messages were
  * said in. That is the whole reason this is three lines rather than the twelve-page sweep it replaces:
  * "the newest fifty" is a query the platform can answer, and so is "the fifty before this one" and
  * "the fifty after it", each at the same cost regardless of how far back it is.
@@ -835,7 +835,7 @@ async function readPage(options: { before?: string; after?: string }): Promise<{
 }
 
 /**
- * The window moved to sit around one message, wherever in the room it is (ADR 0178).
+ * The window moved to sit around one message, wherever in the room it is (ADR 0179).
  *
  * **Two requests and a lookup**, and the cost does not depend on the distance: keyset paging asks
  * "the page before this id" and "the page after this id" directly, so a message 6,000 back costs what
@@ -954,7 +954,7 @@ onBeforeUnmount(() => clearTimeout(bodyRetry));
 /**
  * The messages that will be on screen: the window, plus whatever an open thread holds.
  *
- * Since ADR 0178 the window *is* what is drawn, so this no longer has to work out a tail — the only
+ * Since ADR 0179 the window *is* what is drawn, so this no longer has to work out a tail — the only
  * thing it adds is the panel, whose replies are deliberately not in the transcript.
  */
 function inSight(): Stored[] {
@@ -976,7 +976,7 @@ function inSight(): Stored[] {
  *
  * **One page, not the room.** This used to page every child of the room — twelve requests of two
  * hundred — and sort them here. On a room with eight thousand messages that read the oldest 2,400 and
- * silently dropped the rest, which is the bug ADR 0177 and ADR 0178 exist to remove. The newest page
+ * silently dropped the rest, which is the bug ADR 0178 and ADR 0179 exist to remove. The newest page
  * is now one request, and it is the same one request whether the room holds fifty messages or fifty
  * thousand.
  */
@@ -1105,7 +1105,7 @@ async function pull(): Promise<boolean> {
  * big room unusable — eight thousand `MessageRow`s mounted, each with its avatar, its reactions and
  * possibly an embedded container, none of them ever released. Paging up now drops what is off the
  * bottom and paging down drops what is off the top, so the DOM is a fixed cost whatever the reader
- * does (ADR 0178).
+ * does (ADR 0179).
  *
  * The reader's place is kept by measuring from the **far** end — the one nothing is being inserted
  * at. Going up, content arrives above, so the distance to the bottom is what has not changed; going
@@ -1176,7 +1176,7 @@ async function pageTowards(end: End): Promise<boolean> {
 }
 
 /**
- * "Import the whole history", from the top of the transcript (ADR 0177).
+ * "Import the whole history", from the top of the transcript (ADR 0178).
  *
  * The room is read again from RocketChat, from now back to its first message, and what is mirrored
  * now is replaced by it. That is a re-import rather than a page above what is here, because a page
@@ -1993,7 +1993,7 @@ defineExpose({
                             <!-- The top of what is loaded. Reaching it is the request for the page above,
                          so there is nothing to press for *that*. What there can be something to press
                          for is the other end of it: the top of what was **imported** is not the top of
-                         the room, and since ADR 0177 reaching past it is a re-import rather than a
+                         the room, and since ADR 0178 reaching past it is a re-import rather than a
                          page — an explicit act, because it re-reads somebody else's server. Scrolling
                          is not consent to read a company's RocketChat back to 2017. -->
                             <p
@@ -2065,7 +2065,7 @@ defineExpose({
                         </div>
                     </ScrollArea>
 
-                    <!-- The way back to the present (ADR 0178).
+                    <!-- The way back to the present (ADR 0179).
                      A bounded window means scrolling down does not always reach the newest message:
                      once rows have been dropped off the bottom there is nothing below to scroll to.
                      So there has to be a way back that is not scrolling, and it has to be visible

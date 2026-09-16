@@ -25,7 +25,7 @@ export interface MessageInfo {
      * Mirrored because somebody clicked it in an upstream search (ADR 0062), rather than because it
      * was in the window this room imported.
      *
-     * Written by the mirror since that decision and read back only since ADR 0178, which is the point
+     * Written by the mirror since that decision and read back only since ADR 0179, which is the point
      * at which it started to matter: such a message is written *now* however old it is, so it sits at
      * the end of the tree's order and the transcript has to leave it out rather than draw a message
      * from 2023 under today's.

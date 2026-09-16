@@ -1,8 +1,8 @@
-# 0178 — A transcript is a bounded window around an anchor
+# 0179 — A transcript is a bounded window around an anchor
 
 - **Status:** accepted
 - **Date:** 2026-09-16
-- **Builds on:** [ADR 0177](0177-a-mirrored-room-is-imported-in-order.md) — tree order is chronological,
+- **Builds on:** [ADR 0178](0178-a-mirrored-room-is-imported-in-order.md) — tree order is chronological,
   which is what makes every query below answerable
 
 ## Context
@@ -71,10 +71,10 @@ control anybody can aim.
 - **Two kinds of child are not drawn.** A thread reply belongs to the panel, as it always did; and a
   message mirrored because somebody clicked a search hit (`viaSearch`, ADR 0062) is left out
   entirely. It is written _now_ however old it is, so it sits at the end of the tree's order — drawing
-  it would put a message from 2023 under today's, which is ADR 0177's fault in miniature. It stays
+  it would put a message from 2023 under today's, which is ADR 0178's fault in miniature. It stays
   reachable the way it was always meant to be: by its own id, in its own tab.
 - **Scrolling up stops at what was imported**, and offers to import more rather than fetching it.
-  ADR 0177 has the reasoning; the visible half is here.
+  ADR 0178 has the reasoning; the visible half is here.
 - **A reveal can still fail**, and should: a message that is not a child of this room, or one an
   import has discarded, returns `undefined` and the shell opens it in a tab. What has gone is the
   six-second wait before that happens.

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminApi, adminEmail, adminPassword, createContainer, testsRootId, type Admin } from "./fixtures.js";
 
 /**
- * A room bigger than the window, in a real browser (ADR 0177, ADR 0178).
+ * A room bigger than the window, in a real browser (ADR 0178, ADR 0179).
  *
  * **Why this can exist without a RocketChat.** The transcript reads the platform's own copy and
  * nothing else — "nothing here talks to RocketChat" is the first line of `load()` — so a room is a
@@ -34,7 +34,7 @@ async function signIn(page: Page): Promise<void> {
 }
 
 /**
- * A channel with {@link MESSAGES} messages in it, oldest first — which is the order ADR 0177 makes
+ * A channel with {@link MESSAGES} messages in it, oldest first — which is the order ADR 0178 makes
  * the mirror write them in, and therefore the order the tree is in.
  *
  * Created in series on purpose. The platform caps writes at 600 a minute and a burst of 260 parallel
@@ -208,7 +208,7 @@ test.describe("a room bigger than the window", () => {
     });
 
     /**
-     * ADR 0178, decision 4. A message arriving is spliced into the window rather than reloading the
+     * ADR 0179, decision 4. A message arriving is spliced into the window rather than reloading the
      * room — and the old code could not have shown this one at all, because on a room this size it
      * read the oldest 2,400 children and this one is not among them.
      */

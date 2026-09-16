@@ -293,7 +293,7 @@ export const manifest = {
                     description: "Reads this room back to its first message and imports it in order.",
                     confirm:
                         "This reads the entire room from RocketChat, a page every second or so, and " +
-                        "then replaces the messages mirrored here with it (ADR 0177). A busy room can " +
+                        "then replaces the messages mirrored here with it (ADR 0178). A busy room can " +
                         "take a long time; it runs in the background and you can stop it while it is " +
                         "still reading."
                 },

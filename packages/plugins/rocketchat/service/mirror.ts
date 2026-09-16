@@ -47,7 +47,7 @@ export interface ChatMessageConfig {
     editedAt?: string;
 }
 
-/** How much of a room an import asks for (ADR 0177). */
+/** How much of a room an import asks for (ADR 0178). */
 export type ImportDepth =
     /** The account's configured window — `recent`, 100 by default. What opening a room costs. */
     | "window"
@@ -842,7 +842,7 @@ export class ChatMirror {
 
     /**
      * Everything this room is going to hold, fetched and then written in the order it was said
-     * (ADR 0177).
+     * (ADR 0178).
      *
      * **Three phases, and the order of them is the decision.** The messages are collected first, then
      * what is stored is discarded, then the collection is written oldest-first. Writing last is what

@@ -212,3 +212,5 @@ Nothing outstanding.
 | [0175](0175-the-window-is-let-in-on-the-session-this-machine-remembers.md)     | The window is let in on the session this machine remembers                                               | accepted   |
 | [0176](0176-a-document-makes-references-again.md)                              | A document makes references again                                                                        | accepted   |
 | [0177](0177-a-link-to-a-container-is-drawn-as-a-badge.md)                      | A link to a container is drawn as a badge, in the editor too                                             | accepted   |
+| [0178](0178-a-mirrored-room-is-imported-in-order.md)                           | A mirrored room is imported in order, and never backfilled into                                          | accepted   |
+| [0179](0179-a-transcript-is-a-window-around-an-anchor.md)                      | A transcript is a bounded window around an anchor                                                        | accepted   |

@@ -1,4 +1,4 @@
-# 0177 — A mirrored room is imported in order, and never backfilled into
+# 0178 — A mirrored room is imported in order, and never backfilled into
 
 - **Status:** accepted
 - **Date:** 2026-09-16
@@ -100,7 +100,7 @@ exactly one place that can break it.
   Full history is a deliberate act, and a slow one — RocketChat allows ten calls a minute per endpoint
   per account (ADR 0154), so 8,000 messages is forty pages and the better part of an hour behind the
   rate limiter.
-- **The transcript can page.** This is what [ADR 0178](0178-a-transcript-is-a-window-around-an-anchor.md)
+- **The transcript can page.** This is what [ADR 0179](0179-a-transcript-is-a-window-around-an-anchor.md)
   needs and could not have had: with tree order chronological, keyset paging over children means
   "the newest page", "the page before that", and — for a search hit — "the page around this message",
   each one two requests regardless of how far back it is.

@@ -1143,7 +1143,7 @@ export class ContainerService {
 
     /**
      * Drops every child of `parentId` whose type a mirror named, with everything beneath it, without
-     * the trash (ADR 0177).
+     * the trash (ADR 0178).
      *
      * **Why a mirror may destroy rather than delete.** A soft delete is an offer to change your mind,
      * and nobody can change their mind about this: the rows are a copy of somebody else's system, the

@@ -248,6 +248,40 @@ describe("Enter, with a card selected", () => {
         expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\n`);
     });
 
+    /**
+     * …and loses to the composer's **Enter**, which is the other half of the same arrangement.
+     *
+     * Reported 2026-09-16: "in RC, when I have an embed and press enter, it makes a newline instead of
+     * sending it". Dropping a container into the message box leaves its card selected, and this
+     * keymap's Return — bound so that the key means "carry on writing after the card" in a page —
+     * took the keystroke in a composer too. So the one gesture that posts a message did not, and the
+     * message sat in the box with a blank line under it.
+     *
+     * The two bindings now sit on either side of this one: Enter above it, Shift-Enter below.
+     */
+    it("loses to the composer's Enter, which sends the message", () => {
+        let sent: string | undefined;
+        const view = open(`Above\n${EMBED}`, [
+            sendOnEnter((typed) => {
+                sent = typed;
+            })
+        ]);
+        selectEmbed(view, view.state.doc.line(2));
+
+        press(view, "Enter", 13);
+
+        expect(sent).toBe(`Above\n${EMBED}`);
+        // Nothing opened under the card: the keystroke was the message going, not a line arriving.
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}`);
+    });
+
+    it("still opens a line under the card for Enter in a page, where there is nothing to send", () => {
+        const view = open(`Above\n${EMBED}`);
+        selectEmbed(view, view.state.doc.line(2));
+        press(view, "Enter", 13);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\n`);
+    });
+
     it("opens it under a card that is the whole document, where the caret is parked on the card", () => {
         const view = open(EMBED);
         selectEmbed(view, view.state.doc.line(1));

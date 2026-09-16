@@ -22,8 +22,20 @@ import { keymap } from "@codemirror/view";
  *   go. Measured, with the same text and the same room: nothing at all sent when Return followed the
  *   last letter immediately, sent when it came 100ms later. It looks exactly like a flaky server, and
  *   the only reason it was ever found is that a probe types faster than a person.
- * - **`Prec.high`.** CodeMirror's default keymap binds Return to a newline, and the default keymap is
- *   part of the editor's own setup rather than of the composer's list of extensions.
+ * - **Two precedences, and they are not the same one.** CodeMirror's default keymap binds Return to a
+ *   newline, and the default keymap is part of the editor's own setup rather than of the composer's
+ *   list of extensions — so both of these have to sit above it. But they sit on opposite sides of the
+ *   **block-embed** keymap (`embed-select.ts`), which binds Return *and* Shift-Return to "open a line
+ *   under this card" whenever a card is selected, at `Prec.high`, ahead of this file because
+ *   `setup.ts` assembles it first.
+ *
+ *   `Enter` is therefore `Prec.highest`: a message box with a card in it is still a message box, and
+ *   Return in one posts the message. It did not — a container dropped into the composer leaves its
+ *   card selected, so Return opened a line under it and the message sat there. Reported 2026-09-16.
+ *
+ *   `Shift-Enter` stays at `Prec.high`, **below** the embed keymap on purpose. There the card's own
+ *   answer is the right one: a new line under the card rather than at the parked caret, which is a
+ *   position chosen so the DOM can hold it and not one anybody is looking at (reported 2026-09-04).
  *
  * **The text goes with the keystroke.** A composer is bound to a CRDT and the editor's changes reach
  * that document *asynchronously* — so a message typed quickly and sent immediately was, at the moment
@@ -35,21 +47,23 @@ import { keymap } from "@codemirror/view";
  * handed over.
  */
 export function sendOnEnter(send: (text: string) => void): Extension {
-    return Prec.high(
-        keymap.of([
-            {
-                key: "Enter",
-                run: (view) => {
-                    if (completionStatus(view.state) === "active") {
-                        return false;
+    return [
+        Prec.highest(
+            keymap.of([
+                {
+                    key: "Enter",
+                    run: (view) => {
+                        if (completionStatus(view.state) === "active") {
+                            return false;
+                        }
+                        send(view.state.doc.toString());
+                        return true;
                     }
-                    send(view.state.doc.toString());
-                    return true;
                 }
-            },
-            { key: "Shift-Enter", run: insertNewlineAndIndent }
-        ])
-    );
+            ])
+        ),
+        Prec.high(keymap.of([{ key: "Shift-Enter", run: insertNewlineAndIndent }]))
+    ];
 }
 
 /**

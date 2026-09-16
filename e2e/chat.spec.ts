@@ -208,6 +208,76 @@ test.describe("a room bigger than the window", () => {
     });
 
     /**
+     * Reported 2026-09-16: "when I have an embed and press enter, it makes a newline instead of
+     * sending it; the newline should only be done on shift+enter".
+     *
+     * A container dropped into the message box becomes a **card**, and a card arrives selected. The
+     * block-embed keymap binds Return on a selected card to "open a line under it" — right in a page,
+     * where carrying on writing after a card is the only thing the key can mean, and wrong in a
+     * composer, where Return posts the message. Both keymaps sat at `Prec.high` and the embed one is
+     * assembled first, so it won.
+     *
+     * Asserted as "the box did not grow a line", which is the reported symptom stated directly and
+     * needs no RocketChat at the other end: the fixture's server is `chat.invalid`, so the send is
+     * attempted and fails, and what matters here is that it was attempted at all.
+     */
+    test("sends on Enter with a card in the box, rather than opening a line under it", async ({ page }) => {
+        test.setTimeout(90_000);
+        const embedded = await createContainer(admin, await testsRootId(admin), "document", `Embed me ${Date.now()}`);
+
+        await signIn(page);
+        await page.goto(`/c/${room.roomId}`);
+        await expect(rowFor(page, room.ids.at(-1)!)).toBeVisible();
+
+        // The box is a placeholder until it is asked for; the editor mounts on the first click.
+        await shown(page).getByRole("button", { name: "Write a message…" }).click();
+        const composer = shown(page).locator("[data-slot=chat-composer]");
+        const content = composer.locator(".cm-content").first();
+        await expect(content).toBeVisible();
+
+        /*
+         * The state the report is about: a **selected card** in the message box.
+         *
+         * A drop is how somebody gets there, and driving one here is not worth what it costs — the
+         * drag lands on the shell as well as on the composer and moves which pane is in front. The
+         * keyboard reaches the same state: ArrowDown from the line above steps onto a block embed and
+         * selects it (`embed-nav.ts`), which is precisely what a drop leaves behind.
+         */
+        await content.click();
+        await page.keyboard.insertText(`before\n!embed[${embedded}]{mode=embed}`);
+        await expect(composer.locator(".cm-note-embed-block").first()).toBeVisible({ timeout: 10_000 });
+        await page.keyboard.press("ArrowUp");
+        await page.keyboard.press("Home");
+        await page.keyboard.press("ArrowDown");
+
+        /*
+         * The composer's **own** document, read from CodeMirror rather than counted in the DOM.
+         *
+         * An embedded container is a plugin view in a shadow root, and Playwright's selectors pierce
+         * those — so `.cm-line` inside the composer counts the lines of the *embedded document's*
+         * editor too, and a probe written that way reports a newline belonging to somebody else's
+         * editor. `cmTile` is the property this version of CodeMirror hangs its view off.
+         */
+        const doc = async (): Promise<string> =>
+            content.evaluate((element) =>
+                (
+                    element as unknown as { cmTile: { view: { state: { doc: { toString(): string } } } } }
+                ).cmTile.view.state.doc.toString()
+            );
+
+        await expect.poll(doc).toContain("!embed[");
+        const before = await doc();
+
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(1500);
+
+        // No line opened under the card. With the keymaps the other way round this is `before + "\n"`,
+        // and the message never goes. (The fixture's server is `chat.invalid`, so the send is
+        // attempted and fails — what is asserted here is that Return was a send at all.)
+        expect(await doc()).toBe(before);
+    });
+
+    /**
      * ADR 0179, decision 4. A message arriving is spliced into the window rather than reloading the
      * room — and the old code could not have shown this one at all, because on a room this size it
      * read the oldest 2,400 children and this one is not among them.

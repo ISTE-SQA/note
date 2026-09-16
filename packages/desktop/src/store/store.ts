@@ -335,10 +335,10 @@ export class LocalStore {
      * least-recently-*used* rather than least-recently-written. A row that will not open is deleted
      * and reported as a miss; see `Sealer.open`.
      */
-    get(path: string): CachedResponse | undefined {
-        const row = this.db
-            .prepare("select status, content_type, body, encoding, fetched_at from response where path = ?")
-            .get(path) as
+    get(path: string, options: { touch?: boolean } = {}): CachedResponse | undefined {
+        const row = this.statement(
+            "select status, content_type, body, encoding, fetched_at from response where path = ?"
+        ).get(path) as
             | { status: number; content_type: string; body: Uint8Array; encoding: string; fetched_at: number }
             | undefined;
         if (!row) {
@@ -349,8 +349,13 @@ export class LocalStore {
             // and the only order that could work: sealed bytes are indistinguishable from random and
             // compressing them would be pure loss.
             const body = decode(this.sealer.open(Buffer.from(row.body)), row.encoding as StoredEncoding);
-            this.group();
-            this.statement("update response set used_at = ? where path = ?").run(this.stamp(), path);
+            // Unless the caller is the copy reading itself — the harvest — which is not somebody using
+            // the page. Marking every row used at once would erase the order eviction goes by, and it
+            // was a write per row: 24,000 of them for a rebuild, and a commit at every turn it yielded.
+            if (options.touch !== false) {
+                this.group();
+                this.statement("update response set used_at = ? where path = ?").run(this.stamp(), path);
+            }
             return {
                 status: row.status,
                 contentType: this.sealer.openText(Buffer.from(row.content_type, "base64")),

@@ -398,6 +398,66 @@ describe("the projection", () => {
     });
 
     /**
+     * **The rebuild's read of the cache yields too** (ADR 0189). Before a single statement, it unseals,
+     * decompresses and parses every stored answer — synchronously, measured as one 1.09 s stall at
+     * 24,000 containers — and on Windows 1.0.12 ran it on every launch. A turn taken mid-sweep shows
+     * up as the loop having moved between the first read and the last.
+     */
+    it("gives the event loop a turn while it reads the cache for a rebuild", async () => {
+        for (let index = 0; index < 20; index += 1) {
+            const id = `01a00000-0000-7000-8000-${String(index).padStart(12, "0")}`;
+            store.put(`/api/containers/${id}`, {
+                status: 200,
+                contentType: "application/json",
+                body: json(container({ id }))
+            });
+        }
+        let turns = 0;
+        const counting = setInterval(() => (turns += 1), 0);
+        const seen: number[] = [];
+        const read = store.get.bind(store);
+        store.get = (path, options) => {
+            seen.push(turns);
+            // A slow disk, deterministically: each read takes longer than a slice.
+            const until = Date.now() + 25;
+            while (Date.now() < until) {
+                // spin
+            }
+            return read(path, options);
+        };
+        try {
+            await projection.rebuild();
+        } finally {
+            clearInterval(counting);
+        }
+        // The sweep is the first twenty reads; anything after is the drain, which yields on its own.
+        expect(seen.length).toBeGreaterThanOrEqual(20);
+        expect(seen[19]).toBeGreaterThan(seen[0]!);
+    });
+
+    /**
+     * Reading the cache to rebuild the index is not somebody **using** a page. Marking every row used
+     * made the whole copy equally recent, so the next eviction dropped by insertion order — the page
+     * just read along with the one untouched for a month — and it was a write per row besides.
+     */
+    it("does not mark the cache used when it reads it for a rebuild", async () => {
+        // Read last, so the one to keep — and first in the table's own order, so a rebuild that marks
+        // what it reads marks the other one after it.
+        const recent = `/api/containers/${note}`;
+        const stale = `/api/containers/${folder}`;
+        store.put(recent, { status: 200, contentType: "application/json", body: json(container()) });
+        store.put(stale, { status: 200, contentType: "application/json", body: json(container({ id: folder })) });
+        store.get(recent);
+        await new Promise((resolve) => setImmediate(resolve));
+        await projection.rebuild();
+        await new Promise((resolve) => setImmediate(resolve));
+
+        store.enforce({ mode: "recent", limitBytes: Math.max(store.size().bytes - 1, 1) });
+        expect(store.has(recent)).toBe(true);
+        expect(store.has(stale)).toBe(false);
+    });
+
+    /**
      * **A burst of forgets is a few statements, not five per container** (ADR 0185). The change feed
      * reports a re-imported chat room as thousands of removals at once, and five queued deletes per
      * container froze the main process for seconds. Gathered, they must still all go — and a row

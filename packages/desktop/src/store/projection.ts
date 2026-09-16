@@ -86,6 +86,9 @@ const flushAfterMs = 750;
  */
 const rowsPerStatement = 200;
 
+/** How long {@link Projection.rebuild} reads stored answers before letting anything else run. */
+const sweepSliceMs = 20;
+
 /** A list in {@link rowsPerStatement}-sized pieces, which is the unit every write below goes in. */
 function inBatches<T>(items: readonly T[]): T[][] {
     const batches: T[][] = [];
@@ -142,6 +145,8 @@ export class Projection {
      */
     private readonly blobRows = new Map<string, string>();
     private timer: ReturnType<typeof setTimeout> | undefined;
+    /** Set while {@link rebuild} reads the cache, so what it absorbs is written once, at the end. */
+    private sweeping = false;
     private flushing: Promise<void> | undefined;
 
     constructor(
@@ -281,14 +286,34 @@ export class Projection {
      *
      * One pass, one statement per container. Slower than a single multi-row insert and much easier to
      * be sure of; it runs at most once per launch and only when the checkpoint did not come back.
+     *
+     * **The sweep gives the loop a turn every {@link sweepSliceMs}.** Reading every stored answer is
+     * an unseal, a decompress and a JSON parse each, all synchronous, and it ran as one block before
+     * the first statement: measured at 24,000 containers on this machine, a **1.09 s** stall of the
+     * main process — every window's requests and the sync socket waiting behind it — on a launch that
+     * already had to rebuild. The writes after it yield per statement already (ADR 0188). Sliced, the
+     * longest stall of the whole rebuild is ~50–70 ms and it is no slower, because the reads no longer
+     * mark every row used (see `LocalStore.get`), which was a write per row and a commit per slice.
      */
     async rebuild(): Promise<void> {
         const started = Date.now();
-        for (const path of this.store.paths()) {
-            const held = this.store.get(path);
-            if (held) {
-                this.absorb(held.contentType, held.body, path);
+        // Nothing is written until the sweep is done: a turn handed to the loop would otherwise hand
+        // the flush timer a half-read cache, and several small drains measured up to 0.5 s slower.
+        this.sweeping = true;
+        try {
+            let slice = Date.now();
+            for (const path of this.store.paths()) {
+                const held = this.store.get(path, { touch: false });
+                if (held) {
+                    this.absorb(held.contentType, held.body, path);
+                }
+                if (Date.now() - slice >= sweepSliceMs) {
+                    await new Promise<void>((resolve) => setImmediate(resolve));
+                    slice = Date.now();
+                }
             }
+        } finally {
+            this.sweeping = false;
         }
         // Every container the sweep found needs its body looked up as well: on a first launch the
         // documents this peer holds are the only text there is.
@@ -574,6 +599,9 @@ export class Projection {
     // --- internals --------------------------------------------------------------------------------
 
     private later(): void {
+        if (this.sweeping) {
+            return;
+        }
         this.timer ??= setTimeout(() => void this.flush().catch(() => undefined), flushAfterMs);
         this.timer.unref?.();
     }

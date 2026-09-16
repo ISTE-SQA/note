@@ -57,6 +57,7 @@ COPY packages/plugin-api/package.json             packages/plugin-api/
 COPY packages/plugin-sdk-server/package.json      packages/plugin-sdk-server/
 COPY packages/protocol/package.json               packages/protocol/
 COPY packages/render-service/package.json         packages/render-service/
+COPY packages/compression/package.json            packages/compression/
 COPY packages/search-sql/package.json             packages/search-sql/
 COPY packages/server/package.json                 packages/server/
 COPY packages/ui/package.json                     packages/ui/

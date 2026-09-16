@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,8 +22,15 @@ const b = "019f0000-0000-7000-8000-00000000000b";
 let dir: string;
 let store: LocalStore;
 
+/**
+ * `randomBytes` and not `Buffer.alloc`, which is the difference between a fixture and a filler.
+ *
+ * Since ADR 0176 the store compresses a body when that is smaller, so a kilobyte of zeroes is a row
+ * of about twenty bytes — and every number below is about how much the copy is *holding*. Random
+ * bytes are what a file of this size actually costs.
+ */
 function put(path: string, bytes: number): void {
-    store.put(path, { status: 200, contentType: "application/octet-stream", body: Buffer.alloc(bytes) });
+    store.put(path, { status: 200, contentType: "application/octet-stream", body: randomBytes(bytes) });
 }
 
 beforeEach(() => {

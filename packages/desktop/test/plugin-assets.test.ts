@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -602,10 +602,12 @@ describe("copying the plugins' code", () => {
     it("is not evicted to make room for content", async () => {
         await plugins.run();
         // Something far over the limit, so the sort has to drop everything it is allowed to.
+        // Random, because the store compresses what it can (ADR 0176) and 64 KiB of one repeated
+        // byte is a row too small to put any pressure on the limit at all.
         store.put("/api/containers/big", {
             status: 200,
             contentType: "application/json",
-            body: Buffer.alloc(64 * 1024, 1)
+            body: randomBytes(64 * 1024)
         });
         store.enforce({ mode: "recent", limitBytes: 1024 });
 

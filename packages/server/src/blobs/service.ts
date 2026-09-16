@@ -1,5 +1,14 @@
+import {
+    decompressStream,
+    encode,
+    parseRange,
+    sliceStream,
+    worthAttempting,
+    worthKeeping,
+    type StoredEncoding
+} from "@note/compression";
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
-import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
@@ -50,6 +59,9 @@ export class BlobService {
         this.jobs.register("gc", async () => {
             await this.collectOrphans();
         });
+        this.jobs.register("compact", async () => {
+            await this.compact();
+        });
 
         // The repeating sweep is a local interval rather than a BullMQ repeat: scheduling one would
         // mean reaching past the `Jobs` interface into the queue implementation, and the job it
@@ -58,6 +70,16 @@ export class BlobService {
         setInterval(() => {
             void this.jobs.enqueue("gc", {}, { key: "gc" });
         }, gcSweepIntervalMs).unref();
+
+        // Compaction ticks on its own clock, faster than the collector: a fresh instance has every
+        // blob it has ever stored to get through, a batch at a time, and an hour a batch would take
+        // a week over a corpus this sweep can clear in an afternoon. Keyed like `gc`, so several
+        // instances ticking produce one sweep rather than one each.
+        if (this.config.BLOB_COMPACTION_ENABLED) {
+            setInterval(() => {
+                void this.jobs.enqueue("compact", {}, { key: "compact" });
+            }, compactionSweepIntervalMs).unref();
+        }
     }
 
     /** Step one of an upload: quota and size checks, and where to send the bytes. */
@@ -478,7 +500,7 @@ export class BlobService {
         const contentType = renderable ? row.contentType : "application/octet-stream";
         const download = options.download || !renderable;
 
-        const object = await this.storage.read(row.storageKey, options.range);
+        const object = await this.openStored(row, options.range);
         return {
             body: object.body,
             contentType,
@@ -486,6 +508,48 @@ export class BlobService {
             status: object.contentRange ? 206 : 200,
             ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
             ...(object.contentRange !== undefined && { contentRange: object.contentRange })
+        };
+    }
+
+    /**
+     * The bytes of a blob as the file they are, whatever the object in the bucket holds (ADR 0176).
+     *
+     * The one place the `encoding` column is acted on. An `identity` row is the store's own answer,
+     * untouched — including the `Range`, which `BlobStorage` hands over without interpreting, because
+     * the store already knows how to answer one and a second opinion about that header is a bug
+     * waiting to happen.
+     *
+     * A compressed row cannot work that way: there is no seeking into a zstd frame, so this process
+     * has to do the ranging. It decompresses as a stream and slices the window out of it as it goes
+     * — never assembling the object — and everything it reports is computed from the row, because the
+     * row knows the length of the *file* and the store only knows the length of what it is holding.
+     *
+     * A range this cannot answer becomes the whole body with a 200. That is allowed — a server may
+     * ignore `Range` — and it is the only honest alternative to guessing at a header's meaning.
+     */
+    private async openStored(
+        row: BlobRow,
+        range?: string
+    ): Promise<{ body: Readable; contentLength?: number; contentRange?: string }> {
+        if (row.encoding === "identity") {
+            const object = await this.storage.read(row.storageKey, range);
+            return {
+                body: object.body,
+                ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
+                ...(object.contentRange !== undefined && { contentRange: object.contentRange })
+            };
+        }
+
+        const wanted = range ? parseRange(range, row.size) : undefined;
+        const stored = await this.storage.read(row.storageKey);
+        const plain = stored.body.pipe(decompressStream());
+        if (!wanted) {
+            return { body: plain, contentLength: row.size };
+        }
+        return {
+            body: plain.pipe(sliceStream(wanted.start, wanted.end)),
+            contentLength: wanted.end - wanted.start + 1,
+            contentRange: `bytes ${wanted.start}-${wanted.end}/${row.size}`
         };
     }
 
@@ -552,8 +616,21 @@ export class BlobService {
                 );
                 throw new AppError("conflict", "The stored object with this digest is a different file");
             }
-        } else {
-            await this.storage.put(storageKey, bytes, contentType);
+        }
+
+        /*
+         * Compressed here rather than left to the sweep (ADR 0176). This is the one write path that
+         * already holds the whole file in memory, so there is nothing to buffer and no length to
+         * discover — `encode` answers both questions before the object is written, and the row can
+         * say what is in the bucket in the same breath as putting it there.
+         *
+         * `written` is undefined on the deduplication path above, where nothing is stored and the
+         * existing row's encoding is the truth. Recomputing it from these bytes would be a fresh
+         * opinion about an object this call did not write.
+         */
+        const written = existing?.status === "ready" ? undefined : encode(Buffer.from(bytes), contentType);
+        if (written) {
+            await this.storage.put(storageKey, written.bytes, contentType);
         }
 
         const stored = await this.db.transaction(async (tx) => {
@@ -567,11 +644,18 @@ export class BlobService {
                     storageKey,
                     status: "ready",
                     safety: options.safety ?? "safe",
-                    uploadedBy: options.uploadedBy ?? null
+                    uploadedBy: options.uploadedBy ?? null,
+                    ...encodingOf(written)
                 })
                 .onConflictDoUpdate({
                     target: blobs.sha256,
-                    set: { status: "ready", size: bytes.byteLength, contentType, updatedAt: new Date() }
+                    set: {
+                        status: "ready",
+                        size: bytes.byteLength,
+                        contentType,
+                        updatedAt: new Date(),
+                        ...encodingOf(written)
+                    }
                 })
                 .returning();
             // Verified outright: the platform produced these bytes and has just matched them against
@@ -682,7 +766,151 @@ export class BlobService {
         if (collected > 0) {
             this.log.info({ collected }, "collected orphaned blobs");
         }
+        collected += await this.collectSuperseded(cutoff);
         return collected;
+    }
+
+    /**
+     * Deletes the objects compaction replaced, once their grace period is up (ADR 0176).
+     *
+     * Compaction repoints the row at a new key and leaves the old object where it is, precisely so
+     * that a reader holding the old row reads the object that row describes. The old object then has
+     * nothing pointing at it, and `superseded_key` is the note to come back for it. The same grace
+     * period as an orphan, for the same reason: a request that read the row a moment before the
+     * repoint is still in flight, and a day is longer than any of them.
+     */
+    private async collectSuperseded(cutoff: Date): Promise<number> {
+        const debris = await this.db
+            .select({ id: blobs.id, key: blobs.supersededKey })
+            .from(blobs)
+            .where(and(isNotNull(blobs.supersededKey), lt(blobs.updatedAt, cutoff)))
+            .limit(gcBatchSize);
+
+        let collected = 0;
+        for (const row of debris) {
+            try {
+                await this.storage.delete(row.key!);
+            } catch (error) {
+                this.log.warn({ err: error, blobId: row.id }, "could not delete a superseded object");
+                continue;
+            }
+            // Cleared whatever happens next: the object is gone, and a note that outlives it is a
+            // delete this sweep would attempt for ever.
+            await this.db.update(blobs).set({ supersededKey: null }).where(eq(blobs.id, row.id));
+            collected += 1;
+        }
+        if (collected > 0) {
+            this.log.info({ collected }, "collected objects that compaction replaced");
+        }
+        return collected;
+    }
+
+    /**
+     * Stores what is already here more cheaply (ADR 0176). Returns how many blobs it compressed.
+     *
+     * **A sweep rather than the upload path**, for two reasons that both point the same way. An
+     * upload is a stream whose compressed length nobody knows until it ends, and `BlobStorage.write`
+     * needs a length up front or the SDK buffers the whole file in this process — the one thing that
+     * path exists to avoid. And a production instance's storage is mostly what it uploaded *before*
+     * any of this existed, which an upload-path change would never touch. A sweep answers both: it
+     * has the whole object, so the length is known before the put, and it does not care when the
+     * bytes arrived.
+     *
+     * Every blob is considered exactly once. `compacted_at` is stamped whether or not anything was
+     * compressed, because "tried, not worth it" and "not tried yet" have to be different states —
+     * otherwise every incompressible object on the instance is read and compressed again on every
+     * sweep, to learn the same thing each time.
+     *
+     * **The row is repointed, never overwritten.** The compressed form goes to a new key and the old
+     * object is left for {@link collectSuperseded}, so a reader that read the row a moment ago still
+     * finds the object that row named. Overwriting in place would be correct only if the row and the
+     * object could be changed together, and they are in different systems.
+     */
+    async compact(): Promise<number> {
+        const candidates = await this.db
+            .select()
+            .from(blobs)
+            .where(and(eq(blobs.status, "ready"), isNull(blobs.compactedAt)))
+            .limit(compactionBatchSize);
+
+        let compressed = 0;
+        let saved = 0;
+        for (const row of candidates) {
+            try {
+                const after = await this.compactOne(row);
+                if (after !== undefined) {
+                    compressed += 1;
+                    saved += row.size - after;
+                }
+            } catch (error) {
+                // Nothing here is worth retrying with backoff: the blob keeps its bytes and its row,
+                // and the stamp below means the sweep moves on rather than meeting it again next hour.
+                this.log.warn({ err: error, blobId: row.id }, "could not compact a blob");
+                await this.db
+                    .update(blobs)
+                    .set({ compactedAt: new Date() })
+                    .where(eq(blobs.id, row.id))
+                    .catch(() => undefined);
+            }
+        }
+        if (compressed > 0) {
+            // The only place the effect of this is visible without querying for it. Worth a line at
+            // `info`: a sweep that is quietly deciding nothing is worth compressing looks exactly like
+            // one that is not running, and the two want different things done about them.
+            this.log.info({ compressed, considered: candidates.length, saved }, "compacted blobs");
+        }
+        return compressed;
+    }
+
+    /**
+     * One blob's worth of {@link compact}.
+     *
+     * Answers the object's new size when it was replaced with a smaller one, and undefined when it
+     * was left as it is — which is the ordinary outcome for most of an instance's bytes.
+     */
+    private async compactOne(row: BlobRow): Promise<number | undefined> {
+        const stamped = { compactedAt: new Date(), updatedAt: new Date() };
+
+        // Asked before the object is read, because reading it is the expensive part and the answer
+        // for a JPEG is already known. Anything under the floor is left alone for the same reason.
+        if (row.encoding !== "identity" || !worthAttempting(row.contentType) || row.size < compactionFloor) {
+            await this.db.update(blobs).set(stamped).where(eq(blobs.id, row.id));
+            return undefined;
+        }
+
+        const plain = Buffer.from(await this.readAll(row));
+        const written = encode(plain, row.contentType);
+        if (written.encoding === "identity" || !worthKeeping(plain.byteLength, written.bytes.byteLength)) {
+            await this.db.update(blobs).set(stamped).where(eq(blobs.id, row.id));
+            return undefined;
+        }
+
+        const key = `${row.storageKey}.zst`;
+        await this.storage.put(key, written.bytes, row.contentType);
+        const repointed = await this.db
+            .update(blobs)
+            .set({
+                ...stamped,
+                storageKey: key,
+                encoding: written.encoding,
+                storedSize: written.bytes.byteLength,
+                supersededKey: row.storageKey
+            })
+            // Only if nothing else has moved this row in the meantime — a re-upload that repointed it,
+            // or another instance's sweep that got here first. Losing that race means the object just
+            // written is the debris, and it goes now rather than being left in the bucket unnamed.
+            .where(and(eq(blobs.id, row.id), eq(blobs.storageKey, row.storageKey), eq(blobs.encoding, "identity")))
+            .returning({ id: blobs.id });
+        if (repointed.length === 0) {
+            await this.storage.delete(key).catch(() => undefined);
+            return undefined;
+        }
+
+        this.log.debug(
+            { blobId: row.id, from: plain.byteLength, to: written.bytes.byteLength, contentType: row.contentType },
+            "compacted a blob"
+        );
+        return written.bytes.byteLength;
     }
 
     /** The §5 text projection of a blob's bytes, for the search index. Empty until extraction runs. */
@@ -728,7 +956,9 @@ export class BlobService {
 
     /** {@link matchesStoredObject} for bytes the platform already holds in memory. */
     private async matchesStoredBytes(row: BlobRow, bytes: Uint8Array): Promise<boolean> {
-        const stored = await this.storage.read(row.storageKey);
+        // Through `openStored`, so the comparison is between the file and the file rather than
+        // between the file and whatever encoding it happens to be stored in.
+        const stored = await this.openStored(row);
         const chunks: Buffer[] = [];
         try {
             for await (const chunk of stored.body) {
@@ -759,15 +989,19 @@ export class BlobService {
      * it ends, one more chunk decides whether the uploader was sending more than they claimed.
      */
     private async matchesStoredObject(row: BlobRow, body: Readable): Promise<boolean> {
-        if (row.size > 0) {
+        // What the *object* should weigh, which is not what the file weighs once it has been
+        // compacted (ADR 0176). Comparing the store's answer against `row.size` for a compressed row
+        // would call every compacted blob corrupt and refuse every re-upload of one.
+        const expected = storedBytes(row);
+        if (expected > 0) {
             // A length that disagrees is a different file, and knowing that costs nothing.
             const head = await this.storage.head(row.storageKey).catch(() => undefined);
-            if (head && head.size !== row.size) {
+            if (head && head.size !== expected) {
                 this.log.error({ blobId: row.id }, "the stored object's length disagrees with its row");
                 return false;
             }
         }
-        const stored = await this.storage.read(row.storageKey);
+        const stored = await this.openStored(row);
         try {
             return await identicalStreams(body, stored.body);
         } finally {
@@ -953,10 +1187,10 @@ export class BlobService {
      * over a pooled allocation is exactly the shape that has historically been transferred to a worker
      * and taken the rest of the pool with it.
      */
-    private async readAll(storageKey: string): Promise<Uint8Array> {
+    private async readAll(row: BlobRow): Promise<Uint8Array> {
         const chunks: Uint8Array[] = [];
         let total = 0;
-        const { body } = await this.storage.read(storageKey);
+        const { body } = await this.openStored(row);
         for await (const chunk of body as AsyncIterable<Uint8Array>) {
             chunks.push(chunk);
             total += chunk.byteLength;
@@ -988,7 +1222,7 @@ export class BlobService {
                 return;
             }
 
-            const bytes = await this.readAll(row.storageKey);
+            const bytes = await this.readAll(row);
             const result = await extractText(bytes, row.contentType, {
                 ocrCommand: this.config.OCR_COMMAND,
                 log: this.log
@@ -1101,6 +1335,33 @@ const gcSweepIntervalMs = 60 * 60 * 1000;
 const gcBatchSize = 500;
 
 /**
+ * How often compaction is enqueued, and how many blobs one sweep considers (ADR 0176).
+ *
+ * Five minutes and two hundred, which is a deliberate pace rather than a cautious one. Every blob on
+ * the instance passes through this once, so a fresh deployment has its whole history to work through
+ * — at this rate about 57,000 a day, which clears the development instance's corpus in minutes and a
+ * large one over a weekend. A sweep reads and compresses the objects it takes, so the batch is sized
+ * to be well under a minute of one core rather than to be quick.
+ *
+ * Once an instance has caught up both numbers stop mattering: the partial index the sweep reads is
+ * empty, and the query that finds nothing is the whole cost.
+ */
+const compactionSweepIntervalMs = 5 * 60 * 1000;
+
+/** @see compactionSweepIntervalMs */
+const compactionBatchSize = 200;
+
+/**
+ * The size below which compaction does not read the object at all.
+ *
+ * Larger than `@note/compression`'s own floor, and for a different reason: that one is about whether
+ * the bytes are worth compressing, this one is about whether the round trip to the object store is
+ * worth making. Under four kilobytes the read costs more than the saving is worth, and the row's own
+ * overhead dwarfs both.
+ */
+const compactionFloor = 4096;
+
+/**
  * The refcount recomputed from the reference rows. Used only where a blob's status changes, never in
  * the collector's scan — that is the whole reason the column exists (ADR 0005).
  */
@@ -1149,6 +1410,34 @@ async function identicalStreams(left: Readable, right: Readable): Promise<boolea
 function referenceCount(blobId: string) {
     return sql<number>`(select count(*)::int from ${blobReferences}
         where ${blobReferences.blobId} = ${blobId} and ${blobReferences.verified})`;
+}
+
+/**
+ * What this blob's object weighs in the bucket, which is `size` until compaction has been past.
+ *
+ * `stored_size` is null on every row that has never been compacted and on every row compaction
+ * looked at and left alone, so "null means the same as `size`" is the rule rather than a fallback.
+ */
+export function storedBytes(row: BlobRow): number {
+    return row.storedSize ?? row.size;
+}
+
+/**
+ * The encoding columns for a row whose object has just been written, or nothing at all.
+ *
+ * Nothing at all is the important half: on a path that stored no object — a deduplicated render —
+ * these columns describe an object this call did not write, and the existing row is the only thing
+ * that knows the truth about it.
+ */
+function encodingOf(
+    written: { encoding: StoredEncoding; bytes: Buffer } | undefined
+): { encoding: StoredEncoding; storedSize: number; compactedAt: Date } | Record<string, never> {
+    if (!written) {
+        return {};
+    }
+    // Stamped as compacted on the way past: this path has already made the decision the sweep
+    // exists to make, and leaving it null would have the sweep read the object back to repeat it.
+    return { encoding: written.encoding, storedSize: written.bytes.byteLength, compactedAt: new Date() };
 }
 
 export function toDto(row: BlobRow): Blob {

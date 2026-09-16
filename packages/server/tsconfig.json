@@ -14,6 +14,9 @@
         },
         {
             "path": "../search-sql"
+        },
+        {
+            "path": "../compression"
         }
     ],
     "include": ["src/**/*.ts"],

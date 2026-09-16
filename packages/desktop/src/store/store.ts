@@ -1,3 +1,4 @@
+import { decode, encode, type StoredEncoding } from "@note/compression";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -102,6 +103,21 @@ create index if not exists response_used_idx on response (used_at);
 create table if not exists meta (key text primary key, value text not null) strict;
 `;
 
+/**
+ * Columns added to {@link schema} after copies of it existed in the wild.
+ *
+ * There is no version number here and there should not be one: unlike the projection database next
+ * door, this file **cannot be rebuilt** — since ADR 0137 the push writes rows nothing re-fetches —
+ * so a schema change is an `alter table` and not a discard. `pragma table_info` is how it is made
+ * idempotent; `alter table … add column` is not conditional in SQLite.
+ *
+ * `encoding` says how a row's body is stored (ADR 0176). Every row written before it existed is
+ * `identity`, which is the default and is also what it actually is.
+ */
+const additions: { table: string; column: string; definition: string }[] = [
+    { table: "response", column: "encoding", definition: "text not null default 'identity'" }
+];
+
 export class LocalStore {
     private readonly db: DatabaseSync;
     /** The last number handed out by {@link LocalStore.stamp}. */
@@ -129,6 +145,14 @@ export class LocalStore {
         this.db.exec("pragma journal_mode = wal");
         this.db.exec("pragma synchronous = normal");
         this.db.exec(schema);
+        for (const { table, column, definition } of additions) {
+            const present = this.db
+                .prepare(`select count(*) as n from pragma_table_info(?) where name = ?`)
+                .get(table, column) as { n: number };
+            if (present.n === 0) {
+                this.db.exec(`alter table ${table} add column ${column} ${definition}`);
+            }
+        }
     }
 
     close(): void {
@@ -218,13 +242,18 @@ export class LocalStore {
      */
     get(path: string): CachedResponse | undefined {
         const row = this.db
-            .prepare("select status, content_type, body, fetched_at from response where path = ?")
-            .get(path) as { status: number; content_type: string; body: Uint8Array; fetched_at: number } | undefined;
+            .prepare("select status, content_type, body, encoding, fetched_at from response where path = ?")
+            .get(path) as
+            | { status: number; content_type: string; body: Uint8Array; encoding: string; fetched_at: number }
+            | undefined;
         if (!row) {
             return undefined;
         }
         try {
-            const body = this.sealer.open(Buffer.from(row.body));
+            // Unsealed, then decompressed, which is the order {@link LocalStore.put} wrote them in
+            // and the only order that could work: sealed bytes are indistinguishable from random and
+            // compressing them would be pure loss.
+            const body = decode(this.sealer.open(Buffer.from(row.body)), row.encoding as StoredEncoding);
             this.group();
             this.statement("update response set used_at = ? where path = ?").run(this.stamp(), path);
             return {
@@ -241,18 +270,36 @@ export class LocalStore {
         }
     }
 
+    /**
+     * Writes one answer, compressed when that is smaller (ADR 0176).
+     *
+     * **Compressed, then sealed, in that order.** AES-GCM output is indistinguishable from random, so
+     * sealing first would leave nothing for the compressor to find — the two steps commute in neither
+     * direction and only this one works.
+     *
+     * The decision is `@note/compression`'s, and it is the same one the server makes about the same
+     * bytes: a denylist of formats that carry their own compression, an attempt on everything else,
+     * and the result kept only if it wins by a percent. Sharing that module is what stops the two
+     * halves from disagreeing about a file they both hold.
+     *
+     * `bytes` is what the row actually occupies, as it always was — it is what the copy's limit is
+     * spent against and what the eviction frees, so a compressed body is a file that fits rather than
+     * one that pushes something else out.
+     */
     put(path: string, response: { status: number; contentType: string; body: Buffer }): void {
-        const sealed = this.sealer.seal(response.body);
+        const stored = encode(response.body, response.contentType);
+        const sealed = this.sealer.seal(stored.bytes);
         this.group();
         const now = this.stamp();
         this.db
             .prepare(
-                `insert into response (path, status, content_type, body, bytes, fetched_at, used_at)
-                 values (?, ?, ?, ?, ?, ?, ?)
+                `insert into response (path, status, content_type, body, encoding, bytes, fetched_at, used_at)
+                 values (?, ?, ?, ?, ?, ?, ?, ?)
                  on conflict(path) do update set
                     status = excluded.status,
                     content_type = excluded.content_type,
                     body = excluded.body,
+                    encoding = excluded.encoding,
                     bytes = excluded.bytes,
                     fetched_at = excluded.fetched_at,
                     used_at = excluded.used_at`
@@ -262,6 +309,7 @@ export class LocalStore {
                 response.status,
                 this.sealer.seal(response.contentType).toString("base64"),
                 sealed,
+                stored.encoding,
                 sealed.length,
                 now,
                 now

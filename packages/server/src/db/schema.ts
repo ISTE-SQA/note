@@ -532,6 +532,41 @@ export const blobs = pgTable(
          */
         status: blobStatus("status").notNull().default("pending"),
         /**
+         * How the stored object is encoded (ADR 0176). `identity` is the file itself; `zstd` means the
+         * object under {@link blobs.storageKey} is a zstd frame and every reader has to say so.
+         *
+         * Not a guess a reader may make from the bytes: the digest, the size and the quota all speak
+         * about the *file*, and only this column says what is actually in the bucket.
+         */
+        encoding: text("encoding").notNull().default("identity"),
+        /**
+         * What the object occupies, when that is not `size`.
+         *
+         * Null means "the same as `size`", which is what every row said before compaction existed and
+         * what an uncompressed row goes on saying. `size` stays the length of the file — it is what
+         * the quota charges, what the storage page shows and what a download declares — so the two
+         * are different questions and get different columns.
+         */
+        storedSize: bigint("stored_size", { mode: "number" }),
+        /**
+         * When compaction last considered this blob, whatever it decided.
+         *
+         * Set on the way past even when nothing was compressed, because "tried and it was not worth
+         * it" and "not tried yet" have to be different states: without it the sweep would re-read and
+         * re-compress every incompressible object on the instance, for ever, and find out the same
+         * thing each time.
+         */
+        compactedAt: timestamp("compacted_at", { withTimezone: true }),
+        /**
+         * The key a compaction replaced, still in the bucket until the collector gets to it.
+         *
+         * Compaction writes the compressed form under a **new** key and repoints the row, rather than
+         * overwriting in place, so that a reader holding the old row reads the object that row
+         * describes. That leaves the old object behind; this is where it is remembered until the
+         * grace period is up. See `BlobService.collectOrphans`.
+         */
+        supersededKey: text("superseded_key"),
+        /**
          * `unsafe` for anything ingested from mail or chat: it is not auto-previewed until a human
          * says otherwise (Note.md §3.4).
          */
@@ -551,7 +586,18 @@ export const blobs = pgTable(
     (table) => [
         uniqueIndex("blob_sha256_unique").on(table.sha256),
         index("blob_refcount_idx").on(table.refcount),
-        index("blob_status_idx").on(table.status)
+        index("blob_status_idx").on(table.status),
+        /*
+         * The two queues compaction reads, both partial so that they hold only what is outstanding.
+         * A finished instance has an empty `blob_compaction_idx` and an empty `blob_superseded_idx`,
+         * which is what keeps an hourly sweep over a million blobs free rather than merely cheap.
+         */
+        index("blob_compaction_idx")
+            .on(table.id)
+            .where(sql`${table.compactedAt} is null`),
+        index("blob_superseded_idx")
+            .on(table.updatedAt)
+            .where(sql`${table.supersededKey} is not null`)
     ]
 );
 

@@ -61,6 +61,22 @@ const configSchema = z
             .min(60)
             .default(24 * 3600),
         /**
+         * Whether the compaction sweep runs (ADR 0176).
+         *
+         * On, because object storage is the largest thing a deployment provisions and the sweep is
+         * what makes an instance's existing files cost less. A switch rather than a constant because
+         * it is the one thing in this design that reads and rewrites objects nobody asked about, and
+         * an operator watching a storage incident should be able to stop it without a deploy.
+         *
+         * Turning it off stops new compaction; it does not undo any. Rows already compacted are
+         * served from their compressed objects exactly as before, because `encoding` is read on every
+         * path whatever this says.
+         */
+        BLOB_COMPACTION_ENABLED: z
+            .enum(["true", "false"])
+            .default("true")
+            .transform((value) => value === "true"),
+        /**
          * How long a container stays in the trash before the sweep deletes it for good (ADR 0123).
          *
          * **There is no "never".** A trash that never empties is a soft delete that never ends, and

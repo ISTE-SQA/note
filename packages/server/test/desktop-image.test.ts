@@ -19,6 +19,11 @@ import { describe, expect, it } from "vitest";
  *
  * So this is the cheap half of that gate: not "does the image build", which cannot be asked here, but
  * "does it still know about every package", which is the one way it has actually gone wrong.
+ *
+ * `infra/docker/Dockerfile` is checked too, and for the same reason — its own comment says "adding a
+ * package anywhere under `packages/` means adding a line here" and nothing was enforcing it. It
+ * fails more quietly than the desktop image does: `npm ci` treats a workspace whose directory is
+ * absent as one that does not exist, so the image builds, starts, and throws on its first import.
  */
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -32,13 +37,13 @@ function workspaces(): string[] {
     return [...packages, ...plugins].sort();
 }
 
-describe("the desktop build image", () => {
+describe.each(["infra/docker/Dockerfile", "infra/docker/Dockerfile.desktop"])("%s", (path) => {
     it("copies a package.json for every workspace", () => {
-        const dockerfile = readFileSync(`${root}infra/docker/Dockerfile.desktop`, "utf8");
+        const dockerfile = readFileSync(`${root}${path}`, "utf8");
         const copied = new Set(
             [...dockerfile.matchAll(/^COPY (packages\/[\w-]+(?:\/[\w-]+)?)\/package\.json/gm)].map((match) => match[1]!)
         );
         const missing = workspaces().filter((workspace) => !copied.has(workspace));
-        expect(missing, `add a COPY line to infra/docker/Dockerfile.desktop for: ${missing.join(", ")}`).toEqual([]);
+        expect(missing, `add a COPY line to ${path} for: ${missing.join(", ")}`).toEqual([]);
     });
 });

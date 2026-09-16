@@ -1,6 +1,6 @@
 import type { Blob, UploadTicket } from "@note/protocol";
 import { eq, inArray, sql } from "drizzle-orm";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
@@ -734,5 +734,186 @@ describe("the orphan collector", () => {
         expect(await storage.head(BlobStorage.key(kept.sha256))).toBeDefined();
         const references = await db.select().from(blobReferences).where(eq(blobReferences.blobId, kept.id));
         expect(references).toHaveLength(1);
+    });
+});
+
+/**
+ * Compaction (ADR 0176).
+ *
+ * The whole of the risk here is **silence**: a blob served without being decompressed is a corrupt
+ * download rather than an error, and `size` drifting to mean the object rather than the file would be
+ * a quota that charges the wrong number with nothing on screen to say so. So these read the bytes
+ * back through the route a browser uses rather than asserting on the row and calling it proved.
+ */
+describe("compaction", () => {
+    /** Prose, so it actually compresses; long enough to clear the sweep's floor. */
+    const compressible = (marker: string) => new TextEncoder().encode(`${marker} `.repeat(4000));
+
+    it("stores a compressible file smaller and serves it back byte for byte", async () => {
+        const bytes = compressible(`compact-${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+
+        const before = await blobRow(blob.id);
+        expect(before?.encoding).toBe("identity");
+
+        expect(await app.server.blobService.compact()).toBeGreaterThanOrEqual(1);
+
+        const after = await blobRow(blob.id);
+        expect(after?.encoding).toBe("zstd");
+        // `size` is the file and never moves — the quota, the storage page and the download all
+        // speak about it. `stored_size` is the object, and is the one that got smaller.
+        expect(after?.size).toBe(bytes.byteLength);
+        expect(after!.storedSize!).toBeLessThan(bytes.byteLength / 2);
+        expect(after?.storageKey).not.toBe(before?.storageKey);
+        expect(after?.supersededKey).toBe(before?.storageKey);
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        expect(Buffer.from(served.rawPayload).equals(Buffer.from(bytes))).toBe(true);
+        expect(served.headers["content-length"]).toBe(String(bytes.byteLength));
+    });
+
+    it("answers a byte range out of a compressed object", async () => {
+        const bytes = compressible(`ranged-${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        expect((await blobRow(blob.id))?.encoding).toBe("zstd");
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: { ...auth(owner.token), range: "bytes=100-199" }
+        });
+        expect(served.statusCode).toBe(206);
+        expect(served.headers["content-range"]).toBe(`bytes 100-199/${bytes.byteLength}`);
+        expect(Buffer.from(served.rawPayload).equals(Buffer.from(bytes.subarray(100, 200)))).toBe(true);
+
+        // A range this cannot interpret becomes the whole body rather than a guess at what was meant.
+        const multi = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: { ...auth(owner.token), range: "bytes=0-9,20-29" }
+        });
+        expect(multi.statusCode).toBe(200);
+        expect(multi.rawPayload.byteLength).toBe(bytes.byteLength);
+    });
+
+    it("leaves an already-compressed type alone and does not look at it twice", async () => {
+        // A PNG header on bytes that would compress beautifully. The policy does not read them.
+        const bytes = new Uint8Array([
+            ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+            ...compressible(`png-${prefix}`)
+        ]);
+        const blob = await upload(owner.token, folderA, bytes, "image/png");
+        await app.server.jobs.idle();
+
+        await app.server.blobService.compact();
+        const after = await blobRow(blob.id);
+        expect(after?.encoding).toBe("identity");
+        expect(after?.storedSize).toBeNull();
+        // Stamped anyway: "tried and it was not worth it" has to be distinguishable from "not tried",
+        // or every sweep for the rest of this instance's life reads this object again to find out.
+        expect(after?.compactedAt).not.toBeNull();
+    });
+
+    it("refuses a form that does not win by enough", async () => {
+        // Random bytes under a type nothing denylists: the attempt is made, loses, and the file is
+        // stored as it arrived rather than nine bytes larger.
+        const bytes = randomBytes(64 * 1024);
+        const blob = await upload(owner.token, folderA, bytes, "application/octet-stream");
+        await app.server.jobs.idle();
+
+        await app.server.blobService.compact();
+        const after = await blobRow(blob.id);
+        expect(after?.encoding).toBe("identity");
+        expect(after?.compactedAt).not.toBeNull();
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: auth(owner.token)
+        });
+        expect(Buffer.from(served.rawPayload).equals(bytes)).toBe(true);
+    });
+
+    it("still deduplicates a re-upload of a file it has since compacted", async () => {
+        // The path that would break first and most quietly: `matchesStoredObject` compares the
+        // incoming bytes against the stored object, and a compacted object is not the file.
+        const bytes = compressible(`dedup-${prefix}`);
+        const first = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        expect((await blobRow(first.id))?.encoding).toBe("zstd");
+
+        const second = await upload(owner.token, folderB, bytes, "text/plain");
+        expect(second.id).toBe(first.id);
+        const references = await db.select().from(blobReferences).where(eq(blobReferences.blobId, first.id));
+        expect(references.map((row) => row.containerId).sort()).toEqual([folderA, folderB].sort());
+    });
+
+    it("extracts text out of a compacted PDF", async () => {
+        // Extraction reads the object too, and a PDF handed to pdfjs as a zstd frame parses as
+        // nothing at all — a file that quietly stops being findable rather than an error.
+        const bytes = tinyPdf(`Compacted ${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "application/pdf");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+
+        // Extraction already ran, over the uncompressed object. Ask for it again over the new one.
+        await db.update(blobs).set({ extractionStatus: "pending", extractedText: null }).where(eq(blobs.id, blob.id));
+        await app.server.jobs.enqueue("extract", { blobId: blob.id }, { key: blob.id });
+        await app.server.jobs.idle();
+
+        expect(await app.server.blobService.text(blob.id)).toContain(`Compacted ${prefix}`);
+    });
+
+    it("keeps the object it replaced until the grace period is up, then collects it", async () => {
+        const bytes = compressible(`debris-${prefix}`);
+        const blob = await upload(owner.token, folderB, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+
+        const row = await blobRow(blob.id);
+        expect(row?.supersededKey).toBe(BlobStorage.key(blob.sha256));
+        // Still there, on purpose: a request that read the row a moment before the repoint is still
+        // holding the old key.
+        expect(await app.server.blobStorage.head(row!.supersededKey!)).toBeDefined();
+
+        await app.server.blobService.collectOrphans();
+        expect(await app.server.blobStorage.head(row!.supersededKey!)).toBeDefined();
+
+        await backdate(blob.id);
+        await app.server.blobService.collectOrphans();
+        expect(await app.server.blobStorage.head(BlobStorage.key(blob.sha256))).toBeUndefined();
+        expect((await blobRow(blob.id))?.supersededKey).toBeNull();
+
+        // And the file is still readable, which is the whole point of doing it in two steps.
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(Buffer.from(served.rawPayload).equals(Buffer.from(bytes))).toBe(true);
+    });
+
+    it("compresses what the platform itself writes, at the moment it writes it", async () => {
+        // `store` is holding the whole file already, so it does not wait for a sweep: there is no
+        // length to discover and nothing to buffer.
+        const bytes = compressible(`rendered-${prefix}`);
+        const blob = await app.server.blobService.store(bytes, "text/plain", {
+            containerId: folderB,
+            role: "render",
+            uploadedBy: owner.id
+        });
+        const row = await blobRow(blob.id);
+        expect(row?.encoding).toBe("zstd");
+        expect(row?.compactedAt).not.toBeNull();
+        expect(blob.size).toBe(bytes.byteLength);
     });
 });

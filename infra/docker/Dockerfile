@@ -38,6 +38,7 @@ WORKDIR /app
 # `packages/` means adding a line here.
 COPY package.json package-lock.json ./
 COPY packages/client/package.json                 packages/client/
+COPY packages/compression/package.json            packages/compression/
 COPY packages/container-model/package.json        packages/container-model/
 COPY packages/desktop/package.json                packages/desktop/
 COPY packages/editor-document/package.json        packages/editor-document/
@@ -230,6 +231,8 @@ COPY --from=build /app/packages/editor-model/package.json    packages/editor-mod
 COPY --from=build /app/packages/editor-model/dist            packages/editor-model/dist/
 COPY --from=build /app/packages/search-sql/package.json      packages/search-sql/
 COPY --from=build /app/packages/search-sql/dist              packages/search-sql/dist/
+COPY --from=build /app/packages/compression/package.json     packages/compression/
+COPY --from=build /app/packages/compression/dist             packages/compression/dist/
 COPY --from=build /app/packages/server/package.json          packages/server/
 COPY --from=build /app/packages/server/dist                  packages/server/dist/
 

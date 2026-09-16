@@ -9,6 +9,9 @@
             "path": "packages/search-sql"
         },
         {
+            "path": "packages/compression"
+        },
+        {
             "path": "packages/container-model"
         },
         {

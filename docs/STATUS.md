@@ -14908,6 +14908,25 @@ did not create as considered and puts the stamps back in `afterAll` — the same
 beside it, and the first attempt at it used a temporary table, which belongs to one connection out of
 a pool and so restored nothing.
 
+**The flag has a procedure behind it, not just a default.** A switch somebody has to remember to
+flip is a poor answer to a silent-corruption hazard, so `npm run compact:blobs` does the whole
+instance to completion with a dry run first, and `docs/runbooks/enable-blob-compression.md` is the
+order to do it in — deploy with the flag off, scale to zero, run the pass as a Job built from the
+Deployment's own pod template, set `blob_compaction_enabled = true`, come back up. There is a
+no-downtime path too, safe for the same reason: once `kubectl rollout status` returns, no pod of the
+previous version exists. The flag is now a tofu variable rather than an env var somebody has to find.
+
+This could not have been a migration: the work is rewriting every object in a bucket that may hold
+tens of gigabytes, SQL cannot reach object storage, and an apply that waited for it would be down for
+as long as the bucket is large. The migration adds the columns; the runbook moves the bytes.
+
+**`--undo` was run for real, and that is the interesting part.** Compacting the development
+instance's 377 blobs saved 1.4 MiB over 195 of them; undoing restored all 195; hashing every stored
+object against the digest its row records then came back **375 matched, 0 did not** (the two absent
+are 1- and 3-byte rows under a `test/` prefix from August whose objects were already gone). Within a
+grace period the undo is only a repoint, because the object compaction replaced is still there — the
+two-step paying for itself a second time.
+
 Open: **not run in a browser, and no desktop installer built** — `verify-package.mjs` is the only
 thing that sees whether `@note/compression` actually ships in the asar, and an undeclared sibling
 import has broken both installers before. The compaction sweep has not been left running against the

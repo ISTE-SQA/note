@@ -597,6 +597,32 @@ variable "max_upload_bytes" {
   default     = 268435456 # 256 MiB, the server's own default
 }
 
+variable "blob_compaction_enabled" {
+  description = <<-EOT
+    BLOB_COMPACTION_ENABLED — whether this instance stores a file compressed when that is at least
+    1% smaller (ADR 0176), both the background sweep and the platform's own writes.
+
+    **Off by default, and the reason is a rolling deploy.** A server built before ADR 0176 reads
+    `storage_key` and has never heard of the `encoding` column, so handed a compacted row it answers
+    a zstd frame as though it were the PDF — a corrupt download with a 200 on it. A deploy runs both
+    versions at once, and `server_replicas = 1` does not avoid it: the new pod starts before the old
+    one is retired, and a new pod that never passes its readiness probe leaves the old one serving
+    every request while the new one's sweep works through the bucket.
+
+    So the release that introduces this leaves it off, reads the column everywhere, and writes
+    nothing compressed. Turn it on in a second apply, once every replica is running that release.
+    `docs/runbooks/enable-blob-compression.md` is the procedure, including the one-shot Job that
+    compresses what the instance already holds — which the background sweep would otherwise work
+    through at 200 blobs every five minutes.
+
+    Turning it off again stops new compaction and undoes none: a compacted row is still served from
+    its compressed object, because the read path does not consult this at all. Going back to a
+    release that predates the column needs the CLI's `--undo`, not this.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "trash_retention_days" {
   description = <<-EOT
     TRASH_RETENTION_DAYS — how long a deleted container stays in the trash before the sweep deletes

@@ -36,6 +36,7 @@
         "seed:admin": "npm run -w @note/server seed:admin",
         "seed:sharing": "npm run -w @note/server seed:sharing --",
         "plugins:sync": "npm run -w @note/server plugins:sync",
+        "compact:blobs": "npm run -w @note/server compact-blobs --",
         "plugin:token": "npm run -w @note/server plugin:token --",
         "set:password": "npm run -w @note/server set:password --",
         "db:reset": "npm run -w @note/server db:reset --",

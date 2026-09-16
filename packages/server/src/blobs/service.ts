@@ -927,6 +927,80 @@ export class BlobService {
         return written.bytes.byteLength;
     }
 
+    /**
+     * Puts compacted blobs back the way they arrived (ADR 0176). Returns how many it restored.
+     *
+     * The stated way out. ADR 0176 says reversing this is a script rather than a migration because
+     * the key is derivable from the digest; this is that script, so that the claim is something the
+     * repository can run rather than something it asserts. It is what an operator reaches for when a
+     * release has to go back to a version that cannot read `encoding` — after which every object is
+     * once again exactly the bytes that were uploaded, under the key those bytes hash to.
+     *
+     * Two ways to restore one, and the cheap one is usual: **the object compaction replaced is still
+     * in the bucket** until the collector's grace period is up, so within a day of compacting this is
+     * a repoint and nothing more. After that the file is decompressed and written back.
+     *
+     * Either way the compressed object is left for {@link collectSuperseded} rather than deleted
+     * here, for the reason it was left the first time round: a reader that read the row a moment ago
+     * is holding the key this has just stopped using.
+     */
+    async uncompact(): Promise<number> {
+        let restored = 0;
+        for (;;) {
+            const batch = await this.db
+                .select()
+                .from(blobs)
+                .where(sql`${blobs.encoding} <> 'identity'`)
+                .limit(compactionBatchSize);
+            if (batch.length === 0) {
+                return restored;
+            }
+            for (const row of batch) {
+                try {
+                    await this.uncompactOne(row);
+                    restored += 1;
+                } catch (error) {
+                    this.log.error({ err: error, blobId: row.id }, "could not restore a compacted blob");
+                    // Stamped so the loop above cannot meet it for ever; the row keeps its bytes.
+                    await this.db
+                        .update(blobs)
+                        .set({ encoding: "identity", compactedAt: new Date() })
+                        .where(eq(blobs.id, row.id));
+                }
+            }
+        }
+    }
+
+    /** One blob's worth of {@link uncompact}. */
+    private async uncompactOne(row: BlobRow): Promise<void> {
+        const canonical = BlobStorage.key(row.sha256);
+        const intact = row.supersededKey ? await this.storage.head(row.supersededKey) : undefined;
+
+        if (!intact) {
+            // The original is gone — collected once its grace period was up. The file is still
+            // recoverable because the compressed object *is* the file, and the key it belongs under
+            // is a pure function of the digest that has been verified all along.
+            const plain = Buffer.from(await this.readAll(row));
+            await this.storage.put(canonical, plain, row.contentType);
+        }
+
+        await this.db
+            .update(blobs)
+            .set({
+                storageKey: intact ? row.supersededKey! : canonical,
+                encoding: "identity",
+                storedSize: null,
+                // The compressed object becomes the debris, and goes the same way the original did.
+                supersededKey: row.storageKey,
+                // Left stamped: this was considered, and the point of restoring it is that it should
+                // stay restored rather than be compacted again by the next sweep.
+                compactedAt: new Date(),
+                updatedAt: new Date()
+            })
+            .where(eq(blobs.id, row.id));
+        this.log.debug({ blobId: row.id, reused: Boolean(intact) }, "restored a compacted blob");
+    }
+
     /** The §5 text projection of a blob's bytes, for the search index. Empty until extraction runs. */
     async text(blobId: string): Promise<string> {
         const row = await this.byId(blobId);

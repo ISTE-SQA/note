@@ -147,10 +147,31 @@ already stored.
 Turning it off again stops new compaction and undoes none: a compacted row is still served from its
 compressed object, because the read path does not consult the flag at all.
 
+**A flag somebody has to remember is a poor answer on its own, so it is not the whole one.**
+`npm run compact:blobs` (`packages/server/src/cli/compact-blobs.ts`) is the other half: a run an
+operator starts deliberately, which reports what it would do, then does the whole instance to
+completion rather than a batch at a time. `docs/runbooks/enable-blob-compression.md` is the procedure
+around it, written to be followed by an agent — deploy with the flag off, scale the server to zero,
+run the pass as a Job built from the Deployment's own pod template, set the flag, come back up. There
+is also a path without downtime, safe for the same reason and shorter: once `kubectl rollout status`
+reports the rollout complete, no pod of the previous version exists.
+
+It ignores the flag on purpose. The flag governs what an instance does on its own while it is
+serving; the CLI is a person at a terminal, and typing the command is the consent the flag stands in
+for. It is interruptible and re-runnable — `compacted_at` means a second run reconsiders nothing.
+
+This could not have been a migration. The work is reading and rewriting every object in a bucket that
+may hold tens of gigabytes; SQL cannot touch object storage, and a deployment that waited for it would
+be down for as long as the bucket is large. A migration adds the columns; the runbook moves the bytes.
+
+**Reversing it is a script, and the script is `--undo`.** `BlobService.uncompact` restores every
+compacted blob to the bytes that were uploaded, under the key those bytes hash to — which is what a
+server that predates `encoding` goes looking for. Usually it is only a repoint, because the object
+compaction replaced is still in the bucket until the collector's grace period is up; after that the
+file is decompressed and written back. Run end to end over the development instance's 377 blobs:
+compact, undo, then hash every object against the digest its row records — 375 matched and 0 did not
+(the other two are 1- and 3-byte rows under a `test/` prefix whose objects were already absent).
+
 **There is no rolling back to the previous installer.** It was never offered through the API, but it
 was on disk. The way back from a bad release is now to build the previous version again and publish
 it — which works, because `publishedAt desc` makes a freshly published older version the latest.
-
-Reversing this means running compaction in reverse — read each compacted object, write the file back
-under its content-addressed key, and set `encoding` to `identity`. The key is derivable from the
-digest, which is what makes that a script rather than a migration.

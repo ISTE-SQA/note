@@ -1000,3 +1000,92 @@ describe("an instance that has not been told to compact", () => {
         await plain.server.blobService.dereference(stored.id, folderB, "unflagged");
     });
 });
+
+/**
+ * The way back (ADR 0176, `docs/runbooks/enable-blob-compression.md`).
+ *
+ * `uncompact` is what an operator runs before returning to a release that cannot read `encoding`, so
+ * "it restored the rows" is not the property that matters — "every object is once again exactly the
+ * bytes that were uploaded, under the key those bytes hash to" is, because that is what the older
+ * code will go looking for. Both restore paths are exercised: the cheap one, where the object
+ * compaction replaced is still in the bucket, and the one after the collector has taken it.
+ */
+describe("undoing compaction", () => {
+    const compressible = (marker: string) => new TextEncoder().encode(`${marker} `.repeat(4000));
+
+    it("puts the file back under the key its digest names, by repoint or by rewrite", async () => {
+        const cheap = compressible(`undo-cheap-${prefix}`);
+        const rewritten = compressible(`undo-rewrite-${prefix}`);
+        const first = await upload(owner.token, folderA, cheap, "text/plain");
+        const second = await upload(owner.token, folderB, rewritten, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        expect((await blobRow(first.id))?.encoding).toBe("zstd");
+        expect((await blobRow(second.id))?.encoding).toBe("zstd");
+
+        // The second loses its original, the way a blob compacted more than a grace period ago has:
+        // its restore has to decompress the file and write it back rather than repoint at it.
+        const orphaned = (await blobRow(second.id))!.supersededKey!;
+        await app.server.blobStorage.delete(orphaned);
+        await db.update(blobs).set({ supersededKey: null }).where(eq(blobs.id, second.id));
+
+        // At least these two: `uncompact` is instance-wide, like the sweep it reverses, so it also
+        // takes whatever the tests above left compacted. The suite's own blobs are the only ones it
+        // can reach — see the stamping in `beforeAll`.
+        expect(await app.server.blobService.uncompact()).toBeGreaterThanOrEqual(2);
+
+        for (const [blob, bytes] of [
+            [first, cheap],
+            [second, rewritten]
+        ] as const) {
+            const row = await blobRow(blob.id);
+            expect(row?.encoding).toBe("identity");
+            expect(row?.storedSize).toBeNull();
+            // The canonical key, which is what a server that has never heard of `encoding` looks for.
+            expect(row?.storageKey).toBe(BlobStorage.key(blob.sha256));
+
+            // And the object under it is the file — hashed, not merely the right length.
+            const stored = await app.server.blobStorage.read(row!.storageKey);
+            const chunks: Buffer[] = [];
+            for await (const chunk of stored.body) {
+                chunks.push(Buffer.from(chunk as Uint8Array));
+            }
+            const plain = Buffer.concat(chunks);
+            expect(createHash("sha256").update(plain).digest("hex")).toBe(blob.sha256);
+            expect(plain.byteLength).toBe(bytes.byteLength);
+        }
+    });
+
+    it("leaves the compressed object for the collector rather than deleting it", async () => {
+        // The same two-step compaction used on the way in, for the same reason: a reader that read
+        // the row a moment ago is holding the key this has just stopped using.
+        const bytes = compressible(`undo-debris-${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        const compacted = (await blobRow(blob.id))!.storageKey;
+
+        await app.server.blobService.uncompact();
+        const row = await blobRow(blob.id);
+        expect(row?.supersededKey).toBe(compacted);
+        expect(await app.server.blobStorage.head(compacted)).toBeDefined();
+
+        await backdate(blob.id);
+        await app.server.blobService.collectOrphans();
+        expect(await app.server.blobStorage.head(compacted)).toBeUndefined();
+        expect((await blobRow(blob.id))?.supersededKey).toBeNull();
+    });
+
+    it("does not re-compact what it has just restored", async () => {
+        // `compacted_at` is left stamped on the way back. Without that, the next sweep would undo the
+        // undo — and on an instance being rolled back that is the sweep racing the rollback.
+        const bytes = compressible(`undo-stays-${prefix}`);
+        const blob = await upload(owner.token, folderB, bytes, "text/plain");
+        await app.server.jobs.idle();
+        await app.server.blobService.compact();
+        await app.server.blobService.uncompact();
+
+        await app.server.blobService.compact();
+        expect((await blobRow(blob.id))?.encoding).toBe("identity");
+    });
+});

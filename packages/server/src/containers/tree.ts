@@ -50,6 +50,8 @@ interface RegionRow {
     parentId: string | null;
     sortKey: string;
     deletedAt: Date | null;
+    /** Whether this is a link to something in the trash — collateral of that delete, like a child. */
+    targetTrashed: boolean;
 }
 
 export interface TreeDeps {
@@ -319,10 +321,17 @@ export class TreeService {
              * still lands, because a restore's subject has a live parent: `ContainerService.restore`
              * re-homes to the root rather than putting anything back inside the trash.
              *
+             * **A link to something in the trash is the same case.** `remove` trashes the links pointing
+             * into what it deletes, and those live anywhere — a draft's link sits in the account's
+             * Drafts folder, whose parent is alive — so each was "restored" a second after the delete
+             * and stayed behind as a link to nothing. A genuine restore of the target brings its links
+             * back in SQL (`ContainerService.restore`), and a link restored on its own would point
+             * into the trash, so there is nothing for the document to say here either.
+             *
              * The delete direction needs no such guard. A flag *is* information, and `markSubtree`
              * applies it downwards exactly as a REST delete does.
              */
-            const parentTrashed = parent?.deletedAt != null;
+            const collateral = parent?.deletedAt != null || row.targetTrashed;
             const shouldBeDeleted = placement.deletedAt !== null;
             if (shouldBeDeleted && row.deletedAt === null) {
                 await this.markSubtree(placement.containerId, new Date(placement.deletedAt!));
@@ -331,7 +340,7 @@ export class TreeService {
                     parentId: placement.parentId,
                     change: "deleted"
                 });
-            } else if (!shouldBeDeleted && row.deletedAt !== null && !parentTrashed) {
+            } else if (!shouldBeDeleted && row.deletedAt !== null && !collateral) {
                 await this.markSubtree(placement.containerId, null);
                 changes.push({
                     containerId: placement.containerId,
@@ -507,24 +516,29 @@ export class TreeService {
             // timestamptz is a `Date` on one path and the string on another. Normalised below rather
             // than trusted, because the difference only shows up in a branch that is rarely taken.
             deleted_at: Date | string | null;
+            target_trashed: boolean;
         }>(sql`
             with recursive region as (
-                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at
+                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at, c.link_target_id
                 from ${containers} c
                 where c.id = ${docId}
                 union all
-                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at
+                select c.id, c.type, c.parent_id, c.sort_key, c.deleted_at, c.link_target_id
                 from ${containers} c
                 join region on c.parent_id = region.id
             )
-            select id, type, parent_id, sort_key, deleted_at from region
+            select region.id, region.type, region.parent_id, region.sort_key, region.deleted_at,
+                coalesce(target.deleted_at is not null, false) as target_trashed
+            from region
+            left join ${containers} target on target.id = region.link_target_id
         `);
         return rows.map((row) => ({
             id: row.id,
             type: row.type,
             parentId: row.parent_id,
             sortKey: row.sort_key,
-            deletedAt: row.deleted_at === null ? null : new Date(row.deleted_at)
+            deletedAt: row.deleted_at === null ? null : new Date(row.deleted_at),
+            targetTrashed: row.target_trashed
         }));
     }
 

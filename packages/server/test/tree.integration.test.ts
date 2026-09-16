@@ -278,6 +278,33 @@ describe("what a delete swept up is not a disagreement", () => {
         expect((await columns(inside)).parentId).toBe(folder);
     });
 
+    it("leaves a link to what was deleted in the trash", async () => {
+        /*
+         * The other kind of collateral. `remove` trashes the links pointing into what it deletes, and
+         * a link usually lives somewhere else entirely — under a parent that is not in the trash, so
+         * the guard above did not cover it. The settle "restored" every one of them about a second
+         * later: a mail draft thrown away left its row in the account's Drafts folder for good, a
+         * link to nothing.
+         */
+        const drafts = await makeDirectory(rootId, "LinkHolder");
+        const target = await makeDirectory(rootId, "LinkTarget");
+        const link = await service.create(owner.id, {
+            type: "link",
+            parentId: drafts,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: target
+        });
+
+        await service.remove(owner.id, target);
+        expect((await columns(link.id)).deletedAt).not.toBeNull();
+
+        await crdt.settleNow(rootId, "tree");
+
+        expect((await columns(link.id)).deletedAt).not.toBeNull();
+    });
+
     it("still believes a peer that takes something out of the trash", async () => {
         // The other half, so the guard above is not simply "never restore anything". A restore's
         // subject has a live parent — `ContainerService.restore` re-homes to the root rather than

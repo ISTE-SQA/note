@@ -2,32 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — cluster6 on `v1.0.9`; blob compression deployed but not turned on; desktop
-1.0.12 bumped, not built.**
+**2026-09-16 (latest) — cluster6 on `v1.0.9` with blob compression on, and desktop 1.0.12 published.**
 
-`v1.0.9` is `4b4f0e4d` (the server image's revision label), so every 2026-09-16 entry below is
+`v1.0.9` is `4b4f0e4d` (the server image revision label), so every 2026-09-16 entry below is
 deployed. The tag and its twelve images already existed. Applied by digest from the Windows box with
 `terraform` (`image_tag = "v1.0.9"` in `terraform.tfvars`): 12 Deployments rolled, the five Jobs ran
-as `*-v1-0-9` and completed, nothing destroyed. `note-migrate-v1-0-9` printed `Migrations applied.`,
-and one server pod is left, on the `v1.0.9` digest. The only config change in the plan was the new
-`BLOB_COMPACTION_ENABLED=false` env entry, which shifts the server's env list by one.
+as `*-v1-0-9` and completed, nothing destroyed, one server pod left on the `v1.0.9` digest.
+`/api/health` through `note.cluster6.internal` answers 200. Whether the migrations columns really
+exist was not checked by reading the database (the session was refused that); the migrate Job printed
+`Migrations applied.`.
 
-**Not verified from outside**: the session was refused production reads after the apply, so
-`/api/health` through the gateway, and whether the migrations' columns really exist (`blob.encoding`,
-`container.source_created_at` — the migrator can print "applied" and apply nothing), are unchecked.
+**Compression is on (ADR 0181).** The rollout went out with `BLOB_COMPACTION_ENABLED=false`. The user
+then ran the runbook dry run and the full pass by hand (Path B — the roll was complete, so no `v1.0.8`
+pod existed). After that, `blob_compaction_enabled = true` went into `terraform.tfvars`; the plan was
+exactly one change (`"false" -> "true"` on `note-server`), applied and rolled out. So the runbook
+`kubectl` half has now been run against a cluster once.
 
-**Compression is off, and turning it on is still to do.** A server from before ADR 0181 reads a
-compressed object as the file, and `v1.0.8` pods ran beside `v1.0.9` during the roll, which is why the
-flag defaults to false. `docs/runbooks/enable-blob-compression.md` is the procedure: dry run, then Path
-B (the roll is complete, so no old pod exists) or Path A, then `blob_compaction_enabled = true` in
-`terraform.tfvars`. None of the `kubectl` half of that runbook has been run against a cluster yet.
+**Desktop win-x64 1.0.12**, because `v1.0.9` changes the main process (sealed local database, bounded
+document cache, compressed local copy, `/api/health` past an offline token). Built in Docker with
+`--server https://note.cluster6.internal`. The dry run picked exactly `Note Setup 1.0.12.exe`; the
+feed says `version: 1.0.12` with `sha512` equal to the build; the installer downloaded through the
+name is byte-identical (130,952,237 bytes). The `releases:write` token was minted for a day and
+revoked (204).
 
-**Desktop 1.0.12**: `desktop: 1.0.12` is committed because `v1.0.9` changes the main process (sealed
-local database, bounded document cache, compressed local copy, `/api/health` past an offline token).
-Not built — Docker Desktop was not running — and not published. The desktop compresses its own copy;
-the server always serves decoded bytes, so the app and the server flag are independent.
+**A trap from PowerShell:** `npm run desktop:build -- --server <url>` loses the `--` there, so npm
+eats `--server` as its own config and the build ends "No server configured". The first 1.0.12 build
+did exactly that and was deleted. Run `node scripts/build-desktop.mjs --server <url>` directly, or
+use Git Bash.
 
-**2026-09-16 (latest) — an app that started offline could never come back, and only `test:offline`
+**2026-09-16 — an app that started offline could never come back, and only `test:offline`
 could see it.**
 
 Found by running `npm run test:offline` after merging the dates work, which is the suite nothing in

@@ -16,10 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * stand-in the class cannot be built against at all. Kept callable rather than inert, because the
  * announcement it carries is what the last test in this file is about.
  */
-const auth = vi.hoisted(() => ({ listeners: new Set<(token: string) => void>() }));
+const auth = vi.hoisted(() => ({ listeners: new Set<(token: string) => void>(), token: "a-token" }));
 vi.mock("@/state/auth", () => ({
     api: {
         validToken: async () => "a-token",
+        get token() {
+            return auth.token;
+        },
         onTokenChanged: (listener: (token: string) => void) => {
             auth.listeners.add(listener);
             return () => auth.listeners.delete(listener);
@@ -230,6 +233,44 @@ describe("a token that changes under an open socket", () => {
         expect(socket.frames().slice(before)).toEqual([
             { channel: "system", type: "reauth", accessToken: "a-fresher-token" }
         ]);
+        connection.close();
+    });
+
+    it("announces a token that changed while the socket was still being welcomed", async () => {
+        /*
+         * The launch this was measured on: the desktop window says hello with the session the machine
+         * remembers (ADR 0175), and the real one lands from the server while the app is still
+         * answering. The announcement above waits for `welcome`, so it said nothing — and nothing
+         * else did either until the real token expired and was refreshed, a quarter of an hour
+         * later, with the app sitting on "reconnecting" the whole time.
+         */
+        const connection = new Connection();
+        await connection.connect();
+        socket.emit("open", {});
+        auth.token = "the-real-token";
+        for (const listener of auth.listeners) {
+            listener("the-real-token");
+        }
+        expect(socket.frames().some((frame) => frame.type === "reauth")).toBe(false);
+
+        socket.deliver({
+            channel: "system",
+            type: "welcome",
+            userId: "01a00000-0000-7000-8000-000000000000",
+            serverTime: new Date().toISOString(),
+            pluginRegistryVersion: 1
+        });
+
+        expect(socket.frames().filter((frame) => frame.type === "reauth")).toEqual([
+            { channel: "system", type: "reauth", accessToken: "the-real-token" }
+        ]);
+        auth.token = "a-token";
+        connection.close();
+    });
+
+    it("says nothing after welcome when the token is the one it said hello with", async () => {
+        const connection = await welcomed();
+        expect(socket.frames().some((frame) => frame.type === "reauth")).toBe(false);
         connection.close();
     });
 

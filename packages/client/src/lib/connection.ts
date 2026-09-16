@@ -204,9 +204,25 @@ export class Connection {
         // lose the announcement for the socket that comes after it.
         api.onTokenChanged((token) => {
             if (this.ready) {
-                this.sendNow({ channel: "system", type: "reauth", accessToken: token });
+                this.announce(token);
             }
         });
+    }
+
+    /**
+     * The token the other end last heard from this socket — in `hello`, or in a `reauth` since.
+     *
+     * Kept because the announcement above waits for `welcome`, and a token can change in between:
+     * the desktop window says hello with the session the machine remembers (ADR 0175) while the real
+     * one is still being fetched, and on a launch the app answers slowly. Nothing said so, the app would
+     * not dial with a placeholder, and it sat on "reconnecting" until the real token expired and was
+     * refreshed a quarter of an hour later. `welcome` compares, and says it then.
+     */
+    private toldToken: string | undefined;
+
+    private announce(token: string): void {
+        this.toldToken = token;
+        this.sendNow({ channel: "system", type: "reauth", accessToken: token });
     }
 
     on(listener: Listener): () => void {
@@ -260,6 +276,7 @@ export class Connection {
         socket.addEventListener("open", () => {
             // The token goes in the first frame, never in the URL: query strings end up in proxy
             // logs and in the browser's history, and a bearer header is not available on upgrade.
+            this.toldToken = token;
             this.sendNow({ channel: "system", type: "hello", accessToken: token, clientId: this.clientId });
         });
 
@@ -463,6 +480,10 @@ export class Connection {
                     this.scope.value = message.scope;
                     this.state.value = "open";
                     this.startHeartbeat();
+                    // A token adopted between `hello` and now; see `toldToken`.
+                    if (api.token && api.token !== this.toldToken) {
+                        this.announce(api.token);
+                    }
                     for (const queued of this.queue.splice(0)) {
                         this.sendNow(queued);
                     }

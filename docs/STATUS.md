@@ -2,7 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-15 (latest), cluster6 on `v1.0.8`, and desktop 1.0.11 published.**
+**2026-09-16 (latest) — a plugin view is drawn from the copy first too (ADR 0173).**
+
+ADR 0172 stopped at the sidebar because a plugin is handed one promise per call. It now takes an
+`onUpdate` on `children`, `content` and `contents`: given one, the shell asks the desktop copy, draws
+it, and calls back with the platform's answer when the two differ. The local origin offers the two
+body routes copy-first as well (`answerBatched`), because a transcript is a level of children and
+then the text of everything on it. Wired in RocketChat (the rail, the conversation, its bodies), the
+agent's chat bodies, the directory view, the platform's own structural listing and the mail folder.
+
+**What stops the loop is `lib/copy-first.ts`**, and it is the part to understand before changing any
+of this: a view's answer to an update is to read again, so a read the *server* has answered is
+remembered for thirty seconds and asked of the server again inside that window — keyed by the level,
+not by the page, or a paging walk falls back into the copy from its second page. `copy-first.test.ts`
+puts the loop back to prove it.
+
+**Not covered:** plugin RPC (which is how a mirror is told to fetch), `/api/chats/:id`, search. And
+the copy is only as fresh as the last catch-up — the window between the two answers is ADR 0172's,
+now over a conversation.
+
+**Not run:** `test:offline` and `test:e2e` for this change (no dev stack up in this session);
+`npm test` for the whole repo (it OOMs — the client, desktop and plugin suites were run in groups).
+
+**2026-09-15, cluster6 on `v1.0.8`, and desktop 1.0.11 published.**
 
 `v1.0.8` is `61ee1d98` (the server image's revision label), which is this checkout's `HEAD` — so every
 2026-09-15 entry below, up to and including ADR 0172, is now deployed. The tag and its twelve images

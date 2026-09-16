@@ -1,6 +1,7 @@
 import { api, currentUser } from "@/state/auth";
 import { ApiRequestError, answeredFromCopy } from "@/lib/api";
 import { connection } from "@/lib/connection";
+import { copyFirst, forgetWhatTheServerAnswered } from "@/lib/copy-first";
 import { describeFailure } from "@/lib/offline";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
@@ -457,6 +458,12 @@ function adoptChildren(parentId: string, items: Container[]): void {
  * A request, with the server's own filter, order and keyset. The rows it returns are cached so that a
  * later lookup by id and the push both find them, but the sidebar's own levels are left alone: a
  * filtered or reordered page is not what a level is.
+ *
+ * **`onUpdate` is what buys the copy** (ADR 0173). Given one, a desktop window answers this out of its
+ * own rows at once and calls back with the server's page when it differs — which is the difference
+ * between a RocketChat rail that draws and one that waits out twelve round trips on a bad connection.
+ * Without one this is the plain request it has always been, because a caller that cannot take a second
+ * answer must not be handed a first one that may be behind.
  */
 export async function listChildrenPage(
     parentId: string,
@@ -466,13 +473,52 @@ export async function listChildrenPage(
         query?: string | undefined;
         sort?: ChildrenSort | undefined;
         dir?: SortDirection | undefined;
+        onUpdate?: ((page: ContainerPage) => void) | undefined;
     } = {}
 ): Promise<ContainerPage> {
-    const page = await api.listChildren(parentId, { ...options, limit: options.limit ?? PAGE });
-    for (const item of page.items) {
-        cache(item);
-    }
-    return page;
+    const { onUpdate, ...ask } = options;
+    const limit = ask.limit ?? PAGE;
+    const keep = (page: ContainerPage): ContainerPage => {
+        for (const item of page.items) {
+            cache(item);
+        }
+        return page;
+    };
+    return copyFirst<ContainerPage>({
+        /*
+         * **The level, and not the page of it.**
+         *
+         * A caller that pages walks with a cursor, and a cursor is the last row of the page before it
+         * — so the copy's second page and the server's second page are different questions whenever
+         * they disagree about the first. Keyed per page, a view that re-read on an update would be
+         * answered from the copy again from page two on, differ again, and re-read again: bounded by
+         * the page count, and one whole re-listing per page of it. Keyed by the level, the server
+         * answering about any page of it is the server answering about the level, so the walk that
+         * follows an update is the server's from its first page.
+         */
+        key: `children:${parentId}:${limit}:${ask.query ?? ""}:${ask.sort ?? ""}:${ask.dir ?? ""}`,
+        ask: async (copyFirstRead) => {
+            const page = await api.listChildren(parentId, { ...ask, limit, copyFirst: copyFirstRead });
+            return { value: keep(page), fromCopy: answeredFromCopy(page) };
+        },
+        onUpdate,
+        same: samePage
+    });
+}
+
+/**
+ * Whether a level's page says what the other one says.
+ *
+ * Ids, order and cursor, plus `updatedAt` — a page whose rows have the same ids in the same order is
+ * still a different page when one of them has been renamed. Anything past that (a colour, a config) is
+ * carried by `updatedAt` too, because the server stamps it on every write.
+ */
+function samePage(left: ContainerPage, right: ContainerPage): boolean {
+    return (
+        left.nextCursor === right.nextCursor &&
+        left.items.length === right.items.length &&
+        left.items.every((item, at) => item.id === right.items[at]?.id && item.updatedAt === right.items[at]?.updatedAt)
+    );
 }
 
 // --- interaction ------------------------------------------------------------------------------------
@@ -1221,6 +1267,7 @@ export function resetContainers(): void {
     outOfReach.clear();
     rootsLoaded.value = false;
     selectedId.value = undefined;
+    forgetWhatTheServerAnswered();
 }
 
 watch(currentUser, (now, before) => {

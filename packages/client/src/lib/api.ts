@@ -709,8 +709,19 @@ export class ApiClient {
      * edit that can only arrive from the mirror.
      */
     async getContent(id: string): Promise<string> {
-        const answer = await this.request<ReadContentResponse>(url("containerContent", { id }));
-        return answer.text;
+        return (await this.readContent(id)).text;
+    }
+
+    /**
+     * The same, saying where it came from — for a caller that will ask the server behind it (ADR 0173).
+     *
+     * Not the {@link answeredFromCopy} mark the container reads use, because this one answers with a
+     * **string**: a primitive cannot be put in a `WeakSet`, and wrapping it to carry the mark would be
+     * the same object this returns with more ceremony.
+     */
+    async readContent(id: string, read: { copyFirst?: boolean } = {}): Promise<{ text: string; fromCopy: boolean }> {
+        const answer = await this.request<ReadContentResponse>(url("containerContent", { id }), read);
+        return { text: answer.text, fromCopy: answeredFromCopy(answer) };
     }
 
     /**
@@ -721,15 +732,27 @@ export class ApiClient {
      * server left out — one this user may not read — is simply missing from the map.
      */
     async getContents(ids: readonly string[]): Promise<Map<string, string>> {
+        return (await this.readContents(ids)).texts;
+    }
+
+    /** The same, saying where it came from — see {@link readContent} for why it is not a mark. */
+    async readContents(
+        ids: readonly string[],
+        read: { copyFirst?: boolean } = {}
+    ): Promise<{ texts: Map<string, string>; fromCopy: boolean }> {
         const texts = new Map<string, string>();
+        // Early only if every page of it was: half an answer from the copy is still an answer the
+        // server has not given.
+        let fromCopy = ids.length > 0;
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
             const ask = { ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") };
-            const answer = await this.request<ReadContentsResponse>(url("containerContents", ask));
+            const answer = await this.request<ReadContentsResponse>(url("containerContents", ask), read);
+            fromCopy &&= answeredFromCopy(answer);
             for (const item of answer.items) {
                 texts.set(item.id, item.text);
             }
         }
-        return texts;
+        return { texts, fromCopy };
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {

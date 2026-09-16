@@ -5,7 +5,14 @@ import { ContainerTree } from "@note/container-model";
 import { LoroDoc } from "loro-crdt";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
-import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
+import {
+    LocalOrigin,
+    copyFirstHeader,
+    fromCopyHeader,
+    launchHeader,
+    offlineHeader,
+    type RunningOrigin
+} from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { OfflineContainers } from "../src/store/containers.js";
@@ -528,5 +535,56 @@ describe("reading many at once with no server", () => {
         const response = await call("GET", `/api/containers/${unknown}/content`);
         expect(response.status).toBe(503);
         expect(await response.json()).toMatchObject({ code: "offline" });
+    });
+
+    /**
+     * The same bodies, with a server that is perfectly reachable (ADR 0173).
+     *
+     * A transcript is a level of children and then the text of everything on it, and the text is the
+     * half that is not rows: it is composed from the content documents this peer holds. Behind a slow
+     * link that was a round trip per screen of messages for words already on this disk. Asked
+     * copy-first, the app answers with them and the shell asks the platform behind it.
+     */
+    describe("asked copy-first while the server is reachable", () => {
+        const early = (path: string): Promise<Response> =>
+            fetch(`http://127.0.0.1:${running.port}${path}`, {
+                headers: { [launchHeader]: running.secret, [copyFirstHeader]: "1" }
+            });
+
+        beforeEach(async () => {
+            const port = await reservePort();
+            await startServer(port);
+            session.setServerUrl(`http://127.0.0.1:${port}`);
+        });
+
+        it("hands over a page of bodies without asking the server", async () => {
+            const response = await early(`/api/containers/contents?ids=${one},${two}`);
+            expect(response.status).toBe(200);
+            expect(response.headers.get(fromCopyHeader)).toBe("1");
+            // Early, not offline: the window must not conclude the server has gone.
+            expect(response.headers.get(offlineHeader)).toBeNull();
+            const { items } = (await response.json()) as { items: { id: string; text: string }[] };
+            expect(new Map(items.map((item) => [item.id, item.text])).get(one)).toBe("the first message");
+            expect(made).toEqual([]);
+        });
+
+        it("hands over one body the same way", async () => {
+            const response = await early(`/api/containers/${one}/content`);
+            expect(response.headers.get(fromCopyHeader)).toBe("1");
+            expect(await response.json()).toEqual({ text: "the first message" });
+            expect(made).toEqual([]);
+        });
+
+        it("goes to the server for the same read without the header — that answer replaces this one", async () => {
+            const response = await call("GET", `/api/containers/contents?ids=${one},${two}`);
+            expect(response.headers.get(fromCopyHeader)).toBeNull();
+            expect(made).toHaveLength(1);
+        });
+
+        it("falls through to the server for a body it does not hold", async () => {
+            const response = await early(`/api/containers/${unknown}/content`);
+            expect(response.headers.get(fromCopyHeader)).toBeNull();
+            expect(made).toHaveLength(1);
+        });
     });
 });

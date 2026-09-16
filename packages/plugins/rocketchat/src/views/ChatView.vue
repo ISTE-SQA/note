@@ -258,7 +258,7 @@ async function loadPeople(): Promise<void> {
         if (isSection.value) {
             parentServer.value = await props.ctx.containers.get(id);
         }
-        const children = await props.ctx.containers.children(id, { limit: 20 });
+        const children = await props.ctx.containers.children(id, { limit: 20, onUpdate: peopleChanged });
         const folder = children.items.find((entry) => entry.type === "rocketchat-people");
         peopleFolder.value = folder?.id ?? "";
         if (!folder) {
@@ -267,7 +267,7 @@ async function loadPeople(): Promise<void> {
         }
         // All of them: a person past the first page had no name and no status beside their face.
         const found = new Map<string, { status: string; name: string }>();
-        for (const person of await everyChild(props.ctx.containers, folder.id)) {
+        for (const person of await everyChild(props.ctx.containers, folder.id, { onUpdate: peopleChanged })) {
             const config = (person.config as Record<string, unknown> | null) ?? {};
             if (typeof config.username === "string" && config.username) {
                 found.set(config.username, {
@@ -319,21 +319,35 @@ function faceOf(row: RoomRow): InstanceType<typeof RoomFace>["$props"] {
     };
 }
 
+/**
+ * The rail again, once, for a burst of reasons to draw it (ADR 0173).
+ *
+ * The walk below is answered out of the desktop copy and then corrected by the server, section by
+ * section — so on a server with three sections a single stale row can call back three times, and the
+ * point of the rail is that it is one list.
+ */
+let railSoon: ReturnType<typeof setTimeout> | undefined;
+function railChanged(): void {
+    clearTimeout(railSoon);
+    railSoon = setTimeout(() => void load(), 250);
+}
+
 async function load(): Promise<void> {
     failure.value = "";
     try {
         const own = props.ctx.container.value;
+        const again = { onUpdate: railChanged };
         // Every page, not the first: a room past it was simply not in the rail, with nothing to say so.
         if (isSection.value) {
-            const rooms = await everyChild(props.ctx.containers, own.id);
+            const rooms = await everyChild(props.ctx.containers, own.id, again);
             groups.value = [{ container: own, rooms: rooms.filter((item) => item.type === "rocketchat-channel") }];
         } else {
-            const children = await everyChild(props.ctx.containers, own.id);
+            const children = await everyChild(props.ctx.containers, own.id, again);
             const sections = children.filter((item) => item.type === "rocketchat-group");
             groups.value = await Promise.all(
                 sections.map(async (container) => ({
                     container,
-                    rooms: (await everyChild(props.ctx.containers, container.id)).filter(
+                    rooms: (await everyChild(props.ctx.containers, container.id, again)).filter(
                         (item) => item.type === "rocketchat-channel"
                     )
                 }))
@@ -498,7 +512,10 @@ onMounted(() => {
             peopleChanged();
         }
     });
-    props.ctx.onDispose(() => clearTimeout(peopleSoon));
+    props.ctx.onDispose(() => {
+        clearTimeout(peopleSoon);
+        clearTimeout(railSoon);
+    });
     props.ctx.onDispose(stop);
 
     // The pane's own width, not the window's: this view is as often half a screen as all of it.

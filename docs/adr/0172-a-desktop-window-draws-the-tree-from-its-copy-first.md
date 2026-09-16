@@ -54,7 +54,9 @@ shell then asks the server and applies that answer.**
 
 - **Plugin listings** (`listChildrenPage`: the pane's directory view, a plugin's `children`, the
   RocketChat room list) still ask the server only. A plugin gets one promise per call and has no way
-  to be handed a second answer; that needs its own change to the plugin API.
+  to be handed a second answer; that needs its own change to the plugin API. —
+  [ADR 0173](0173-a-plugin-view-may-be-drawn-twice.md) makes that change: a caller that can draw
+  twice passes an `onUpdate`, and is then answered the way the tree is.
 - The copy is only as fresh as the main process's catch-up. For the moment between the two answers a
   window can show a row since renamed or deleted, or miss one since made. Pushed rows (ADR 0137) still
   arrive for open levels in between.

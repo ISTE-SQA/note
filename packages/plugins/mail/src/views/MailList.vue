@@ -404,7 +404,11 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         do {
             const page = await props.ctx.containers.children(folderId.value, {
                 limit: pageSize,
-                ...(after ? { after } : {})
+                ...(after ? { after } : {}),
+                // The desktop copy answers this and the platform corrects it behind us (ADR 0173): a
+                // mailbox of two thousand conversations opens at the speed of the disk, and lists
+                // again — quietly, keeping the scroll — if the platform's folder differs.
+                onUpdate: relistSoon
             });
             const described = await Promise.all(page.items.map((child) => describe(child)));
             if (mine !== listing) {
@@ -441,6 +445,20 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         }
     }
 }
+
+/**
+ * Listing the folder again, quietly, once — for a burst of reasons to.
+ *
+ * What the copy-first reads above ask for when the platform disagrees with this machine (ADR 0173).
+ * Quiet, because nobody asked for it: the list is already on screen, and putting "Loading…" in front
+ * of it and jumping to the top would be the visible half of a refresh whose whole point is not to be.
+ */
+let relistPending: ReturnType<typeof setTimeout> | undefined;
+function relistSoon(): void {
+    clearTimeout(relistPending);
+    relistPending = setTimeout(() => void load({ quiet: true }), 200);
+}
+onBeforeUnmount(() => clearTimeout(relistPending));
 
 /**
  * One row, drawn again — for a change that cannot have altered *which* rows there are.

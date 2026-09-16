@@ -38,10 +38,15 @@ const typeLabel = computed(() => describeType(container.value?.type)?.label.toLo
  * A page at a time from the server, with its own filter, order and keyset (ADR 0170). A search is a
  * reload rather than a filter over what happens to be on screen, and a generation guards against a slow
  * answer for "bar" landing on top of the rows for "barn".
+ *
+ * **From the desktop copy first** (ADR 0173): a folder of five hundred rows this machine is holding is
+ * drawn without waiting for the network, and re-read when the server answers differently. Same
+ * `reloadSoon` the socket's new rows use, and for the same reason — where a row belongs in this
+ * listing's order, page and filter is a question only the server's listing can answer.
  */
 const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
     (options) =>
-        listChildrenPage(props.containerId, { limit: 500, ...options }).then((page) => ({
+        listChildrenPage(props.containerId, { limit: 500, ...options, onUpdate: reloadSoon }).then((page) => ({
             items: page.items,
             next: page.nextCursor ?? undefined
         })),
@@ -72,6 +77,11 @@ const { items, absorb, status, query, sort, direction, busy, hasMore, loadMore, 
  */
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
+function reloadSoon(): void {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => void reload(), 50);
+}
+
 const unsubscribe = connection.on((message) => {
     if (message.channel !== "sync" || message.type !== "containers") {
         return;
@@ -80,8 +90,7 @@ const unsubscribe = connection.on((message) => {
     if (unplaced.length === 0) {
         return;
     }
-    clearTimeout(reloadTimer);
-    reloadTimer = setTimeout(() => void reload(), 50);
+    reloadSoon();
 });
 
 onBeforeUnmount(() => {

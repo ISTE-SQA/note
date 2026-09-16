@@ -54,6 +54,21 @@ export interface FoundContainer {
     title: string;
 }
 
+/**
+ * Handed the server's answer to a read the desktop app already answered out of its copy (ADR 0173).
+ *
+ * **The promise is the copy's answer; this is the server's, and it may never come.** A plugin that
+ * passes one is saying it can draw twice: once from what this machine holds, which on a slow
+ * connection is the difference between a room that opens and a room that spins, and again when the
+ * platform has been asked. It fires only when the two differ, at most once per call, and never at all
+ * in a browser or on a machine with no copy — where the first answer was the server's.
+ *
+ * What it must not do is re-read *and ignore what it is given*: the platform stops the obvious loop
+ * (a read the server has just answered is not answered from the copy again for a while) but a view
+ * that throws the second answer away is a view that drew the copy twice.
+ */
+export type CopyFirstUpdate<T> = (value: T) => void;
+
 export interface ContainerApi {
     get(id: string): Promise<Container>;
     /**
@@ -69,7 +84,14 @@ export interface ContainerApi {
      */
     children(
         id: string,
-        options?: { after?: string; limit?: number; query?: string; sort?: ChildrenSort; dir?: SortDirection }
+        options?: {
+            after?: string;
+            limit?: number;
+            query?: string;
+            sort?: ChildrenSort;
+            dir?: SortDirection;
+            onUpdate?: CopyFirstUpdate<ContainerPage>;
+        }
     ): Promise<ContainerPage>;
     /**
      * The markdown a container holds, read once — as opposed to {@link PluginContext.document}, which
@@ -83,7 +105,7 @@ export interface ContainerApi {
      * Empty for a container whose content is not markdown — the platform knows one CRDT layout and
      * says nothing about the others rather than guessing.
      */
-    content(id: string): Promise<string>;
+    content(id: string, options?: { onUpdate?: CopyFirstUpdate<string> }): Promise<string>;
     /**
      * The same, for everything about to be drawn — one request, whatever the count.
      *
@@ -92,7 +114,10 @@ export interface ContainerApi {
      * slow" measured, and it is why anything drawing a *list* of mirrored text should reach for this
      * instead. Ids the caller may not read are missing from the map rather than empty in it.
      */
-    contents(ids: readonly string[]): Promise<Map<string, string>>;
+    contents(
+        ids: readonly string[],
+        options?: { onUpdate?: CopyFirstUpdate<Map<string, string>> }
+    ): Promise<Map<string, string>>;
     /**
      * The **containers** for a list of ids, in one request (ADR 0059).
      *

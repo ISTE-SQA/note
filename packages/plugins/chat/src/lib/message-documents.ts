@@ -37,14 +37,21 @@ export async function loadMessageBodies(containerIds: readonly (string | null | 
         return;
     }
     try {
-        const read = await platform().containers.contents(wanted);
-        for (const [id, text] of read) {
-            bodies.value.set(id, text);
-        }
-        triggerRef(bodies);
+        // The desktop copy answers first and the platform corrects it here (ADR 0173) — applied
+        // rather than re-read, because a body already held is one this function does not ask for
+        // again, so nothing would ever come back for it.
+        const read = await platform().containers.contents(wanted, { onUpdate: (fresh) => record(fresh) });
+        record(read);
     } catch (error) {
         logger.debug("could not read the documents behind a conversation", error);
     }
+}
+
+function record(texts: Map<string, string>): void {
+    for (const [id, text] of texts) {
+        bodies.value.set(id, text);
+    }
+    triggerRef(bodies);
 }
 
 /**

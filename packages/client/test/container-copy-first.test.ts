@@ -3,6 +3,7 @@ import {
     containersById,
     findContainer,
     findContainers,
+    listChildrenPage,
     loadRoots,
     resetContainers,
     toggleExpanded,
@@ -71,6 +72,7 @@ async function fromServer<T>(label: string, answer: () => T): Promise<T> {
 }
 
 const levelIn = (rows: Map<string, Container>, id: string) => [...rows.values()].filter((row) => row.parentId === id);
+const ids = (rows: readonly Container[]) => rows.map((row) => row.id);
 
 vi.mock("@/lib/api", async (importOriginal) => ({
     ...(await importOriginal<typeof ApiModule>()),
@@ -219,6 +221,42 @@ describe("a desktop window's tree, copy first", () => {
         expect(containersById.has("revoked")).toBe(true);
         await release();
         expect(containersById.has("revoked")).toBe(false);
+    });
+
+    /**
+     * The listing every plugin and the pane are handed (ADR 0173). Unlike the sidebar's own levels,
+     * this one cannot apply the server's answer itself — the caller holds the page — so the second
+     * answer is handed over through `onUpdate`, and only to a caller that asked for it.
+     */
+    it("draws a plugin's listing from the copy and hands over the server's page behind it", async () => {
+        const pages: string[][] = [];
+        const release = holdTheServer();
+
+        // A page is the server's own order, kept as it came — these are the fake's rows, not sorted.
+        const page = await listChildrenPage("home", { limit: 500, onUpdate: (fresh) => pages.push(ids(fresh.items)) });
+        expect(ids(page.items)).toEqual(["projects", "old"]);
+        expect(pages).toEqual([]);
+
+        await release();
+        expect(pages).toEqual([["projects", "fresh"]]);
+    });
+
+    it("asks the server only, once, for a listing whose caller cannot take a second answer", async () => {
+        const page = await listChildrenPage("home", { limit: 500 });
+
+        expect(ids(page.items)).toEqual(["projects", "fresh"]);
+        expect(requests).toEqual(["children:home"]);
+    });
+
+    it("reads the server, not the copy, when a listing is asked for again after an update", async () => {
+        await listChildrenPage("home", { limit: 500, onUpdate: () => {} });
+        await settle();
+        requests.length = 0;
+
+        // What a view does with an update is read again; a second answer out of the copy here would
+        // differ again, update again, and never settle.
+        await listChildrenPage("home", { limit: 500, onUpdate: () => {} });
+        expect(requests).toEqual(["children:home"]);
     });
 
     it("waits for the server's whole answer when the copy knows only some of a batch", async () => {

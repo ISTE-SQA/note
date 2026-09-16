@@ -14,6 +14,7 @@ import {
     uploadBlob
 } from "@/lib/blobs";
 import { connection } from "@/lib/connection";
+import { copyFirst } from "@/lib/copy-first";
 import type { ClientMessage } from "@note/protocol";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
@@ -600,8 +601,39 @@ const containerApi: ContainerApi = {
      * rows a page carries are cached, so a later lookup by id finds them.
      */
     children: (id, options) => listChildrenPage(id, options ?? {}),
-    content: (id) => api.getContent(id),
-    contents: (ids) => api.getContents(ids),
+    /**
+     * **The copy first, then the server, when the caller says it can take both** (ADR 0173).
+     *
+     * A transcript is a level of children and then the bodies of everything on it, and on a desktop
+     * app this machine holds all of it. Reading it over the network anyway is what "opening a chat
+     * takes ages" measures on a slow connection — so a view that passes `onUpdate` is drawn from the
+     * disk and corrected behind itself, and one that does not is asked over the wire as before.
+     *
+     * The comparison is the whole text rather than a timestamp: there is no change event for a
+     * service writing content (which is how a mirrored message gets its body), so the only thing that
+     * can say whether the copy's version is the current one is the version itself.
+     */
+    content: (id, options) =>
+        copyFirst<string>({
+            key: `content:${id}`,
+            ask: async (fromTheCopy) => {
+                const answer = await api.readContent(id, { copyFirst: fromTheCopy });
+                return { value: answer.text, fromCopy: answer.fromCopy };
+            },
+            onUpdate: options?.onUpdate,
+            same: (copy, server) => copy === server
+        }),
+    contents: (ids, options) =>
+        copyFirst<Map<string, string>>({
+            key: `contents:${[...ids].join(",")}`,
+            ask: async (fromTheCopy) => {
+                const answer = await api.readContents(ids, { copyFirst: fromTheCopy });
+                return { value: answer.texts, fromCopy: answer.fromCopy };
+            },
+            onUpdate: options?.onUpdate,
+            same: (copy, server) =>
+                copy.size === server.size && [...copy].every(([id, text]) => server.get(id) === text)
+        }),
     /**
      * The same store first, then **one** batch for whatever is left.
      *

@@ -244,7 +244,10 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
         return;
     }
     try {
-        const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
+        // Drawn from this machine's copy where there is one, and read again when the server disagrees
+        // (ADR 0173) — the faces and the panel beside a conversation, not the conversation.
+        const partsAgain = { onUpdate: () => void loadServerParts(owner) };
+        const sections = await props.ctx.containers.children(owner.id, { limit: 20, ...partsAgain });
         const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
         const groups = sections.items.filter((entry) => entry.type === "rocketchat-group");
         const isDiscussion = Boolean(info.value?.parentRoomId);
@@ -258,7 +261,9 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
 
         // Every page of each, not the first: a room past it had no discussions and no way up, and a
         // person past it had no status dot and no card.
-        const pages = await Promise.all(wanted.map((section) => everyChild(props.ctx.containers, section.id)));
+        const pages = await Promise.all(
+            wanted.map((section) => everyChild(props.ctx.containers, section.id, partsAgain))
+        );
         siblings.value = pages.flat().filter((entry) => entry.type === "rocketchat-channel");
 
         if (!folder) {
@@ -266,7 +271,7 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
             return;
         }
         const found = new Map<string, { containerId: string; status: string }>();
-        for (const person of await everyChild(props.ctx.containers, folder.id)) {
+        for (const person of await everyChild(props.ctx.containers, folder.id, partsAgain)) {
             const config = (person.config as Record<string, unknown> | null) ?? {};
             const username = typeof config.username === "string" ? config.username : "";
             if (username) {
@@ -825,7 +830,19 @@ async function readMessages(): Promise<Stored[]> {
     const rows: Stored[] = [];
     let after: string | undefined;
     for (let page = 0; page < 12; page += 1) {
-        const answer = await props.ctx.containers.children(roomId.value, { limit: 200, after });
+        /*
+         * **This machine's own copy first, where there is one** (ADR 0173).
+         *
+         * A transcript is up to twelve of these one after another, and on a slow connection that is
+         * twelve round trips before a single message is on screen — for messages this app is holding
+         * on disk. So the copy answers, the room draws, and the platform is asked behind it; a page
+         * the server says differently about comes back through `reloadSoon`, which re-reads the room.
+         */
+        const answer = await props.ctx.containers.children(roomId.value, {
+            limit: 200,
+            after,
+            onUpdate: reloadSoon
+        });
         for (const child of answer.items) {
             if (child.type === "rocketchat-message") {
                 rows.push({ container: child, info: readMessage(child) });
@@ -854,7 +871,24 @@ async function loadBodies(rows: Stored[]): Promise<void> {
     if (wanted.length > 0) {
         let texts: Map<string, string> | undefined;
         try {
-            texts = await props.ctx.containers.contents(wanted.map((row) => row.id));
+            texts = await props.ctx.containers.contents(
+                wanted.map((row) => row.id),
+                {
+                    /*
+                     * **Applied, not re-read** (ADR 0173). The copy's bodies go up at once and the
+                     * server's replace them here — and it has to be here, because a body already
+                     * recorded is one {@link wantedBodies} does not ask for again, so a reload would
+                     * keep whatever the copy said. A service writing content announces nothing
+                     * (there is no change event for it), which is exactly why the text this machine
+                     * holds can be behind while the row that carries it is not.
+                     */
+                    onUpdate: (fresh) => {
+                        if (roomId.value === asking) {
+                            bodies.value = recordBodies(wanted, bodies.value, fresh, Date.now());
+                        }
+                    }
+                }
+            );
         } catch (error) {
             // Nothing recorded: a read that failed says nothing about what the messages hold, and
             // recording it as empty was a page of blank messages that were never asked about again.
@@ -955,6 +989,23 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
         loading.value = false;
     }
 }
+
+/**
+ * Reading the room again, once, for a burst of reasons to.
+ *
+ * Coalesced, because a page of history arrives as forty separate creations in the space of a second
+ * and each one of them is a change on this room. Forty reloads of the same conversation is work
+ * nobody sees the result of, and while they were in flight the view spent the second re-reading
+ * containers rather than drawing them. The copy-first reads above call this too (ADR 0173): a
+ * transcript is several pages, and the server can disagree about each of them.
+ */
+let reloadPending: ReturnType<typeof setTimeout> | undefined;
+function reloadSoon(): void {
+    clearTimeout(reloadPending);
+    reloadPending = setTimeout(() => void load({ keepShown: true }), 300);
+}
+
+onBeforeUnmount(() => clearTimeout(reloadPending));
 
 /**
  * The server this room is under, for the faces and for our own handle.
@@ -1390,15 +1441,7 @@ watch(roomId, () => {
 onMounted(() => {
     void opened();
 
-    /**
-     * Reloading when the mirror writes something.
-     *
-     * Coalesced, because a page of history arrives as forty separate creations in the space of a
-     * second and each one of them is a change on this room. Forty reloads of the same conversation
-     * is work nobody sees the result of, and while they were in flight the view spent the second
-     * re-reading containers rather than drawing them.
-     */
-    let pending: ReturnType<typeof setTimeout> | undefined;
+    // Reloading when the mirror writes something — coalesced by `reloadSoon`, which says why.
     const stop = props.ctx.containers.onChanged((event) => {
         // The **server** container as well as the room: it is where the mirror writes the editing
         // policy, and an open conversation that never re-read it went on offering Edit for hours
@@ -1411,13 +1454,9 @@ onMounted(() => {
         ) {
             return;
         }
-        clearTimeout(pending);
-        pending = setTimeout(() => void load({ keepShown: true }), 300);
+        reloadSoon();
     });
-    props.ctx.onDispose(() => {
-        clearTimeout(pending);
-        stop();
-    });
+    props.ctx.onDispose(stop);
 });
 
 /* --- what may be done to a message ------------------------------------------------------------- */

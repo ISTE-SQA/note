@@ -32,7 +32,9 @@ const props = defineProps<{ ctx: ContainerContext }>();
 const windowed = computed(() => props.ctx.mode === "full");
 
 const { items, status, query, sort, direction, busy, hasMore, loadMore, reload, dispose } = usePagedChildren(
-    (options) => loadChildPage(props.ctx, options),
+    // `scheduleReload` is what a change nudge does, and the copy-first read behind this asks for the
+    // same thing when the platform's listing turns out to differ from this machine's (ADR 0173).
+    (options) => loadChildPage(props.ctx, { ...options, onUpdate: scheduleReload }),
     {
         onError: (error) => props.ctx.log.warn("could not list the directory's children", { error: String(error) }),
         resolveLinks: (ids) => props.ctx.containers.many(ids)

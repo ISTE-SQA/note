@@ -143,16 +143,27 @@ const storableBytes = 64 * 1024 * 1024;
 export const offlineHeader = "x-note-offline";
 
 /**
- * A tree read the window will draw from the copy at once and then ask the server again (ADR 0172).
- * Sent by the shell on roots, children, by-id and batch; a server ignores it.
+ * A read the window will draw from the copy at once and then ask the server again (ADR 0172, 0173).
+ * Sent by the shell on roots, children, by-id, batch and the two body reads; a server ignores it.
  */
 export const copyFirstHeader = "x-note-copy-first";
 
 /** On an answer given out of the copy ahead of the server — not offline, just early. */
 export const fromCopyHeader = "x-note-from-copy";
 
-/** The reads {@link copyFirstHeader} may be answered for: what the sidebar and a lookup ask. */
-const copyFirstRoutes = new Set<RouteName>(["container", "containerRoots", "containerChildren", "containerBatch"]);
+/**
+ * The reads {@link copyFirstHeader} may be answered for: what the sidebar and a lookup ask (ADR
+ * 0172), plus the two a plugin view drawing a list of mirrored text asks (ADR 0173) — a RocketChat
+ * transcript is a level of children and then the bodies of everything on it.
+ */
+const copyFirstRoutes = new Set<RouteName>([
+    "container",
+    "containerRoots",
+    "containerChildren",
+    "containerBatch",
+    "containerContent",
+    "containerContents"
+]);
 
 /**
  * The policy a file's bytes carry, whoever is answering for them (M2, the 2026-09-08 protocol
@@ -598,17 +609,23 @@ export class LocalOrigin {
         }
 
         /*
-         * **The copy first, while connected, when the window asks for it** (ADR 0172).
+         * **The copy first, while connected, when the window asks for it** (ADR 0172, 0173).
          *
          * On a slow connection a folder that waits for the server is a folder that does not open, on a
-         * machine holding every row in it. The shell asks for its tree reads this way, draws what comes
+         * machine holding every row in it. The shell asks for these reads this way, draws what comes
          * back, and asks again without the header; that second answer is the server's and replaces
          * this one. Anything the copy cannot say in full falls through to the ordinary forward.
+         *
+         * Both halves of the copy are offered, in the order they are offline: rows first, and then the
+         * two body reads, which are composed from this peer's own content documents rather than held
+         * as rows (`answerBatched`). A transcript needs the second as much as the first — a page of
+         * messages this machine holds, whose text it also holds, and both of them behind the network.
          */
         if (
             request.headers[copyFirstHeader] === "1" &&
             copyFirstRoutes.has(match("GET", url.pathname) as RouteName) &&
-            (await this.answerFromModel(request, url, response, true))
+            ((await this.answerFromModel(request, url, response, true)) ||
+                this.answerBatched(request, url, response, true))
         ) {
             return;
         }
@@ -1063,8 +1080,14 @@ export class LocalOrigin {
      * investigation could see which requests failed and not which of the two halves of the copy had
      * satisfied the rest.
      */
-    private answeredJson(response: ServerResponse, route: RouteName | undefined, ahead: boolean, body: unknown): true {
-        this.options.log.debug({ route, ahead }, "answered from the model");
+    private answeredJson(
+        response: ServerResponse,
+        route: RouteName | undefined,
+        ahead: boolean,
+        body: unknown,
+        from = "the model"
+    ): true {
+        this.options.log.debug({ route, ahead }, `answered from ${from}`);
         if (ahead) {
             // Early rather than offline: the window must not conclude the server has gone.
             response.writeHead(200, { "content-type": "application/json", [fromCopyHeader]: "1" });
@@ -1087,7 +1110,7 @@ export class LocalOrigin {
      * Returns whether it answered, so the caller falls through to the honest 503 when there is no
      * `containers` — an installation with no local copy — or the route is something else.
      */
-    private answerBatched(request: IncomingMessage, url: URL, response: ServerResponse): boolean {
+    private answerBatched(request: IncomingMessage, url: URL, response: ServerResponse, ahead = false): boolean {
         const containers = this.options.containers;
         if (!containers || (request.method ?? "GET") !== "GET") {
             return false;
@@ -1108,11 +1131,10 @@ export class LocalOrigin {
                 return false;
             }
             this.options.log.debug(
-                { path: url.pathname, asked: ids.length, found: answer.items.length },
+                { path: url.pathname, asked: ids.length, found: answer.items.length, ahead },
                 "composed a batched read"
             );
-            this.answerJson(response, 200, answer);
-            return true;
+            return this.answeredJson(response, route, ahead, answer, "this machine's own rows");
         }
         if (route === "containerContent") {
             // `/api/containers/:id/content` — `match` answers with the route's name, not its
@@ -1122,8 +1144,7 @@ export class LocalOrigin {
             if (text === undefined) {
                 return false;
             }
-            this.answerJson(response, 200, { text });
-            return true;
+            return this.answeredJson(response, route, ahead, { text }, "this machine's own rows");
         }
         return false;
     }

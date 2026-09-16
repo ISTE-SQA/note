@@ -50,6 +50,34 @@ describe("a copy-first read", () => {
         expect(answeredFromCopy(batch)).toBe(true);
     });
 
+    /**
+     * The body reads a transcript is drawn from (ADR 0173). They answer with a string and a map of
+     * them, which cannot carry the mark the container reads use, so they say where they came from
+     * instead — and a page of bodies is early only if every page of it was.
+     */
+    it("says whether a body came from the copy", async () => {
+        const api = new ApiClient();
+        const id = "01a00000-0000-7000-8000-000000000001";
+
+        const overTheWire = await api.readContent(id, { copyFirst: true });
+        expect(sent[0]?.["x-note-copy-first"]).toBe("1");
+        expect(overTheWire.fromCopy).toBe(false);
+
+        answerHeaders = { "x-note-from-copy": "1" };
+        expect((await api.readContent(id, { copyFirst: true })).fromCopy).toBe(true);
+        expect((await api.readContents([id], { copyFirst: true })).fromCopy).toBe(true);
+        // Asked for nothing, answered by nobody: not an answer from the copy.
+        expect((await api.readContents([])).fromCopy).toBe(false);
+    });
+
+    it("does not send the header for a body read nobody asked to have early", async () => {
+        const api = new ApiClient();
+        await api.getContent("01a00000-0000-7000-8000-000000000001");
+        await api.getContents(["01a00000-0000-7000-8000-000000000001"]);
+
+        expect(sent.map((headers) => headers["x-note-copy-first"])).toEqual([undefined, undefined]);
+    });
+
     it("does not take an early answer for the server having gone", async () => {
         const api = new ApiClient();
         answerHeaders = { "x-note-from-copy": "1" };

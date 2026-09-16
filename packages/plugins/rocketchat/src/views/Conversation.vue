@@ -1953,125 +1953,134 @@ defineExpose({
 
         <div class="flex min-h-0 flex-1">
             <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                <!-- The reader's own input is listened for on the whole scroll area, scrollbar
+                <!-- The transcript and what floats over it, in a box of their own.
+                     The jump-to-the-present button is positioned against *this* rather than against
+                     the pane, and it has to be: anchored to the pane it sits over the composer, and a
+                     later sibling paints above an earlier one — so the button was visible, hoverable
+                     and unclickable, with the composer's "Write a message…" swallowing the press. -->
+                <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                    <!-- The reader's own input is listened for on the whole scroll area, scrollbar
                      included, because it — and not the scroll event — is what gives up the pin. -->
-                <ScrollArea
-                    class="min-h-0 flex-1"
-                    data-slot="chat-log"
-                    @scroll.capture="onScroll"
-                    @wheel.capture.passive="noteReader"
-                    @touchmove.capture.passive="noteReader"
-                    @keydown.capture="noteReader"
-                    @pointerdown.capture="noteReader"
-                >
-                    <!-- One element around everything in the scroller, so that its height can be
+                    <ScrollArea
+                        class="min-h-0 flex-1"
+                        data-slot="chat-log"
+                        @scroll.capture="onScroll"
+                        @wheel.capture.passive="noteReader"
+                        @touchmove.capture.passive="noteReader"
+                        @keydown.capture="noteReader"
+                        @pointerdown.capture="noteReader"
+                    >
+                        <!-- One element around everything in the scroller, so that its height can be
                          watched: a `ResizeObserver` on the scroller itself would report the pane,
                          which does not change when an embed inside it finishes mounting. -->
-                    <div ref="reel" class="px-4 pt-3 pb-4">
-                        <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                        <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">Loading…</p>
-                        <!-- Said plainly, and before the empty state rather than instead of it: a room
+                        <div ref="reel" class="px-4 pt-3 pb-4">
+                            <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+                            <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground select-none">
+                                Loading…
+                            </p>
+                            <!-- Said plainly, and before the empty state rather than instead of it: a room
                              being read for the first time has nothing on screen for as long as
                              RocketChat takes, and "nothing has been said in here" is a claim about the
                              room rather than about us. The wiki says the same thing in the same words
                              when a page is being fetched, because it is the same moment. -->
-                        <p v-else-if="fetching" class="mt-[0.4rem] px-4 text-muted-foreground">
-                            Fetching this conversation from RocketChat…
-                        </p>
-                        <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
-                            Nothing has been said in here yet.
-                        </p>
+                            <p v-else-if="fetching" class="mt-[0.4rem] px-4 text-muted-foreground">
+                                Fetching this conversation from RocketChat…
+                            </p>
+                            <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
+                                Nothing has been said in here yet.
+                            </p>
 
-                        <!-- The top of what is loaded. Reaching it is the request for the page above,
+                            <!-- The top of what is loaded. Reaching it is the request for the page above,
                          so there is nothing to press for *that*. What there can be something to press
                          for is the other end of it: the top of what was **imported** is not the top of
                          the room, and since ADR 0177 reaching past it is a re-import rather than a
                          page — an explicit act, because it re-reads somebody else's server. Scrolling
                          is not consent to read a company's RocketChat back to 2017. -->
-                        <p
-                            v-else-if="paging"
-                            class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
-                        >
-                            <span class="select-none">Loading earlier messages…</span>
-                        </p>
-                        <p
-                            v-else-if="!hasOlder && reachedStart"
-                            class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
-                        >
-                            <span class="select-none">The beginning of the conversation</span>
-                        </p>
-                        <p
-                            v-else-if="!hasOlder"
-                            class="mt-1 mb-3 flex flex-col items-center gap-1 text-[0.75rem] text-muted-foreground"
-                        >
-                            <span class="select-none">This is as far back as was imported.</span>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                :disabled="importing"
-                                class="h-7 text-[0.75rem]"
-                                @click="importWholeRoom()"
-                            >
-                                {{ importing ? "Importing…" : "Import the whole history" }}
-                            </Button>
-                        </p>
-
-                        <template v-for="entry in transcript" :key="entry.container.id">
                             <p
-                                v-if="entry.day"
-                                class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                                v-else-if="paging"
+                                class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
                             >
-                                <span>{{ entry.day }}</span>
+                                <span class="select-none">Loading earlier messages…</span>
                             </p>
-                            <MessageRow
-                                :ctx="ctx"
-                                :container="entry.container"
-                                :info="entry.info"
-                                :body="bodyOf(entry.container)"
-                                :run="entry.run && !entry.day"
-                                :avatars="avatars"
-                                :people="people"
-                                :server-id="server?.id ?? ''"
-                                :self="self"
-                                :active="entry.container.id === threadOf"
-                                :correcting="entry.container.id === correctingId"
-                                :flash="entry.container.id === landedOn"
-                                :can-edit="canEdit(entry)"
-                                @person="card = $event"
-                                @open-thread="openThread"
-                                @shown="stickToBottom()"
-                                @menu="openMessageMenu(entry, $event, 'room')"
-                                @quote="quote($event, 'room')"
-                                @jump="jumpTo"
-                                @edit="composer?.startCorrection($event.id)"
-                            />
-                        </template>
-                        <!-- Under the transcript and not instead of it: what was read is still worth
-                             reading, and the rest is being asked for again. -->
-                        <p
-                            v-if="bodiesFailed && transcript.length > 0"
-                            class="mt-2 px-4 text-[0.75rem] text-destructive"
-                        >
-                            Some messages could not be read. Trying again…
-                        </p>
-                    </div>
-                </ScrollArea>
+                            <p
+                                v-else-if="!hasOlder && reachedStart"
+                                class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
+                            >
+                                <span class="select-none">The beginning of the conversation</span>
+                            </p>
+                            <p
+                                v-else-if="!hasOlder"
+                                class="mt-1 mb-3 flex flex-col items-center gap-1 text-[0.75rem] text-muted-foreground"
+                            >
+                                <span class="select-none">This is as far back as was imported.</span>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    :disabled="importing"
+                                    class="h-7 text-[0.75rem]"
+                                    @click="importWholeRoom()"
+                                >
+                                    {{ importing ? "Importing…" : "Import the whole history" }}
+                                </Button>
+                            </p>
 
-                <!-- The way back to the present (ADR 0178).
+                            <template v-for="entry in transcript" :key="entry.container.id">
+                                <p
+                                    v-if="entry.day"
+                                    class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                                >
+                                    <span>{{ entry.day }}</span>
+                                </p>
+                                <MessageRow
+                                    :ctx="ctx"
+                                    :container="entry.container"
+                                    :info="entry.info"
+                                    :body="bodyOf(entry.container)"
+                                    :run="entry.run && !entry.day"
+                                    :avatars="avatars"
+                                    :people="people"
+                                    :server-id="server?.id ?? ''"
+                                    :self="self"
+                                    :active="entry.container.id === threadOf"
+                                    :correcting="entry.container.id === correctingId"
+                                    :flash="entry.container.id === landedOn"
+                                    :can-edit="canEdit(entry)"
+                                    @person="card = $event"
+                                    @open-thread="openThread"
+                                    @shown="stickToBottom()"
+                                    @menu="openMessageMenu(entry, $event, 'room')"
+                                    @quote="quote($event, 'room')"
+                                    @jump="jumpTo"
+                                    @edit="composer?.startCorrection($event.id)"
+                                />
+                            </template>
+                            <!-- Under the transcript and not instead of it: what was read is still worth
+                             reading, and the rest is being asked for again. -->
+                            <p
+                                v-if="bodiesFailed && transcript.length > 0"
+                                class="mt-2 px-4 text-[0.75rem] text-destructive"
+                            >
+                                Some messages could not be read. Trying again…
+                            </p>
+                        </div>
+                    </ScrollArea>
+
+                    <!-- The way back to the present (ADR 0178).
                      A bounded window means scrolling down does not always reach the newest message:
                      once rows have been dropped off the bottom there is nothing below to scroll to.
                      So there has to be a way back that is not scrolling, and it has to be visible
                      exactly when the window has left the present — otherwise a transcript that has
                      quietly stopped following the room still looks like one that is. -->
-                <div v-if="hasNewer" class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        class="pointer-events-auto h-7 gap-1 rounded-full shadow-md"
-                        @click="toPresent()"
-                    >
-                        Jump to the present
-                    </Button>
+                    <div v-if="hasNewer" class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            class="pointer-events-auto h-7 gap-1 rounded-full shadow-md"
+                            @click="toPresent()"
+                        >
+                            Jump to the present
+                        </Button>
+                    </div>
                 </div>
 
                 <Composer

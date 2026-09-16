@@ -1565,6 +1565,71 @@ test.describe("the document editor", () => {
         await expect(content(page).locator("> .cm-line").filter({ hasText: "OnpageDragme" })).toHaveCount(0);
     });
 
+    /**
+     * A markdown link to a container is drawn as the badge it names (ADR 0177).
+     *
+     * `[Trip plan](/c/019ff…)` reaches a page by every road that does not go through the editor's own
+     * gestures — a URL pasted out of the address bar, a mirrored message whose embed left the building
+     * as a link, and for one day the agent, which ADR 0159 told to write links instead of references.
+     * Drawn as a link, each one reads as "some underlined text that goes somewhere", which is what was
+     * reported on 2026-09-16 and is what this asserts is no longer true.
+     *
+     * The reveal is the half no unit test can reach: `lineIsActive` requires the view to be focused,
+     * which is view state jsdom does not have. `packages/editor-document/test/container-link-widget`
+     * has the rest.
+     */
+    test("draws a link to a container as a badge, and gives the source back to edit", async ({ page }) => {
+        const stamp = Date.now();
+        const target = `Link target ${stamp}`;
+        const admin = await adminApi();
+        const targetId = await createContainer(admin, await testsRootId(admin), "directory", target);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await createDocument(page, `Links ${stamp}`);
+
+        // Inserted rather than typed: the editor closes `[` and `(` as they are typed. The blank line
+        // matters — a paragraph reveals *whole* (`editor/active.ts`), so a second line in this one
+        // would keep the link's source on screen wherever the caret went.
+        await focusEditor(page);
+        await page.keyboard.insertText(`Everything is filed under [${target}](/c/${targetId}) today.`);
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+        await page.keyboard.insertText("A second paragraph, so the caret leaves the link's own.");
+
+        const badge = shown(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(badge).toContainText(target);
+        // No underline left behind, and no card: a badge mounts nothing.
+        await expect(shown(page).locator(".cm-note-link")).toHaveCount(0);
+        await expect(shown(page).locator(".cm-note-embed-block")).toHaveCount(0);
+
+        // The source comes back when the caret enters the badge's paragraph — beside the badge, not
+        // on it, because a click on a badge opens the container it names.
+        await content(page)
+            .locator("> .cm-line")
+            .first()
+            .click({ position: { x: 5, y: 5 } });
+        await expect(content(page).locator("> .cm-line").first()).toContainText(`(/c/${targetId})`, {
+            timeout: 10_000
+        });
+    });
+
+    /** A link to anywhere else is still a link — the rule above is about this instance's `/c/` only. */
+    test("leaves a link that is not to a container alone", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Outside ${Date.now()}`);
+
+        await focusEditor(page);
+        await page.keyboard.insertText("Read [the guide](https://example.com/guide) first.");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Enter");
+        await page.keyboard.insertText("After.");
+
+        await expect(shown(page).locator(".cm-note-link").first()).toBeVisible({ timeout: 15_000 });
+        await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
+    });
+
     /** `/reference` searches from inside the menu and leaves a badge, not a card (§7.1). */
     test("references another container from the slash menu", async ({ page }) => {
         const stamp = Date.now();

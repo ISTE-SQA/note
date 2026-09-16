@@ -211,3 +211,4 @@ Nothing outstanding.
 | [0174](0174-the-window-opens-on-the-shell-this-machine-has.md)                 | The window opens on what this machine has                                                                | accepted   |
 | [0175](0175-the-window-is-let-in-on-the-session-this-machine-remembers.md)     | The window is let in on the session this machine remembers                                               | accepted   |
 | [0176](0176-a-document-makes-references-again.md)                              | A document makes references again                                                                        | accepted   |
+| [0177](0177-a-link-to-a-container-is-drawn-as-a-badge.md)                      | A link to a container is drawn as a badge, in the editor too                                             | accepted   |

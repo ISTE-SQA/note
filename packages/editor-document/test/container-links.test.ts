@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { containerIdOfLink } from "../src/render/nodes";
+import { containerIdOfLink } from "../src/container-link";
 import { describe, expect, it } from "vitest";
 
 /**

@@ -1,3 +1,4 @@
+import { containerIdOfLink } from "../container-link.js";
 import { focusChanged, lineIsActive } from "./active.js";
 import {
     BulletWidget,
@@ -541,6 +542,10 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
         return;
     }
 
+    if (name === "Link" && containerLink(node, state, out, options)) {
+        return false;
+    }
+
     const inlineClass = INLINE_CLASSES[name];
     if (inlineClass) {
         out.style(Decoration.mark({ class: inlineClass }).range(node.from, node.to));
@@ -687,6 +692,54 @@ function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
     if (close && close.number !== open.number && !lineIsActive(state, close.from)) {
         out.solid(hiddenMark.range(close.from, close.to));
     }
+}
+
+/**
+ * A markdown link to a container in this instance, drawn as the **badge** it names (ADR 0177).
+ *
+ * `[Trip plan](/c/019ff…)` is a reference written in markdown's spelling rather than the product's.
+ * It reaches a page by every road that does not go through the editor's own gestures: a `/c/` URL
+ * pasted out of the address bar, a mirrored message whose embed left the building as a link (ADR
+ * 0025), a mail quoting one back, and — for one day, until ADR 0176 — the agent, which ADR 0159 told
+ * to write links instead of references into documents. Drawn as a link, every one of those reads as
+ * "some underlined text that goes somewhere", which is what was reported on 2026-09-16: *"I have
+ * links (underlined text) that go to some container in the system, I do not want that, I want these
+ * badges instead."*
+ *
+ * `render/nodes.ts` has drawn them as badges since the day it learnt about `/c/`, so the two
+ * renderers disagreed: the same page was a badge when read and an underline when edited.
+ *
+ * **Always a reference, never a block card**, which is the one place this deliberately differs from
+ * the rendered view. There, a link alone in a paragraph becomes a full embed. Here it must not: a
+ * page holding a lone link to *itself* would mount itself for ever, and unlike `!embed[…]` — which
+ * `canEmbed` is asked about before it is ever written — a link can be typed, pasted, or arrive in a
+ * mirrored message with nobody to ask. A badge mounts nothing and may point anywhere, which is
+ * exactly why §7.1 gives the reference that licence.
+ *
+ * **The source comes back on the line being edited**, like a picture's and an emoji's and unlike an
+ * embed's. A link has a label somebody wrote and may want to change; `!embed[…]{mode=link}` is a uuid
+ * nobody types. That is the same rule this file applies everywhere else, and it is why the link is
+ * still editable at all.
+ */
+function containerLink(node: SyntaxNodeRef, state: EditorState, out: Sink, options: LivePreviewOptions): boolean {
+    if (lineIsActive(state, node.from)) {
+        return false;
+    }
+    const url = node.node.getChild("URL");
+    if (!url) {
+        return false;
+    }
+    const containerId = containerIdOfLink(state.doc.sliceString(url.from, url.to));
+    if (!containerId) {
+        return false;
+    }
+    out.solid(
+        Decoration.replace({ widget: new EmbedWidget({ containerId, mode: "link" }, options.embed, false) }).range(
+            node.from,
+            node.to
+        )
+    );
+    return true;
 }
 
 function inlineEmbed(node: SyntaxNodeRef, state: EditorState, out: Sink, options: LivePreviewOptions): boolean {

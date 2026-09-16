@@ -1,6 +1,9 @@
 # ADR 0176 — A document makes references again
 
-- Status: accepted
+- Status: accepted; the Context below is **corrected by
+  [ADR 0177](0177-a-link-to-a-container-is-drawn-as-a-badge.md)** — this ADR says nothing was recorded
+  about what did not work, and the report was in fact restated the same day and was the opposite of
+  what ADR 0159 implemented. The decision here stands; its reasoning was luckier than it was right.
 - Date: 2026-09-16
 - Supersedes: [ADR 0159](0159-the-agent-edits-a-document-as-markdown.md) §4 (a document has no
   references). The rest of ADR 0159 — `read_document`, `edit_document`, edits as splices — stands

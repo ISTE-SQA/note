@@ -2,7 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — a document makes references again (ADR 0176).**
+**2026-09-16 (latest) — a link to a container is a badge in the editor too (ADR 0177).**
+
+**ADR 0159 was written against an inverted reading of the report.** Restated on 2026-09-16: _"I have
+links (underlined text) that go to some container in the system. I do not want that. I want these
+badges instead."_ The complaint was never that the badge was broken — it was that links were being
+drawn where a badge belonged. ADR 0159 read it as "the badge does not work", removed the badge, and
+drew stored references as links too, which produced more of the thing being complained about. ADR 0176
+undid that; this is the other half.
+
+- **`live-preview.ts` replaces a `Link` to this instance's `/c/<id>` with the reference widget** — the
+  same `EmbedWidget` an `!embed[…]{mode=link}` gets. `render/nodes.ts` has done this since it learnt
+  about `/c/`, so the two renderers had disagreed: badge when read, underline when edited.
+- **Always a reference, never a block card**, which is where the editor deliberately differs from the
+  rendered view. A page holding a lone link to itself would mount itself for ever, and a link — unlike
+  `!embed[…]` — can be typed or pasted with nobody to ask `canEmbed`.
+- **The source comes back on the line being edited**, like a picture's, unlike an embed's: a link has
+  a label somebody wrote.
+- `containerIdOfLink` is now `src/container-link.ts`, importing nothing, because the editor's hot path
+  must not pull Vue in through `render/nodes.ts`.
+- **No document is rewritten.** The pages the agent filled with `[title](/c/<id>)` during ADR 0159's
+  day need no migration — they simply draw as badges now.
+
+**Reported, not fixed: a bare URL is invisible in the editor.** `HIDDEN_MARKS` hides `URL` nodes, and
+a GFM-linkified bare URL is a link whose whole visible content is the URL, so
+`Bare https://example.com/x here.` renders as `Bare  here.` Measured on `b4ad7309d` before this
+change, for container and external URLs alike — a general live-preview defect, and fixing it means
+deciding what a bare URL should render as.
+
+Run: `tsc -b`, the new `container-link-widget` unit tests (5), the editor/document/agent suites, and
+6 document e2e specs including the two new ones. Verified on screen before and after: the same
+sentence drawn as underlined text with a raw uuid, then as a badge with its folder icon and title.
+
+**2026-09-16 — a document makes references again (ADR 0176).**
 
 ADR 0159 removed the reference from a document on 2026-09-15, on a report that the badge did not work
 there and a request to remove it. A day later the same person asked for the gesture back. **Nothing

@@ -2,6 +2,7 @@ import { askForImagePreview, type PreviewImage } from "../preview.js";
 import type { EmbedRenderer } from "../editor/widgets.js";
 import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
+import { containerIdOfLink } from "../container-link.js";
 import { toAst, type Block, type Inline } from "@note/editor-model";
 import { h, type VNode } from "vue";
 
@@ -41,39 +42,16 @@ interface RenderContext extends RenderOptions {
 }
 
 /**
- * A link **to a container in this instance** — `https://…/c/019ff…` — is that container, not a URL.
- *
- * It exists because of the round trip. An embed is `!embed[id]{mode}` in the source, and that syntax
- * cannot leave the building: a message sent to RocketChat or to somebody's Outlook carries a *link*
- * beside the exported file (ADR 0025), because a link is the one form every other system understands.
- * So the copy that comes back through the mirror has a URL where the embed was, and a product that
- * renders it as a URL has forgotten what it sent — a calendar invitation arrives as a blue `/c/019ff…`
- * under an attachment, when the reader is looking at their own event.
+ * A link to a container is that container (`../container-link.ts`), and what it is drawn *as* depends
+ * on where it stands.
  *
  * **A link alone in a paragraph is an embed; a link in a sentence is a reference.** That is the same
  * distinction `isBlockLevelEmbed` draws for the real syntax, and the same one a person means: a line
  * that is only a pointer is *about* the thing, and a word in a sentence points at it.
  *
- * Only this origin, and only what looks like a container id. Somebody else's `/c/` is somebody else's
- * page.
+ * The **editor** draws every container link as a reference, block position included — see
+ * `editor/live-preview.ts`, which says why.
  */
-const containerLink = /^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-
-export function containerIdOfLink(href: string): string | undefined {
-    if (typeof window === "undefined") {
-        return undefined;
-    }
-    try {
-        const url = new URL(href, window.location.origin);
-        if (url.origin !== window.location.origin) {
-            return undefined;
-        }
-        return containerLink.exec(url.pathname)?.[1];
-    } catch {
-        return undefined;
-    }
-}
-
 /** A paragraph whose whole content is one link to a container: the block form. */
 function loneContainerLink(block: Block): { containerId: string; href: string; label: string } | undefined {
     if (block.kind !== "paragraph") {

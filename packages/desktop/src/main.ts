@@ -158,6 +158,8 @@ let copyAccount: { id: string; email: string } | undefined;
 let restoring: RestoreProgress | undefined;
 /** Set by the first `will-quit`, so the teardown below runs once rather than once per pass. */
 let shuttingDown = false;
+/** Whether a window asked for during that teardown has already arranged a fresh start. */
+let relaunching = false;
 /**
  * Whether an installer is waiting for this process to go (ADR 0104).
  *
@@ -783,7 +785,7 @@ const cascadeOffset = 32;
  * write their place down as they move, so the last one moved is where the next launch opens.
  */
 function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
-    if (!running || !session) {
+    if (comeBackAfterQuit() || !running || !session) {
         return undefined;
     }
     // Captured, because the callback below outlives this narrowing: `session` is a module-level
@@ -848,6 +850,24 @@ function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
         }
     });
     return window;
+}
+
+/**
+ * Asked for a window while quitting: once the teardown has begun there is no origin to load it from
+ * and no copy behind it, so a window opened now is a blank page on a process about to exit. Whoever
+ * asked — a second launch, the tray, a toast — gets the app back instead, started fresh once this
+ * one is gone.
+ */
+function comeBackAfterQuit(): boolean {
+    if (!shuttingDown) {
+        return false;
+    }
+    if (!relaunching) {
+        relaunching = true;
+        log.info("asked for a window while quitting; starting again once this one has exited");
+        app.relaunch();
+    }
+    return true;
 }
 
 /** A place beside `from`, at its size, and not maximised. See {@link openWindow}. */
@@ -926,6 +946,9 @@ function broadcast(channel: string, ...args: unknown[]): void {
  * any platform. With no window at all there is nothing to bring forward, so one is opened.
  */
 function reveal(): void {
+    if (comeBackAfterQuit()) {
+        return;
+    }
     const window = primaryWindow();
     if (!window) {
         openWindow();
@@ -1611,8 +1634,8 @@ app.on("activate", () => {
  */
 app.on("will-quit", (event) => {
     if (shuttingDown) {
-        // The second pass, from the `app.quit()` below. Everything here has already run once and
-        // several of these throw if they are asked twice.
+        // A second quit while the first is still closing the copy (the tray again, the operating
+        // system). Everything here has already run once and several of these throw if asked twice.
         return;
     }
     shuttingDown = true;
@@ -1632,11 +1655,42 @@ app.on("will-quit", (event) => {
      */
     const closing = closeCopy();
     if (!closing || installing) {
+        log.info({ installing }, "quitting");
         return;
     }
     event.preventDefault();
-    const deadline = new Promise((resolve) => setTimeout(resolve, 5_000).unref?.());
-    void Promise.race([closing, deadline]).finally(() => app.quit());
+    log.info("quitting; closing the local copy first");
+    /*
+     * And then `app.exit`, not `app.quit` a second time. A quit can be refused — by anything in the
+     * process with an opinion, on either of its events — and a refused quit *here* is the worst state
+     * this app has: every window gone, the origin stopped and the copy closed, and a process that goes
+     * on running. Task Manager shows it; launching the app again finds it (the single-instance lock is
+     * still held) and opens a window on an origin that is no longer listening, which is a blank page.
+     * It was reported exactly so: "three Note processes remain, I have to quit again", and "a fully
+     * blank screen when I open it again". Nothing is left to ask by this point, so nothing is asked.
+     * `exit` still emits `quit`, which is what installs a downloaded update (ADR 0104).
+     *
+     * The deadline is not `unref`'d, for the same reason: it is the one thing that must still fire
+     * when everything else in the process has stopped.
+     */
+    const started = Date.now();
+    let exited = false;
+    const exit = (outcome: string): void => {
+        if (exited) {
+            return;
+        }
+        exited = true;
+        log.info({ ms: Date.now() - started }, outcome);
+        app.exit(0);
+    };
+    closing.then(
+        () => exit("closed the local copy; exiting"),
+        (error: unknown) => {
+            log.warn({ err: error }, "the local copy did not close cleanly");
+            exit("exiting");
+        }
+    );
+    setTimeout(() => exit("the local copy took too long to close; exiting without it"), 5_000);
 });
 
 /**

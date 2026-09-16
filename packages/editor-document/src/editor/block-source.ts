@@ -1,6 +1,5 @@
 import { blockDrag } from "./block-drag.js";
 import { blockRuleOnCards } from "./block-rule.js";
-import { randomUUID } from "@note/ui/lib/ids";
 import type { ContainerContext } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
@@ -122,7 +121,7 @@ export function blockSource(ctx: ContainerContext, options: BlockSourceOptions =
                     // The id names *this gesture*, so the editor letting the block go can recognise
                     // its own drag long after `dragend` — see `dragId` in the protocol, and
                     // `blockMoveSource` in `containers.ts`, which is the half that reads it.
-                    block: { documentId, from: block.from, to: block.to, dragId: randomUUID() }
+                    block: { documentId, from: block.from, to: block.to, dragId: crypto.randomUUID() }
                 };
                 if (event.dataTransfer) {
                     // `all` for the same reason every other source says it: the *target* picks the

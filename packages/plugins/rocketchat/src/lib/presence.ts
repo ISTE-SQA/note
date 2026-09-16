@@ -1,5 +1,4 @@
 import type { PluginContext } from "@note/plugin-api";
-import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * Telling RocketChat whether the person is here (§7.7).
@@ -25,7 +24,7 @@ const LOOK_AGAIN_MS = 10 * 60_000;
 
 export function startPresence(ctx: PluginContext): () => void {
     // One id per window, for as long as the window lives: the service keeps the last word from each.
-    const client = randomUUID();
+    const client = crypto.randomUUID();
     let lastInput = Date.now();
     let active = false;
     let servers: string[] = [];

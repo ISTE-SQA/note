@@ -13,7 +13,6 @@ import type {
     ChatTranscript
 } from "@note/protocol";
 import { computed, nextTick, ref, shallowRef, triggerRef, watch, type ComputedRef, type Ref } from "vue";
-import { randomUUID } from "@note/ui/lib/ids";
 
 let channel: PlatformChannel | undefined;
 
@@ -502,8 +501,8 @@ function createChatSession(chatId: string): ChatSession {
             context = options.context;
         }
 
-        const userNodeId = randomUUID();
-        const agentNodeId = randomUUID();
+        const userNodeId = crypto.randomUUID();
+        const agentNodeId = crypto.randomUUID();
 
         // Rendered before the server has heard about it. The `accepted` event replaces this node with
         // the stored one a moment later; until then the person sees what they just typed, which is the
@@ -557,7 +556,7 @@ function createChatSession(chatId: string): ChatSession {
         if (next) {
             context = next;
         }
-        const id = randomUUID();
+        const id = crypto.randomUUID();
         steering.value = [...steering.value, { id, text: body }];
         socket().send({
             type: "agentSteer",

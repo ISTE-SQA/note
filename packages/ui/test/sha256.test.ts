@@ -1,39 +1,42 @@
-import { createHash, webcrypto } from "node:crypto";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { sha256Bytes } from "../src/lib/sha256.js";
+import { sha256Hex } from "../src/lib/sha256.js";
 
-const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
-
-describe("sha256Bytes", () => {
-    it("matches the published vectors", () => {
-        expect(hex(sha256Bytes(new Uint8Array()))).toBe(
+/**
+ * What is left to test once the hand-written digest is gone: that the wrapper hands WebCrypto the
+ * right bytes and formats what comes back the way a content address is written.
+ *
+ * The digest itself is the platform's now, so the vectors are here to catch a wrapper that hashes a
+ * view's whole buffer instead of the view, which is the one way this can be wrong and still return
+ * sixty-four hex characters.
+ */
+describe("sha256Hex", () => {
+    it("matches the published vectors", async () => {
+        await expect(sha256Hex(new Uint8Array())).resolves.toBe(
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-        expect(hex(sha256Bytes(new TextEncoder().encode("abc")))).toBe(
+        await expect(sha256Hex(new TextEncoder().encode("abc"))).resolves.toBe(
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     });
 
-    /**
-     * The lengths either side of a block boundary are where a padding mistake lives: 55 is the last
-     * that fits its length word in the same block, 56 is the first that needs another one, and 64
-     * is a whole block of message followed by a whole block of padding.
-     */
-    it("agrees with node's implementation across the block boundaries", () => {
-        for (const length of [0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 127, 128, 1000]) {
-            const input = new Uint8Array(length);
-            webcrypto.getRandomValues(input);
-            expect(hex(sha256Bytes(input)), `length ${length}`).toBe(createHash("sha256").update(input).digest("hex"));
-        }
+    it("hashes the view it was given, not the buffer behind it", async () => {
+        const buffer = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+        const middle = buffer.subarray(2, 5);
+
+        await expect(sha256Hex(middle)).resolves.toBe(
+            createHash("sha256")
+                .update(Buffer.from([3, 4, 5]))
+                .digest("hex")
+        );
     });
 
-    it("agrees with WebCrypto, which is what a secure context would have used", async () => {
-        for (let i = 0; i < 32; i++) {
-            const input = new Uint8Array(Math.floor(Math.random() * 300));
-            webcrypto.getRandomValues(input);
-            const native = new Uint8Array(await webcrypto.subtle.digest("SHA-256", input));
-            expect(hex(sha256Bytes(input))).toBe(hex(native));
-        }
+    it("takes an ArrayBuffer as well as a view", async () => {
+        const bytes = new TextEncoder().encode("a paper");
+
+        await expect(sha256Hex(bytes.buffer as ArrayBuffer)).resolves.toBe(
+            createHash("sha256").update(Buffer.from(bytes)).digest("hex")
+        );
     });
 });

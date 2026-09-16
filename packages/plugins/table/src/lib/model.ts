@@ -94,21 +94,14 @@ export function cellKey(rowId: string, columnId: string): string {
 /**
  * Eight hex characters, for a column or a row.
  *
- * Written out here rather than taken from `@note/ui/lib/ids`, which is where the rest of the plugin
- * gets an identifier. **This file runs in the service as well as in the browser** — `service/main.ts`
- * imports `clearGrid` and `fillFromCells` from it — and the service image carries `@note/protocol`,
- * `@note/editor-model` and the two SDK packages and nothing else. Reaching into `@note/ui` from here
- * therefore builds and tests perfectly in the workspace and leaves an image whose service cannot
+ * `crypto` and nothing imported, because **this file runs in the service as well as in the browser**
+ * — `service/main.ts` imports `clearGrid` and `fillFromCells` from it — and the service image carries
+ * `@note/protocol`, `@note/editor-model` and the two SDK packages and nothing else. A helper reached
+ * for from here builds and tests perfectly in the workspace and leaves an image whose service cannot
  * start, which is the one failure nothing in this repository would have noticed.
- *
- * `crypto.getRandomValues` rather than `crypto.randomUUID` for the reason `@note/ui/lib/ids` gives at
- * length: `randomUUID` is secure-context only, so it is missing on an origin that is neither HTTPS
- * nor localhost. Four bytes is exactly what the first eight characters of a v4 UUID carried.
  */
 function newId(): string {
-    const bytes = new Uint8Array(4);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return crypto.randomUUID().slice(0, 8);
 }
 
 function columnList(doc: LoroDoc): LoroMovableList {

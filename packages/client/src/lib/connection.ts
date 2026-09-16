@@ -10,7 +10,6 @@ import {
     type SocketWriteOp
 } from "@note/protocol";
 import { ref, type Ref } from "vue";
-import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * The client half of the single multiplexed socket (D16). JSON frames are the control plane and reach
@@ -129,7 +128,7 @@ export class SocketUnavailable extends Error {
 
 export class Connection {
     readonly state: Ref<ConnectionState> = ref("idle");
-    readonly clientId = randomUUID();
+    readonly clientId = crypto.randomUUID();
 
     private socket: WebSocket | undefined;
     private attempt = 0;
@@ -370,7 +369,7 @@ export class Connection {
             return Promise.reject(new DOMException("Aborted", "AbortError"));
         }
 
-        const id = randomUUID();
+        const id = crypto.randomUUID();
         return new Promise<SocketAnswer>((resolve, reject) => {
             const settle = (finish: () => void) => {
                 const entry = this.pending.get(id);

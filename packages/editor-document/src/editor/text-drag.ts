@@ -3,7 +3,6 @@ import { ViewPlugin, type EditorView, type PluginValue, type ViewUpdate } from "
 import { isContainerDrag } from "./containers.js";
 import { blockEmbedLine } from "./embed-select.js";
 import { dropPointAt, hideDropCaret, showDropCaret } from "./drop-caret.js";
-import { randomUUID } from "@note/ui/lib/ids";
 
 /**
  * **Dragging text from one editor to another moves it**, and lands it where the pointer is.
@@ -138,7 +137,7 @@ class TextDragPlugin implements PluginValue {
         if (range.empty || !event.dataTransfer || view.state.readOnly || isContainerDrag(event)) {
             return false;
         }
-        const id = randomUUID();
+        const id = crypto.randomUUID();
         event.dataTransfer.setData(TEXT_DRAG_TYPE, id);
         this.carried = { id, from: range.from, to: range.to };
         return false;

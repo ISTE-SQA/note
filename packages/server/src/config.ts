@@ -61,20 +61,28 @@ const configSchema = z
             .min(60)
             .default(24 * 3600),
         /**
-         * Whether the compaction sweep runs (ADR 0176).
+         * Whether this instance **writes** compressed objects (ADR 0176) — the compaction sweep and
+         * the inline compression in `BlobService.store` alike.
          *
-         * On, because object storage is the largest thing a deployment provisions and the sweep is
-         * what makes an instance's existing files cost less. A switch rather than a constant because
-         * it is the one thing in this design that reads and rewrites objects nobody asked about, and
-         * an operator watching a storage incident should be able to stop it without a deploy.
+         * **Off by default, and the reason is a rolling deploy.** A server from before this existed
+         * reads `storage_key` and serves the bytes; it has never heard of `encoding`, so handed a
+         * compacted row it answers a zstd frame as though it were the PDF. During a rollout both
+         * versions are up at once — and if the new pod never passes its readiness probe, the old one
+         * goes on serving every request while the new one's sweep works through the bucket. That is a
+         * corrupt download with a 200 on it, which is the worst shape a bug can have.
          *
-         * Turning it off stops new compaction; it does not undo any. Rows already compacted are
-         * served from their compressed objects exactly as before, because `encoding` is read on every
-         * path whatever this says.
+         * So the release that introduces this is purely additive: it *reads* `encoding` everywhere
+         * and writes nothing compressed. **Turn it on once every replica is running a version that
+         * understands the column**, which for a single-instance deployment is the moment the rollout
+         * finishes. There is no hurry — what it compresses is what is already stored, and that is not
+         * going anywhere.
+         *
+         * Turning it off again stops new compaction and undoes none: a compacted row is still served
+         * from its compressed object, because the read path does not consult this at all.
          */
         BLOB_COMPACTION_ENABLED: z
             .enum(["true", "false"])
-            .default("true")
+            .default("false")
             .transform((value) => value === "true"),
         /**
          * How long a container stays in the trash before the sweep deletes it for good (ADR 0123).

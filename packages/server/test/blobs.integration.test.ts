@@ -181,6 +181,9 @@ beforeAll(async () => {
         DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
         // Nothing listens here, so `BullJobs.connect` falls back to in-process jobs immediately.
         REDIS_URL: "redis://127.0.0.1:6399",
+        // Off by default, because a server of the previous version cannot read a compacted object
+        // and a rollout runs both at once (ADR 0176). This suite is the thing that tests it.
+        BLOB_COMPACTION_ENABLED: "true",
         S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "noteaccess",
         S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "notesecret"
     } as NodeJS.ProcessEnv);
@@ -915,5 +918,53 @@ describe("compaction", () => {
         expect(row?.encoding).toBe("zstd");
         expect(row?.compactedAt).not.toBeNull();
         expect(blob.size).toBe(bytes.byteLength);
+    });
+});
+
+/**
+ * The switch that makes the release introducing compaction safe to roll out (ADR 0176).
+ *
+ * A server from before this existed serves `storage_key` and has never heard of `encoding`, so a
+ * compacted row reaches it as a zstd frame it will answer as though it were the file — a corrupt
+ * download with a 200 on it. During a rollout both versions are up, and a new pod that never passes
+ * its readiness probe leaves the old one serving every request while the new one sweeps. So an
+ * instance with the flag off must write **no** compressed object by any path, which is what this
+ * asserts rather than trusting the two call sites to have remembered.
+ */
+describe("an instance that has not been told to compact", () => {
+    let plain: App;
+    let plainDb: Database;
+    let plainClose: () => Promise<void>;
+
+    beforeAll(async () => {
+        const owned = createDatabase(config);
+        plainDb = owned.db;
+        plainClose = owned.close;
+        plain = await buildApp({ ...config, BLOB_COMPACTION_ENABLED: false }, { db: plainDb });
+    });
+
+    afterAll(async () => {
+        await plain?.close();
+        await plainClose?.();
+    });
+
+    it("writes nothing compressed, by the sweep or by the platform's own writes", async () => {
+        const bytes = new TextEncoder().encode(`unflagged ${prefix} `.repeat(4000));
+
+        // The path that compresses inline when the flag is on.
+        const stored = await plain.server.blobService.store(bytes, "text/plain", {
+            containerId: folderB,
+            role: "unflagged",
+            uploadedBy: owner.id
+        });
+        const row = await blobRow(stored.id);
+        expect(row?.encoding).toBe("identity");
+        expect(row?.storedSize).toBe(bytes.byteLength);
+
+        // And the sweep does nothing at all, however it is reached.
+        expect(await plain.server.blobService.compact()).toBe(0);
+        expect((await blobRow(stored.id))?.encoding).toBe("identity");
+
+        await plain.server.blobService.dereference(stored.id, folderB, "unflagged");
     });
 });

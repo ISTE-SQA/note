@@ -129,10 +129,23 @@ decompression is removed.
 saves single digits; on one with SVG, CSV, logs and text it saves half of that slice. The backup in
 `infra/tofu/backup.tf` mirrors the bucket, so whatever is saved is saved twice.
 
-**Compaction can be turned off** (`BLOB_COMPACTION_ENABLED=false`). It is the one part of this that
-reads and rewrites objects nobody asked about, and an operator watching a storage incident should not
-need a deploy to stop it. Turning it off does not undo any: `encoding` is read on every path whatever
-the flag says.
+**Writing compressed objects is off until an operator says otherwise, and that is the most important
+line in this record.** A server from before this existed reads `storage_key` and serves the bytes; it
+has never heard of `encoding`, so handed a compacted row it answers a zstd frame as though it were the
+PDF — a corrupt download with a 200 on it, which is the worst shape a bug can have. A rolling deploy
+runs both versions at once, and `replicas = 1` does not avoid it: Kubernetes starts the new pod before
+retiring the old one, and a new pod that never passes its readiness probe leaves the old one serving
+every request while the new one's sweep works through the bucket.
+
+So `BLOB_COMPACTION_ENABLED` defaults to **false** and gates every path that writes a compressed
+object — the sweep and `store` alike, checked inside `compact()` rather than only where the tick is
+scheduled, so the flag means what it says however it is reached. The release that introduces this is
+therefore purely additive: it reads `encoding` everywhere and writes nothing compressed. Turn it on
+once every replica understands the column. There is no hurry, because what it compresses is what is
+already stored.
+
+Turning it off again stops new compaction and undoes none: a compacted row is still served from its
+compressed object, because the read path does not consult the flag at all.
 
 **There is no rolling back to the previous installer.** It was never offered through the API, but it
 was on disk. The way back from a bad release is now to build the previous version again and publish

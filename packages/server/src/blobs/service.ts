@@ -627,8 +627,17 @@ export class BlobService {
          * `written` is undefined on the deduplication path above, where nothing is stored and the
          * existing row's encoding is the truth. Recomputing it from these bytes would be a fresh
          * opinion about an object this call did not write.
+         *
+         * Gated on the same flag as the sweep, because it is the same promise: an instance with it off
+         * writes no compressed object anywhere, so a server of the previous version alongside this one
+         * during a rollout cannot be handed one to serve.
          */
-        const written = existing?.status === "ready" ? undefined : encode(Buffer.from(bytes), contentType);
+        const written =
+            existing?.status === "ready"
+                ? undefined
+                : this.config.BLOB_COMPACTION_ENABLED
+                  ? encode(Buffer.from(bytes), contentType)
+                  : { encoding: "identity" as const, bytes: Buffer.from(bytes) };
         if (written) {
             await this.storage.put(storageKey, written.bytes, contentType);
         }
@@ -827,6 +836,11 @@ export class BlobService {
      * object could be changed together, and they are in different systems.
      */
     async compact(): Promise<number> {
+        // Checked here and not only where the tick is scheduled, so that the flag means what it says
+        // — this instance writes no compressed object — however this is reached.
+        if (!this.config.BLOB_COMPACTION_ENABLED) {
+            return 0;
+        }
         const candidates = await this.db
             .select()
             .from(blobs)

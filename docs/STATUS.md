@@ -14888,6 +14888,15 @@ Two existing tests went red and were right to: `usage.test.ts` and `plugin-asset
 `Buffer.alloc(n)` as a stand-in for "n bytes of content", and zeroes now compress to nothing. Both
 now use `randomBytes`, which is what a file of that size actually costs.
 
+**Writing compressed objects is off by default**, which is the part worth carrying around. A server
+from before this reads `storage_key` and has never heard of `encoding`, so a compacted row reaches it
+as a zstd frame it serves as though it were the PDF — a corrupt download with a 200 on it. A rolling
+deploy runs both versions at once and `replicas = 1` does not avoid it, because a new pod that never
+passes readiness leaves the old one serving everything while the new one sweeps. So
+`BLOB_COMPACTION_ENABLED` gates the sweep _and_ `store`, checked inside `compact()` and not only where
+the tick is scheduled; the release that introduces this reads the column everywhere and writes nothing
+compressed. Turn it on once every replica understands it.
+
 Open: **not run in a browser, and no desktop installer built** — `verify-package.mjs` is the only
 thing that sees whether `@note/compression` actually ships in the asar, and an undeclared sibling
 import has broken both installers before. The compaction sweep has not been left running against the

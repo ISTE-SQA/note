@@ -290,18 +290,28 @@ class Session {
         return { ok: true, ...body };
     }
 
+    /**
+     * Two calls, because RocketChat 8.0.0 removed `rooms.upload` — the same change the plugin's own
+     * `RocketChatSource.upload` follows. `rooms.media` stores a temporary file and posts nothing;
+     * `rooms.mediaConfirm` turns it into the message.
+     */
     async upload(roomId, filename, contentType, bytes) {
         const form = new FormData();
         form.append("file", new Blob([bytes], { type: contentType }), filename);
-        const response = await fetch(`${URL_BASE}/api/v1/rooms.upload/${roomId}`, {
+        const response = await fetch(`${URL_BASE}/api/v1/rooms.media/${roomId}`, {
             method: "POST",
             headers: this.headers(),
             body: form
         });
-        if (!response.ok) {
-            throw new Error(`upload to ${roomId} → ${response.status}`);
+        const stored = await response.json().catch(() => ({}));
+        if (!response.ok || !stored.file?._id) {
+            throw new Error(`upload to ${roomId} → ${response.status} ${stored.error ?? ""}`);
         }
-        return response.json();
+        const confirmed = await this.post(`rooms.mediaConfirm/${roomId}/${stored.file._id}`, {});
+        if (!confirmed.ok) {
+            throw new Error(`posting the upload to ${roomId} failed: ${confirmed.error}`);
+        }
+        return confirmed;
     }
 }
 

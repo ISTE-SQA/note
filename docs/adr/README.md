@@ -223,3 +223,4 @@ Nothing outstanding.
 | [0186](0186-a-message-is-shown-once-its-height-is-known.md)                    | A message is shown once its height is known, and a page holds the reader by a row                        | accepted   |
 | [0188](0188-the-copy-must-not-hold-the-main-process.md)                        | The copy must not hold the main process                                                                  | accepted   |
 | [0189](0189-the-local-database-reports-its-own-modes.md)                       | The local database reports its own modes, and is set aside rather than deleted                           | accepted   |
+| [0190](0190-a-sent-chat-message-is-its-draft.md)                               | A sent chat message is its draft, shown at once and as written                                           | accepted   |

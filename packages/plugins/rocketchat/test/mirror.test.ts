@@ -1580,3 +1580,120 @@ describe("fetching a whole room", () => {
         expect(listings()).toBe(before + 1);
     });
 });
+
+/**
+ * A message sent from Note shows what was written, not what RocketChat was sent (ADR 0190).
+ *
+ * The service does the adopting — it writes `written`, `sent` and `alsoMessageIds` onto the container
+ * the mirror made, moves the draft's table under it and removes the pictures — and these tests start
+ * from a room in that state. What they check is the mirror's half: that nothing it does afterwards
+ * puts the translation back.
+ */
+describe("a message written in Note", () => {
+    const table = "Numbers\n\n!embed[t-1]{mode=embed}";
+
+    async function adopted() {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const text = message("m1", "2026-08-01T10:00:00.000Z", "Numbers", {
+            username: "anna",
+            file: { id: "f1", name: "Numbers.png", contentType: "image/png" }
+        });
+        const upload = message("m2", "2026-08-01T10:00:01.000Z", "", {
+            file: { id: "f2", name: "Numbers 2.png", contentType: "image/png" }
+        });
+        // A room of its own: a pass only asks a room what changed once its last message moves, so each
+        // test moves it, and the shared `GENERAL` must not carry that into the tests after these.
+        const listed: ChatRoom = { ...GENERAL };
+        const fake = fakeSource([text, upload], [listed]);
+        const mirror = mirrorFor(platform, fake.source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        // What `adopt` in `service/main.ts` leaves behind.
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        const messages = ofType(platform, "rocketchat-message");
+        const primary = messages.find((entry) => (entry.config as { messageId: string }).messageId === "m1")!;
+        const second = messages.find((entry) => (entry.config as { messageId: string }).messageId === "m2")!;
+        for (const file of ofType(platform, "file")) {
+            platform.containers.delete(file.id);
+        }
+        platform.containers.delete(second.id);
+        platform.make({ type: "table", parentId: primary.id, title: "Numbers" });
+        platform.content.set(primary.id, table);
+        await platform.client.updateContainer(primary.id, {
+            config: {
+                ...(primary.config as Record<string, unknown>),
+                hasFile: false,
+                written: table,
+                sent: "Numbers",
+                alsoMessageIds: ["m2"]
+            }
+        });
+        return { platform, server, mirror, room, listed, primary, text, upload };
+    }
+
+    it("keeps the written words when a later pass finds the message touched", async () => {
+        const { platform, server, mirror, listed, primary, text, upload } = await adopted();
+        text.reactions = [{ emoji: ":tada:", usernames: ["ben"] }];
+        text.updatedAt = "2026-08-01T11:00:00.000Z";
+        upload.updatedAt = "2026-08-01T11:00:00.000Z";
+        listed.lastAt = "2026-08-01T11:00:00.000Z";
+        await mirror.syncServer(server.id);
+
+        const stored = platform.containers.get(primary.id)!;
+        const config = stored.config as Record<string, unknown>;
+        expect(config.written).toBe(table);
+        expect(config.hasFile).toBe(false);
+        expect(config.reactions).toEqual([{ emoji: ":tada:", usernames: ["ben"] }]);
+        expect(platform.content.get(primary.id)).toBe(table);
+        // The upload it absorbed stays absorbed: no second message, no picture.
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
+        expect(ofType(platform, "file")).toHaveLength(0);
+    });
+
+    it("keeps them through an edit made from Note, and gives them up to one made anywhere else", async () => {
+        const { platform, server, mirror, listed, primary, text } = await adopted();
+        // From Note: the service wrote the new words and what it sent before the read-back.
+        const corrected = "Numbers, corrected\n\n!embed[t-1]{mode=embed}";
+        platform.content.set(primary.id, corrected);
+        await platform.client.updateContainer(primary.id, {
+            config: {
+                ...(platform.containers.get(primary.id)!.config as Record<string, unknown>),
+                written: corrected,
+                sent: "Numbers, corrected"
+            }
+        });
+        text.markdown = "Numbers, corrected";
+        text.editedAt = "2026-08-01T11:00:00.000Z";
+        text.updatedAt = text.editedAt;
+        listed.lastAt = text.editedAt;
+        await mirror.syncServer(server.id);
+        expect((platform.containers.get(primary.id)!.config as Record<string, unknown>).written).toBe(corrected);
+        expect(platform.content.get(primary.id)).toBe(corrected);
+
+        // From RocketChat's own client: the words there are the words now.
+        text.markdown = "Rewritten in the other client";
+        text.editedAt = "2026-08-01T12:00:00.000Z";
+        text.updatedAt = text.editedAt;
+        listed.lastAt = text.editedAt;
+        await mirror.syncServer(server.id);
+        expect((platform.containers.get(primary.id)!.config as Record<string, unknown>).written).toBeUndefined();
+        expect(platform.content.get(primary.id)).toBe("Rewritten in the other client");
+    });
+
+    it("carries the written message and its table across an import that rewrites the room", async () => {
+        const { platform, server, mirror, room } = await adopted();
+        await mirror.importRoom(server.id, room.id, { depth: "window" });
+
+        const messages = ofType(platform, "rocketchat-message");
+        expect(messages).toHaveLength(1);
+        const rewritten = messages[0]!;
+        const config = rewritten.config as Record<string, unknown>;
+        expect(config.written).toBe(table);
+        expect(config.alsoMessageIds).toEqual(["m2"]);
+        expect(platform.content.get(rewritten.id)).toBe(table);
+        expect(ofType(platform, "table").map((entry) => entry.parentId)).toEqual([rewritten.id]);
+        expect(ofType(platform, "file")).toHaveLength(0);
+    });
+});

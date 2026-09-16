@@ -426,8 +426,10 @@ export const manifest = {
             name: "Message",
             icon: "message-square",
             creatableIn: ["rocketchat-channel"],
-            // An uploaded file, kept locally because RocketChat's retention will not keep it (§7.7).
-            contains: ["file"],
+            // An uploaded file, kept locally because RocketChat's retention will not keep it (§7.7) —
+            // and whatever a draft holds, because a message sent from Note *is* its draft (ADR 0190):
+            // the table made in the box moves under the message it was written in.
+            contains: ["file", "table"],
             offered: false,
             referencable: true,
             copyable: false,

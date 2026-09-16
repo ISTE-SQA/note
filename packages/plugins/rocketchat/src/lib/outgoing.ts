@@ -1,0 +1,246 @@
+import { convert } from "./outbound";
+import { draftConfig, readDraft, readSending, type DraftSending } from "./draft";
+import { embeddedIds, quoteLink, unembedQuotes } from "./quote";
+import type { UploadPolicy } from "./config";
+import { exportEmbeds } from "@note/editor-document";
+import { findEmbeds } from "@note/editor-model";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { shallowRef, triggerRef } from "vue";
+
+/**
+ * Messages that have been sent and are not messages yet (ADR 0190).
+ *
+ * Pressing Send used to hold the box shut while every embed was rendered, uploaded and posted, and
+ * only then clear it — seconds for a message with a table in it, with nothing in the conversation to
+ * say anything had happened. Now the draft *is* the message from the moment Send is pressed: the box
+ * empties, the conversation draws the draft at the bottom with what was written in it, and the work
+ * happens behind that row. When RocketChat has it, the service turns the draft into the mirrored
+ * message and the row becomes an ordinary one.
+ *
+ * The state is on the draft (`DraftSending`), which is what makes it survive a reload and appear in
+ * every window. This module is the window's copy of it: what the conversation draws, and the one
+ * place a delivery is started from, whether by Send, by Retry, or by the network coming back.
+ */
+
+export interface Outgoing {
+    draft: Container;
+    /** What was written, as written. Drawn as the row's body, and what the service writes into the message. */
+    body: string;
+    threadId: string;
+    sending: DraftSending;
+}
+
+/** roomId → draftId → what is outgoing there. */
+const rooms = shallowRef(new Map<string, Map<string, Outgoing>>());
+
+/** Oldest first, which is the order they were sent in and the order they are drawn in. */
+export function outgoingIn(roomId: string): Outgoing[] {
+    const held = rooms.value.get(roomId);
+    return held ? [...held.values()].sort((left, right) => left.sending.at.localeCompare(right.sending.at)) : [];
+}
+
+export function isOutgoing(roomId: string, draftId: string): boolean {
+    return rooms.value.get(roomId)?.has(draftId) ?? false;
+}
+
+export function putOutgoing(roomId: string, entry: Outgoing): void {
+    const held = rooms.value.get(roomId) ?? new Map<string, Outgoing>();
+    held.set(entry.draft.id, entry);
+    rooms.value.set(roomId, held);
+    triggerRef(rooms);
+}
+
+function patch(roomId: string, draftId: string, change: Partial<Outgoing>): Outgoing | undefined {
+    const held = rooms.value.get(roomId);
+    const entry = held?.get(draftId);
+    if (!held || !entry) {
+        return undefined;
+    }
+    const next = { ...entry, ...change };
+    held.set(draftId, next);
+    triggerRef(rooms);
+    return next;
+}
+
+export function dropOutgoing(roomId: string, draftId: string): void {
+    if (rooms.value.get(roomId)?.delete(draftId)) {
+        triggerRef(rooms);
+    }
+}
+
+/**
+ * The draft as the server now describes it — the service writing the upstream ids onto it, another
+ * window marking it failed. The body is kept: it is what was written, and the row already has it.
+ */
+export function refreshOutgoing(roomId: string, draft: Container): void {
+    const sending = readSending(draft);
+    if (!sending) {
+        dropOutgoing(roomId, draft.id);
+        return;
+    }
+    patch(roomId, draft.id, { draft, sending });
+}
+
+/** Deliveries this window is running, so a second Retry, or the network returning, does not start another. */
+const inFlight = new Set<string>();
+
+/**
+ * Whether a row can be trusted to still be on its way.
+ *
+ * A delivery lives in the window that started it. A draft that says `sending` with no window here
+ * running it, nothing posted, and a minute gone is one whose window was closed mid-send; it is shown
+ * as not sent, so that somebody can send it, rather than as a spinner that never ends.
+ */
+export function stalled(entry: Outgoing, now: number): boolean {
+    return (
+        entry.sending.state === "sending" &&
+        !inFlight.has(entry.draft.id) &&
+        (entry.sending.messageIds?.length ?? 0) === 0 &&
+        now - Date.parse(entry.sending.at) > 60_000
+    );
+}
+
+export interface DeliveryTarget {
+    roomId: string;
+    threadId: string;
+    /** For quotes — see `asQuotes`. */
+    siteUrl?: string;
+    policy: UploadPolicy;
+}
+
+async function persist(ctx: ContainerContext, entry: Outgoing): Promise<void> {
+    try {
+        // Merged over what the draft says now, never over what this window last read: the service
+        // writes the upstream ids onto it once RocketChat has the message, and a failure recorded here
+        // afterwards — the read-back timing out, say — must not erase the one fact that stops a retry
+        // from posting it a second time.
+        const current = await ctx.containers.get(entry.draft.id);
+        const held = readSending(current);
+        const messageIds = held?.messageIds?.length ? held.messageIds : (entry.sending.messageIds ?? []);
+        await ctx.containers.update(entry.draft.id, {
+            config: draftConfig(readDraft(current), { ...entry.sending, messageIds })
+        });
+    } catch (error) {
+        // The row is right in this window either way; another window will catch up on the next change.
+        ctx.log.debug("could not record a draft's sending state", { error: String(error) });
+    }
+}
+
+/**
+ * Sends one draft: its embeds rendered, its text translated, and the service asked to post it and
+ * turn the draft into the message.
+ *
+ * Never throws — every failure ends as a row that says so and offers to try again. The draft is not
+ * deleted here on success: the service does that once the message exists, and the deletion is what
+ * takes the row away, so there is never a moment with neither the row nor the message on screen.
+ */
+export async function deliver(ctx: ContainerContext, target: DeliveryTarget, entry: Outgoing): Promise<void> {
+    if (inFlight.has(entry.draft.id)) {
+        return;
+    }
+    inFlight.add(entry.draft.id);
+    const sending: DraftSending = { ...entry.sending, state: "sending", error: undefined, offline: undefined };
+    const current = patch(target.roomId, entry.draft.id, { sending }) ?? { ...entry, sending };
+    await persist(ctx, current);
+    try {
+        const quoted = await asQuotes(ctx, target.siteUrl, entry.body);
+        const outbound = await exportEmbeds(ctx, quoted, {
+            // Against the room rather than the draft: the draft is about to become the message, and
+            // the picture is the record of what RocketChat was sent. The platform deduplicates by
+            // digest, so it exists once however many times it is sent.
+            storeIn: target.roomId,
+            accepts: target.policy.allow,
+            rejects: target.policy.deny
+        });
+        const answer = (await ctx.rpc({
+            containerId: target.roomId,
+            action: "send",
+            payload: {
+                markdown: convert(outbound.text).trim(),
+                ...(target.threadId ? { threadId: target.threadId } : {}),
+                ...(outbound.attachments.length > 0
+                    ? {
+                          attachments: outbound.attachments.map((attachment) => ({
+                              blobId: attachment.blobId,
+                              containerId: attachment.containerId,
+                              filename: attachment.filename,
+                              contentType: attachment.contentType
+                          }))
+                      }
+                    : {}),
+                draftId: entry.draft.id,
+                written: entry.body
+            }
+        })) as { queued?: boolean } | null;
+        if (answer?.queued) {
+            // The desktop app has it and will send it when there is a network (ADR 0043).
+            const queued = patch(target.roomId, entry.draft.id, { sending: { ...sending, state: "queued" } });
+            if (queued) {
+                await persist(ctx, queued);
+            }
+        }
+    } catch (error) {
+        const failed = patch(target.roomId, entry.draft.id, {
+            sending: {
+                ...sending,
+                state: "failed",
+                error: error instanceof Error ? error.message : String(error),
+                ...(ctx.core.reachability.value === "online" ? {} : { offline: true })
+            }
+        });
+        if (failed) {
+            await persist(ctx, failed);
+        }
+    } finally {
+        inFlight.delete(entry.draft.id);
+    }
+}
+
+/**
+ * The embedded **messages** in what is about to be sent, turned back into RocketChat quotes.
+ *
+ * Every other kind of embed is left for the renderer: a table or a diagram has nothing to be in a
+ * chat message but a picture (D13). A message has — it is one of *theirs*, and the link form is what
+ * every client on that server draws as a quotation with the author and the time on it.
+ *
+ * Containers are asked about one at a time and only when there is an embed at all, which is at most a
+ * handful per message; a failure to read one leaves it as an embed for the renderer.
+ */
+export async function asQuotes(ctx: ContainerContext, siteUrl: string | undefined, body: string): Promise<string> {
+    const ids = embeddedIds(body);
+    if (ids.length === 0 || !siteUrl) {
+        return body;
+    }
+    const links = new Map<string, string>();
+    for (const containerId of ids) {
+        const container = await ctx.containers.get(containerId).catch(() => undefined);
+        const config = (container?.config as Record<string, unknown> | null) ?? {};
+        const messageId = typeof config.messageId === "string" ? config.messageId : "";
+        if (container?.type === "rocketchat-message" && messageId) {
+            links.set(containerId, quoteLink(siteUrl, messageId));
+        }
+    }
+    return unembedQuotes(body, (containerId) => links.get(containerId));
+}
+
+/**
+ * What an edit of a message sent from Note says to RocketChat (ADR 0190).
+ *
+ * An edit rewrites text and cannot attach anything, so the pictures that went with the message stay
+ * as they were upstream. What must not happen is the embed's own syntax arriving as words: an embedded
+ * message becomes its quote as it does on a send, a reference becomes the title it stands for, and an
+ * embed is left out — its picture is already in the room.
+ */
+export async function textForEdit(ctx: ContainerContext, siteUrl: string | undefined, body: string): Promise<string> {
+    const quoted = await asQuotes(ctx, siteUrl, body);
+    let text = quoted;
+    for (const embed of [...findEmbeds(quoted)].reverse()) {
+        const title =
+            embed.ref.mode === "embed"
+                ? ""
+                : ((await ctx.containers.get(embed.ref.containerId).catch(() => undefined))?.title ?? "");
+        text = `${text.slice(0, embed.from)}${title}${text.slice(embed.to)}`;
+    }
+    return text.replace(/\n{3,}/g, "\n\n").trim();
+}

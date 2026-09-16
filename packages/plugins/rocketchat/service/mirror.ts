@@ -45,6 +45,25 @@ export interface ChatMessageConfig {
     replyCount?: number;
     reactions?: { emoji: string; usernames: string[] }[];
     editedAt?: string;
+    /**
+     * What the person wrote, when this message was sent from Note (ADR 0190).
+     *
+     * RocketChat holds a translation of it — pipes flattened, every embed an uploaded picture — and
+     * this is the original, with its embeds. Present means the body is this rather than RocketChat's
+     * text, so a pass that finds nothing new must keep it, and an import that rewrites the room must
+     * put it back.
+     */
+    written?: string;
+    /**
+     * The translation RocketChat was sent for {@link written}. An upstream edit that still says exactly
+     * this is one made from Note, which updated both, and the written version stands.
+     */
+    sent?: string;
+    /**
+     * The other upstream messages this one became. Every attachment after the first is a message of
+     * its own in RocketChat (`RocketChatSource.upload`), and here they are all this one.
+     */
+    alsoMessageIds?: string[];
 }
 
 /** How much of a room an import asks for (ADR 0178). */
@@ -190,6 +209,21 @@ function sourceDates(message: ChatMessage): { sourceCreatedAt?: string; sourceUp
         ...(message.at ? { sourceCreatedAt: message.at } : {}),
         ...(message.editedAt ? { sourceUpdatedAt: message.editedAt } : {})
     };
+}
+
+/** A message written in Note, carried across an import that rewrites its room (ADR 0190). */
+interface WrittenMessage {
+    text: string;
+    sent?: string;
+    alsoMessageIds: string[];
+    /** The containers embedded in it, parked in the room while the room is rewritten. */
+    children: string[];
+}
+
+/** The upstream ids a message written in Note absorbed besides its own. */
+function absorbedIds(container: Container): string[] {
+    const ids = (configOf(container) as Partial<ChatMessageConfig>).alsoMessageIds;
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
 function messageConfig(message: ChatMessage): ChatMessageConfig {
@@ -809,7 +843,10 @@ export class ChatMirror {
                 }
                 const existing = stored.get(message.id);
                 if (existing) {
-                    await this.updateMessage(existing, message, stored, room, server, self);
+                    // One of the uploads a written message absorbed: it has no row of its own to update.
+                    if (textAt(existing, "messageId") === message.id) {
+                        await this.updateMessage(existing, message, stored, room, server, self);
+                    }
                 } else {
                     /*
                      * Announced here rather than inside `storeMessage`, because the *other* caller of
@@ -903,13 +940,20 @@ export class ChatMirror {
         }
     }
 
-    /** Every message this room already holds, by its upstream id. */
+    /**
+     * Every message this room already holds, by its upstream id — including the ids a message sent
+     * from Note absorbed (`alsoMessageIds`), so the uploads behind one written message are not
+     * mirrored a second time as messages of their own.
+     */
     private async storedMessages(roomContainerId: string): Promise<Map<string, Container>> {
         const stored = new Map<string, Container>();
         for await (const child of this.deps.client.iterateChildren(roomContainerId)) {
             const id = textAt(child, "messageId");
             if (id) {
                 stored.set(id, child);
+            }
+            for (const also of absorbedIds(child)) {
+                stored.set(also, child);
             }
         }
         return stored;
@@ -960,6 +1004,9 @@ export class ChatMirror {
                 return { added: 0, reachedStart: false, cancelled: true };
             }
 
+            // Messages sent from Note hold what was written and the containers embedded in it, and
+            // the discard below would take both (ADR 0190). Their children wait in the room.
+            const written = await this.setAsideWritten(container);
             await this.deps.client.discardChildren(container.id, [messageType]);
 
             /*
@@ -975,8 +1022,15 @@ export class ChatMirror {
                 if (message.username) {
                     speakers.add(message.username);
                 }
+                if (written.absorbed.has(message.id)) {
+                    continue;
+                }
                 try {
-                    await this.storeMessage(source, container, message, stored);
+                    const kept = written.byId.get(message.id);
+                    const stored_ = await this.storeMessage(source, container, message, stored, {}, kept);
+                    if (kept) {
+                        await this.putBackWritten(stored_, kept);
+                    }
                     added += 1;
                     options.progress?.({
                         phase: "writing",
@@ -1182,7 +1236,22 @@ export class ChatMirror {
         server: Container,
         self: string | undefined
     ): Promise<void> {
-        const config = messageConfig(message);
+        const held = configOf(container) as Partial<ChatMessageConfig>;
+        // A message sent from Note keeps what was written, and says it has no file: the pictures
+        // RocketChat was sent are not what this shows (ADR 0190). An edit upstream replaces the words,
+        // and with them the claim that these are the words that were written.
+        const editedNow = Boolean(message.editedAt) && message.editedAt !== held.editedAt;
+        const ours = typeof held.sent === "string" && held.sent.trim() === message.markdown.trim();
+        const keeps = typeof held.written === "string" && (!editedNow || ours);
+        const config: ChatMessageConfig = keeps
+            ? {
+                  ...messageConfig(message),
+                  hasFile: false,
+                  written: held.written,
+                  ...(typeof held.sent === "string" ? { sent: held.sent } : {}),
+                  ...(held.alsoMessageIds?.length ? { alsoMessageIds: held.alsoMessageIds } : {})
+              }
+            : messageConfig(message);
         // Read **before** the container is updated: the trigger is a diff, and the old side of it is
         // whatever this mirror last stored. A moment later it is the new side.
         const arrived = newReactions(configOf(container).reactions, message.reactions);
@@ -1201,7 +1270,7 @@ export class ChatMirror {
                 ...dates
             });
         }
-        if (message.editedAt) {
+        if (message.editedAt && !keeps) {
             // Only for an edit: rewriting the body of every message whose reactions moved would burn
             // a CRDT update per reaction, and produce a document history of edits nobody made.
             await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
@@ -1269,18 +1338,67 @@ export class ChatMirror {
         return embedQuotes(fromRocketChat(message.markdown), (id) => stored.get(id)?.id);
     }
 
+    /**
+     * The messages of a room that were written in Note, read before an import discards the room, with
+     * what is embedded in them moved up into the room so the discard does not take it.
+     */
+    private async setAsideWritten(
+        room: Container
+    ): Promise<{ byId: Map<string, WrittenMessage>; absorbed: Set<string> }> {
+        const byId = new Map<string, WrittenMessage>();
+        const absorbed = new Set<string>();
+        for await (const child of this.deps.client.iterateChildren(room.id)) {
+            const config = configOf(child) as Partial<ChatMessageConfig>;
+            if (child.type !== messageType || typeof config.written !== "string" || !config.messageId) {
+                continue;
+            }
+            const kept: WrittenMessage = {
+                text: config.written,
+                ...(typeof config.sent === "string" ? { sent: config.sent } : {}),
+                alsoMessageIds: config.alsoMessageIds ?? [],
+                children: []
+            };
+            for await (const inner of this.deps.client.iterateChildren(child.id)) {
+                await this.deps.client.moveContainer(inner.id, { parentId: room.id });
+                kept.children.push(inner.id);
+            }
+            byId.set(config.messageId, kept);
+            for (const also of kept.alsoMessageIds) {
+                absorbed.add(also);
+            }
+        }
+        return { byId, absorbed };
+    }
+
+    /** The other half of {@link setAsideWritten}: the embedded containers go back under their message. */
+    private async putBackWritten(message: Container, kept: WrittenMessage): Promise<void> {
+        for (const id of kept.children) {
+            await this.deps.client.moveContainer(id, { parentId: message.id });
+        }
+    }
+
     private async storeMessage(
         source: ChatSource,
         room: Container,
         message: ChatMessage,
         stored: Map<string, Container>,
-        extra: Record<string, unknown> = {}
+        extra: Record<string, unknown> = {},
+        written?: WrittenMessage
     ): Promise<Container> {
+        const config: ChatMessageConfig = written
+            ? {
+                  ...messageConfig(message),
+                  hasFile: false,
+                  written: written.text,
+                  ...(written.sent !== undefined ? { sent: written.sent } : {}),
+                  ...(written.alsoMessageIds.length > 0 ? { alsoMessageIds: written.alsoMessageIds } : {})
+              }
+            : messageConfig(message);
         const container = await this.deps.client.createContainer({
             type: messageType,
             parentId: room.id,
             title: titleOf(message),
-            config: { ...(messageConfig(message) as unknown as Record<string, unknown>), ...extra },
+            config: { ...(config as unknown as Record<string, unknown>), ...extra },
             // When it was said, and when it was corrected — the dates every reader of this container
             // is shown and every date filter compares against (ADR 0184). `at` is in `config` as well
             // because the transcript reads it from a listing it already has; this is the same fact
@@ -1290,9 +1408,10 @@ export class ChatMirror {
         // Known before its own body is written, so that the next message in this same page can quote
         // it: a question and the answer quoting it arrive together far more often than not.
         stored.set(message.id, container);
-        await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
+        await this.deps.client.writeContent(container.id, written?.text ?? this.bodyOf(message, stored), "replace");
 
-        if (!message.file) {
+        // A written message's attachments were the pictures of its embeds, which it holds itself.
+        if (!message.file || written) {
             return container;
         }
         // §7.7's *especially*: RocketChat's retention deletes uploads, so the copy that matters is

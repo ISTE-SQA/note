@@ -30,16 +30,54 @@ export interface DraftFields {
     threadId: string;
 }
 
+/**
+ * A draft that has been sent and is not yet a message (ADR 0190).
+ *
+ * Written on the draft rather than held in a window, so every window of this person draws the same
+ * row, and a window opened later — or the one reopened after the laptop was shut mid-send — finds it.
+ */
+export interface DraftSending {
+    /** When Send was pressed. The row's time, and what "this has been sending for too long" is measured from. */
+    at: string;
+    /** `queued` is the desktop app holding it until there is a network (ADR 0043). */
+    state: "sending" | "queued" | "failed";
+    error?: string;
+    /** The failure was the network going, so coming back is the moment to try again. */
+    offline?: boolean;
+    /** The upstream messages it became, written by the service once RocketChat has them. */
+    messageIds?: string[];
+}
+
+export function readSending(container: Container): DraftSending | undefined {
+    const raw = ((container.config as Record<string, unknown> | null) ?? {}).sending as
+        | Record<string, unknown>
+        | undefined;
+    if (!raw || typeof raw.at !== "string") {
+        return undefined;
+    }
+    const state = raw.state === "queued" || raw.state === "failed" ? raw.state : "sending";
+    return {
+        at: raw.at,
+        state,
+        ...(typeof raw.error === "string" ? { error: raw.error } : {}),
+        ...(raw.offline === true ? { offline: true } : {}),
+        messageIds: Array.isArray(raw.messageIds)
+            ? raw.messageIds.filter((id): id is string => typeof id === "string")
+            : []
+    };
+}
+
 export function readDraft(container: Container): DraftFields {
     const raw = (container.config as Record<string, unknown> | null) ?? {};
     return { threadId: typeof raw.threadId === "string" ? raw.threadId : "" };
 }
 
-export function draftConfig(fields: DraftFields): Record<string, unknown> {
+export function draftConfig(fields: DraftFields, sending?: DraftSending): Record<string, unknown> {
     return {
         threadId: fields.threadId,
         /** What the tree and anything listing the room read to draw this as unsent. */
-        draft: true
+        draft: true,
+        ...(sending ? { sending } : {})
     };
 }
 

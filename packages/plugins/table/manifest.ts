@@ -73,7 +73,11 @@ then send back the whole thing with your change in it. Every cell is a string, i
             //
             // **And in a table**, since ADR 0072: a cell is a page too, and a comparison inside a
             // cell of a comparison is a thing people write.
-            creatableIn: ["document", "mail-draft", "rocketchat-draft", "table"],
+            //
+            // **And in a sent chat message** (ADR 0190): the message is the draft it was written in,
+            // and the table made in that draft moves under it. Not offered there — nobody makes a
+            // table in something already said — only allowed, which is what the move needs.
+            creatableIn: ["document", "mail-draft", "rocketchat-draft", "rocketchat-message", "table"],
             /**
              * What a cell holds is what is embedded in it, and that is anything (ADR 0072).
              *

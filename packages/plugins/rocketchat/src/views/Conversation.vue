@@ -22,6 +22,15 @@ import {
     type MessageInfo
 } from "../lib/config";
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
+import {
+    deliver,
+    dropOutgoing,
+    isOutgoing,
+    outgoingIn,
+    refreshOutgoing,
+    stalled,
+    type Outgoing
+} from "../lib/outgoing";
 import { recordBodies, unsettled, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
 import { absorb, extend, PAGE, transcriptRows, type End, type Stored } from "../lib/window";
 import { settle } from "../lib/settle";
@@ -296,8 +305,89 @@ async function loadServerParts(owner: Container | undefined): Promise<void> {
 /** Whose messages are mine — the handle the mirror resolved from the session (`readSelf`). */
 const self = computed(() => readSelf(server.value));
 
+/**
+ * Messages sent from here that are not messages yet (ADR 0190), drawn under the transcript as what was
+ * written — and the upstream ids they have already become, whose mirrored copies are left out until the
+ * service has turned the draft into one of them. Otherwise the translation RocketChat was sent (a table
+ * as a picture) would flash up beside the row that says what was written.
+ */
+const outgoing = computed(() => outgoingIn(roomId.value));
+const becoming = computed(() => new Set(outgoing.value.flatMap((entry) => entry.sending.messageIds ?? [])));
+const outgoingHere = computed(() => outgoing.value.filter((entry) => !entry.threadId));
+
+/**
+ * This account's display name, as the last thing it said here carries it — so a row on its way is
+ * signed the way the message it becomes will be, and does not change its name when it arrives.
+ */
+const selfName = computed(() => {
+    for (let index = messages.value.length - 1; index >= 0; index -= 1) {
+        const info = messages.value[index]!.info;
+        if (info.username === self.value && info.authorName) {
+            return info.authorName;
+        }
+    }
+    return "";
+});
+
+/** A sent draft as a transcript row: this account, at the moment Send was pressed. */
+function outgoingInfo(entry: Outgoing): MessageInfo {
+    return {
+        messageId: "",
+        at: entry.sending.at,
+        authorId: "",
+        authorName: selfName.value,
+        username: self.value,
+        hasFile: false,
+        threadId: entry.threadId,
+        replyCount: 0,
+        reactions: [],
+        editedAt: "",
+        viaSearch: false
+    };
+}
+
+/** What the row says about where the message is. `stalled` is a sending nobody here is running any more. */
+function outgoingState(entry: Outgoing): { state: "sending" | "queued" | "failed"; error?: string } {
+    if (stalled(entry, now.value)) {
+        return { state: "failed", error: "This window stopped before it was sent." };
+    }
+    return { state: entry.sending.state, ...(entry.sending.error ? { error: entry.sending.error } : {}) };
+}
+
+function retryOutgoing(entry: Outgoing): void {
+    void deliver(
+        props.ctx,
+        { roomId: roomId.value, threadId: entry.threadId, siteUrl: siteUrl.value, policy: uploads.value },
+        entry
+    );
+}
+
+/** "Edit": the unsent message goes back into the box it was written in. */
+function editOutgoing(entry: Outgoing): void {
+    void (entry.threadId ? threadComposer.value : composer.value)?.take(entry.draft.id);
+}
+
+/*
+ * A send that failed because the network went is tried again when it comes back. Only those: a
+ * refusal (a file the server will not take, a room that is gone) would be refused again, and trying it
+ * on every reconnect would be a loop with a message in it.
+ */
+watch(
+    () => props.ctx.core.reachability.value,
+    (reach) => {
+        if (reach !== "online") {
+            return;
+        }
+        for (const entry of outgoing.value) {
+            if (entry.sending.state === "failed" && entry.sending.offline) {
+                retryOutgoing(entry);
+            }
+        }
+    }
+);
+
 /** Everything in the window that belongs in the transcript — see `lib/window.ts` for what does not. */
-const channel = computed(() => transcriptRows(messages.value));
+const channel = computed(() => transcriptRows(messages.value).filter((row) => !becoming.value.has(row.info.messageId)));
 /** Whether anything above what is drawn can still be reached. */
 const hasOlder = computed(() => !atOldest.value);
 /** Whether the reader has paged away from the present, and can be taken back to it. */
@@ -495,7 +585,9 @@ const threadReplies = computed<Entry[]>(() => {
     if (!parentId) {
         return [];
     }
-    const rows = messages.value.filter((entry) => entry.info.threadId === parentId);
+    const rows = messages.value.filter(
+        (entry) => entry.info.threadId === parentId && !becoming.value.has(entry.info.messageId)
+    );
     return rows.map((entry, index) => ({
         container: entry.container,
         info: entry.info,
@@ -1098,13 +1190,33 @@ async function load(): Promise<void> {
  *   come back to it.
  */
 async function absorbChange(containerId: string): Promise<void> {
-    const known = messages.value.some((row) => row.container.id === containerId);
+    if (isOutgoing(roomId.value, containerId)) {
+        // A sent draft whose state moved: the service naming what it became, another window failing it.
+        const draft = await maybeContainer(props.ctx.containers, containerId);
+        if (draft) {
+            refreshOutgoing(roomId.value, draft);
+        }
+        return;
+    }
+    const before = messages.value.find((row) => row.container.id === containerId);
+    const known = before !== undefined;
     if (!known && !atNewest.value) {
         return;
     }
     const container = await maybeContainer(props.ctx.containers, containerId);
     if (!container || container.type !== "rocketchat-message") {
         return;
+    }
+    // Turned into what was written (ADR 0190): the body held is RocketChat's translation of it.
+    const written = (container.config as Record<string, unknown> | null)?.written;
+    if (
+        before &&
+        typeof written === "string" &&
+        (before.container.config as Record<string, unknown> | null)?.written !== written
+    ) {
+        const next = new Map(bodies.value);
+        next.delete(containerId);
+        bodies.value = next;
     }
     const arrival = { container, info: readMessage(container) };
     if (arrival.info.viaSearch && !known) {
@@ -1945,6 +2057,8 @@ onMounted(() => {
                 arrivalsMayBeAnImport();
             }
             if (event.change === "deleted") {
+                // A sent draft going is the service having turned it into its message.
+                dropOutgoing(roomId.value, event.containerId);
                 messages.value = messages.value.filter((row) => row.container.id !== event.containerId);
                 return;
             }
@@ -2073,6 +2187,7 @@ interface ComposerBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
     startCorrection(containerId: string): Promise<void>;
     focus(): Promise<void>;
+    take(draftId: string): Promise<void>;
 }
 const composer = useTemplateRef<ComposerBox>("composer");
 const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
@@ -2410,6 +2525,24 @@ defineExpose({
                                     @edit="composer?.startCorrection($event.id)"
                                 />
                             </template>
+                            <!-- What was sent from here and is not a message yet (ADR 0190), as written. -->
+                            <MessageRow
+                                v-for="entry in outgoingHere"
+                                :key="entry.draft.id"
+                                :ctx="ctx"
+                                :container="entry.draft"
+                                :info="outgoingInfo(entry)"
+                                :body="entry.body"
+                                :run="false"
+                                :avatars="avatars"
+                                :people="people"
+                                :server-id="server?.id ?? ''"
+                                :self="self"
+                                :pending="outgoingState(entry)"
+                                @shown="stickToBottom()"
+                                @retry="retryOutgoing(entry)"
+                                @take-back="editOutgoing(entry)"
+                            />
                             <!-- Under the transcript and not instead of it: what was read is still worth
                              reading, and the rest is being asked for again. -->
                             <p
@@ -2635,6 +2768,24 @@ defineExpose({
                                     @edit="threadComposer?.startCorrection($event.id)"
                                 />
                             </template>
+                            <MessageRow
+                                v-for="entry in outgoing.filter(
+                                    (sent) => sent.threadId === threadParent?.info.messageId
+                                )"
+                                :key="entry.draft.id"
+                                :ctx="ctx"
+                                :container="entry.draft"
+                                :info="outgoingInfo(entry)"
+                                :body="entry.body"
+                                :run="false"
+                                :avatars="avatars"
+                                :people="people"
+                                :server-id="server?.id ?? ''"
+                                :self="self"
+                                :pending="outgoingState(entry)"
+                                @retry="retryOutgoing(entry)"
+                                @take-back="editOutgoing(entry)"
+                            />
                         </div>
                     </ScrollArea>
                     <Composer

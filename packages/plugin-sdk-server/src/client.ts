@@ -140,10 +140,22 @@ export class PluginServiceClient {
     /** One keyset-paged level of children. `after` is the id of the last item of the previous page. */
     async listChildren(
         id: string,
-        options: { after?: string; limit?: number; includeDeleted?: boolean; signal?: AbortSignal } = {}
+        options: {
+            after?: string;
+            limit?: number;
+            includeDeleted?: boolean;
+            /** `desc` answers newest first — what a service looking for something it just wrote wants. */
+            dir?: "asc" | "desc";
+            signal?: AbortSignal;
+        } = {}
     ): Promise<ContainerPage> {
         return this.request<ContainerPage>(`/api/containers/${encodeURIComponent(id)}/children`, {
-            query: { after: options.after, limit: options.limit, includeDeleted: options.includeDeleted },
+            query: {
+                after: options.after,
+                limit: options.limit,
+                includeDeleted: options.includeDeleted,
+                dir: options.dir
+            },
             signal: options.signal
         });
     }

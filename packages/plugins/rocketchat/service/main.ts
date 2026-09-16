@@ -194,27 +194,6 @@ function textAt(container: Container, key: string): string {
 }
 
 /**
- * The container the mirror made for one upstream message, by walking the room it is in.
- *
- * Called straight after a send, when the sync that would have created it has already run, so this is
- * a lookup and not a wait. Bounded because a room's children are its whole mirrored history: a
- * message that is not in the first thousand is one this pass did not write, and the honest answer
- * there is "no id" rather than a walk through years of transcript.
- */
-async function messageContainer(roomId: string, messageId: string): Promise<string | undefined> {
-    let seen = 0;
-    for await (const child of service.client.iterateChildren(roomId)) {
-        if (textAt(child, "messageId") === messageId) {
-            return child.id;
-        }
-        if ((seen += 1) >= 1000) {
-            return undefined;
-        }
-    }
-    return undefined;
-}
-
-/**
  * The container the mirror keeps for one upstream room, found by the id it files under `channelId`.
  *
  * Called straight after a sync by everything that makes a room upstream — a direct message, a
@@ -309,6 +288,264 @@ async function mayPost(container: Container, envelope: PluginRpcEnvelope): Promi
         }
     }
     return false;
+}
+
+/** What the composer sends. `draftId` and `written` are the as-written half (ADR 0190). */
+interface SendPayload {
+    markdown?: string;
+    threadId?: string;
+    attachments?: OutboundFile[];
+    /** The draft this message was written in. Present means the draft becomes the message. */
+    draftId?: string;
+    /** The draft's text as it was written, embeds and all — what Note shows once it has been sent. */
+    written?: string;
+}
+
+/** Sends in flight, by draft. */
+const delivering = new Map<string, Promise<Record<string, unknown>>>();
+
+/**
+ * Posts a message to a channel, with whatever the composer could not say in text attached.
+ *
+ * Called on the **channel**, so the platform's permission check is about the container the person
+ * is looking at. As with mail, the agent has no route here: there is no send tool, and §8's rule is
+ * kept by absence rather than by a check.
+ *
+ * `attachments` are blobs the platform already holds — an export the composer asked for, or a file
+ * that was already in the tree. They are read back through the platform (never from object storage,
+ * which this service has no credential for) and uploaded to RocketChat. The first upload carries the
+ * text, so a message and the picture it is about arrive together rather than as two entries with
+ * somebody else's sentence between them.
+ *
+ * Answers every upstream id it made, first the one carrying the text: each attachment after the first
+ * is a message of its own in RocketChat.
+ */
+async function post(
+    envelope: PluginRpcEnvelope,
+    payload: SendPayload
+): Promise<{ channel: Container; server: Container; posted: string[] }> {
+    const channel = await service.client.getContainer(envelope.containerId);
+    if (channel.type !== "rocketchat-channel") {
+        throw new Error("send must be called on a channel");
+    }
+    const channelId = textAt(channel, "channelId");
+    if (!channelId) {
+        throw new Error("That channel has no upstream id");
+    }
+    const server = await serverOf(channel.id);
+    const source = await connect(server);
+    const markdown = payload.markdown ?? "";
+    const attachments = payload.attachments ?? [];
+    const posted: string[] = [];
+    try {
+        if (attachments.length === 0) {
+            const id = await source.send(channelId, markdown, { threadId: payload.threadId });
+            if (id) {
+                posted.push(id);
+            }
+        } else {
+            for (const [index, attachment] of attachments.entries()) {
+                const holder = await service.client.getContainer(attachment.containerId);
+                if (!(await mayPost(holder, envelope))) {
+                    logger.warn(
+                        `refused attachment ${attachment.containerId}: not ${envelope.userId}'s to post in ${channel.id}`
+                    );
+                    throw new Error("That attachment is not yours to send.");
+                }
+                const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
+                const id = await source.upload(
+                    channelId,
+                    { filename: attachment.filename, contentType: attachment.contentType, content },
+                    { markdown: index === 0 ? markdown : undefined, threadId: payload.threadId }
+                );
+                if (id) {
+                    posted.push(id);
+                }
+            }
+        }
+    } finally {
+        await source.close();
+    }
+    return { channel, server, posted };
+}
+
+/** A send with no draft behind it: posted, read back, and answered with the container it became. */
+async function sendNow(envelope: PluginRpcEnvelope, payload: SendPayload): Promise<Record<string, unknown>> {
+    const { channel, server, posted } = await post(envelope, payload);
+    // Straight back for the message that was just posted, so it appears where it was typed rather
+    // than up to a poll interval later.
+    await echo(server.id, channel);
+    // And *which* container it became, for a caller that wants to point at it afterwards — the
+    // calendar's guest list says "Invited at 09:12" and opens the message. Undefined is a fine answer:
+    // the send happened either way, and the mirror may simply not have it yet.
+    const found = posted.length > 0 ? await messageContainers(channel.id, posted.slice(0, 1)) : new Map();
+    const containerId = found.get(posted[0] ?? "")?.id;
+    return { sent: true, ...(containerId ? { containerId } : {}) };
+}
+
+/**
+ * A draft sent: posted, and then **the draft becomes the message** (ADR 0190).
+ *
+ * RocketChat is sent a translation — the text in its dialect and every embed as a picture — and the
+ * mirror would draw that translation back: a table as a PNG under a message that no longer says what
+ * was written. So once the upstream messages exist, the container the mirror made for the first one is
+ * given the draft's own text, the draft's embedded containers move under it, and the pictures and the
+ * extra upload-only messages are taken away. What stays in Note is what was written; what went to
+ * RocketChat is what RocketChat can hold.
+ *
+ * The upstream ids are written onto the draft *before* the read-back, so a window drawing the draft as
+ * "sending" can hide the translation the mirror is about to write rather than show both for a moment.
+ */
+async function sendDraft(
+    envelope: PluginRpcEnvelope,
+    payload: SendPayload & { draftId: string }
+): Promise<Record<string, unknown>> {
+    const draft = await service.client.getContainer(payload.draftId).catch(() => undefined);
+    if (!draft || draft.deletedAt) {
+        // Sent already — by another window, or by an earlier attempt whose answer was lost.
+        return { sent: true, already: true };
+    }
+    if (draft.type !== "rocketchat-draft" || draft.parentId !== envelope.containerId) {
+        throw new Error("That draft does not belong to this room.");
+    }
+    const sending = (configOf(draft).sending as Record<string, unknown> | undefined) ?? {};
+    const already = Array.isArray(sending.messageIds)
+        ? sending.messageIds.filter((id): id is string => typeof id === "string")
+        : [];
+    if (already.length > 0) {
+        // Posted before, and only the tidying is outstanding: a retry must not say it twice.
+        const channel = await service.client.getContainer(envelope.containerId);
+        const adopted = await adopt(channel, draft, already, payload);
+        if (!adopted) {
+            void adoptLater(channel, draft, already, payload);
+        }
+        return { sent: true, already: true, ...(adopted ? { containerId: adopted } : {}) };
+    }
+    const { channel, server, posted } = await post(envelope, payload);
+    await service.client
+        .updateContainer(draft.id, { config: { ...configOf(draft), sending: { ...sending, messageIds: posted } } })
+        .catch((error: unknown) => logger.warn("could not mark a draft as sent", error));
+    await echo(server.id, channel);
+
+    const adopted = await adopt(channel, draft, posted, payload);
+    if (!adopted) {
+        // The read-back has not got there yet. Tried again in the background: the send has happened,
+        // and the person is not waiting on the tidying.
+        void adoptLater(channel, draft, posted, payload);
+    }
+    return { sent: true, ...(adopted ? { containerId: adopted } : {}) };
+}
+
+function configOf(container: Container): Record<string, unknown> {
+    return (container.config as Record<string, unknown> | null) ?? {};
+}
+
+/**
+ * The containers the mirror made for these upstream ids, looked for from the newest end of the room.
+ *
+ * Newest first because that is where something just sent is: walking from the oldest message of a
+ * room with eight thousand in it, a fixed budget runs out long before it gets there.
+ */
+async function messageContainers(roomId: string, ids: string[]): Promise<Map<string, Container>> {
+    const wanted = new Set(ids);
+    const found = new Map<string, Container>();
+    let after: string | undefined;
+    for (let page = 0; page < 4 && found.size < wanted.size; page += 1) {
+        const listed = await service.client.listChildren(roomId, { dir: "desc", limit: 250, after });
+        for (const child of listed.items) {
+            const id = textAt(child, "messageId");
+            if (wanted.has(id)) {
+                found.set(id, child);
+            }
+        }
+        if (!listed.nextCursor) {
+            break;
+        }
+        after = listed.nextCursor;
+    }
+    return found;
+}
+
+/** Answers the message container the draft became, or undefined when the mirror does not have it yet. */
+async function adopt(
+    channel: Container,
+    draft: Container,
+    posted: string[],
+    payload: SendPayload
+): Promise<string | undefined> {
+    const written = payload.written;
+    if (posted.length === 0 || written === undefined) {
+        // Nothing to become: RocketChat named no message, or the caller did not say what was written.
+        // The draft has been sent either way, and a draft left behind would be sent again.
+        await service.client.deleteContainer(draft.id).catch(() => undefined);
+        return undefined;
+    }
+    const found = await messageContainers(channel.id, posted);
+    const primary = found.get(posted[0]!);
+    if (!primary) {
+        return undefined;
+    }
+    // What is embedded in the draft goes first, while nothing has been taken away yet: a container
+    // that cannot move stays in the draft, and so does the draft, rather than being deleted with it.
+    let stranded = 0;
+    const moved = new Set<string>();
+    for await (const child of service.client.iterateChildren(draft.id)) {
+        try {
+            await service.client.moveContainer(child.id, { parentId: primary.id });
+            moved.add(child.id);
+        } catch (error) {
+            stranded += 1;
+            logger.warn(`could not move ${child.type} ${child.id} from a sent draft into its message`, error);
+        }
+    }
+    // The body before the config: the config change is what an open conversation hears, and it
+    // should find the words already written when it reads them.
+    await service.client.writeContent(primary.id, written, "replace");
+    const rest = posted.slice(1);
+    await service.client.updateContainer(primary.id, {
+        config: {
+            ...configOf(primary),
+            hasFile: false,
+            written,
+            // What RocketChat was sent for it, the text the first upstream message carries.
+            sent: payload.markdown ?? "",
+            ...(rest.length > 0 ? { alsoMessageIds: rest } : {})
+        }
+    });
+    // The pictures RocketChat was sent, which the mirror stored as files under the message — not a
+    // file that was in the draft and has just moved here — and the upload-only messages after the
+    // first, which are all this one now.
+    for await (const child of service.client.iterateChildren(primary.id)) {
+        if (child.type === "file" && !moved.has(child.id)) {
+            await service.client.deleteContainer(child.id);
+        }
+    }
+    for (const [id, message] of found) {
+        if (id !== posted[0]) {
+            await service.client.deleteContainer(message.id);
+        }
+    }
+    if (stranded > 0) {
+        return primary.id;
+    }
+    await service.client.deleteContainer(draft.id);
+    return primary.id;
+}
+
+/** {@link adopt}, retried for a while — a room busy with an import can take its time to mirror a message. */
+async function adoptLater(channel: Container, draft: Container, posted: string[], payload: SendPayload): Promise<void> {
+    for (const wait of [2_000, 5_000, 10_000, 30_000, 60_000]) {
+        await new Promise((resolve) => setTimeout(resolve, wait).unref());
+        try {
+            if (await adopt(channel, draft, posted, payload)) {
+                return;
+            }
+        } catch (error) {
+            logger.warn(`could not turn draft ${draft.id} into the message it became`, error);
+            return;
+        }
+    }
+    logger.warn(`the message draft ${draft.id} became never arrived; the draft stays`);
 }
 
 /** How many of a room's messages its projection carries. The last N, not the first N — see below. */
@@ -454,72 +691,24 @@ const rpc = serveRpc({
         },
 
         /**
-         * Posts a message to a channel, with whatever the composer could not say in text attached.
-         *
-         * Called on the **channel**, so the platform's permission check is about the container the
-         * person is looking at. As with mail, the agent has no route here: there is no send tool, and
-         * §8's rule is kept by absence rather than by a check.
-         *
-         * `attachments` are blobs the platform already holds — an export the composer asked for, or a
-         * file that was already in the tree. They are read back through the platform (never from
-         * object storage, which this service has no credential for) and uploaded to RocketChat. The
-         * first upload carries the text, so a message and the picture it is about arrive together
-         * rather than as two entries with somebody else's sentence between them.
+         * Posts a message to a channel — see {@link post} for the sending, and {@link sendDraft} for
+         * what happens to the draft it was written in (ADR 0190).
          */
         send: async (envelope: PluginRpcEnvelope) => {
-            const payload = (envelope.payload ?? {}) as {
-                markdown?: string;
-                threadId?: string;
-                attachments?: OutboundFile[];
-            };
-            const channel = await service.client.getContainer(envelope.containerId);
-            if (channel.type !== "rocketchat-channel") {
-                throw new Error("send must be called on a channel");
+            const payload = (envelope.payload ?? {}) as SendPayload;
+            if (!payload.draftId) {
+                return sendNow(envelope, payload);
             }
-            const channelId = textAt(channel, "channelId");
-            if (!channelId) {
-                throw new Error("That channel has no upstream id");
+            // One delivery per draft. Two windows retrying the same unsent message, or a queued send
+            // arriving while the window that wrote it is still trying, are the same message once.
+            const running = delivering.get(payload.draftId);
+            if (running) {
+                return running;
             }
-            const server = await serverOf(channel.id);
-            const source = await connect(server);
-            const markdown = payload.markdown ?? "";
-            const attachments = payload.attachments ?? [];
-            let posted: string | undefined;
-            try {
-                if (attachments.length === 0) {
-                    posted = await source.send(channelId, markdown, { threadId: payload.threadId });
-                } else {
-                    for (const [index, attachment] of attachments.entries()) {
-                        const holder = await service.client.getContainer(attachment.containerId);
-                        if (!(await mayPost(holder, envelope))) {
-                            logger.warn(
-                                `refused attachment ${attachment.containerId}: not ${envelope.userId}'s ` +
-                                    `to post in ${channel.id}`
-                            );
-                            throw new Error("That attachment is not yours to send.");
-                        }
-                        const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
-                        const id = await source.upload(
-                            channelId,
-                            { filename: attachment.filename, contentType: attachment.contentType, content },
-                            { markdown: index === 0 ? markdown : undefined, threadId: payload.threadId }
-                        );
-                        // The first is the one carrying the text — the message a caller means when it
-                        // says "the message I just sent".
-                        posted ??= id;
-                    }
-                }
-            } finally {
-                await source.close();
-            }
-            // Straight back for the message that was just posted, so it appears where it was typed
-            // rather than up to a poll interval later.
-            await echo(server.id, channel);
-            // And *which* container it became, for a caller that wants to point at it afterwards —
-            // the calendar's guest list says "Invited at 09:12" and opens the message. Undefined is a
-            // fine answer: the send happened either way, and the mirror may simply not have it yet.
-            const containerId = posted ? await messageContainer(channel.id, posted) : undefined;
-            return { sent: true, ...(containerId ? { containerId } : {}) };
+            const draftId = payload.draftId;
+            const run = sendDraft(envelope, { ...payload, draftId }).finally(() => delivering.delete(draftId));
+            delivering.set(draftId, run);
+            return run;
         },
 
         /**
@@ -695,7 +884,8 @@ const rpc = serveRpc({
          * rule about somebody else's system is not one this end should be paraphrasing.
          */
         edit: async (envelope: PluginRpcEnvelope) => {
-            const payload = (envelope.payload ?? {}) as { markdown?: string };
+            // `written` is the corrected text as written, for a message sent from Note (ADR 0190).
+            const payload = (envelope.payload ?? {}) as { markdown?: string; written?: string };
             const message = await service.client.getContainer(envelope.containerId);
             if (message.type !== "rocketchat-message") {
                 throw new Error("edit must be called on a message");
@@ -721,6 +911,14 @@ const rpc = serveRpc({
                 await source.edit(channelId, messageId, markdown);
             } finally {
                 await source.close();
+            }
+            // A message that shows what was written goes on doing so: both halves are updated before
+            // the read-back, so the mirror recognises the edit as this one (`sent`) and keeps the words.
+            if (payload.written !== undefined && typeof configOf(message).written === "string") {
+                await service.client.writeContent(message.id, payload.written, "replace");
+                await service.client.updateContainer(message.id, {
+                    config: { ...configOf(message), written: payload.written, sent: markdown }
+                });
             }
             // Back at once, so the transcript shows the new text where the old one was rather than at
             // the next poll — the same reason `send` syncs.

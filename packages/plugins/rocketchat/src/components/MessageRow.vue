@@ -11,6 +11,7 @@ import { startChatDrag } from "../lib/drag";
 import { fullLabel, speakerName, timeLabel, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
+import { CircleAlert, Clock, Loader2 } from "@lucide/vue";
 import { computed, ref } from "vue";
 
 /**
@@ -61,6 +62,12 @@ const props = defineProps<{
      * pencil is *offered*; the server checks again, and its clock is the one that counts.
      */
     canEdit?: boolean;
+    /**
+     * Sent from here and not a message yet (ADR 0190): the container is the draft and the body what was
+     * written. Nothing can be done to it upstream — there is no upstream message to react to or thread
+     * under — so the actions give way to where it is, and to Retry and Edit when it did not go.
+     */
+    pending?: { state: "sending" | "queued" | "failed"; error?: string };
 }>();
 
 const emit = defineEmits<{
@@ -80,6 +87,10 @@ const emit = defineEmits<{
     menu: [{ x: number; y: number }];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
     person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
+    /** A message that did not go: send it again. */
+    retry: [];
+    /** A message that did not go: back into the box it was written in. */
+    takeBack: [];
 }>();
 
 const busy = ref("");
@@ -224,7 +235,8 @@ const GLYPH = "size-[15px]";
         :data-active="active || undefined"
         :data-correcting="correcting || undefined"
         :data-flash="flash || undefined"
-        @contextmenu.prevent="emit('menu', { x: $event.clientX, y: $event.clientY })"
+        :data-pending="pending?.state"
+        @contextmenu.prevent="!pending && emit('menu', { x: $event.clientX, y: $event.clientY })"
     >
         <!--
             What can be done to this message, where RocketChat's own client puts it: riding the top
@@ -237,6 +249,7 @@ const GLYPH = "size-[15px]";
             It stays while something inside it has focus, or tabbing to a button would dismiss it.
         -->
         <div
+            v-if="!pending"
             class="absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:opacity-100 focus-within:opacity-100"
             data-slot="message-actions"
         >
@@ -454,6 +467,15 @@ const GLYPH = "size-[15px]";
                     data-tip="Edited on the server"
                     >edited</span
                 >
+                <span
+                    v-if="pending && pending.state !== 'failed'"
+                    class="inline-flex items-center gap-[0.3rem] text-[0.75rem] text-muted-foreground select-none"
+                    data-testid="message-pending"
+                >
+                    <Loader2 v-if="pending.state === 'sending'" class="size-3 animate-spin" aria-hidden="true" />
+                    <Clock v-else class="size-3" aria-hidden="true" />
+                    {{ pending.state === "sending" ? "Sending…" : "Waiting to send" }}
+                </span>
             </p>
 
             <MessageBody
@@ -461,9 +483,25 @@ const GLYPH = "size-[15px]";
                 :container="container"
                 :body="body"
                 :has-file="info.hasFile"
+                :class="pending && pending.state !== 'failed' && 'opacity-70'"
                 @shown="emit('shown')"
                 @jump="emit('jump', $event)"
             />
+
+            <!-- Said under the message rather than over it: what was written is still the thing to read,
+                 and the reason it did not go is the next thing. -->
+            <p
+                v-if="pending?.state === 'failed'"
+                class="mt-[0.2rem] flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] text-destructive"
+                data-testid="message-failed"
+            >
+                <span class="inline-flex items-center gap-[0.3rem]">
+                    <CircleAlert class="size-3" aria-hidden="true" />
+                    Not sent{{ pending.error ? `: ${pending.error}` : "" }}
+                </span>
+                <Button variant="outline" size="xs" type="button" @click="emit('retry')">Retry</Button>
+                <Button variant="ghost" size="xs" type="button" @click="emit('takeBack')">Edit</Button>
+            </p>
 
             <ul v-if="info.reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">
                 <li v-for="reaction in info.reactions" :key="reaction.emoji">

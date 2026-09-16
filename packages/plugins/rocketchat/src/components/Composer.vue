@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { convert } from "../lib/outbound";
-import { embeddedIds, quoteLink, unembedQuotes } from "../lib/quote";
-import { createDraft, dropEmptyDraft, listDrafts } from "../lib/draft";
+import { createDraft, dropEmptyDraft, listDrafts, readSending } from "../lib/draft";
+import { deliver, dropOutgoing, isOutgoing, putOutgoing, textForEdit } from "../lib/outgoing";
 import { readUploadPolicy, type UploadPolicy } from "../lib/config";
 import {
     CONTENT,
@@ -11,7 +11,6 @@ import {
     containerCommands,
     containerDrop,
     editOnUp,
-    exportEmbeds,
     sendOnEnter,
     tableCommand,
     tableImport
@@ -128,7 +127,6 @@ const position = computed(() => drafts.value.findIndex((candidate) => candidate.
 const handle = shallowRef<DocumentHandle>();
 const starting = ref(false);
 const sending = ref(false);
-const progress = ref("");
 const failure = ref("");
 /** Bumped on every edit, so the Send button knows whether there is anything to send. */
 const revision = ref(0);
@@ -417,7 +415,7 @@ async function accept(containerId: string, mode: "embed" | "link"): Promise<void
 
 // `startCorrection` is here as well as behind ↑ because the transcript's own right-click menu is the
 // way to reach a message further up than the last one, and the conversation is what draws that menu.
-defineExpose({ accept, startCorrection, focus });
+defineExpose({ accept, startCorrection, focus, take });
 
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
@@ -565,12 +563,42 @@ function detach(): void {
  * away from another window — which is let go here rather than left bound to a row the server has
  * taken away.
  */
+/**
+ * Sent drafts found in a listing — this window's own, still on their way, or another window's, or one
+ * a closed window left mid-send — handed to the conversation to draw. The body is read once here; the
+ * row does not follow later edits to it, because nothing edits a message that has been sent.
+ */
+async function adoptOutgoing(sent: Container[]): Promise<void> {
+    const unknown = sent.filter((candidate) => !isOutgoing(props.roomId, candidate.id));
+    if (unknown.length === 0) {
+        return;
+    }
+    const texts = await props.ctx.containers
+        .contents(unknown.map((candidate) => candidate.id))
+        .catch(() => new Map<string, string>());
+    for (const candidate of unknown) {
+        const sending = readSending(candidate);
+        if (sending) {
+            putOutgoing(props.roomId, {
+                draft: candidate,
+                body: texts.get(candidate.id) ?? "",
+                threadId: props.threadId ?? "",
+                sending
+            });
+        }
+    }
+}
+
 async function load(): Promise<void> {
     if (starting.value) {
         return;
     }
     try {
-        const found = await listDrafts(props.ctx, props.roomId, props.threadId ?? "");
+        const listed = await listDrafts(props.ctx, props.roomId, props.threadId ?? "");
+        // A draft that has been sent is a message on its way, not something this box can hold: the
+        // conversation draws it (ADR 0190).
+        const found = listed.filter((candidate) => !readSending(candidate));
+        await adoptOutgoing(listed.filter((candidate) => readSending(candidate)));
         drafts.value = found;
         const attached = draft.value;
         if (attached && !found.some((candidate) => candidate.id === attached.id)) {
@@ -944,89 +972,56 @@ async function send(typed?: string): Promise<void> {
         await sendCorrection(body);
         return;
     }
+    const current = draft.value;
+    if (!current) {
+        return;
+    }
     // The message itself is what the others see next; an indicator still up beside it says "more".
     stopTyping();
-    sending.value = true;
     failure.value = "";
-    const current = draft.value;
-    try {
-        // Quotes first, and *before* the renderer sees them: an embedded message is a quote in
-        // RocketChat's own vocabulary, and a picture of somebody's sentence would be a worse copy of
-        // a thing the other end can draw itself — with no way to click through to the original.
-        const quoted = await asQuotes(body);
-        const outbound = await exportEmbeds(props.ctx, quoted, {
-            // Against the room rather than the draft: the draft is about to be deleted, and the
-            // picture is the record of what was sent, which belongs where the message is going. The
-            // platform deduplicates by digest, so it exists once however many times it is sent.
-            storeIn: props.roomId,
-            accepts: policy.value.allow,
-            rejects: policy.value.deny,
-            onProgress: (label) => (progress.value = `Preparing ${label}…`)
-        });
-
-        progress.value = outbound.attachments.length > 0 ? "Sending with attachments…" : "";
-        await props.ctx.rpc({
-            containerId: props.roomId,
-            action: "send",
-            payload: {
-                markdown: convert(outbound.text).trim(),
-                ...(props.threadId ? { threadId: props.threadId } : {}),
-                ...(outbound.attachments.length > 0
-                    ? {
-                          attachments: outbound.attachments.map((attachment) => ({
-                              blobId: attachment.blobId,
-                              containerId: attachment.containerId,
-                              filename: attachment.filename,
-                              contentType: attachment.contentType
-                          }))
-                      }
-                    : {})
-            }
-        });
-
-        // The message is the record now; the draft was scaffolding. A fresh one takes its place at
-        // once so that Enter-and-keep-typing works the way it always did — and the others, if there
-        // are others, are still behind the arrows where they were left.
-        detach();
-        if (current) {
-            drafts.value = drafts.value.filter((candidate) => candidate.id !== current.id);
-            await props.ctx.containers.remove(current.id).catch(() => undefined);
-        }
-        emit("sent");
-        await begin();
-    } catch (error) {
-        failure.value = error instanceof Error ? error.message : String(error);
-    } finally {
-        sending.value = false;
-        progress.value = "";
-    }
+    /*
+     * **The draft is the message from here** (ADR 0190). It leaves the box at once and the
+     * conversation draws it, as written, with "Sending…" beside it; rendering its embeds, uploading
+     * them and posting happen behind that row. The box is empty for the next thing before any of it
+     * has started, which is what a chat is supposed to feel like and what it did not feel like while
+     * a table was being photographed.
+     */
+    const entry = {
+        draft: current,
+        body,
+        threadId: props.threadId ?? "",
+        sending: { at: new Date().toISOString(), state: "sending" as const, messageIds: [] }
+    };
+    putOutgoing(props.roomId, entry);
+    detach();
+    drafts.value = drafts.value.filter((candidate) => candidate.id !== current.id);
+    emit("sent");
+    void deliver(
+        props.ctx,
+        { roomId: props.roomId, threadId: props.threadId ?? "", siteUrl: props.siteUrl, policy: policy.value },
+        entry
+    );
+    await begin();
 }
 
 /**
- * The embedded **messages** in what is about to be sent, turned back into RocketChat quotes.
- *
- * Every other kind of embed is left for the renderer: a table or a diagram has nothing to be in a
- * chat message but a picture (D13). A message has — it is one of *theirs*, and the link form is what
- * every client on that server draws as a quotation with the author and the time on it.
- *
- * Containers are asked about one at a time and only when there is an embed at all, which is at most a
- * handful per message; a failure to read one leaves it as an embed for the renderer.
+ * A sent draft taken back into the box — "Edit" on a message that could not be sent. It stops being a
+ * message on its way and is a draft again, attached here with its text as it was.
  */
-async function asQuotes(body: string): Promise<string> {
-    const ids = embeddedIds(body);
-    if (ids.length === 0 || !props.siteUrl) {
-        return body;
+async function take(draftId: string): Promise<void> {
+    const container = await props.ctx.containers.get(draftId).catch(() => undefined);
+    if (!container || container.deletedAt) {
+        dropOutgoing(props.roomId, draftId);
+        return;
     }
-    const links = new Map<string, string>();
-    for (const containerId of ids) {
-        const container = await props.ctx.containers.get(containerId).catch(() => undefined);
-        const config = (container?.config as Record<string, unknown> | null) ?? {};
-        const messageId = typeof config.messageId === "string" ? config.messageId : "";
-        if (container?.type === "rocketchat-message" && messageId) {
-            links.set(containerId, quoteLink(props.siteUrl, messageId));
-        }
-    }
-    return unembedQuotes(body, (containerId) => links.get(containerId));
+    const config = { ...((container.config as Record<string, unknown> | null) ?? {}) };
+    delete config.sending;
+    const updated = await props.ctx.containers.update(draftId, { config });
+    dropOutgoing(props.roomId, draftId);
+    await releaseDraft();
+    drafts.value = [...drafts.value.filter((candidate) => candidate.id !== draftId), updated];
+    await attach(updated);
+    focusWhenReady();
 }
 
 /**
@@ -1049,10 +1044,14 @@ async function sendCorrection(body: string): Promise<void> {
     sending.value = true;
     failure.value = "";
     try {
+        // A message sent from Note shows what was written, embeds and all; RocketChat gets the words.
+        const message = await props.ctx.containers.get(target.containerId).catch(() => undefined);
+        const written = typeof (message?.config as Record<string, unknown> | null)?.written === "string";
+        const outbound = written ? await textForEdit(props.ctx, props.siteUrl, body) : body;
         await props.ctx.rpc({
             containerId: target.containerId,
             action: "edit",
-            payload: { markdown: convert(body).trim() }
+            payload: { markdown: convert(outbound).trim(), ...(written ? { written: body } : {}) }
         });
         correcting.value = undefined;
         // The message being written before the correction interrupted it comes back, as it does on
@@ -1290,6 +1289,5 @@ const outbound = computed(() => ({
                 </button>
             </div>
         </div>
-        <p v-if="progress" class="mt-[0.4rem] px-4 text-muted-foreground">{{ progress }}</p>
     </section>
 </template>

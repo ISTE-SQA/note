@@ -2,7 +2,48 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — a link to a container is a badge in the editor too (ADR 0177).**
+**2026-09-16 (latest) — a chat room is imported in order, and drawn a window at a time (ADR 0178, ADR 0179).**
+
+Reported against the deployed instance: a message arrived in a channel, was findable by search and had
+fired a notification, and the transcript did not draw it. Clicking the search hit hung for about six
+seconds and then opened it in a tab.
+
+One cause, from two decisions that were each right alone. The mirror **appends**, so backfilled history
+landed after the newer messages mirrored before it; the transcript **read the whole room** and sorted it
+in the browser, which made that harmless — until its twelve-page cap. Measured on the reporter's room:
+8,281 messages, of which the transcript read the first 2,400 in tree order, and everything said since
+the mirror was set up sat at the end of the child list behind nine years of backfill.
+
+- **A room is imported in one ordered pass** — collect, discard, write oldest first — so tree order _is_
+  chronological. There is no operation that inserts an older message beside a newer one; reaching
+  further back is a re-import (`reimport`, and `fetchAll` for the whole room). A container cannot be
+  given a position and a fractional index cannot encode a timestamp, so the write order is the only
+  thing that can do this.
+- **A plugin service may destroy what it mirrored** — `POST /api/containers/:id/discard`, scoped to the
+  calling plugin's own types. A soft delete would have left 8,281 trash entries for a week. Its own
+  route, for the reason the purge has its own: the offline map answers per route name.
+- **The transcript is a bounded window** of 200 rows that pages both ways and drops rows off the far
+  end, so a room costs the same whatever its size. Opening one is a single keyset page; an arriving
+  message is spliced rather than triggering a reload of the room; revealing a message loads the pages
+  either side of it — two requests however far back it is.
+- **Not an offset-computing virtualiser**, deliberately: heights arrive late here (`pinned`, the reel
+  observer, `readerAt` all exist because of it) and a virtualiser would have to guess the heights of
+  rows it is not drawing.
+
+Verified in Chromium (`e2e/chat.spec.ts`, 260 messages, four tests green), which found a bug nothing
+else would have: "Jump to the present" was anchored to the pane, floated over the composer, and was
+visible, hoverable and unclickable.
+
+**Open, and worth knowing.** The `reimport` RPC is wired but has not been run against a real RocketChat
+— the mirror's side is unit-tested, the round trip is not. Re-importing **discards messages filed by a
+search** (`viaSearch`) along with the rest, so a tab open on one breaks until it is clicked again; such
+messages are now left out of the transcript entirely, since they are written _now_ however old they are
+and would otherwise draw themselves as the newest message. A full import of a large room is slow by
+construction: ten RocketChat calls a minute per endpoint (ADR 0154) and 600 platform writes a minute,
+so 8,000 messages is the better part of an hour. The e2e room is 260 messages, which exercises the
+window but not the 2,400 cap that caused the report; that half is covered by the unit tests.
+
+**2026-09-16 — a link to a container is a badge in the editor too (ADR 0177).**
 
 **ADR 0159 was written against an inverted reading of the report.** Restated on 2026-09-16: _"I have
 links (underlined text) that go to some container in the system. I do not want that. I want these

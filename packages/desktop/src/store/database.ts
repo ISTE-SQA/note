@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fuzzyExtensionSql, fuzzyIndexSql, searchVectorSql } from "@note/search-sql";
 import { SealedFilesystem, sealedDatabaseExists } from "./sealed-fs.js";
@@ -285,6 +285,56 @@ const settings = ["shared_buffers = 32MB", "work_mem = 4MB", "maintenance_work_m
  */
 const checkpointAfterMs = 30_000;
 
+/** Where a database that would not open is kept, beside `index.pgdata`. See `setAside`. */
+const setAsideSuffix = ".unopened";
+
+/**
+ * What a datadir looks like from outside, for the log line that says it would not open.
+ *
+ * Sizes and names only — they are in the clear on disk anyway (ADR 0182). A `postmaster.pid` means
+ * the last session never shut down; a control file that is not 64 + 8228 bytes is a torn one; and the
+ * WAL's size is how much replay a start had in front of it.
+ */
+function shapeOf(root: string): Record<string, unknown> {
+    const size = (path: string): number | null => {
+        try {
+            return statSync(join(root, path)).size;
+        } catch {
+            return null;
+        }
+    };
+    let files = 0;
+    let bytes = 0;
+    const walk = (at: string, depth: number): void => {
+        for (const entry of readdirSync(at, { withFileTypes: true })) {
+            if (entry.isDirectory()) {
+                if (depth < 4) {
+                    walk(join(at, entry.name), depth + 1);
+                }
+            } else {
+                files += 1;
+                bytes += statSync(join(at, entry.name)).size;
+            }
+        }
+    };
+    let wal: string[] = [];
+    try {
+        walk(root, 0);
+        wal = readdirSync(join(root, "pg_wal")).filter((name) => /^[0-9A-F]{24}$/.test(name));
+    } catch {
+        // Whatever could be counted is still worth reporting.
+    }
+    return {
+        files,
+        bytes,
+        control: size("global/pg_control"),
+        version: size("PG_VERSION"),
+        unclean: size("postmaster.pid") !== null,
+        walSegments: wal.length,
+        walBytes: wal.reduce((total, name) => total + (size(join("pg_wal", name)) ?? 0), 0)
+    };
+}
+
 function turn(): Promise<void> {
     return new Promise((resolve) => setImmediate(resolve));
 }
@@ -346,8 +396,11 @@ export class LocalDatabase {
         const held = sealedDatabaseExists(this.data);
         const importing = !held && existsSync(this.dump);
         if (held || importing) {
+            let fs: SealedFilesystem | undefined;
             try {
-                const db = this.pglite(importing ? this.readDump() : undefined);
+                const opened = this.pglite(importing ? this.readDump() : undefined);
+                fs = opened.fs;
+                const db = opened.db;
                 await db.waitReady;
                 const version = await db
                     .query<{ value: string }>("select value from meta where key = 'schema'")
@@ -363,21 +416,34 @@ export class LocalDatabase {
                     } else {
                         this.log.info("opened the local database");
                     }
+                    // A database this build opened makes one it could not open history.
+                    this.dropSetAside();
                     return { loaded: true };
                 }
                 this.log.info("the local database was written by a different schema; starting again");
                 await db.close();
+                // Not kept: a different schema is this build deciding the rows are the wrong shape,
+                // which no later launch will disagree with.
+                rmSync(this.data, { recursive: true, force: true });
+                rmSync(this.dump, { force: true });
             } catch (error) {
-                // A database that will not open was written by a different key, a different build, or
-                // a half-finished write. All three mean the same thing for a cache.
-                this.log.warn({ err: error }, "the local database could not be opened; starting again");
+                // A database that will not open was written by a different key, a different build, a
+                // half-finished write — or, until ADR 0189, by this very build on Windows, every launch.
+                // **The reason is what Postgres printed**, not the error: a PANIC reaches JavaScript
+                // as `RuntimeError: Aborted()` and nothing else, which is all 1.0.12's log could say.
+                this.log.warn(
+                    { err: error, postgres: fs?.output() ?? [], files: shapeOf(this.data) },
+                    "the local database could not be opened; starting again"
+                );
+                // Its descriptors first. An aborted Postgres never closes what it opened, and on
+                // Windows a directory with an open file in it can be neither renamed nor removed.
+                await fs?.closeFs().catch(() => undefined);
+                this.setAside();
+                rmSync(this.dump, { force: true });
             }
-            // Whatever is there is not usable, and leaving it would be read again on the next launch.
-            rmSync(this.data, { recursive: true, force: true });
-            rmSync(this.dump, { force: true });
         }
 
-        const db = this.pglite();
+        const db = this.pglite().db;
         await db.waitReady;
         await db.exec(schema);
         await db.query(
@@ -394,13 +460,45 @@ export class LocalDatabase {
      * `extensions` at construction, not `create extension` in SQL: PGlite compiles each one in, so a
      * database opened without it cannot gain it afterwards.
      */
-    private pglite(dump?: Buffer): PGlite {
-        return new PGlite({
-            fs: new SealedFilesystem(this.data, this.sealer),
+    private pglite(dump?: Buffer): { db: PGlite; fs: SealedFilesystem } {
+        const fs = new SealedFilesystem(this.data, this.sealer);
+        const db = new PGlite({
+            fs,
             extensions: { pg_trgm },
             postgresqlconf: settings,
             ...(dump && { loadDataDir: new Blob([new Uint8Array(dump)]) })
         });
+        return { db, fs };
+    }
+
+    /**
+     * Moves a database that would not open **out of the way instead of deleting it** (ADR 0189).
+     *
+     * Deleting was the rule while "would not open" meant a different key or a torn write. It stopped
+     * being safe the day it also meant a bug of ours: 1.0.12 on Windows deleted a perfectly good
+     * datadir on every launch, and each one was the only copy of what the push had delivered. One
+     * generation is kept, beside the live one, and goes the next time a database opens — so a build
+     * that fixes whatever refused it still has something to open, and a report still has the files.
+     */
+    private setAside(): void {
+        const aside = `${this.data}${setAsideSuffix}`;
+        try {
+            rmSync(aside, { recursive: true, force: true });
+            renameSync(this.data, aside);
+            this.log.info({ aside }, "kept the local database that would not open beside the new one");
+            return;
+        } catch (error) {
+            this.log.warn({ err: error }, "could not set the local database aside; removing it");
+        }
+        // A rename that failed leaves the directory in place, and a new database cannot share it.
+        rmSync(this.data, { recursive: true, force: true, maxRetries: 3 });
+    }
+
+    private dropSetAside(): void {
+        const aside = `${this.data}${setAsideSuffix}`;
+        if (existsSync(aside)) {
+            rmSync(aside, { recursive: true, force: true });
+        }
     }
 
     /**

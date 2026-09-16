@@ -724,7 +724,10 @@ export class SyncGateway {
             clearTimeout(this.openTimer);
             this.openTimer = undefined;
             this.startHeartbeat();
-            this.options.log.info("connected to the server");
+            this.options.log.info(
+                { handshakeMs: Date.now() - this.lastAttemptAt, sinceLaunchMs: Math.round(process.uptime() * 1000) },
+                "connected to the server"
+            );
             this.options.onChange?.(true);
             /*
              * **Everything this machine has that the server may not**, before anything else.

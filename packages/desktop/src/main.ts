@@ -169,7 +169,20 @@ let shuttingDown = false;
  */
 let installing = false;
 
+/**
+ * Milliseconds since this process started, for the launch's own log lines.
+ *
+ * "Starting takes more than fifteen seconds" has half a dozen candidates on this path — the keyring,
+ * opening the copy, the VPN's decision, the window's first paint, the socket's welcome — and a log
+ * with wall-clock timestamps alone makes whoever reads it do the subtraction per line. So the lines
+ * that bracket each step carry the number.
+ */
+function sinceLaunch(): number {
+    return Math.round(process.uptime() * 1000);
+}
+
 async function start(): Promise<void> {
+    log.info({ sinceLaunchMs: sinceLaunch() }, "the app is ready; starting");
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
 
     // Before anything reaches for the network. Where the server is inside a university network this
@@ -272,8 +285,10 @@ async function start(): Promise<void> {
     // The tunnel, if the settings ask for one. Awaited rather than left running, so that the shell
     // request below goes through it instead of failing and falling back to the bundled floor.
     await vpn.refresh();
+    log.info({ sinceLaunchMs: sinceLaunch(), vpn: vpn.status().state }, "the route to the server is decided");
 
     running = await origin.start();
+    log.info({ sinceLaunchMs: sinceLaunch() }, "the local origin is serving");
 
     registerHandlers();
     // Before the first window can be closed, because whether closing it hides or quits depends on it.
@@ -387,6 +402,7 @@ function otherCopies(userData: string): number {
  * and attaches it to the origin. The mirror of {@link closeCopy}.
  */
 function openCopy(account: { id: string; email: string }): void {
+    const openingAt = Date.now();
     if (!sealer || !session || !origin) {
         return;
     }
@@ -710,7 +726,10 @@ function openCopy(account: { id: string; email: string }): void {
     setTimeout(copyPlugins, 25_000).unref?.();
     copyingPlugins = setInterval(copyPlugins, 5 * 60_000);
     copyingPlugins.unref?.();
-    log.info({ account: account.email, dir }, "opened the local copy");
+    log.info(
+        { account: account.email, dir, ms: Date.now() - openingAt, sinceLaunchMs: sinceLaunch() },
+        "opened the local copy"
+    );
 }
 
 /**
@@ -791,6 +810,9 @@ function openWindow(from?: BrowserWindow): BrowserWindow | undefined {
         onNewWindow: (source) => newWindow(source)
     });
     windows.add(window);
+    if (windows.size === 1) {
+        window.once("ready-to-show", () => log.info({ sinceLaunchMs: sinceLaunch() }, "the window has painted"));
+    }
     focused = window;
 
     window.on("focus", () => {

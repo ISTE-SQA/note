@@ -105,6 +105,15 @@ services:
       # got an answer no real server would give. Ten calls a minute per endpoint is the stock budget
       # and is left at it. Note `admin` bypasses the limiter — `seed-chat.mjs` runs as admin and is
       # unaffected — so meeting it means asking as somebody else.
+      #
+      # **It does not take effect until the second start, and says nothing about it.** RocketChat reads
+      # the two `_Limit_` settings once, when the API module loads, and registers a limiter per route
+      # only if both are already set (`shouldAddRateLimitToRoute`). On a database this compose file has
+      # just created they are not, so every route is registered without one and the setting above is
+      # true over a dictionary nobody filled: measured on a fresh `down -v` volume, 15 calls to
+      # `subscriptions.get` all answered 200 with no `X-RateLimit-*` header at all. After
+      # `docker restart note-test-rocketchat-1` the same 15 gave `X-RateLimit-Limit: 10` and five 429s.
+      # So: after `down -v && up -d`, restart this container once, or it is not the server you meant.
       OVERWRITE_SETTING_API_Enable_Rate_Limiter: "true"
     ports:
       - "127.0.0.1:3000:3000"

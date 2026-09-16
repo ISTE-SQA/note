@@ -2,7 +2,48 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — the desktop app stops holding every document it has ever touched, and a Loro
+**2026-09-16 (latest) — RocketChat 8 removed the endpoint every attachment went through, and the one
+call that was never behind the rate limiter was the one being refused.**
+
+Sending an image to the production server failed with a bare `404` while reading and writing went on
+working, which reads as a credential problem and was not one. **RocketChat 8.0.0 deleted
+`rooms.upload/:rid`**, deprecated through 7.x in favour of `rooms.media/:rid`; the request was falling
+through to the API router's catch-all, and a removed route and a room that does not exist look exactly
+alike from the outside. Nothing caught it because `docker-compose.test.yaml` pinned 7.10.15, where the
+endpoint still answers — a test target a major version behind the thing it stands in for.
+
+The upload is two calls now: `rooms.media/:rid` takes the bytes and answers with a temporary file
+nobody in the room can see, and `rooms.mediaConfirm/:rid/:fileId` turns it into the message, with `msg`
+and `tmid` moving from form fields into that second body. `rooms.media` has existed since 6.6, so one
+path covers 7.x and 8.x. **What is no longer true is "a failed upload leaves nothing behind"**: a
+confirm that fails leaves an orphan in the server's temporary uploads, swept after 24 hours. Refusals
+now carry RocketChat's own `errorType` — `error-invalid-file-type` rather than a number — because
+`404` alone is what made this take an afternoon. Every other endpoint the plugin calls was checked
+against the 8.0.0 routes; `rooms.upload` was the only casualty.
+
+The same log carried 31 `429`s, and **none of them came from `chat.syncMessages`** — ADR 0154 is
+working. All 31 came from `/api/v1/login`, the one call that cannot go through `request` because
+`request` begins by awaiting it, and so the one call never behind the limiter. It was called that
+often because a `RocketChatSource` lives for a single action: the mirror builds one per room it reads,
+every RPC action builds one and closes it in a `finally`, and the session was an instance field that
+`close` threw away. Realtime coalesces per room, so a minute in which 28 rooms each said something was
+28 sign-ins against a budget of ten. The session moves to a module-level map beside `allowedAt`, keyed
+by server, method, username and a **digest** of the credential — never the credential itself. `close`
+keeps the session; a 401 drops it for every source at once, which is the revocation check the old line
+stood in for at the cost of a refused call rather than a sign-in per action. The retry loop comes out
+of `request` as `limited` so `authenticate` can use it too.
+
+**The test container was not standing in for anything, in two ways**, and both are fixed: it is
+RocketChat 8.8.1 on Mongo 8.0 now (8 refuses to start against Mongo 7), and
+`API_Enable_Rate_Limiter` is on. Measured against it: `rooms.upload` answers 404, the new upload
+lands text and attachment, and fifteen sends on fifteen sources cost **one** sign-in instead of
+fifteen. One trap worth knowing — **the limiter does not engage until the container's second start**:
+RocketChat reads the two `_Limit_` settings once when the API module loads and registers a per-route
+limiter only if they are already set, which on a freshly created database they are not. After
+`down -v && up -d`, restart the RocketChat container once or every route is registered without a
+limiter and the setting is true over an empty dictionary. The compose file says so at the setting.
+
+**2026-09-16 — the desktop app stops holding every document it has ever touched, and a Loro
 handle stops pinning the document behind it (ADR 0183).**
 
 The follow-on the previous entry named as "the other gigabyte", and it turned out to be two faults

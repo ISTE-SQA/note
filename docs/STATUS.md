@@ -14897,6 +14897,17 @@ passes readiness leaves the old one serving everything while the new one sweeps.
 the tick is scheduled; the release that introduces this reads the column everywhere and writes nothing
 compressed. Turn it on once every replica understands it.
 
+**The suite compacted the development instance, which is worth writing down.** `compact()` is an
+instance-wide sweep and the integration suite shares its database with the dev stack, so the first
+run took 195 of that instance's real blobs — while the running server, built from the main checkout,
+predates `encoding` and would have served every one of them as a zstd frame. Restoring them was a
+`update blob set storage_key = superseded_key, encoding = 'identity'` and a delete of the `.zst`
+objects: the original object is still in the bucket until the collector's grace period is up, which
+is the two-step paying for itself the first time it was needed. The suite now stamps every blob it
+did not create as considered and puts the stamps back in `afterAll` — the same shape as `backdate`
+beside it, and the first attempt at it used a temporary table, which belongs to one connection out of
+a pool and so restored nothing.
+
 Open: **not run in a browser, and no desktop installer built** — `verify-package.mjs` is the only
 thing that sees whether `@note/compression` actually ships in the asar, and an undeclared sibling
 import has broken both installers before. The compaction sweep has not been left running against the

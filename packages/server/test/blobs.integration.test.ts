@@ -1,5 +1,5 @@
 import type { Blob, UploadTicket } from "@note/protocol";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, isNull, sql } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,6 +39,8 @@ let rootId = "";
 let folderA = "";
 let folderB = "";
 let sortKey = 0;
+/** Blobs this suite did not create, stamped so its instance-wide sweeps cannot reach them. */
+let notOurs: string[] = [];
 
 async function createUser(user: { id: string; email: string }): Promise<void> {
     await db.insert(users).values({
@@ -206,17 +208,43 @@ beforeAll(async () => {
     folderA = await newContainer("Quarterly report.pdf");
     folderB = await newContainer("Second home");
     await acl.replaceGrants(folderA, owner.id, [{ subjectType: "user", subjectId: viewer.id, level: "view" }]);
+
+    /*
+     * Compaction is an instance-wide sweep, and this suite shares its database with the development
+     * instance. Left alone it compacts *that instance's* files — 195 of them, the first time this was
+     * run — which is silent until something reads one through a server that predates `encoding` and
+     * gets a zstd frame served as a PDF.
+     *
+     * So every blob that already exists is stamped as considered, and `afterAll` puts the stamps back.
+     * The suite's sweeps then see only what the suite made. This is the same shape as `backdate`
+     * above: make your own rows the eligible ones rather than hoping a global sweep is harmless.
+     *
+     * Safe because `fileParallelism` is off — see `vitest.config.ts`, which explains at length why.
+     *
+     * The ids are held here rather than in a temporary table, which was the first attempt and does
+     * not work: a temporary table belongs to one connection and this pool hands out several, so the
+     * restore ran somewhere the table did not exist and quietly did nothing.
+     */
+    notOurs = (await db.select({ id: blobs.id }).from(blobs).where(isNull(blobs.compactedAt))).map((row) => row.id);
+    if (notOurs.length > 0) {
+        await db.update(blobs).set({ compactedAt: new Date() }).where(inArray(blobs.id, notOurs));
+    }
 });
 
 afterAll(async () => {
     if (db) {
         const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
         const mine = await db
-            .select({ id: blobs.id, storageKey: blobs.storageKey })
+            .select({ id: blobs.id, storageKey: blobs.storageKey, supersededKey: blobs.supersededKey })
             .from(blobs)
             .where(inArray(blobs.uploadedBy, [owner.id, viewer.id, stranger.id]));
         for (const row of mine) {
             await app?.server.blobStorage.delete(row.storageKey).catch(() => undefined);
+            // A compacted blob has two objects until the collector has been past, and the row is
+            // about to go — so this is the last moment anything can name the one it replaced.
+            if (row.supersededKey) {
+                await app?.server.blobStorage.delete(row.supersededKey).catch(() => undefined);
+            }
         }
         if (mine.length > 0) {
             await db.delete(blobs).where(
@@ -230,6 +258,10 @@ afterAll(async () => {
         await db.execute(sql`delete from session where user_id in ${ids}`);
         await db.execute(sql`delete from identity where user_id in ${ids}`);
         await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+        // The stamps this suite put on the instance's own blobs so its sweeps could not reach them.
+        if (notOurs.length > 0) {
+            await db.update(blobs).set({ compactedAt: null }).where(inArray(blobs.id, notOurs));
+        }
     }
     await app?.close();
     await close?.();

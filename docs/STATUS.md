@@ -2,7 +2,49 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — the desktop app stops holding the copy in memory (ADR 0182), and stops
+**2026-09-16 (latest) — the desktop app stops holding every document it has ever touched, and a Loro
+handle stops pinning the document behind it (ADR 0183).**
+
+The follow-on the previous entry named as "the other gigabyte", and it turned out to be two faults
+where one was expected.
+
+`LocalDocuments.entries` was a cache that never dropped anything: `forget()` fires when a container is
+deleted, not when a document goes cold, so every document the process had ever touched stayed — and the
+first copy touches all of them, because `backfill` applies a snapshot per container and the projection
+opens every content document to index its text. Held, a document costs 7.6 KB **empty**, 11.6 KB for a
+chat message, 33 KB for a five-kilobyte note. Fifty thousand old messages are most of a gigabyte before
+anybody reads one.
+
+Bounding that cache to 256 documents, least-recently-used, changed **nothing** — 20,000 documents still
+reached 1.1 GB, all of it in Node's `external` with the V8 heap flat at 12 MB. The reason is the second
+fault: **a Loro handle is not a value**. `doc.getText(…)`, `oplogVersion()`, `VersionVector.decode(…)`,
+a tree node and a node's `.data` are each WebAssembly objects, dropping one frees nothing until a
+finalizer that may never run, and a text handle **pins the whole document** — so freeing the document
+returns nothing at all. Measured: 22 KB per document for a `getText` left to the collector, against
+0.7 KB freed. Three call sites read text as `open(id, "content").getText("content").toString()`, one of
+them on every container of every projection pass. `ContainerTree` was worse, because its constructor
+walks every node: a hundred views over a 3,000-node document cost 423 MB that never came back.
+
+What is there now: the cache evicts and frees; a `free(handle, use)` helper and a
+`LocalDocuments.text(containerId)` that is the way to read a document's words; `ContainerTree` releases
+every node it walks and has a `free()` of its own. Measured end to end through a real `LocalStore` —
+apply a snapshot per container, then read every container's text the way the projection does:
+
+| documents of 2 KB | before      | after      |
+| ----------------- | ----------- | ---------- |
+| 20 000            | 603 MB      | **228 MB** |
+| 60 000            | **1473 MB** | **262 MB** |
+
+The trade is that a full sweep of every document is slower — 60,000 read in 7.4 s rather than 0.9 s,
+0.12 ms each, which is one store read and one import. Nothing a person waits on does that.
+
+Both memory claims are tested, against `external` rather than `rss` (in a test worker `rss` is mostly
+uncollected JavaScript: the same four thousand documents move `external` by 7 MB and `rss` by 135 MB).
+Put the faults back by hand: an unfreed text handle fails the desktop memory test at 95 MB against a
+bound of 40, no eviction fails five tests, a `release` that does nothing fails the container-model one
+at 130 MB against 20.
+
+**2026-09-16 — the desktop app stops holding the copy in memory (ADR 0182), and stops
 re-deriving what it already knows.**
 
 Reported: the app takes "absurd amounts of memory, in particular after startup (up to 5G)", plus heavy
@@ -48,9 +90,7 @@ fails alone, the no-op cipher fails four.
 - **`e2e-offline` has one failing test, and it is not from this work**: "comes online after starting
   with no server, with nobody touching the window" fails identically on the commit before it (checked
   by stashing). 25 of 26 pass.
-- **The Loro document cache is still unbounded** (`LocalDocuments.entries`). It is the other gigabyte:
-  every document the copy touches stays resident for the life of the process, ~3.4x its snapshot size,
-  and the first copy touches all of them. That is the next thing to do if the app is still heavy.
+- ~~**The Loro document cache is still unbounded**~~ — done by ADR 0183, see the entry above.
 - **`safeStorage` is not checked for its backend.** On Linux with no keyring Electron falls back to
   `basic_text`, which encrypts with a hardcoded password while `isEncryptionAvailable()` still answers
   true — so on such a machine everything sealed here is openable by anyone with the file, and the app

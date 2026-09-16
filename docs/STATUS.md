@@ -2,7 +2,39 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — mail: sending, sideways scrolling, and a dark theme worth reading.**
+**2026-09-16 (latest) — a document makes references again (ADR 0176).**
+
+ADR 0159 removed the reference from a document on 2026-09-15, on a report that the badge did not work
+there and a request to remove it. A day later the same person asked for the gesture back. **Nothing
+was ever recorded about what was wrong** — not the ADR, not this file, not Note.md — and the e2e specs
+0159 rewrote had asserted the opposite: a badge with the right title, visible, that opened its
+container. So the badge is back exactly as it was, and if the original defect is real it is real
+again; the trade is deliberate and 0176 says so.
+
+- **In the editor:** shift held over a drop writes `{mode=link}` and the drop effect says so during
+  `dragover`; `/reference` is back in the slash menu; a container dropped into its own page degrades
+  to a badge instead of refusing with a toast. The `references` option on
+  `@note/editor-document`'s gestures is **gone rather than defaulted** — one set of gestures, every
+  editor gets all of it.
+- **In the page:** `plugins/document/src/lib/references.ts` is deleted and `DocumentView` hands
+  `reference` to `ctx.ui.embed` like every other host, so the shell draws the badge. That also fixes
+  a reference to something a reader may not open: it says "Not shared with you" again rather than "a
+  container you cannot open".
+- **For the agent:** the prompt names the chip as a thing to use in a document; `withoutReferences`
+  is gone from `create_container` / `edit_container`; `edit_document` no longer refuses an edit that
+  introduces a reference. The rest of ADR 0159 — `read_document`, `edit_document`, edits as splices —
+  is untouched.
+- **Stored references need no migration in either direction**: they were never rewritten on the way
+  in, so every page holds exactly the source its author left. Only the drawing changed.
+
+Run: `tsc -b`, the document and editor unit suites (169), `agent.integration` (54), oxlint, oxfmt,
+prettier, `sharing.spec` (10 passed) and `documents.spec` (33 passed). **Two documents specs fail —
+"finds a word in a cell" and "draws an embed in a second window whose container is still on its way"
+— and they fail identically on `c995b1001` with this branch's sources checked out**, so they are
+pre-existing and are somebody's to chase, not this change's. Verified on screen as well: a shift-drop
+into a sentence draws the badge with its folder icon and title, inline.
+
+**2026-09-16 — mail: sending, sideways scrolling, and a dark theme worth reading.**
 
 - **Sending works when the account has the TLS box the wrong way round.** "SMTP over TLS" beside a
   port of 587 asked for a handshake against a server waiting to say `220 … ESMTP`, and every send died

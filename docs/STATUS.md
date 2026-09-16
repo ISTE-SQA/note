@@ -14835,3 +14835,60 @@ passes alone. Run a suspect on its own before believing it broke.
 **Let `playwright.config.ts` choose the worker count.** It computes one from free memory and picked 8
 here; a run forced to `--workers=4` on a busy box ended `14 failed, 40 did not run` at **exit code 0**,
 which is the truncation the config's own comment warns about and reads exactly like a pass.
+
+## 2026-09-16 — storing a file smaller than it arrived, and 5 GB of old installers
+
+Asked whether compression would help, since files are by far the largest thing stored. Measured
+first, on the development instance.
+
+**Where the bytes actually were.** The bucket held 5.1 GiB — of which **5.06 GiB was `releases/`**,
+45 desktop installers including four byte-identical AppImages, against **12 MB** of everything users
+had ever uploaded. Postgres was 294 MB (`search_document` 86, `session` 63, `crdt_snapshot` 61). So
+on this box files were not the biggest thing at all; in a deployment they are, and the tofu variables
+say so — 50Gi for rustfs against 20Gi for Postgres.
+
+**What compresses.** `zstd -3` over all 404 objects: PNG 2.4%, JPEG 0.9%, SVG 55.3%, text/html 33.6%,
+PDF 27.6% — and that last number is an average over one pdfTeX paper that alone saved **50%** and 230
+fixtures that are uncompressed by construction. gzip-6 lands within 0.2 points of zstd on ratio at a
+third of the speed. An AppImage saves 0.3%.
+
+The conclusion that shaped the design: **a media type does not tell you whether a file compresses**,
+except for the formats that are compressed by definition. So — ADR 0176 — a **denylist** of those
+(every raster codec, all video, entropy-coded audio, zip and every zip in a costume), an attempt on
+everything else, and the result kept only if it wins by **more than 1%**.
+
+- **`@note/compression`** is the whole policy, imported by both halves. A rule the server and the
+  desktop copy disagree about would drift silently, and the only symptom would be a storage page whose
+  numbers do not add up.
+- **Server: a sweep, not the upload path.** `BlobStorage.write` needs a `ContentLength` or the SDK
+  buffers the file in-process, and a compressed length is not known until the stream ends — and an
+  upload-path change would never touch a byte already stored, which on a production instance is most
+  of them. `BlobService.compact` takes 200 blobs every five minutes, considers each exactly once, and
+  writes the compressed form under a **new** key, repointing the row and leaving the old object to the
+  orphan collector so a reader holding the old row still finds what it named. `store` (renders) is
+  already holding the file, so it compresses inline.
+- **Four columns on `blob`**, and `size` is not one of them: it goes on meaning the _file_, which is
+  what the quota charges and the storage page shows. `0004_blob_compression.sql` — the first migration
+  since 1.0.0 that is a new file rather than a fold.
+- **Desktop: `LocalStore.put`**, compressed **then** sealed. The other order finds nothing to
+  compress and looks identical from outside. `bytes` stays the stored length, so the copy's limit and
+  its eviction get the benefit without being told.
+- **Only the newest installer per platform is kept.** `latestPerPlatform` never offered an older one,
+  so the other 44 were storage for something unreachable. The cost is stated in the ADR: no rolling
+  back to the previous installer — build the previous version again and publish it, which works
+  because `publishedAt desc` makes it the latest.
+
+**Four readers had to be found**, and the one that would have failed most quietly is
+`matchesStoredObject`: deduplication compares an incoming upload byte-for-byte against the stored
+object, and a compacted object is not the file, so re-uploading a compacted file would have been
+refused as "these bytes are not the file this digest already names". Removing the decompression fails
+four integration tests, which is how that was checked rather than assumed.
+
+Two existing tests went red and were right to: `usage.test.ts` and `plugin-assets.test.ts` both used
+`Buffer.alloc(n)` as a stand-in for "n bytes of content", and zeroes now compress to nothing. Both
+now use `randomBytes`, which is what a file of that size actually costs.
+
+Open: **not run in a browser, and no desktop installer built** — `verify-package.mjs` is the only
+thing that sees whether `@note/compression` actually ships in the asar, and an undeclared sibling
+import has broken both installers before. The compaction sweep has not been left running against the
+dev instance long enough to watch it work through a real corpus.

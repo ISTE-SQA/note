@@ -6,7 +6,7 @@ import {
     type ReleaseUploadRequest,
     type ReleaseUploadTicket
 } from "@note/protocol";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { SignJWT, jwtVerify } from "jose";
 import { createHash, randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
@@ -159,6 +159,15 @@ export class ReleaseService {
             );
         }
 
+        // Read before the upsert, because the upsert is what destroys it. Re-publishing a version
+        // after fixing the build may rename the artefact, and the row is the only thing that knew the
+        // old name — once it has been overwritten the object is unreachable and unnameable.
+        const [replaced] = await this.db
+            .select()
+            .from(desktopReleases)
+            .where(and(eq(desktopReleases.version, input.version), eq(desktopReleases.platform, input.platform)))
+            .limit(1);
+
         const [row] = await this.db
             .insert(desktopReleases)
             .values({
@@ -197,7 +206,68 @@ export class ReleaseService {
             { audit: "release.publish", version: input.version, platform: input.platform, size },
             "desktop release published"
         );
+
+        // The artefact this one replaced, if re-publishing gave it a different name. The row for it
+        // is gone — the upsert took it — so this is the last moment anything can name the object.
+        if (replaced && replaced.fileName !== input.fileName) {
+            await this.discard(releaseKey(replaced.version, replaced.platform, replaced.fileName));
+        }
+        await this.prune(input.platform, row!.id);
+
         return this.decorate(row!, undefined);
+    }
+
+    /**
+     * Drops every release for a platform except the one just published.
+     *
+     * **Only the newest per platform is kept.** An installer is a couple of hundred megabytes and
+     * nothing ever asks for an older one: `latestPerPlatform` — which is what Settings → Desktop app
+     * lists and what electron-updater's channel file names — has always answered with exactly one row
+     * per platform, so every other row was storage for something unreachable. On the development
+     * instance that had reached 5.06 GiB across 45 objects, four of them byte-identical AppImages,
+     * against 12 MB of everything users had actually uploaded.
+     *
+     * **The consequence, stated plainly: there is no rolling back to the previous installer.** It was
+     * never offered through the API, but it was on disk, and an operator who knew the key could have
+     * reached for it. From here the way back from a bad release is to build the previous version again
+     * and publish it — which the `publishedAt desc` rule already makes work, because publishing an
+     * older version makes it the latest.
+     *
+     * Failures are logged and swallowed. A publish that stored its bytes and wrote its row has
+     * succeeded; leaving an old object behind is a bucket that is larger than it should be, and
+     * turning that into a failed upload would be the worse of the two.
+     */
+    private async prune(platform: ReleasePlatform, keep: string): Promise<void> {
+        const stale = await this.db
+            .select()
+            .from(desktopReleases)
+            .where(and(eq(desktopReleases.platform, platform), ne(desktopReleases.id, keep)));
+        if (stale.length === 0) {
+            return;
+        }
+
+        for (const row of stale) {
+            // The object first, then the row: a row whose object is gone is a download that 404s,
+            // and an object whose row is gone is billed for ever with nothing left that knows its key.
+            if (await this.discard(releaseKey(row.version, row.platform, row.fileName))) {
+                await this.db.delete(desktopReleases).where(eq(desktopReleases.id, row.id));
+            }
+        }
+        this.log.info(
+            { audit: "release.prune", platform, removed: stale.length },
+            "removed desktop releases superseded by a newer one"
+        );
+    }
+
+    /** Deletes one release object, reporting whether it went. */
+    private async discard(key: string): Promise<boolean> {
+        try {
+            await this.storage.delete(key);
+            return true;
+        } catch (error) {
+            this.log.warn({ err: error, key }, "could not delete a superseded release artefact");
+            return false;
+        }
     }
 
     /** The newest release for each platform, which is the whole of what anything asks for. */

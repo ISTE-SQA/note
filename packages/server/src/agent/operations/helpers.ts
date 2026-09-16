@@ -1,4 +1,4 @@
-import type { SearchHit } from "@note/protocol";
+import { shownUpdatedAt, type Container, type SearchHit } from "@note/protocol";
 import { and, eq, inArray } from "drizzle-orm";
 import { containerReferences, containers } from "../../db/schema.js";
 import type { OperationContext, OperationDeps } from "./registry.js";
@@ -26,6 +26,18 @@ export const maxTreeNodes = 300;
  */
 function stamp(updatedAt: string): string {
     return `${updatedAt.slice(0, 16)}Z`;
+}
+
+/**
+ * When a container last changed, **where it is really from** (ADR 0182).
+ *
+ * A mirrored container's own row was written when a sync pass happened to run, which is the same
+ * minute for every message of an import and orders nothing. The source's date is the one a listing
+ * has to show, or "the most recent one in this folder" is answered with whichever message the mirror
+ * wrote last.
+ */
+function shown(container: Container): string {
+    return shownUpdatedAt(container);
 }
 
 /**
@@ -59,7 +71,7 @@ export async function walk(
         }
         budget.left -= 1;
         lines.push(
-            `${"  ".repeat(indent)}- ${child.title || "(untitled)"} [${child.type}] id=${child.id} ${stamp(child.updatedAt)}`
+            `${"  ".repeat(indent)}- ${child.title || "(untitled)"} [${child.type}] id=${child.id} ${stamp(shown(child))}`
         );
         if (depth > 1 && child.hasChildren) {
             try {

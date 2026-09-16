@@ -287,6 +287,48 @@ describe("mirroring a mailbox", () => {
         expect(second?.latest?.id).toBe(ofType(platform, "mail-message")[1]!.id);
     });
 
+    /**
+     * **A mail is dated when it was sent** (ADR 0182), and a conversation by the first and the last
+     * thing in it — not by the afternoon a mailbox was mirrored, which is one afternoon for however
+     * many years of mail an account holds.
+     *
+     * A mail has no second date of its own: nobody edits one after it leaves, so `sourceUpdatedAt`
+     * stays empty and "when did this last change" falls through to when it was sent.
+     */
+    it("dates a mail by when it was sent and a conversation by its first and last", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const sent = "2019-03-04T11:00:00.000Z";
+        const replied = "2026-08-13T10:00:00.000Z";
+        const { provider, state } = fakeProvider([message(1, "Quokka sighting", { date: sent })]);
+        const mirror = mirrorFor(platform, provider);
+
+        await mirror.syncAccount(account.id);
+        const first = ofType(platform, "mail-message")[0]!;
+        expect(first.sourceCreatedAt).toBe(sent);
+        expect(first.sourceUpdatedAt).toBeNull();
+
+        const opening = ofType(platform, "mail-thread")[0]!;
+        expect(opening.sourceCreatedAt).toBe(sent);
+        expect(opening.sourceUpdatedAt).toBe(sent);
+
+        state.messages = [
+            ...state.messages,
+            message(2, "Re: Quokka sighting", {
+                date: replied,
+                references: ["<1@note.test>"],
+                inReplyTo: "<1@note.test>"
+            })
+        ];
+        await mirror.syncAccount(account.id);
+
+        // The reply moves the conversation's last change and leaves its beginning where it was, which
+        // is what makes "started in 2019, still going" a question the index can answer.
+        const thread = platform.containers.get(opening.id)!;
+        expect(thread.sourceCreatedAt).toBe(sent);
+        expect(thread.sourceUpdatedAt).toBe(replied);
+    });
+
     it("files the reply into the conversation the mail it answers is already in", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

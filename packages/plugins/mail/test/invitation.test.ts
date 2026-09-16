@@ -23,6 +23,8 @@ function container(overrides: Partial<Container>): Container {
         permission: "admin",
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null,
         ...overrides
     } as Container;

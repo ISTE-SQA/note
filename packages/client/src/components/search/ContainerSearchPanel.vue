@@ -342,7 +342,9 @@ function onKeydown(event: KeyboardEvent): void {
                 v-model:types="panel.filters.types"
                 v-model:from="panel.filters.from"
                 v-model:to="panel.filters.to"
-                :pills="['type', 'changed']"
+                v-model:created-from="panel.filters.createdFrom"
+                v-model:created-to="panel.filters.createdTo"
+                :pills="['type', 'changed', 'created']"
             />
         </div>
 

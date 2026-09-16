@@ -289,6 +289,8 @@ function serverContainer(id: string, url = "http://chat.test"): Container {
         permission: "edit",
         createdAt: new Date(0).toISOString(),
         updatedAt: new Date(0).toISOString(),
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null
     };
 }

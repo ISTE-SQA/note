@@ -57,7 +57,8 @@ function indexHit(id: string, title: string): SearchHit {
         path: [{ id: "01912f00-0000-7000-8000-0000000000ff", title: "Home", type: "directory" }],
         snippet: "a <mark>match</mark>",
         rank: 0.5,
-        updatedAt: "2026-01-02T03:04:05.000Z"
+        updatedAt: "2026-01-02T03:04:05.000Z",
+        createdAt: "2026-01-02T03:04:05.000Z"
     };
 }
 

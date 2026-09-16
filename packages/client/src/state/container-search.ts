@@ -98,9 +98,16 @@ export type ContainerSearchStatus = "idle" | "loading" | "ready" | "error";
 export interface ContainerSearchFilters {
     /** Container types to keep. Empty means every type beneath this container. */
     types: string[];
-    /** `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out. */
+    /**
+     * `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out.
+     *
+     * Two ranges: when a thing last changed, and when it was made — both about the thing itself and
+     * not about when this instance copied it (ADR 0182).
+     */
     from?: string;
     to?: string;
+    createdFrom?: string;
+    createdTo?: string;
 }
 
 /** Which source answered a section. The panel says so when it is the plugin, because the rules differ. */
@@ -520,7 +527,9 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
                 containerId: section.scope.containerId,
                 types: filters.types,
                 ...(filters.from ? { from: filters.from } : {}),
-                ...(filters.to ? { to: filters.to } : {})
+                ...(filters.to ? { to: filters.to } : {}),
+                ...(filters.createdFrom ? { createdFrom: filters.createdFrom } : {}),
+                ...(filters.createdTo ? { createdTo: filters.createdTo } : {})
             },
             { limit: pageSize, offset: section.taken }
         );
@@ -585,15 +594,19 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             return;
         }
         /**
-         * A **date** filter is a statement about this instance, and the upstream cannot answer it.
+         * A **date** filter is one this door has nowhere to put, so the upstream is not asked.
          *
-         * `from`/`to` narrow by a container's `updatedAt` — when the copy here last changed — and a
-         * mail on somebody's server has no copy here and no such date. Asking anyway and appending
-         * whatever came back would put rows in the list that the filter says should not be there,
-         * which is the failure a filter exists to prevent. So the server is not asked, and the panel
-         * says so rather than quietly returning less.
+         * Since ADR 0182 the filter is no longer a statement about this instance: it narrows by the
+         * date a thing has *where it came from*, which is exactly the date an upstream knows and
+         * several of them can search by. What is missing is the way to say so — `searchUpstream` takes
+         * a query and a scope and has no range in it, and a plugin given one would have to translate
+         * it into its own server's syntax.
+         *
+         * Until that exists, asking anyway and appending whatever came back would put rows in the list
+         * that the filter says should not be there, which is the failure a filter exists to prevent.
+         * So the panel says it did not ask rather than quietly returning less.
          */
-        if (filters.from || filters.to) {
+        if (filters.from || filters.to || filters.createdFrom || filters.createdTo) {
             section.upstreamSkipped.value = true;
             return;
         }

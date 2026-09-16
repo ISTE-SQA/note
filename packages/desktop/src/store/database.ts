@@ -74,6 +74,10 @@ const schemaVersion = 6;
  * `container_blob_listed` is which containers' blob listings this machine has actually been given
  * (ADR 0158). `container_blob` has no row for a container that references nothing, so without this
  * "no files" and "never told" were the same empty result — and the model answered `[]` for both.
+ *
+ * **Run last, in both paths.** A statement here may reach a table the schema creates — the source
+ * dates below alter two of them — so this goes at the *end* of the schema string as well as being
+ * executed on its own against a checkpoint that is already open.
  */
 const additions = `
 create table if not exists container_blob_listed (container_id uuid primary key);
@@ -196,7 +200,6 @@ create table if not exists container_blob (
 );
 create index if not exists container_blob_order_idx on container_blob (container_id, position);
 create index if not exists container_blob_blob_idx on container_blob (blob_id);
-${additions}
 
 create table if not exists search_document (
     container_id uuid primary key,
@@ -212,6 +215,9 @@ create index if not exists search_document_type_idx on search_document (type);
 create index if not exists search_document_updated_idx on search_document (updated_at);
 
 create table if not exists meta (key text primary key, value text not null);
+
+-- Last, because these reach tables the block above creates. See {@link additions}.
+${additions}
 `;
 
 export class LocalDatabase {

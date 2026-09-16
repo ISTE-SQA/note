@@ -10,6 +10,7 @@ import {
     ancestry,
     references
 } from "./helpers.js";
+import { shownCreatedAt, shownUpdatedAt } from "@note/protocol";
 import type { Operation, OperationDeps } from "./registry.js";
 
 /**
@@ -32,8 +33,11 @@ export function readOperations(deps: OperationDeps): Operation[] {
             risk: "read",
             description:
                 "Full-text search across everything the user can read. Returns matching containers with " +
-                "their id, type, title and a snippet. This is the only way to find something whose id you " +
-                "do not already know; there is no web search.",
+                "their id, type, title, a snippet and its dates. This is the only way to find something " +
+                "whose id you do not already know; there is no web search. The four date bounds are " +
+                "about the thing itself — a mail sent in March is found by March, whenever it was " +
+                "mirrored here — so a question about a period is answered with them and not by reading " +
+                "containers to check.",
             args: {
                 type: "object",
                 properties: {
@@ -50,8 +54,21 @@ export function readOperations(deps: OperationDeps): Operation[] {
                         description: 'Restrict to container types, e.g. ["document"].'
                     },
                     container: { type: "string", description: "Restrict to this container and everything beneath it." },
-                    from: { type: "string", description: "Only containers changed at or after this ISO instant." },
-                    to: { type: "string", description: "Only containers changed at or before this ISO instant." },
+                    from: {
+                        type: "string",
+                        description:
+                            "Only things that last changed at or after this ISO instant. For anything " +
+                            "mirrored from elsewhere — a chat message, a mail, a wiki page — this is the " +
+                            "date it changed THERE (sent, edited), not when this instance copied it."
+                    },
+                    to: { type: "string", description: "Only things that last changed at or before this ISO instant." },
+                    createdFrom: {
+                        type: "string",
+                        description:
+                            "Only things made at or after this ISO instant — sent, uploaded, written. " +
+                            "Same rule: the source's date where there is one."
+                    },
+                    createdTo: { type: "string", description: "Only things made at or before this ISO instant." },
                     limit: { type: "integer", minimum: 1, maximum: 20 },
                     offset: { type: "integer", minimum: 0, maximum: 1000, description: "For the next page." }
                 },
@@ -69,7 +86,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                                 type: { type: "string" },
                                 title: { type: "string" },
                                 snippet: { type: "string" },
-                                updatedAt: { type: "string" }
+                                updatedAt: { type: "string" },
+                                createdAt: { type: "string" }
                             }
                         }
                     },
@@ -83,6 +101,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                     container: asId(args.container),
                     from: asIsoDate(args.from),
                     to: asIsoDate(args.to),
+                    createdFrom: asIsoDate(args.createdFrom),
+                    createdTo: asIsoDate(args.createdTo),
                     limit: asNumber(args.limit, 8),
                     offset: asNumber(args.offset, 0)
                 });
@@ -92,7 +112,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                         type: hit.type,
                         title: hit.title,
                         snippet: hit.snippet.replace(/<\/?mark>/g, ""),
-                        updatedAt: hit.updatedAt
+                        updatedAt: hit.updatedAt,
+                        createdAt: hit.createdAt
                     })),
                     hasMore: response.hasMore
                 };
@@ -114,7 +135,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
             risk: "read",
             description:
                 "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
-                "content is its children. Each row carries when it last changed, so the newest or " +
+                "content is its children. Each row carries when it last changed — for mirrored things " +
+                "the date it changed where it came from — so the newest or " +
                 "oldest thing in a folder can be picked out without opening any of them. Omit " +
                 "containerId to list the roots — the top level of the tree, which is where a container " +
                 "with no parent lives. Pass depth to walk further down in one call and get the subtree " +
@@ -148,7 +170,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                                 type: { type: "string" },
                                 title: { type: "string" },
                                 hasChildren: { type: "boolean" },
-                                updatedAt: { type: "string" }
+                                updatedAt: { type: "string" },
+                                createdAt: { type: "string" }
                             }
                         }
                     }
@@ -190,7 +213,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                                 type: root.type,
                                 title: root.title,
                                 hasChildren: root.hasChildren,
-                                updatedAt: root.updatedAt
+                                updatedAt: shownUpdatedAt(root),
+                                createdAt: shownCreatedAt(root)
                             }))
                         }
                     };
@@ -212,7 +236,10 @@ export function readOperations(deps: OperationDeps): Operation[] {
                             type: child.type,
                             title: child.title,
                             hasChildren: child.hasChildren,
-                            updatedAt: child.updatedAt
+                            // The dates of the things themselves, which for a folder of mirrored
+                            // messages is the only ordering that means anything (ADR 0182).
+                            updatedAt: shownUpdatedAt(child),
+                            createdAt: shownCreatedAt(child)
                         }))
                     }
                 };
@@ -329,8 +356,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
             label: "Where it sits",
             risk: "read",
             description:
-                "Where a container sits and what it is connected to: its type, its path from the root, " +
-                "the containers it embeds, and the containers that embed it.",
+                "Where a container sits and what it is connected to: its type, its dates, its path from " +
+                "the root, the containers it embeds, and the containers that embed it.",
             args: {
                 type: "object",
                 properties: { containerId: { type: "string" } },
@@ -344,6 +371,9 @@ export function readOperations(deps: OperationDeps): Operation[] {
                     title: { type: "string" },
                     parentId: { type: ["string", "null"] },
                     updatedAt: { type: "string" },
+                    createdAt: { type: "string" },
+                    /** Whether these dates are the source's own — set only for a mirrored container. */
+                    mirrored: { type: "boolean" },
                     path: { type: "array", items: { type: "string" } },
                     embeds: { type: "array", items: { type: "string" } },
                     embeddedBy: { type: "array", items: { type: "string" } }
@@ -357,11 +387,24 @@ export function readOperations(deps: OperationDeps): Operation[] {
                     references(deps, ctx, containerId, "source"),
                     references(deps, ctx, containerId, "target")
                 ]);
+                // The dates a person would be shown: the source's own where this container stands for
+                // something in another system, ours otherwise. When it reached *us* is said out loud
+                // only in that case, because it is a fact about a mirror rather than about the thing,
+                // and for everything else it would be the same two dates twice (ADR 0182).
+                const mirrored = container.sourceCreatedAt !== null || container.sourceUpdatedAt !== null;
                 const lines = [
                     `title: ${container.title || "(untitled)"}`,
                     `type: ${container.type}`,
                     `id: ${container.id}`,
-                    `updated: ${container.updatedAt}`,
+                    `created: ${shownCreatedAt(container)}`,
+                    `updated: ${shownUpdatedAt(container)}`,
+                    ...(mirrored
+                        ? [
+                              "those two are the source's own dates — written, sent or edited where this " +
+                                  "came from",
+                              `copied here: ${container.updatedAt}`
+                          ]
+                        : []),
                     `path: ${path.join(" / ") || "(root)"}`,
                     `embeds: ${outgoing.join(", ") || "none"}`,
                     `embedded by: ${incoming.join(", ") || "none"}`
@@ -374,7 +417,9 @@ export function readOperations(deps: OperationDeps): Operation[] {
                         type: container.type,
                         title: container.title,
                         parentId: container.parentId,
-                        updatedAt: container.updatedAt,
+                        updatedAt: shownUpdatedAt(container),
+                        createdAt: shownCreatedAt(container),
+                        mirrored,
                         path,
                         embeds: outgoing,
                         embeddedBy: incoming

@@ -54,9 +54,17 @@ export interface SearchFilters {
     types: string[];
     /** Restrict to a subtree: this container and everything beneath it. */
     containerId?: string;
-    /** `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out. */
+    /**
+     * `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out.
+     *
+     * Two ranges, on two different questions: when a thing last changed, and when it was made. Both
+     * are about the **thing** and not about this instance's copy of it (ADR 0182) — a mail sent in
+     * March is found by March however long it sat on the server before anybody mirrored it.
+     */
     from?: string;
     to?: string;
+    createdFrom?: string;
+    createdTo?: string;
 }
 
 export type SearchStatus = "idle" | "loading" | "ready" | "error";
@@ -124,6 +132,12 @@ export function toSearchQuery(
     }
     if (filters.to) {
         query.to = `${filters.to}T23:59:59.999Z`;
+    }
+    if (filters.createdFrom) {
+        query.createdFrom = `${filters.createdFrom}T00:00:00.000Z`;
+    }
+    if (filters.createdTo) {
+        query.createdTo = `${filters.createdTo}T23:59:59.999Z`;
     }
     return query;
 }
@@ -244,7 +258,16 @@ export function createSearchController(options: SearchControllerOptions = {}): S
     }
 
     const stop = watch(
-        () => [term.value, filters.types.join(" "), filters.containerId, filters.from, filters.to] as const,
+        () =>
+            [
+                term.value,
+                filters.types.join(" "),
+                filters.containerId,
+                filters.from,
+                filters.to,
+                filters.createdFrom,
+                filters.createdTo
+            ] as const,
         () => schedule()
     );
 

@@ -288,6 +288,8 @@ function pathOf(containerId: string): string {
                     v-model:container-id="filters.containerId"
                     v-model:from="filters.from"
                     v-model:to="filters.to"
+                    v-model:created-from="filters.createdFrom"
+                    v-model:created-to="filters.createdTo"
                 />
                 <span v-if="summary" class="ml-auto text-xs text-muted-foreground">{{ summary }}</span>
             </div>

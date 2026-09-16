@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import ContainerQuickPick from "@/components/ContainerQuickPick.vue";
+import DateRangeMenu from "@/components/search/DateRangeMenu.vue";
 import FilterBadge from "@/components/search/FilterBadge.vue";
 import { ensureIcons, typeIcon } from "@/components/sidebar/icons";
-import { Button } from "@note/ui/button";
-import { Input } from "@note/ui/input";
-import { Label } from "@note/ui/label";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { cn } from "@note/ui/lib/utils";
 import { containersById, ensureContainer } from "@/state/containers";
@@ -28,6 +26,8 @@ const types = defineModel<string[]>("types", { required: true });
 const containerId = defineModel<string | undefined>("containerId");
 const from = defineModel<string | undefined>("from");
 const to = defineModel<string | undefined>("to");
+const createdFrom = defineModel<string | undefined>("createdFrom");
+const createdTo = defineModel<string | undefined>("createdTo");
 
 /**
  * Which pills to draw. All three, unless a surface has no use for one.
@@ -36,8 +36,8 @@ const to = defineModel<string | undefined>("to");
  * container it is attached to, so an "Inside" pill there would be a second answer to a question
  * nobody asked twice — and one that could contradict the panel's own scope.
  */
-const props = withDefaults(defineProps<{ pills?: ("type" | "changed" | "inside")[] }>(), {
-    pills: () => ["type", "changed", "inside"]
+const props = withDefaults(defineProps<{ pills?: ("type" | "changed" | "created" | "inside")[] }>(), {
+    pills: () => ["type", "changed", "created", "inside"]
 });
 
 const shows = computed(() => new Set(props.pills));
@@ -105,54 +105,45 @@ const typeChips = computed(() =>
     types.value.map((type) => available.value.find((descriptor) => descriptor.type === type)?.label ?? type)
 );
 
-// --- changed ------------------------------------------------------------------------------------
+// --- changed and created -------------------------------------------------------------------------
 
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-
-/** `yyyy-mm-dd` as the date inputs and the query want it, in the reader's own timezone. */
-function isoDay(date: Date): string {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 
 function label(value: string): string {
     const parsed = new Date(`${value}T00:00:00`);
     return Number.isNaN(parsed.getTime()) ? value : day.format(parsed);
 }
 
-const dateChips = computed(() => {
-    if (from.value && to.value) {
-        return [from.value === to.value ? label(from.value) : `${label(from.value)} – ${label(to.value)}`];
+/**
+ * What a date pill says when it is set: one range, or one open end of one.
+ *
+ * A function over a pair rather than a computed per pill, because there are two of them now — when a
+ * thing last changed, and when it was made (ADR 0182) — and they read identically.
+ */
+function dateChips(start: string | undefined, end: string | undefined): string[] {
+    if (start && end) {
+        return [start === end ? label(start) : `${label(start)} – ${label(end)}`];
     }
-    if (from.value) {
-        return [`after ${label(from.value)}`];
+    if (start) {
+        return [`after ${label(start)}`];
     }
-    if (to.value) {
-        return [`before ${label(to.value)}`];
+    if (end) {
+        return [`before ${label(end)}`];
     }
     return [];
-});
+}
 
-/**
- * The ranges people actually mean. "Changed in the last week" is a question; "changed after the third"
- * is that question already translated, and translating it is what a date field makes the user do.
- */
-const quickRanges: { label: string; days: number }[] = [
-    { label: "Today", days: 0 },
-    { label: "Last 7 days", days: 7 },
-    { label: "Last 30 days", days: 30 },
-    { label: "Last year", days: 365 }
-];
+const changedChips = computed(() => dateChips(from.value, to.value));
+const createdChips = computed(() => dateChips(createdFrom.value, createdTo.value));
 
-function pickRange(days: number): void {
-    const start = new Date();
-    start.setDate(start.getDate() - days);
-    from.value = isoDay(start);
+function clearChanged(): void {
+    from.value = undefined;
     to.value = undefined;
 }
 
-function clearDates(): void {
-    from.value = undefined;
-    to.value = undefined;
+function clearCreated(): void {
+    createdFrom.value = undefined;
+    createdTo.value = undefined;
 }
 
 // --- inside -------------------------------------------------------------------------------------
@@ -266,57 +257,28 @@ function chooseSubtree(id: string): void {
         <FilterBadge
             v-if="shows.has('changed')"
             label="Changed"
-            :chips="dateChips"
+            :chips="changedChips"
             menu-class="w-[23rem] p-3"
             testid="filter-changed"
-            @clear="clearDates"
+            @clear="clearChanged"
         >
-            <div class="flex flex-col gap-3">
-                <div class="flex flex-wrap gap-1.5">
-                    <Button
-                        v-for="range in quickRanges"
-                        :key="range.label"
-                        variant="outline"
-                        size="sm"
-                        class="h-7 rounded-full text-xs"
-                        @click="pickRange(range.days)"
-                    >
-                        {{ range.label }}
-                    </Button>
-                </div>
+            <DateRangeMenu v-model:from="from" v-model:to="to" name="changed" />
+        </FilterBadge>
 
-                <!--
-                    A native date field will not shrink below the width of `mm/dd/yyyy` and its
-                    picker button — 158px here, in every locale — and `flex-1` cannot make it, since
-                    a flex item's automatic minimum is its content. Two of them in a `w-72` menu drew
-                    49px past the right edge. So the menu is wide enough to hold both, and they wrap
-                    rather than overflow if it is ever squeezed narrower than that.
-                -->
-                <div class="flex flex-wrap items-end gap-2">
-                    <div class="flex min-w-40 flex-1 flex-col gap-1">
-                        <Label class="text-xs text-muted-foreground" for="search-from">After</Label>
-                        <Input
-                            id="search-from"
-                            :model-value="from ?? ''"
-                            type="date"
-                            class="h-8"
-                            data-testid="search-from"
-                            @update:model-value="from = String($event) || undefined"
-                        />
-                    </div>
-                    <div class="flex min-w-40 flex-1 flex-col gap-1">
-                        <Label class="text-xs text-muted-foreground" for="search-to">Before</Label>
-                        <Input
-                            id="search-to"
-                            :model-value="to ?? ''"
-                            type="date"
-                            class="h-8"
-                            data-testid="search-to"
-                            @update:model-value="to = String($event) || undefined"
-                        />
-                    </div>
-                </div>
-            </div>
+        <!--
+            When it was **made**, which for anything mirrored is when it was written where it came
+            from (ADR 0182). A second pill rather than a mode on the first, because the two are asked
+            together: everything written in March, touched since April.
+        -->
+        <FilterBadge
+            v-if="shows.has('created')"
+            label="Created"
+            :chips="createdChips"
+            menu-class="w-[23rem] p-3"
+            testid="filter-created"
+            @clear="clearCreated"
+        >
+            <DateRangeMenu v-model:from="createdFrom" v-model:to="createdTo" name="created" />
         </FilterBadge>
 
         <!-- The subtree, picked out of the tree it lives in rather than named. -->

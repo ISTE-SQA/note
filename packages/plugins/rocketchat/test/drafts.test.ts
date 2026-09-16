@@ -37,6 +37,8 @@ function container(id: string, type: string, config: Record<string, unknown> | n
         permission: "edit",
         createdAt: new Date(0).toISOString(),
         updatedAt: new Date(0).toISOString(),
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null
     };
 }

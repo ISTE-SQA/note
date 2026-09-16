@@ -31,6 +31,8 @@ function source(fields: Record<string, string>, extra: Partial<Container> = {}):
         permission: "edit",
         createdAt: new Date(1_700_000_000_000).toISOString(),
         updatedAt: new Date(1_700_000_000_000).toISOString(),
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null,
         ...extra
     } as Container;

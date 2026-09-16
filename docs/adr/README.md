@@ -216,3 +216,4 @@ Nothing outstanding.
 | [0179](0179-a-transcript-is-a-window-around-an-anchor.md)                      | A transcript is a bounded window around an anchor                                                        | accepted   |
 | [0180](0180-a-graph-is-written-blind-in-three-places.md)                       | A graph is written blind in three places                                                                 | accepted   |
 | [0181](0181-a-stored-file-is-compressed-when-that-is-smaller.md)               | A stored file is compressed when that is smaller                                                         | accepted   |
+| [0182](0182-a-mirrored-thing-keeps-its-own-dates.md)                           | A mirrored thing keeps its own dates                                                                     | accepted   |

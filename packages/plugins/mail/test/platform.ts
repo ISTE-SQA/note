@@ -37,6 +37,9 @@ export function fakePlatform() {
             permission: "edit",
             createdAt: new Date(0).toISOString(),
             updatedAt: new Date(0).toISOString(),
+            // What the writer claims about the upstream, kept and handed back (ADR 0182).
+            sourceCreatedAt: (input.sourceCreatedAt as string | undefined) ?? null,
+            sourceUpdatedAt: (input.sourceUpdatedAt as string | undefined) ?? null,
             deletedAt: null
         };
         containers.set(id, container);
@@ -71,9 +74,22 @@ export function fakePlatform() {
         async createContainer(input: Record<string, unknown>) {
             return make(input);
         },
-        async updateContainer(id: string, patch: { config?: Record<string, unknown> }) {
+        async updateContainer(
+            id: string,
+            patch: {
+                config?: Record<string, unknown>;
+                sourceCreatedAt?: string | null;
+                sourceUpdatedAt?: string | null;
+            }
+        ) {
             const existing = containers.get(id)!;
-            const updated = { ...existing, config: patch.config ?? existing.config };
+            const updated = {
+                ...existing,
+                config: patch.config ?? existing.config,
+                // Kept, and left alone by a patch that says nothing about them (ADR 0182).
+                sourceCreatedAt: patch.sourceCreatedAt === undefined ? existing.sourceCreatedAt : patch.sourceCreatedAt,
+                sourceUpdatedAt: patch.sourceUpdatedAt === undefined ? existing.sourceUpdatedAt : patch.sourceUpdatedAt
+            };
             containers.set(id, updated);
             return updated;
         },

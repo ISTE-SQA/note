@@ -16,7 +16,7 @@ import {
     topLevelPending
 } from "@/state/containers";
 import { createSearchController, describeContainerType, ensureContainerTypes } from "@/state/search";
-import type { Container } from "@note/protocol";
+import { shownUpdatedAt, type Container } from "@note/protocol";
 import { ChevronRight, CornerDownLeft, Folder, Loader2, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type Component } from "vue";
 
@@ -242,7 +242,9 @@ function rowOf(container: Container, origin: Origin): Row {
         type: subject.type,
         where: pathOf(container),
         origin,
-        updatedAt: container.updatedAt,
+        // What a person means by "the one I was just in": for anything mirrored that is when it was
+        // last said or edited upstream, not when a sync pass wrote the row (ADR 0182).
+        updatedAt: shownUpdatedAt(container),
         place,
         // A folder is worth going into even when it is empty: standing in it is how it gets chosen.
         openable: place || isExpandable(subject),

@@ -28,7 +28,8 @@ function hit(id: string, title: string): SearchHit {
         path: [{ id: "01912f00-0000-7000-8000-0000000000ff", title: "Home", type: "directory" }],
         snippet: "a <mark>match</mark>",
         rank: 0.5,
-        updatedAt: "2026-01-02T03:04:05.000Z"
+        updatedAt: "2026-01-02T03:04:05.000Z",
+        createdAt: "2026-01-02T03:04:05.000Z"
     };
 }
 
@@ -90,7 +91,14 @@ describe("query serialisation", () => {
     it("carries every filter, widening a date to the whole day it names", () => {
         const query = toSearchQuery(
             "notes",
-            { types: ["document", "file"], containerId, from: "2026-03-01", to: "2026-03-31" },
+            {
+                types: ["document", "file"],
+                containerId,
+                from: "2026-03-01",
+                to: "2026-03-31",
+                createdFrom: "2019-01-01",
+                createdTo: "2019-12-31"
+            },
             { limit: 10, offset: 20 }
         );
         expect(query).toEqual({
@@ -100,6 +108,9 @@ describe("query serialisation", () => {
             // Inclusive bounds: "to the 31st" has to include everything that happened on the 31st.
             from: "2026-03-01T00:00:00.000Z",
             to: "2026-03-31T23:59:59.999Z",
+            // The second pair, on when a thing was made rather than when it last changed (ADR 0182).
+            createdFrom: "2019-01-01T00:00:00.000Z",
+            createdTo: "2019-12-31T23:59:59.999Z",
             limit: 10,
             offset: 20
         });
@@ -127,6 +138,39 @@ describe("query serialisation", () => {
         expect(url).toBe(
             `/api/search?q=a+or+%22b+c%22&type=document&type=file&container=${containerId}&limit=10&offset=10`
         );
+        vi.unstubAllGlobals();
+    });
+
+    /**
+     * **Every bound this client knows how to send**, because it sends them by naming them one at a
+     * time — and a field added to `SearchQuery` that nobody names here is simply dropped between the
+     * filter pill and the server. That is how `createdFrom` shipped and did nothing: the pill said
+     * "Jan 1 – Jan 31", the request went out without it, and the answer was a list that looked like a
+     * filter with nothing in range (ADR 0182).
+     */
+    it("sends all four date bounds, which is the half the filter pills cannot check", async () => {
+        const fetchMock = vi.fn(
+            async (_url: string) =>
+                new Response(JSON.stringify({ hits: [], hasMore: false }), {
+                    headers: { "content-type": "application/json" }
+                })
+        );
+        vi.stubGlobal("fetch", fetchMock);
+
+        const api = new ApiClient();
+        await api.search({
+            q: "",
+            from: "2026-03-01T00:00:00.000Z",
+            to: "2026-03-31T23:59:59.999Z",
+            createdFrom: "2019-01-01T00:00:00.000Z",
+            createdTo: "2019-12-31T23:59:59.999Z",
+            limit: 20
+        });
+
+        const url = String(fetchMock.mock.calls[0]![0]);
+        for (const bound of ["from", "to", "createdFrom", "createdTo"]) {
+            expect(url).toContain(`${bound}=`);
+        }
         vi.unstubAllGlobals();
     });
 });

@@ -41,6 +41,11 @@ function fakePlatform() {
             permission: "edit",
             createdAt: new Date(0).toISOString(),
             updatedAt: new Date(0).toISOString(),
+            // The platform stores what the writer claims about the upstream and hands it straight
+            // back (ADR 0182). A fake that dropped them would make every guarded pass look like a
+            // change, which is a write per room per pass and no test to catch it.
+            sourceCreatedAt: (input.sourceCreatedAt as string | undefined) ?? null,
+            sourceUpdatedAt: (input.sourceUpdatedAt as string | undefined) ?? null,
             deletedAt: null
         };
         containers.set(id, container);
@@ -73,13 +78,25 @@ function fakePlatform() {
         async createContainer(input: Record<string, unknown>) {
             return make(input);
         },
-        async updateContainer(id: string, patch: { title?: string; config?: Record<string, unknown> }) {
+        async updateContainer(
+            id: string,
+            patch: {
+                title?: string;
+                config?: Record<string, unknown>;
+                sourceCreatedAt?: string | null;
+                sourceUpdatedAt?: string | null;
+            }
+        ) {
             written.push(id);
             const existing = containers.get(id)!;
             const updated = {
                 ...existing,
                 title: patch.title ?? existing.title,
-                config: patch.config ? jsonbOrder(patch.config) : existing.config
+                config: patch.config ? jsonbOrder(patch.config) : existing.config,
+                // Absent leaves them alone, exactly as the route does: a patch about something else
+                // is not a claim about the upstream.
+                sourceCreatedAt: patch.sourceCreatedAt === undefined ? existing.sourceCreatedAt : patch.sourceCreatedAt,
+                sourceUpdatedAt: patch.sourceUpdatedAt === undefined ? existing.sourceUpdatedAt : patch.sourceUpdatedAt
             };
             containers.set(id, updated);
             return updated;
@@ -451,6 +468,69 @@ describe("mirroring a chat server", () => {
             (person) => (person.config as { username: string }).username
         );
         expect(people).toEqual(expect.arrayContaining(["ben", "chris"]));
+    });
+
+    /**
+     * **When it was said, on the container** (ADR 0182).
+     *
+     * The case this platform column exists for: a room opened today writes messages whose rows are
+     * all stamped today, so every date a reader sees, sorts and filters by was the minute of the
+     * import. What the message says about itself is `at`, and an edit upstream is the only thing that
+     * moves its last change.
+     */
+    it("dates a message by when it was said, and an edited one by when it was corrected", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2019-03-04T11:00:00.000Z", "Ancient history"),
+            message("m2", "2019-03-05T09:00:00.000Z", "Corrected since", {
+                updatedAt: "2026-08-01T10:00:00.000Z",
+                editedAt: "2026-08-01T10:00:00.000Z"
+            })
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const messages = ofType(platform, "rocketchat-message");
+        const said = messages.find((container) => container.title === "Ancient history")!;
+        expect(said.sourceCreatedAt).toBe("2019-03-04T11:00:00.000Z");
+        // Nothing has happened to it since, so it has no second date and reads as last changed when
+        // it was said.
+        expect(said.sourceUpdatedAt).toBeNull();
+
+        const corrected = messages.find((container) => container.title === "Corrected since")!;
+        expect(corrected.sourceCreatedAt).toBe("2019-03-05T09:00:00.000Z");
+        expect(corrected.sourceUpdatedAt).toBe("2026-08-01T10:00:00.000Z");
+
+        // The room takes the conversation's own dates: made when the server says, last changed when
+        // somebody last spoke in it.
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        expect(room.sourceUpdatedAt).toBe("2026-08-01T10:00:00.000Z");
+    });
+
+    /**
+     * And a pass that learns nothing writes nothing — the guard that keeps this off the
+     * self-triggering path every mirror in this repository has been caught on once.
+     */
+    it("does not rewrite a message or a room whose dates have not moved", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2019-03-04T11:00:00.000Z", "Ancient history")]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const dated = new Set(
+            [...ofType(platform, "rocketchat-message"), ...ofType(platform, "rocketchat-channel")].map(
+                (container) => container.id
+            )
+        );
+
+        platform.written.length = 0;
+        await mirror.syncServer(server.id);
+        expect(platform.written.filter((id) => dated.has(id))).toEqual([]);
     });
 
     it("moves a room's last message forward on a realtime hint, and never back", async () => {

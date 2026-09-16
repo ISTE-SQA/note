@@ -27,6 +27,8 @@ function source(fields: Record<string, string>, title: string, key = "key1"): Co
         permission: "edit",
         createdAt: "",
         updatedAt: "",
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null
     } as unknown as Container;
 }

@@ -225,14 +225,20 @@ export const containerSchema = z.object({
      *
      * {@link shownCreatedAt} and {@link shownUpdatedAt} are the rule for choosing between them, and
      * nothing a person reads should choose differently.
+     *
+     * **Defaulted rather than required**, which is not a detail: the desktop copy parses every answer
+     * it stores with this very schema, and an answer written by a server older than these columns —
+     * one already in its response cache, or a copy pointed at an instance that has not been upgraded
+     * — has neither field. Required, it would fail to parse, and the row would degrade from a
+     * container the copy can answer with to a container it has merely heard of.
      */
-    sourceCreatedAt: z.iso.datetime().nullable(),
+    sourceCreatedAt: z.iso.datetime().nullable().default(null),
     /**
      * When it last changed where it is really from: an edited message's edit, a wiki page's newest
      * revision. Null where the source has no such fact, which is most of them — a mail is not edited
      * after it is sent, and its `sourceCreatedAt` is the whole of what it has.
      */
-    sourceUpdatedAt: z.iso.datetime().nullable(),
+    sourceUpdatedAt: z.iso.datetime().nullable().default(null),
     deletedAt: z.iso.datetime().nullable()
 });
 

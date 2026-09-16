@@ -975,6 +975,16 @@ export class ApiClient {
         if (query.to) {
             params.set("to", query.to);
         }
+        // The other pair of bounds, on when a thing was **made** (ADR 0182). Listed here one by one
+        // like everything above, which is the trap this file sets for itself: a field added to
+        // `SearchQuery` reaches the server only if it is named here, and the search that ignores it
+        // looks exactly like a search that found nothing in range.
+        if (query.createdFrom) {
+            params.set("createdFrom", query.createdFrom);
+        }
+        if (query.createdTo) {
+            params.set("createdTo", query.createdTo);
+        }
         if (query.limit !== undefined) {
             params.set("limit", String(query.limit));
         }

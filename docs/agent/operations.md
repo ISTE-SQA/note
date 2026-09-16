@@ -90,9 +90,17 @@ These are the platform's own and apply to every type unless a section below says
 **`search_containers`** — full-text over everything you can read, and the only way the assistant finds
 something it was not told about. Takes words (quoted phrases and `-exclusions` work, and the words may
 be **empty** when the filters are the whole question), a list of types, a container to search inside,
-`from` / `to` as ISO instants, and `limit` (≤ 20) with `offset` (≤ 1000) for paging. It reads the local
-index and nothing else — no request leaves the deployment, and a container you may not read is not in
-the result, because the same permission walk that guards a click guards the query.
+four date bounds as ISO instants — `from` / `to` on when a thing last changed, `createdFrom` /
+`createdTo` on when it was made — and `limit` (≤ 20) with `offset` (≤ 1000) for paging. It reads the
+local index and nothing else — no request leaves the deployment, and a container you may not read is
+not in the result, because the same permission walk that guards a click guards the query.
+
+**The dates are the thing's own, not ours** (ADR 0182). For anything mirrored from somewhere else they
+are the source's: a mail is dated when it was sent, a chat message when it was said, a wiki page when
+it was last edited — not the afternoon a sync pass copied it here. So "what came in last week" is a
+filter and not a reading exercise, and an import of nine years of chat does not answer it. Every hit
+carries both dates, and so does every row of `list_children`; `container_info` says as much again for
+one container, and names the day it was copied here only when that is a different fact.
 
 **`list_children`** — what is directly inside a container, or a subtree down to `depth` 4. **Called
 with no id it lists the roots**, which includes every root anybody has shared with you, so it is the

@@ -133,6 +133,8 @@ interface Hit {
     title: string;
     snippet: string;
     path: { id: string; title: string }[];
+    updatedAt: string;
+    createdAt: string;
 }
 
 async function search(token: string, query: string): Promise<{ hits: Hit[]; hasMore: boolean }> {
@@ -635,5 +637,101 @@ describe("breadcrumbs", () => {
         expect(hit?.path.map((entry) => entry.title)).toEqual([`Inward${prefix}`]);
 
         await acl.replaceGrants(inner, owner.id, []);
+    });
+});
+
+/**
+ * **A date filter is about the thing, not about our copy of it** (ADR 0182).
+ *
+ * The case the whole change exists for: a chat room opened this afternoon writes nine years of
+ * messages whose rows are all stamped today, so "what was said last week" answered with every one of
+ * them and "what arrived today" answered with them too. Each fixture here is inserted with the row
+ * dates the platform really gives it — now — and with the source's dates beside them, which is the
+ * shape a mirror produces.
+ */
+describe("dates", () => {
+    const dated = `dated${nonce}`;
+    let sentIn2019: string;
+    let sentLastWeek: string;
+    let writtenHere: string;
+    let editedSince: string;
+
+    const lastWeek = new Date(Date.now() - 7 * 86_400_000);
+    const yesterday = new Date(Date.now() - 86_400_000);
+
+    /** A mirrored container: a row written now, standing for something said long ago. */
+    async function mirrored(title: string, created: string, updated?: string): Promise<string> {
+        const id = uuidv7();
+        sortKey += 1;
+        await db.insert(containers).values({
+            id,
+            type: "document",
+            pluginId: "dev.note.document",
+            parentId: rootId,
+            rootId,
+            sortKey: `d${sortKey}`,
+            title,
+            ownerId: owner.id,
+            sourceCreatedAt: new Date(created),
+            ...(updated ? { sourceUpdatedAt: new Date(updated) } : {})
+        });
+        return id;
+    }
+
+    beforeAll(async () => {
+        sentIn2019 = await mirrored(`Ancient ${dated}`, "2019-03-04T11:00:00.000Z");
+        sentLastWeek = await mirrored(`Recent ${dated}`, lastWeek.toISOString());
+        editedSince = await mirrored(`Corrected ${dated}`, "2019-03-04T11:00:00.000Z", yesterday.toISOString());
+        writtenHere = await newContainer("document", `Local ${dated}`);
+        for (const id of [sentIn2019, sentLastWeek, editedSince, writtenHere]) {
+            await app.server.searchService.index(id);
+        }
+    });
+
+    it("finds a nine-year-old message by its own date and not by the day it was mirrored", async () => {
+        const old = await search(owner.token, `q=${dated}&from=2019-01-01T00:00:00.000Z&to=2019-12-31T23:59:59.999Z`);
+        expect(idsOf(old.hits)).toEqual([sentIn2019]);
+
+        // And the other way round: what changed in the last two days is the edit and the container
+        // that really was written here — not the four rows this suite wrote a moment ago.
+        const since = encodeURIComponent(new Date(Date.now() - 2 * 86_400_000).toISOString());
+        const fresh = await search(owner.token, `q=${dated}&from=${since}`);
+        expect(idsOf(fresh.hits).sort()).toEqual([editedSince, writtenHere].sort());
+    });
+
+    it("filters by when a thing was made, separately from when it last changed", async () => {
+        // The corrected one was *written* in 2019 and *changed* yesterday, which is the pair of
+        // questions one range could not tell apart.
+        const made = await search(
+            owner.token,
+            `q=${dated}&createdFrom=2019-01-01T00:00:00.000Z&createdTo=2019-12-31T23:59:59.999Z`
+        );
+        expect(idsOf(made.hits).sort()).toEqual([editedSince, sentIn2019].sort());
+
+        const both = await search(
+            owner.token,
+            `q=${dated}&createdTo=2019-12-31T23:59:59.999Z&from=${encodeURIComponent(yesterday.toISOString())}`
+        );
+        expect(idsOf(both.hits)).toEqual([editedSince]);
+    });
+
+    it("orders a wordless answer by the source's dates", async () => {
+        const { hits } = await search(owner.token, `q=${dated}&createdFrom=2000-01-01T00:00:00.000Z`);
+        const order = idsOf(hits);
+        // Ranked by what each thing says about itself: last week is above 2019, and the one really
+        // written here is above both, however recently the 2019 row was inserted.
+        expect(order.indexOf(sentLastWeek)).toBeLessThan(order.indexOf(sentIn2019));
+        expect(order.indexOf(writtenHere)).toBeLessThan(order.indexOf(sentIn2019));
+    });
+
+    it("hands the hit the dates a reader is shown", async () => {
+        const { hits } = await search(owner.token, `q=${dated}`);
+        const hit = hits.find((entry) => entry.containerId === editedSince);
+        expect(hit?.createdAt).toBe("2019-03-04T11:00:00.000Z");
+        expect(hit?.updatedAt).toBe(yesterday.toISOString());
+
+        // Nothing mirrored, so both are this instance's own — written moments ago by this suite.
+        const local = hits.find((entry) => entry.containerId === writtenHere);
+        expect(Date.parse(local!.createdAt)).toBeGreaterThan(Date.now() - 600_000);
     });
 });

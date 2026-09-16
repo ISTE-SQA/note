@@ -47,6 +47,8 @@ function container(overrides: Partial<Container> & { id: string }): Container {
         permission: "edit",
         createdAt: "2026-08-17T10:00:00.000Z",
         updatedAt: "2026-08-18T10:00:00.000Z",
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null,
         ...overrides
     };

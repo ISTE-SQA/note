@@ -54,6 +54,8 @@ function container(id: string, parentId: string | null, extra: Partial<Container
         permission: "admin",
         createdAt: "2026-09-01T00:00:00.000Z",
         updatedAt: "2026-09-01T00:00:00.000Z",
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
         deletedAt: null,
         ...extra
     };

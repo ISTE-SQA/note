@@ -320,7 +320,7 @@ describe("the tree", () => {
             icon: null,
             config: null
         });
-        await service.create(owner.id, {
+        const alpha = await service.create(owner.id, {
             type: "directory",
             parentId: folder.id,
             title: "Alpha",
@@ -407,6 +407,42 @@ describe("the tree", () => {
             after: firstNewest.nextCursor ?? undefined
         });
         expect(restNewest.items.map((item) => item.title)).toEqual(["Charlie"]);
+
+        /**
+         * **A mirrored row is ordered by the source's dates** (ADR 0182), and this is the case that
+         * shows it: Alpha stands for something said in 2019 and its row was written here first of the
+         * three, so every ordering the row itself can offer puts it at one end and the honest answer
+         * puts it at the other.
+         */
+        await service.update(owner.id, alpha.id, {
+            sourceCreatedAt: "2019-03-04T11:00:00.000Z",
+            sourceUpdatedAt: "2019-03-04T11:00:00.000Z"
+        });
+        expect(await names({ limit: 100, includeDeleted: false, sort: "updated", dir: "desc" })).toEqual([
+            "Charlie",
+            "Bravo",
+            "Alpha"
+        ]);
+        expect(await names({ limit: 100, includeDeleted: false, sort: "created" })).toEqual([
+            "Alpha",
+            "Charlie",
+            "Bravo"
+        ]);
+        // And the keyset cursor compares the same expression it ordered by, or a page boundary skips
+        // rows: the second page of "oldest first" is the two that are really from here.
+        const firstOldest = await service.children(owner.id, folder.id, {
+            limit: 1,
+            includeDeleted: false,
+            sort: "created"
+        });
+        expect(firstOldest.items.map((item) => item.title)).toEqual(["Alpha"]);
+        const restOldest = await service.children(owner.id, folder.id, {
+            limit: 5,
+            includeDeleted: false,
+            sort: "created",
+            after: firstOldest.nextCursor ?? undefined
+        });
+        expect(restOldest.items.map((item) => item.title)).toEqual(["Charlie", "Bravo"]);
     });
 
     it("sorts a link by the title it shows rather than the empty one it holds", async () => {

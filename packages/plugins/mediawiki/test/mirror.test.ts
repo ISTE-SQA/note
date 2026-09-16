@@ -53,6 +53,9 @@ function fakePlatform() {
             permission: "edit",
             createdAt: new Date(0).toISOString(),
             updatedAt: new Date(0).toISOString(),
+            // What the writer claims about the upstream, kept and handed back (ADR 0182).
+            sourceCreatedAt: (input.sourceCreatedAt as string | undefined) ?? null,
+            sourceUpdatedAt: (input.sourceUpdatedAt as string | undefined) ?? null,
             deletedAt: null
         };
         containers.set(id, container);
@@ -83,12 +86,24 @@ function fakePlatform() {
         async createContainer(input: Record<string, unknown>) {
             return make(input);
         },
-        async updateContainer(id: string, patch: { title?: string; config?: Record<string, unknown> }) {
+        async updateContainer(
+            id: string,
+            patch: {
+                title?: string;
+                config?: Record<string, unknown>;
+                sourceCreatedAt?: string | null;
+                sourceUpdatedAt?: string | null;
+            }
+        ) {
             const existing = containers.get(id)!;
             const updated = {
                 ...existing,
                 title: patch.title ?? existing.title,
-                config: patch.config ? jsonbOrder(patch.config) : existing.config
+                config: patch.config ? jsonbOrder(patch.config) : existing.config,
+                // The platform keeps what a mirror claims about the upstream and leaves it alone when
+                // a patch says nothing about it (ADR 0182).
+                sourceCreatedAt: patch.sourceCreatedAt === undefined ? existing.sourceCreatedAt : patch.sourceCreatedAt,
+                sourceUpdatedAt: patch.sourceUpdatedAt === undefined ? existing.sourceUpdatedAt : patch.sourceUpdatedAt
             };
             containers.set(id, updated);
             return updated;
@@ -146,6 +161,8 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
     const memberCalls: string[] = [];
     /** Every batch of names asked "does this category have a page, and at what revision?". */
     const describeCalls: string[][] = [];
+    /** Every page asked when it was created, so a test can prove it is asked once and not per pass. */
+    const firstEdits: string[] = [];
     let listCalls = 0;
     const source: WikiSource = {
         async listFiles(names: string[]): Promise<WikiFileInfo[]> {
@@ -156,8 +173,14 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                     url: `http://wiki.test/images/${file.name}`,
                     contentType: "image/png",
                     sha1: file.sha1,
-                    size: 3
+                    size: 3,
+                    uploadedAt: "2026-08-12T09:00:00Z"
                 }));
+        },
+        /** When the page was created. One call per page the mirror stores text for (ADR 0182). */
+        async firstEditedAt(title: string): Promise<string | undefined> {
+            firstEdits.push(title);
+            return "2019-03-04T11:00:00Z";
         },
         async downloadFile(file: WikiFileInfo): Promise<Uint8Array> {
             downloaded.push(file.name);
@@ -256,6 +279,9 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
         downloaded,
         memberCalls,
         describeCalls,
+        firstEdits,
+        /** The pages themselves, so a test can move one on and run another pass over it. */
+        pages,
         get listCalls() {
             return listCalls;
         }
@@ -363,6 +389,52 @@ describe("the wiki mirror", () => {
         expect(platform.containers.get(note.id)!.config).toMatchObject({ revisionId: 2, latestRevisionId: 2 });
         // Its neighbour is untouched: a page's links are other rows, not things it drags in with it.
         expect(platform.content.has(pageNamed(platform, "Glossary").id)).toBe(false);
+    });
+
+    /**
+     * **A page has two dates and they are the wiki's** (ADR 0182): when somebody created it, and the
+     * revision it is at now. Neither is when this instance happened to list or read it, which is the
+     * same minute for every page of a site somebody added this morning.
+     *
+     * The creation date is the one that costs something — MediaWiki will not batch `rvdir=newer`, so
+     * it is one request for one page — which is why it is asked when the text is stored and not on
+     * the listing pass, and why it is asked once.
+     */
+    it("dates a page by its first revision and its latest, asking for the first only once", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([
+            {
+                title: "Note (software)",
+                pageId: 2,
+                revisionId: 2,
+                editedAt: "2026-08-13T10:00:00Z",
+                wikitext: "'''Note''' is a platform."
+            }
+        ]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const listed = pageNamed(platform, "Note (software)");
+        // The listing knows the latest revision and nothing about the beginning, so it says only that.
+        expect(listed.sourceUpdatedAt).toBe("2026-08-13T10:00:00Z");
+        expect(listed.sourceCreatedAt).toBeNull();
+        expect(wiki.firstEdits).toEqual([]);
+
+        await mirror.loadPage(listed.id);
+        const read = platform.containers.get(listed.id)!;
+        expect(read.sourceCreatedAt).toBe("2019-03-04T11:00:00Z");
+        expect(read.sourceUpdatedAt).toBe("2026-08-13T10:00:00Z");
+        expect(wiki.firstEdits).toEqual(["Note (software)"]);
+
+        // Read again — a newer revision, a second fetch — and the wiki is not asked again when the
+        // page was created, because that is the one fact about a page that cannot change.
+        wiki.pages[0]!.revisionId = 3;
+        wiki.pages[0]!.editedAt = "2026-09-01T08:00:00Z";
+        await mirror.syncSite(site.id);
+        await mirror.loadPage(listed.id);
+        expect(wiki.firstEdits).toEqual(["Note (software)"]);
+        expect(platform.containers.get(listed.id)!.sourceUpdatedAt).toBe("2026-09-01T08:00:00Z");
     });
 
     it("does not fetch a page twice because it was opened twice", async () => {

@@ -219,4 +219,6 @@ Nothing outstanding.
 | [0182](0182-the-local-database-lives-on-a-sealed-disk.md)                      | The local database lives on a sealed disk                                                                | accepted   |
 | [0183](0183-a-loro-handle-is-not-a-value.md)                                   | A Loro handle is not a value, and the document cache is bounded                                          | accepted   |
 | [0184](0184-a-mirrored-thing-keeps-its-own-dates.md)                           | A mirrored thing keeps its own dates                                                                     | accepted   |
+| [0185](0185-a-long-import-is-watched-not-drawn.md)                             | A long import is watched, not drawn                                                                      | accepted   |
+| [0186](0186-a-message-is-shown-once-its-height-is-known.md)                    | A message is shown once its height is known, and a page holds the reader by a row                        | accepted   |
 | [0188](0188-the-copy-must-not-hold-the-main-process.md)                        | The copy must not hold the main process                                                                  | accepted   |

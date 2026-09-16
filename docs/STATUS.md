@@ -12,7 +12,7 @@ then the text of everything on it. Wired in RocketChat (the rail, the conversati
 agent's chat bodies, the directory view, the platform's own structural listing and the mail folder.
 
 **What stops the loop is `lib/copy-first.ts`**, and it is the part to understand before changing any
-of this: a view's answer to an update is to read again, so a read the *server* has answered is
+of this: a view's answer to an update is to read again, so a read the _server_ has answered is
 remembered for thirty seconds and asked of the server again inside that window — keyed by the level,
 not by the page, or a paging walk falls back into the copy from its second page. `copy-first.test.ts`
 puts the loop back to prove it.

@@ -158,7 +158,9 @@ export interface TurnQuestion {
 }
 
 export type TurnOutcome =
-    { state: "done" | "aborted" } | { state: "error"; message: string } | { state: "awaiting"; question: TurnQuestion };
+    | { state: "done" | "aborted" }
+    | { state: "error"; message: string }
+    | { state: "awaiting"; question: TurnQuestion };
 
 /** Called at every round boundary. The turn's durable spine (ADR 0049) is written here and nowhere else. */
 export type TurnSave = (state: TurnState) => Promise<void>;

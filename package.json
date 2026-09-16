@@ -27,10 +27,10 @@
         "typecheck": "tsc -b tsconfig.build.json && tsc -p e2e-offline/tsconfig.check.json && npm run -w @note/editor-document typecheck && npm run -w @note/client typecheck && npm run typecheck:plugins",
         "test": "vitest run",
         "test:watch": "vitest",
-        "format": "prettier --write .",
-        "format:check": "prettier --check .",
-        "lint": "eslint --fix",
-        "lint:check": "eslint",
+        "format": "oxfmt . && prettier --write \"**/*.{md,json,jsonc,yml,yaml,css,html}\"",
+        "format:check": "oxfmt --check . && prettier --check \"**/*.{md,json,jsonc,yml,yaml,css,html}\"",
+        "lint": "oxlint --fix",
+        "lint:check": "oxlint",
         "db:generate": "npm run -w @note/server db:generate",
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
@@ -67,20 +67,14 @@
         ]
     },
     "devDependencies": {
-        "@eslint/js": "^10.0.1",
         "@playwright/test": "^1.62.1",
         "@types/node": "^25.3.1",
         "@vitejs/plugin-vue": "^6.0.8",
-        "eslint": "^10.0.2",
-        "eslint-config-prettier": "^10.1.8",
-        "eslint-plugin-prettier": "^5.5.5",
-        "eslint-plugin-vue": "^10.6.0",
-        "globals": "^17.9.0",
         "jsdom": "^29.1.1",
+        "oxfmt": "0.67.0",
+        "oxlint": "1.82.0",
         "prettier": "^3.8.1",
         "typescript": "^5.9.3",
-        "typescript-eslint": "^8.56.1",
-        "vitest": "^4.1.10",
-        "vue-eslint-parser": "^10.2.0"
+        "vitest": "^4.1.10"
     }
 }

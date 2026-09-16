@@ -340,7 +340,8 @@ export class LocalStore {
 
     size(): { bytes: number; rows: number } {
         const row = this.statement("select coalesce(sum(bytes), 0) as bytes, count(*) as rows from response").get() as
-            { bytes: number; rows: number } | undefined;
+            | { bytes: number; rows: number }
+            | undefined;
         return { bytes: row?.bytes ?? 0, rows: row?.rows ?? 0 };
     }
 

@@ -1,0 +1,47 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "plugins": ["typescript", "oxc", "vue"],
+    "categories": {
+        "correctness": "error"
+    },
+    "ignorePatterns": [
+        "packages/*/dist/",
+        "packages/plugins/*/dist/",
+        "packages/client/dist/",
+        "packages/ui/src/components/ui/",
+        "packages/server/drizzle/",
+        "test-results/",
+        "playwright-report/",
+        "packages/desktop/out/",
+        "packages/desktop/shell/",
+        "dist/",
+        "node_modules/"
+    ],
+    "rules": {
+        "no-console": "error",
+        "typescript/consistent-type-imports": "error",
+        "typescript/no-unused-vars": [
+            "error",
+            {
+                "argsIgnorePattern": "^_",
+                "destructuredArrayIgnorePattern": "^_"
+            }
+        ],
+        "no-async-promise-executor": "off"
+    },
+    "overrides": [
+        {
+            "files": [
+                "packages/server/src/cli/**/*.ts",
+                "packages/plugins/*/service/**/*.ts",
+                "scripts/**/*.mjs",
+                "packages/desktop/scripts/**/*.mjs",
+                "infra/docker/bootstrap/**/*.mjs",
+                "e2e/global-setup.ts"
+            ],
+            "rules": {
+                "no-console": "off"
+            }
+        }
+    ]
+}

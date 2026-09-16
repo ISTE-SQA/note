@@ -45,7 +45,8 @@ export interface NativeNotificationRequest {
  * still there and still correct.
  */
 export type NativeNotificationResult =
-    { shown: true } | { shown: false; reason: "unsupported" | "rate-limited" | "empty" };
+    | { shown: true }
+    | { shown: false; reason: "unsupported" | "rate-limited" | "empty" };
 
 /** The part of Electron's `Notification` used here, so a test can hand over something else. */
 export interface NativeToast {

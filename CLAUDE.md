@@ -52,9 +52,11 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 
 ## 3. Code conventions (inherited from mdeo-cloud)
 
-- Prettier: 4 spaces, 120 columns, no trailing comma, double quotes. 2 spaces in md/yaml/json.
-- ESLint: `no-console` is an **error** outside the CLI — use the pino logger on the server and the
-  client's logger util in the browser.
+- Formatting: 4 spaces, 120 columns, no trailing comma, double quotes. 2 spaces in md/yaml.
+  **`oxfmt` formats the code and `prettier` formats everything else** — see §5.
+- Linting is `oxlint`: `no-console` is an **error** outside the CLI — use the pino logger on the
+  server and the client's logger util in the browser. `// eslint-disable-next-line <rule>` still
+  works; oxlint reads those comments.
 - `import type` is enforced (`consistent-type-imports`).
 - TypeScript: `strict`, `NodeNext` modules, project references. Every package builds with `tsc -b`.
 - Server files use `.js` extensions in relative imports (NodeNext ESM). The client uses the `@/` alias.
@@ -111,7 +113,7 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 - **Never hand-write, generate or copy shadcn-vue components.** Install them with the official CLI:
   `npx shadcn-vue@latest add <name>` (run from `packages/ui`, which is where `components.json` is).
   Re-add with `--overwrite` to update. `packages/ui/src/components/ui/**` is CLI-owned output —
-  excluded from prettier and eslint, never hand-edited.
+  excluded from the formatter and the linter, never hand-edited.
   If a primitive needs project-specific behaviour, wrap it in a component of ours outside `ui/`.
 
 ## 4. Non-negotiables from the spec
@@ -153,7 +155,8 @@ npm run dev -- --plugins=document,mail   # only those plugins rebuild; ~11 GB le
 npm run dev -- --no-plugins  # no plugin rebuilds at all
 npm run dev -- --dry-run     # say what would start, and start nothing
 npm run typecheck            # tsc -b + vue-tsc
-npm run lint:check           # eslint
+npm run lint:check           # oxlint — the whole repo in well under a second
+npm run format:check         # oxfmt for the code, prettier for md/yaml/json/css
 npm test                     # vitest
 npm run test:e2e             # playwright, against the real server and the built shell
 npm run test:desktop         # playwright, the Electron app against a running server
@@ -167,6 +170,29 @@ npm run check                # everything above except test:desktop; the stand-i
 
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
 `AUTH_SECRET` outside development.
+
+### The linter is oxlint and the formatter is oxfmt (2026-09-16)
+
+ESLint took **two minutes sixteen seconds** over this repo and prettier another seventeen, so the two
+gates that are supposed to be run before every commit cost two and a half minutes. `oxlint` does the
+same 1,090 files in **0.04 s** and `oxfmt` in **1 s**. That is the whole of the reason; nothing about
+the rules was unsatisfactory.
+
+- Config is `.oxlintrc.json` and `.oxfmtrc.json`, both in ESLint/prettier's own shapes. The formatter
+  was migrated with `oxfmt --migrate=prettier` and agrees with prettier on every file in the repo bar
+  four, which it wraps as a leading-`|` union.
+- **Prettier stays for md, yaml, json, css and html** — oxfmt is a JavaScript formatter, and
+  `.oxfmtrc.json` has no per-glob overrides, so the 2-space markdown rule could not travel. That is
+  the `prettier --write "**/*.{md,json,...}"` half of `npm run format`, and it costs about 5 s.
+- `// eslint-disable-next-line <rule>` comments still work; oxlint reads them.
+- **What was given up**: `no-restricted-syntax`, which oxlint has no equivalent for. It held the ban
+  on `crypto.randomUUID`, `crypto.subtle` and `navigator.clipboard` in browser code. That ban is gone
+  deliberately — this app is served over localhost or HTTPS and nothing else, so the three are
+  ordinary APIs here (2026-09-16). eslint-plugin-vue's template rules are gone too; prettier never let
+  them do anything anyway.
+- Both tools are **pinned exactly**, not caretted. A formatter that changes its mind in a patch
+  release rewrites the repo, and a linter that adds a `correctness` rule fails a commit nobody
+  touched.
 
 ### A schema change is folded into the baseline — until 1.0.0 is deployed
 

@@ -93,7 +93,9 @@ function extension(certificate: X509Certificate, oid: readonly number[]): Buffer
 }
 
 export type GeneralName =
-    { kind: "dns"; name: string } | { kind: "ip"; bytes: Buffer } | { kind: "other"; tag: number };
+    | { kind: "dns"; name: string }
+    | { kind: "ip"; bytes: Buffer }
+    | { kind: "other"; tag: number };
 
 function generalName(element: Element): GeneralName {
     switch (element.tag) {

@@ -267,6 +267,24 @@ const settings = ["shared_buffers = 32MB", "work_mem = 4MB", "maintenance_work_m
  * with something to say is read before the next statement, and it costs microseconds rather than the
  * millisecond clamp a timer has. The longest stall becomes the longest single statement.
  */
+/**
+ * How long after a write the database is checkpointed.
+ *
+ * **Postgres here never checkpoints on its own.** PGlite runs it as a single backend with no
+ * checkpointer process, so `checkpoint_timeout` and `max_wal_size` are settings nothing acts on: the
+ * write-ahead log grows for the whole life of the process and is replayed in full by the next launch
+ * that follows anything but a clean close — a crash, a kill, an installer that would not wait, a quit
+ * whose five-second hold ran out mid-shutdown. The shutdown checkpoint itself is that same backlog.
+ *
+ * Measured on this machine, 20,000 containers re-projected five times and the process then killed:
+ * a 405 MB datadir, and the next open **2.1 s of one unbroken stall** reading 427 MB and writing
+ * 201 MB — against 0.19 s after a clean close. On a Windows disk with a scanner under every write,
+ * and a copy larger than twenty thousand, that is a window that does not appear for many seconds.
+ * With a checkpoint after each burst: 212 MB, and 0.29 s to open after the same kill, at 50–150 ms
+ * for each checkpoint.
+ */
+const checkpointAfterMs = 30_000;
+
 function turn(): Promise<void> {
     return new Promise((resolve) => setImmediate(resolve));
 }
@@ -287,11 +305,17 @@ export class LocalDatabase {
     /** The sealed dump an installation before ADR 0182 left behind. Imported once, then deleted. */
     private readonly dump: string;
 
+    /** The next checkpoint, armed by a write. See {@link checkpointAfterMs}. */
+    private checkpointing: ReturnType<typeof setTimeout> | undefined;
+    private readonly checkpointAfterMs: number;
+
     constructor(
         directory: string,
         private readonly sealer: Sealer,
-        private readonly log: Logger
+        private readonly log: Logger,
+        options: { checkpointAfterMs?: number } = {}
     ) {
+        this.checkpointAfterMs = options.checkpointAfterMs ?? checkpointAfterMs;
         this.data = join(directory, "index.pgdata");
         this.dump = join(directory, "index.pglite");
     }
@@ -310,6 +334,15 @@ export class LocalDatabase {
     }
 
     private async bringUp(): Promise<{ loaded: boolean }> {
+        const started = Date.now();
+        const answer = await this.bringUpTimed();
+        // At info: how long this took is the first question about a slow launch, and the answer
+        // differs by seconds between a clean close and one that left a log to replay.
+        this.log.info({ ms: Date.now() - started, loaded: answer.loaded }, "the local database is up");
+        return answer;
+    }
+
+    private async bringUpTimed(): Promise<{ loaded: boolean }> {
         const held = sealedDatabaseExists(this.data);
         const importing = !held && existsSync(this.dump);
         if (held || importing) {
@@ -402,17 +435,41 @@ export class LocalDatabase {
      */
     async write(text: string, params: unknown[] = []): Promise<void> {
         await (await this.connection()).query(text, params);
+        this.wrote();
     }
 
     /** Several writes in one round trip, for the harvest. */
     async exec(text: string): Promise<void> {
         await (await this.connection()).exec(text);
+        this.wrote();
+    }
+
+    /** Arms the checkpoint that bounds what a crash leaves to replay. See {@link checkpointAfterMs}. */
+    private wrote(): void {
+        if (this.checkpointing) {
+            return;
+        }
+        this.checkpointing = setTimeout(() => {
+            this.checkpointing = undefined;
+            const db = this.db;
+            if (!db) {
+                return;
+            }
+            const started = Date.now();
+            void db
+                .exec("checkpoint")
+                .then(() => this.log.debug({ ms: Date.now() - started }, "checkpointed the local database"))
+                .catch((error: unknown) => this.log.warn({ err: error }, "could not checkpoint the local database"));
+        }, this.checkpointAfterMs);
+        this.checkpointing.unref?.();
     }
 
     async close(): Promise<void> {
         // Awaited before anything is torn down: closing while the open is still in flight would leave
         // a PGlite instance nobody holds, still finishing its boot, after the process has decided to go.
         await this.opening?.catch(() => undefined);
+        clearTimeout(this.checkpointing);
+        this.checkpointing = undefined;
         const db = this.db;
         this.db = undefined;
         this.opening = undefined;

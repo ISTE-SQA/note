@@ -397,6 +397,32 @@ describe("the projection", () => {
         expect(turned).toBe(true);
     });
 
+    /**
+     * **The database checkpoints itself after writing** (2026-09-16). PGlite has no checkpointer, so
+     * nothing else ever does until a clean close — and a launch after anything else replayed the
+     * whole session's log: 2.1 s of stall at 20,000 containers, against 0.19 s.
+     */
+    it("checkpoints a while after a write, so a crash leaves little to replay", async () => {
+        const session = new Session(join(dir, "session.json"), box, log);
+        const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
+        const quick = new LocalDatabase(join(dir, "quick"), sealer, log, { checkpointAfterMs: 50 });
+        await quick.open();
+        try {
+            const lsn = async (): Promise<string | undefined> =>
+                (
+                    await quick.query<{ lsn: string }>(
+                        "select checkpoint_lsn::text as lsn from pg_control_checkpoint()"
+                    )
+                )[0]?.lsn;
+            const before = await lsn();
+            await quick.write("insert into meta (key, value) values ('probe', 'x')");
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            expect(await lsn()).not.toBe(before);
+        } finally {
+            await quick.close();
+        }
+    });
+
     it("still makes a mentioned container findable", async () => {
         const peer = new LoroDoc();
         peer.getText("content").insert(0, "the hardware migration");

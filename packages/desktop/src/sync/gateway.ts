@@ -85,8 +85,53 @@ const openTimeoutMs = 10_000;
  * back take twice as long as it needed to.
  */
 const nudgeFloorMs = 2_000;
+/**
+ * How long an attempt may go unwelcomed before an HTTP answer is allowed to replace it.
+ *
+ * {@link SyncGateway.serverAnswered} used to replace any attempt older than {@link nudgeFloorMs} — two
+ * seconds — on the reasoning that an attempt the network has just outlived is stuck. But an attempt is
+ * also two seconds old whenever the handshake simply takes two seconds: TLS through a VPN, a server
+ * that is busy, or this process being in the middle of a copy. And HTTP answers never stop arriving
+ * while a window is open — the shell's probe alone is every four seconds, and a copy's walk is many a
+ * second — so each one killed the handshake that was about to succeed and started another, for as
+ * long as the app ran. The window said "Reconnecting" with the server answering every request, which
+ * is the report this exists for.
+ *
+ * Half of {@link openTimeoutMs}: long past any handshake that is going somewhere, and still well ahead
+ * of the deadline that would have ended a truly stuck one anyway.
+ */
+const staleAttemptMs = 5_000;
+/**
+ * How late a deadline may fire before it is taken as this process having been busy, not the server silent.
+ *
+ * A timer that fires this much after it was due fired because the event loop could not run it — the
+ * copy writing, a sweep, a garbage collection — and every frame that arrived meanwhile is still unread
+ * in the socket's buffer. Judging the server by a silence this process imposed on itself dropped a
+ * working socket at exactly the moment it was busiest, and the next connection asked for the whole
+ * push again.
+ */
+const stallSlackMs = 1_000;
 /** How many frames written with no server are kept for it. See {@link SyncGateway.holdForServer}. */
 const heldLimit = 50;
+
+/** The gateway's clocks, overridable so a test can run them in milliseconds rather than seconds. */
+export interface GatewayTiming {
+    heartbeatMs: number;
+    pongTimeoutMs: number;
+    openTimeoutMs: number;
+    nudgeFloorMs: number;
+    staleAttemptMs: number;
+    stallSlackMs: number;
+}
+
+const defaultTiming: GatewayTiming = {
+    heartbeatMs,
+    pongTimeoutMs,
+    openTimeoutMs,
+    nudgeFloorMs,
+    staleAttemptMs,
+    stallSlackMs
+};
 
 export interface GatewayOptions {
     session: Session;
@@ -157,12 +202,16 @@ export interface GatewayOptions {
      * every session is one whose answer has not changed since the last.
      */
     registryVersion?: { read(): number | undefined; write(version: number): void };
+    /** For tests. See {@link GatewayTiming}. */
+    timing?: Partial<GatewayTiming>;
 }
 
 interface Downstream {
     socket: WebSocket;
     /** The token the window said hello with, which is what this process signs in upstream with. */
     token: string | undefined;
+    /** When this window last offered {@link token}, so the newest credential is the one dialled with. */
+    tokenAt: number;
     clientId: string | undefined;
     /** `containerId|kind` for everything this window is watching. */
     subscriptions: Set<string>;
@@ -177,6 +226,8 @@ export class SyncGateway {
     private upstreamReady = false;
     private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
     private pongTimer: ReturnType<typeof setTimeout> | undefined;
+    /** When the upstream last sent anything at all. See {@link judged}. */
+    private lastInboundAt = 0;
     private openTimer: ReturnType<typeof setTimeout> | undefined;
     /** When the last attempt was started, which is what keeps {@link serverAnswered} from storming. */
     private lastAttemptAt = 0;
@@ -188,8 +239,20 @@ export class SyncGateway {
     private saidItHasNoToken = false;
     /** What this process is subscribed to upstream, so a reconnect can re-establish exactly that. */
     private readonly upstreamSubscriptions = new Set<string>();
+    private readonly timing: GatewayTiming;
+    /**
+     * The pushed batches, applied **one after another**.
+     *
+     * They were handed to the copy as they arrived with nothing waiting for the one before, so a burst
+     * of frames was a burst of concurrent applies interleaving on PGlite's single connection — and each
+     * one writes the push's watermark when it is done. A small batch finishing ahead of a large one in
+     * front of it wrote a watermark past rows that were not in yet, which a crash turns into a gap the
+     * next connection never asks for.
+     */
+    private applying: Promise<void> = Promise.resolve();
 
     constructor(private readonly options: GatewayOptions) {
+        this.timing = { ...defaultTiming, ...options.timing };
         this.server = new WebSocketServer({ noServer: true });
         this.knownRegistryVersion = options.registryVersion?.read();
         /*
@@ -231,7 +294,20 @@ export class SyncGateway {
      * answerable, which is what ends the wait.
      */
     get token(): string | undefined {
-        return [...this.windows].map((window) => window.token).find((token) => token && !isOfflineToken(token));
+        /*
+         * **The newest credential, not the first window's.** Windows are kept in the order they
+         * connected, and the first one is very often the hidden window a closed app keeps for
+         * notifications — whose shell has no reason to refresh a token nobody is using. So a fresh
+         * token another window had just sent was passed over for an expired one, the server refused
+         * it, and the `reauth` that followed looked like no change at all to the window that sent it.
+         */
+        let newest: Downstream | undefined;
+        for (const window of this.windows) {
+            if (window.token && !isOfflineToken(window.token) && (!newest || window.tokenAt >= newest.tokenAt)) {
+                newest = window;
+            }
+        }
+        return newest?.token;
     }
 
     /**
@@ -286,6 +362,7 @@ export class SyncGateway {
         const window: Downstream = {
             socket,
             token: undefined,
+            tokenAt: 0,
             clientId: undefined,
             subscriptions: new Set()
         };
@@ -318,6 +395,7 @@ export class SyncGateway {
     private fromWindowJson(window: Downstream, message: ClientMessage): void {
         if (message.channel === "system" && message.type === "hello") {
             window.token = message.accessToken;
+            window.tokenAt = Date.now();
             window.clientId = message.clientId;
             // Answered here rather than waited for. Upstream may be minutes away and the shell will
             // not send a single frame until it has been welcomed — so offline, the socket would hang
@@ -367,6 +445,7 @@ export class SyncGateway {
         if (message.channel === "system" && message.type === "reauth") {
             const fresh = message.accessToken !== window.token;
             window.token = message.accessToken;
+            window.tokenAt = Date.now();
             if (this.upstreamReady) {
                 // The server asked for this one; pass it on and leave the socket alone.
                 this.toUpstream(JSON.stringify(message));
@@ -548,11 +627,7 @@ export class SyncGateway {
         // that opens and is never welcomed. Disarmed by the welcome, which is the only thing that
         // makes this socket useful.
         clearTimeout(this.openTimer);
-        this.openTimer = setTimeout(() => {
-            this.options.log.warn("the server never welcomed this app; giving up on the socket");
-            this.abandonUpstream();
-        }, openTimeoutMs);
-        this.openTimer.unref?.();
+        this.armOpenTimer(socket, this.timing.openTimeoutMs);
 
         socket.on("open", () => {
             // The token goes in the first frame, never in the URL — the same rule the browser client
@@ -574,6 +649,7 @@ export class SyncGateway {
             // carries traffic, and a frame is a better answer than the one it was going to ask for.
             clearTimeout(this.pongTimer);
             this.pongTimer = undefined;
+            this.lastInboundAt = Date.now();
             try {
                 if (isBinary) {
                     this.fromUpstreamBinary(toBuffer(data));
@@ -740,9 +816,15 @@ export class SyncGateway {
          * because the copy is what answers when there is no server and there is one right now.
          */
         if (parsed.channel === "sync" && parsed.type === "containers") {
-            void this.options.containers?.apply(parsed as unknown as SyncContainers).catch((error: unknown) => {
-                this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
-            });
+            const copy = this.options.containers;
+            if (copy) {
+                const batch = parsed as unknown as SyncContainers;
+                this.applying = this.applying
+                    .then(() => copy.apply(batch))
+                    .catch((error: unknown) => {
+                        this.options.log.warn({ err: error }, "could not apply a pushed batch of containers");
+                    });
+            }
         }
 
         /*
@@ -914,16 +996,86 @@ export class SyncGateway {
                 return;
             }
             this.upstream.send(JSON.stringify({ channel: "system", type: "ping" }));
-            // Armed, never re-armed: a deadline the next ping resets is a deadline that can never
-            // fire. Only an inbound frame disarms it. The client's version carries the same note,
-            // and for the same reason — it cost a heartbeat that detected nothing.
-            this.pongTimer ??= setTimeout(() => {
-                this.options.log.warn("no answer from the server socket; treating it as gone");
-                this.abandonUpstream();
-            }, pongTimeoutMs);
-            this.pongTimer.unref?.();
-        }, heartbeatMs);
+            // Armed, never re-armed by a ping: a deadline the next ping resets is a deadline that can
+            // never fire. Only an inbound frame disarms it. The client's version carries the same
+            // note, and for the same reason — it cost a heartbeat that detected nothing.
+            if (!this.pongTimer) {
+                this.armPongTimer(this.upstream, this.timing.pongTimeoutMs);
+            }
+        }, this.timing.heartbeatMs);
         this.heartbeatTimer.unref?.();
+    }
+
+    /** The heartbeat's deadline. See {@link judged} for why it does not simply fire. */
+    private armPongTimer(socket: WebSocket, ms: number): void {
+        const armedAt = Date.now();
+        this.pongTimer = setTimeout(() => {
+            this.judged(socket, armedAt, ms, () => this.pongTimer !== undefined && this.lastInboundAt < armedAt, {
+                rearm: (remaining) => this.armPongTimer(socket, remaining),
+                expire: () => {
+                    this.options.log.warn("no answer from the server socket; treating it as gone");
+                    this.abandonUpstream();
+                }
+            });
+        }, ms);
+        this.pongTimer.unref?.();
+    }
+
+    /** The deadline on an attempt being welcomed. See {@link judged}. */
+    private armOpenTimer(socket: WebSocket, ms: number): void {
+        const armedAt = Date.now();
+        this.openTimer = setTimeout(() => {
+            this.judged(socket, armedAt, ms, () => !this.upstreamReady, {
+                rearm: (remaining) => this.armOpenTimer(socket, remaining),
+                expire: () => {
+                    this.options.log.warn(
+                        { waitedMs: Date.now() - armedAt },
+                        "the server never welcomed this app; giving up on the socket"
+                    );
+                    this.abandonUpstream();
+                }
+            });
+        }, ms);
+        this.openTimer.unref?.();
+    }
+
+    /**
+     * A deadline on the server, judged on time **this process could have listened**.
+     *
+     * Two things stand between a timer firing and a verdict, and each was a working socket dropped:
+     *
+     * - **The timer fired late.** The event loop was busy — a copy writing, a sweep — so the timer
+     *   could not run on time, and neither could the socket be read: whatever the server said is
+     *   still in the buffer. A deadline that fired more than {@link GatewayTiming.stallSlackMs} late
+     *   is started again for the whole of its length, because the silence it measured was ours.
+     * - **The answer is waiting to be read.** Timers run before the poll phase, so even an on-time
+     *   timer can fire with a frame sitting unread. The verdict waits one `setImmediate` — after the
+     *   poll phase — and is dropped if anything arrived.
+     */
+    private judged(
+        socket: WebSocket,
+        armedAt: number,
+        ms: number,
+        stillSilent: () => boolean,
+        then: { rearm(ms: number): void; expire(): void }
+    ): void {
+        if (this.upstream !== socket) {
+            return;
+        }
+        const late = Date.now() - armedAt - ms;
+        if (late > this.timing.stallSlackMs) {
+            this.options.log.debug(
+                { lateMs: late },
+                "a socket deadline fired late; this process was busy, waiting again"
+            );
+            then.rearm(ms);
+            return;
+        }
+        setImmediate(() => {
+            if (this.upstream === socket && stillSilent()) {
+                then.expire();
+            }
+        });
     }
 
     private stopHeartbeat(): void {
@@ -971,13 +1123,17 @@ export class SyncGateway {
      * HTTP while refusing sockets cannot turn ordinary traffic into a retry storm.
      */
     serverAnswered(): void {
-        if (this.upstreamReady || !this.token || Date.now() - this.lastAttemptAt < nudgeFloorMs) {
+        if (this.upstreamReady || !this.token || Date.now() - this.lastAttemptAt < this.timing.nudgeFloorMs) {
             return;
         }
-        // An attempt that has been going for longer than the floor and has not been welcomed is one
-        // this answer has just outlived — a handshake into a network that was still gone when it
-        // started. It holds the only upstream slot, so it has to go before another can be made.
         if (this.upstream) {
+            // An attempt still in progress is left to finish unless it is **stale** — long enough
+            // unwelcomed that it is a handshake into a network that was gone when it started, rather
+            // than one that is merely slow. See {@link staleAttemptMs} for what replacing it at the
+            // two-second floor did.
+            if (Date.now() - this.lastAttemptAt < this.timing.staleAttemptMs) {
+                return;
+            }
             this.abandonUpstream();
         }
         this.attempt = 0;

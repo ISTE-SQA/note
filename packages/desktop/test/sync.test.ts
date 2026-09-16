@@ -12,7 +12,7 @@ import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
-import { SyncGateway } from "../src/sync/gateway.js";
+import { SyncGateway, type GatewayTiming } from "../src/sync/gateway.js";
 import { tempDir } from "./harness/tmp.js";
 
 /**
@@ -64,6 +64,14 @@ class FakeServer {
      * this here.
      */
     accepts: string | undefined;
+    /** How long a hello waits before it is welcomed: a slow handshake, over a VPN or to a busy server. */
+    welcomeDelayMs = 0;
+    /** How many times this server has welcomed somebody, which is how a test counts reconnections. */
+    welcomes = 0;
+    /** Run when a ping arrives, before it is answered. */
+    onPing: (() => void) | undefined;
+    /** Frames to answer `containersSince` with, in order. */
+    containerFrames: unknown[] = [];
     private http: Server | undefined;
     private sockets: WebSocketServer | undefined;
     readonly port: number;
@@ -107,15 +115,37 @@ class FakeServer {
                         socket.close(4002, "Invalid access token");
                         return;
                     }
-                    socket.send(
-                        JSON.stringify({
-                            channel: "system",
-                            type: "welcome",
-                            userId: "u",
-                            serverTime: new Date().toISOString(),
-                            pluginRegistryVersion: 1
-                        })
-                    );
+                    const welcome = (): void => {
+                        if (socket.readyState !== WebSocket.OPEN) {
+                            return;
+                        }
+                        this.welcomes += 1;
+                        socket.send(
+                            JSON.stringify({
+                                channel: "system",
+                                type: "welcome",
+                                userId: "u",
+                                serverTime: new Date().toISOString(),
+                                pluginRegistryVersion: 1
+                            })
+                        );
+                    };
+                    if (this.welcomeDelayMs > 0) {
+                        setTimeout(welcome, this.welcomeDelayMs);
+                    } else {
+                        welcome();
+                    }
+                    return;
+                }
+                if (message.type === "containersSince") {
+                    for (const frame of this.containerFrames) {
+                        socket.send(JSON.stringify(frame));
+                    }
+                    return;
+                }
+                if (message.type === "ping") {
+                    this.onPing?.();
+                    socket.send(JSON.stringify({ channel: "system", type: "pong" }));
                     return;
                 }
                 if (message.type === "subscribe" && message.containerId) {
@@ -249,6 +279,19 @@ beforeEach(async () => {
     origin = new LocalOrigin({ session, shell, log, store, gateway });
     running = await origin.start();
 });
+
+/** The same wiring as `beforeEach`, with the gateway's clocks shortened so a test can run them. */
+async function rebuildWith(
+    timing: Partial<GatewayTiming>,
+    extra: Partial<ConstructorParameters<typeof SyncGateway>[0]> = {}
+): Promise<void> {
+    gateway.close();
+    await origin.stop();
+    gateway = new SyncGateway({ session, documents, log, timing, ...extra });
+    const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
+    origin = new LocalOrigin({ session, shell, log, store, gateway });
+    running = await origin.start();
+}
 
 afterEach(async () => {
     gateway?.close();
@@ -485,6 +528,152 @@ describe("talking to the server", () => {
      * that a connection which was working perfectly had died — dropping it and opening another every
      * six seconds for as long as the server was away.
      */
+    /**
+     * **A slow handshake was killed by every HTTP answer, for as long as the app ran** (2026-09-16).
+     *
+     * Reported as the app falling back into "reconnecting" and staying there while every request —
+     * and a reload — went through. `serverAnswered` replaced any attempt more than two seconds old,
+     * the origin calls it on every answer from the server, and a window never stops producing those:
+     * the probe alone is every four seconds, a copy's walk many a second. So a handshake that needed
+     * more than two seconds — TLS through a VPN, a busy server, this process busy copying — was
+     * abandoned just before it would have been welcomed, and replaced by another that met the same end.
+     */
+    it("lets a slow handshake finish while the server keeps answering HTTP", async () => {
+        await rebuildWith({ nudgeFloorMs: 50, staleAttemptMs: 3_000, openTimeoutMs: 6_000 });
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.welcomeDelayMs = 400;
+        await server.start();
+        // The origin's side of it: an answer from the server every 100 ms, as a busy window gives.
+        const answering = setInterval(() => gateway.serverAnswered(), 100);
+
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the app to be welcomed despite the HTTP traffic", 3_000);
+            expect(server.welcomes).toBe(1);
+            socket.close();
+        } finally {
+            clearInterval(answering);
+            await server.stop();
+        }
+    });
+
+    /**
+     * **A busy process is not a silent server** (2026-09-16).
+     *
+     * The heartbeat's deadline is a timer, and a timer that could not run on time — because this
+     * process was writing a copy — fires with the server's answer still unread in the socket. It used
+     * to drop the socket there, and the next connection asked for the whole push again, which made the
+     * process busy again. Here the stall is the fake server's: it holds the event loop before it answers
+     * a ping, which is the same loop the gateway's timer is waiting in.
+     */
+    it("does not drop the socket because this process was too busy to hear the pong", async () => {
+        await rebuildWith({ heartbeatMs: 100, pongTimeoutMs: 150, stallSlackMs: 100 });
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        await server.start();
+
+        try {
+            const socket = await openWindow();
+            await until(() => gateway.online, "the app to be welcomed");
+            let stalls = 0;
+            server.onPing = () => {
+                if (stalls < 2) {
+                    stalls += 1;
+                    const heldUntil = Date.now() + 700;
+                    while (Date.now() < heldUntil) {
+                        // The event loop, held — as a long synchronous write holds it.
+                    }
+                }
+            };
+            await until(() => stalls === 2, "two stalls to have happened");
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            expect(gateway.online).toBe(true);
+            expect(server.welcomes).toBe(1);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    /**
+     * **The newest token is the one dialled with.** The first window is often the hidden one a closed
+     * app keeps, whose shell has no reason to refresh a credential nobody is using — and it was the
+     * one chosen, so a fresh token from the window somebody was looking at was passed over.
+     */
+    it("dials with the newest token a window has offered, not the first window's", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.accepts = "fresh-token";
+        await server.start();
+
+        try {
+            const hidden = await openWindow("expired-token");
+            await until(() => server.tokensSeen.includes("expired-token"), "the app to try the first token");
+            const visible = await openWindow("fresh-token");
+            await until(() => gateway.online, "the app to be welcomed with the newer token");
+            expect(server.tokensSeen.at(-1)).toBe("fresh-token");
+            hidden.close();
+            visible.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
+    /**
+     * **Pushed batches go into the copy one after another.** Each writes the push's watermark when it
+     * is done, so two applied at once let a short one finish ahead of a long one in front of it — and
+     * wrote a watermark past rows that were not in yet.
+     */
+    it("applies pushed batches in order, one at a time", async () => {
+        const events: string[] = [];
+        let inFlight = 0;
+        let overlapped = false;
+        await rebuildWith(
+            {},
+            {
+                containers: {
+                    since: () => 0,
+                    apply: async (batch) => {
+                        inFlight += 1;
+                        overlapped ||= inFlight > 1;
+                        events.push(`start ${batch.watermark}`);
+                        // The first batch is the slow one, which is the order that went wrong.
+                        await new Promise((resolve) => setTimeout(resolve, batch.watermark === 1 ? 150 : 5));
+                        events.push(`end ${batch.watermark}`);
+                        inFlight -= 1;
+                    }
+                }
+            }
+        );
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const server = new FakeServer(port);
+        server.containerFrames = [1, 2].map((watermark) => ({
+            channel: "sync",
+            type: "containers",
+            rows: [],
+            removed: [],
+            documents: [],
+            watermark,
+            complete: watermark === 2
+        }));
+        await server.start();
+
+        try {
+            const socket = await openWindow();
+            await until(() => events.length === 4, "both batches to be applied");
+            expect(overlapped).toBe(false);
+            expect(events).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+            socket.close();
+        } finally {
+            await server.stop();
+        }
+    });
+
     it("answers the window's ping itself, with no server anywhere", async () => {
         const socket = await openWindow();
         const pong = nextJson(socket, (message) => message.type === "pong");

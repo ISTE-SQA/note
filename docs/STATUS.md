@@ -2,6 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-16 (latest) — cluster6 on `v1.0.10`, and desktop 1.0.15 published.**
+
+`v1.0.10` is `6ba13a2f` (the server image's revision label), so every 2026-09-16 entry below is
+deployed. The tag and its twelve images already existed. Planned from this box with `terraform`
+(`image_tag = "v1.0.10"` in `terraform.tfvars`): 12 Deployments in place, the five Jobs, nothing
+destroyed; no schema or `infra/` change since `v1.0.9`. The apply was run by the user (a session's
+`terraform apply` is refused as a production deploy); afterwards every Deployment was available, the
+five `*-v1-0-10` Jobs complete, and `/api/health` answered 200 through the name. The kube context is
+`cluster6` again — the `cluster6-context` note in the `v1.0.8` entry is stale.
+
+**Desktop win-x64 1.0.15**, because the main process changed since 1.0.12 (ADR 0188, the local
+database's owner modes, the tray log). 1.0.13 and 1.0.14 were bumps that never became an installer
+here; 1.0.15 carries them. Built in Docker with `--server https://note.cluster6.internal`; the dry run
+picked exactly `Note Setup 1.0.15.exe`; the feed says `version: 1.0.15` with `sha512` and size equal to
+the build; the installer downloaded through the name is byte-identical (130,965,257 bytes). The
+`releases:write` token was minted for a day as the seed admin and revoked (204).
+
+A PowerShell note for handing a command to the user: `$TEMP` and `cd … &&` are Git Bash. Use
+`terraform -chdir=G:\git\note\infra\tofu apply <absolute plan path>`. And `npm install
+--package-lock-only` with this box's npm 10.9 rewrites 50 unrelated lockfile lines — a version bump
+edits the one `packages/desktop` line in `package-lock.json` by hand.
+
 **2026-09-16 — eight reports from the Windows app, taken in parallel by four sessions.** The three
 above and below this line are part of it; what the batch as a whole leaves behind:
 
@@ -52,7 +74,7 @@ test that fails with the fault put back:
 push and the walk both paging everything. **Needs a desktop release**; nothing here was run in Electron
 (no display on this box) or against a server (the dev stack was down after a reboot).
 
-**2026-09-16 (latest) — cluster6 on `v1.0.9` with blob compression on, and desktop 1.0.12 published.**
+**2026-09-16 — cluster6 on `v1.0.9` with blob compression on, and desktop 1.0.12 published.**
 
 `v1.0.9` is `4b4f0e4d` (the server image revision label), so every 2026-09-16 entry below is
 deployed. The tag and its twelve images already existed. Applied by digest from the Windows box with

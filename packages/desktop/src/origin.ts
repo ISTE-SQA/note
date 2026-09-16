@@ -1302,6 +1302,8 @@ export class LocalOrigin {
         const container = url.searchParams.get("container");
         const from = url.searchParams.get("from");
         const to = url.searchParams.get("to");
+        const createdFrom = url.searchParams.get("createdFrom");
+        const createdTo = url.searchParams.get("createdTo");
         try {
             const answer = await this.options.search!.search({
                 q: url.searchParams.get("q") ?? "",
@@ -1309,6 +1311,8 @@ export class LocalOrigin {
                 ...(container ? { container } : {}),
                 ...(from ? { from } : {}),
                 ...(to ? { to } : {}),
+                ...(createdFrom ? { createdFrom } : {}),
+                ...(createdTo ? { createdTo } : {}),
                 limit: Number(url.searchParams.get("limit") ?? 20),
                 offset: Number(url.searchParams.get("offset") ?? 0)
             });

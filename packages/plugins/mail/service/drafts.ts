@@ -1,6 +1,6 @@
 import type { Container } from "@note/protocol";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
-import { summarise, withSummary } from "../src/lib/thread.js";
+import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
 
 /**
  * The account's **Drafts** folder, and the links that keep it complete (ADR 0027).
@@ -205,7 +205,11 @@ export class DraftIndex {
         for await (const child of this.deps.client.iterateChildren(thread.id)) {
             children.push(child);
         }
-        await this.deps.client.updateContainer(thread.id, { config: withSummary(thread, summarise(children)) });
+        const summary = summarise(children);
+        await this.deps.client.updateContainer(thread.id, {
+            config: withSummary(thread, summary),
+            ...threadDates(summary)
+        });
     }
 
     private async createLink(folder: Container, targetId: string): Promise<void> {

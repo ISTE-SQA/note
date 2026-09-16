@@ -151,7 +151,12 @@ export async function restore(options: RestoreOptions): Promise<RestoreProgress>
                         title: container.title,
                         icon: container.icon,
                         config: container.config,
-                        linkTo: container.linkTo
+                        linkTo: container.linkTo,
+                        // What the thing is really dated by, put back as it was. A snapshot written
+                        // before these existed carries neither, and the restored row is dated by the
+                        // restore — which is what every restore did until now (ADR 0182).
+                        ...(container.sourceCreatedAt ? { sourceCreatedAt: container.sourceCreatedAt } : {}),
+                        ...(container.sourceUpdatedAt ? { sourceUpdatedAt: container.sourceUpdatedAt } : {})
                     })
                 })
             );

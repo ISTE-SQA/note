@@ -40,6 +40,7 @@ interface ApiRevision {
 
 interface ApiImageInfo {
     url?: string;
+    timestamp?: string;
     mime?: string;
     sha1?: string;
     size?: number;
@@ -832,6 +833,27 @@ export class MediaWikiSource implements WikiSource {
     }
 
     /**
+     * The timestamp of a page's **first** revision — when somebody created it.
+     *
+     * `rvdir=newer` with `rvlimit=1` is the oldest revision, and both are why this is one title per
+     * call: MediaWiki refuses `rvlimit` for a multi-title query, so there is no batched form of this
+     * question. The mirror calls it once per page, ever.
+     */
+    async firstEditedAt(title: string): Promise<string | undefined> {
+        await this.ensureLogin();
+        const response = await this.call({
+            action: "query",
+            titles: title,
+            prop: "revisions",
+            rvprop: "timestamp",
+            rvdir: "newer",
+            rvlimit: "1"
+        });
+        const page = pagesOf(response)[0];
+        return page?.revisions?.[0]?.timestamp;
+    }
+
+    /**
      * Where a page's pictures are, in one request for all of them.
      *
      * `iiprop=url|mime|sha1|size` and no `iiurlwidth`: the original is what gets mirrored, because a
@@ -847,7 +869,7 @@ export class MediaWikiSource implements WikiSource {
                 action: "query",
                 titles: batch.map((name) => `File:${name}`).join("|"),
                 prop: "imageinfo",
-                iiprop: "url|mime|sha1|size"
+                iiprop: "url|timestamp|mime|sha1|size"
             });
             for (const page of pagesOf(response)) {
                 const info = page.imageinfo?.[0];
@@ -862,6 +884,7 @@ export class MediaWikiSource implements WikiSource {
                     contentType: info.mime ?? "application/octet-stream",
                     sha1: info.sha1 ?? "",
                     size: info.size ?? 0,
+                    uploadedAt: info.timestamp ?? "",
                     ...(info.width && info.height ? { width: info.width, height: info.height } : {})
                 });
             }

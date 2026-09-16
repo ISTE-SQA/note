@@ -298,6 +298,29 @@ export const containers = pgTable(
         config: jsonb("config"),
         createdAt,
         updatedAt,
+        /**
+         * **The dates of the thing itself, where it is from** (ADR 0182), and null for anything that
+         * is from here.
+         *
+         * The two above are this instance's own and stay that way: `updated_at` is what the search
+         * sweep detects staleness with, what a cache key is built from and what somebody debugging a
+         * mirror reads, and ADR 0124 already said what it is for — *"`container.updated_at` exists
+         * and is for people; this is for readers"*. Backdating it would have cost all three to answer
+         * one question.
+         *
+         * These are that question. A mirror writes them — a message's sent time, a mail's date, a
+         * wiki page's first and latest revision — and every date a person is shown or filters by is
+         * `coalesce(source_*, ours)`. Nullable, because "this is from here" is a real answer and not
+         * a missing value, and because two columns of copied timestamps on 54,000 local rows would be
+         * a lie repeated per row.
+         *
+         * Written **only** on insert and on an explicit patch: no trigger, nothing derived. A
+         * platform write that knows nothing about the upstream — a move, a rename, a restore — leaves
+         * them exactly as they were, which is the whole difference between this and the field it
+         * would otherwise have had to borrow.
+         */
+        sourceCreatedAt: timestamp("source_created_at", { withTimezone: true }),
+        sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
         /** Soft delete: containers go to the trash, and the trash is a view over this column. */
         deletedAt: timestamp("deleted_at", { withTimezone: true }),
         /**
@@ -746,8 +769,24 @@ export const searchDocuments = pgTable(
         // From `@note/search-sql`, because the desktop app's PGlite index generates the same column
         // and a different weighting there would rank the same containers differently offline.
         tsv: tsvector("tsv").generatedAlwaysAs(sql.raw(searchVectorSql())),
-        /** The container's own `updated_at` at index time, for recency ranking and date filters. */
-        updatedAt
+        /**
+         * The container's own `updated_at` at index time — **the sweep's column, and only the
+         * sweep's** (see {@link SearchService.sweep}). A row older than its container is a row to
+         * reindex, and that comparison is the one thing this is for.
+         */
+        updatedAt,
+        /**
+         * The dates the reader is shown and filters by: `coalesce(container.source_*, container.*)`,
+         * resolved once at index time rather than per query (ADR 0182).
+         *
+         * Stored rather than coalesced in the `where`, because these carry every date filter and the
+         * wordless ranking, and an expression index is one more thing that has to be written the same
+         * way in two databases — this index is generated for the desktop copy's PGlite as well
+         * (ADR 0061), and a query there that missed the index would scan the whole copy on somebody's
+         * laptop.
+         */
+        shownCreatedAt: timestamp("shown_created_at", { withTimezone: true }).notNull().defaultNow(),
+        shownUpdatedAt: timestamp("shown_updated_at", { withTimezone: true }).notNull().defaultNow()
     },
     (table) => [
         index("search_document_tsv_idx").using("gin", table.tsv),
@@ -766,7 +805,11 @@ export const searchDocuments = pgTable(
         index("search_document_title_trgm_idx").using("gin", sql`${table.title} gin_trgm_ops`),
         index("search_document_type_idx").on(table.type),
         index("search_document_root_idx").on(table.rootId),
-        index("search_document_updated_idx").on(table.updatedAt)
+        index("search_document_updated_idx").on(table.updatedAt),
+        // What the date filters and the wordless ranking actually read. The column above is not one
+        // of these on purpose: no query a person can ask touches it.
+        index("search_document_shown_updated_idx").on(table.shownUpdatedAt),
+        index("search_document_shown_created_idx").on(table.shownCreatedAt)
     ]
 );
 

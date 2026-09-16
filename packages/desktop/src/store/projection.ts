@@ -52,6 +52,16 @@ interface Harvested {
     icon: string | null;
     deletedAt: string | null;
     updatedAt: string;
+    /**
+     * The dates a reader is shown and a date filter compares against: the source's where this stands
+     * for something in another system, ours otherwise (ADR 0182).
+     *
+     * Resolved in {@link harvest} rather than here, because what an answer carries differs by shape —
+     * a container has all four dates, a search hit has the two the server already resolved — and the
+     * index wants one answer either way.
+     */
+    shownCreatedAt: string;
+    shownUpdatedAt: string;
     container: Container | undefined;
 }
 
@@ -644,9 +654,10 @@ export class Projection {
         await this.db.write(
             `insert into container (
                  id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
-                 link_to, has_children, permission, complete, created_at, updated_at, deleted_at
+                 link_to, has_children, permission, complete, created_at, updated_at,
+                 source_created_at, source_updated_at, deleted_at
              )
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, $15, $16)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true, $14, $15, $16, $17, $18)
              on conflict (id) do update set
                 parent_id = excluded.parent_id,
                 type = excluded.type,
@@ -663,6 +674,8 @@ export class Projection {
                 complete = true,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
+                source_created_at = excluded.source_created_at,
+                source_updated_at = excluded.source_updated_at,
                 deleted_at = excluded.deleted_at`,
             [
                 container.id,
@@ -685,6 +698,10 @@ export class Projection {
                 container.permission,
                 container.createdAt,
                 container.updatedAt,
+                // Null for anything made here, and for a row sent by a platform older than the two
+                // columns — which reads as "this is from here", the honest answer in both cases.
+                container.sourceCreatedAt ?? null,
+                container.sourceUpdatedAt ?? null,
                 container.deletedAt
             ]
         );
@@ -720,6 +737,8 @@ export class Projection {
                 container.permission,
                 container.createdAt,
                 container.updatedAt,
+                container.sourceCreatedAt ?? null,
+                container.sourceUpdatedAt ?? null,
                 container.deletedAt
             ];
             const at = params.length;
@@ -730,7 +749,8 @@ export class Projection {
         await this.db.write(
             `insert into container (
                  id, parent_id, type, plugin_id, title, icon, color, owner_id, sort_key, config,
-                 link_to, has_children, permission, complete, created_at, updated_at, deleted_at
+                 link_to, has_children, permission, complete, created_at, updated_at,
+                 source_created_at, source_updated_at, deleted_at
              )
              values ${tuples.join(", ")}
              on conflict (id) do update set
@@ -749,6 +769,8 @@ export class Projection {
                 complete = true,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
+                source_created_at = excluded.source_created_at,
+                source_updated_at = excluded.source_updated_at,
                 deleted_at = excluded.deleted_at`,
             params
         );
@@ -837,16 +859,25 @@ export class Projection {
         const params: unknown[] = [];
         const tuples = containers.map((container) => {
             const at = params.length;
-            params.push(container.id, container.type, container.title, container.updatedAt);
-            return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4})`;
+            params.push(
+                container.id,
+                container.type,
+                container.title,
+                container.updatedAt,
+                container.shownCreatedAt,
+                container.shownUpdatedAt
+            );
+            return `($${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6})`;
         });
         await this.db.write(
-            `insert into search_document (container_id, type, title, updated_at)
+            `insert into search_document (container_id, type, title, updated_at, shown_created_at, shown_updated_at)
              values ${tuples.join(", ")}
              on conflict (container_id) do update set
                 type = excluded.type,
                 title = excluded.title,
-                updated_at = excluded.updated_at`,
+                updated_at = excluded.updated_at,
+                shown_created_at = excluded.shown_created_at,
+                shown_updated_at = excluded.shown_updated_at`,
             params
         );
     }
@@ -915,6 +946,7 @@ export function harvest(value: unknown): Harvested[] {
             // "most recently changed first", and a missing value that read as the present would put
             // whatever the harvest understood least at the top of it.
             updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : new Date(0).toISOString(),
+            ...shownDates(record),
             container: whole(record)
         });
     }
@@ -924,6 +956,22 @@ export function harvest(value: unknown): Harvested[] {
         }
     }
     return found;
+}
+
+/**
+ * The two dates the index sorts and filters by, out of whatever shape the answer had.
+ *
+ * A **container** carries all four and the rule is the platform's own: the source's date where there
+ * is one, ours otherwise. A **search hit** carries two that the server has already resolved this way,
+ * and no source pair — so the same expression reads them unchanged. Anything else is a mention with
+ * one timestamp at best, and falls back to it.
+ */
+function shownDates(record: Record<string, unknown>): { shownCreatedAt: string; shownUpdatedAt: string } {
+    const at = (key: string): string | undefined =>
+        typeof record[key] === "string" ? (record[key] as string) : undefined;
+    const epoch = new Date(0).toISOString();
+    const updated = at("sourceUpdatedAt") ?? at("sourceCreatedAt") ?? at("updatedAt") ?? epoch;
+    return { shownCreatedAt: at("sourceCreatedAt") ?? at("createdAt") ?? updated, shownUpdatedAt: updated };
 }
 
 /**

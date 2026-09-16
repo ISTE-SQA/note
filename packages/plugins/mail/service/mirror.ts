@@ -8,7 +8,7 @@ import { ImapMailProvider } from "./imap.js";
 import { previewOf } from "../src/lib/preview.js";
 // Shared with the browser half for the same reason: the row a conversation draws is stored on the
 // conversation (ADR 0090), and the list has to read exactly what the mirror wrote.
-import { readSummary, summarise, withMessage, withSummary } from "../src/lib/thread.js";
+import { readSummary, summarise, threadDates, withMessage, withSummary } from "../src/lib/thread.js";
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 import { randomUUID } from "node:crypto";
 
@@ -1117,7 +1117,11 @@ export class MailMirror {
                 children.push(child);
             }
             if (children.some((child) => child.type === "mail-message" || child.type === "mail-draft")) {
-                await this.deps.client.updateContainer(threadId, { config: withSummary(thread, summarise(children)) });
+                const summary = summarise(children);
+                await this.deps.client.updateContainer(threadId, {
+                    config: withSummary(thread, summary),
+                    ...threadDates(summary)
+                });
             } else {
                 await this.deps.client.deleteContainer(threadId);
             }
@@ -1630,8 +1634,10 @@ export class MailMirror {
      */
     private async summarised(thread: Container, message: Container): Promise<Container> {
         try {
+            const summary = withMessage(readSummary(thread), message);
             return await this.deps.client.updateContainer(thread.id, {
-                config: withSummary(thread, withMessage(readSummary(thread), message))
+                config: withSummary(thread, summary),
+                ...threadDates(summary)
             });
         } catch (error) {
             this.deps.logger.warn(`could not summarise ${thread.title}`, error);
@@ -1694,7 +1700,11 @@ export class MailMirror {
             type: "mail-message",
             parentId: parent.id,
             title: message.subject,
-            config: config as unknown as Record<string, unknown>
+            config: config as unknown as Record<string, unknown>,
+            // When it was sent, on the platform's own column (ADR 0182). There is no second date: a
+            // mail is not edited after it leaves, so `shownUpdatedAt` falls through to this one and a
+            // mailbox imported this afternoon is dated by its mail rather than by the import.
+            ...(message.date ? { sourceCreatedAt: message.date } : {})
         });
 
         // The body goes through the platform, which writes it into the container's `document@1`
@@ -1796,7 +1806,10 @@ export class MailMirror {
             const file = await this.deps.client.createContainer({
                 type: "file",
                 parentId: container.id,
-                title: attachment.filename
+                title: attachment.filename,
+                // An attachment is as old as the mail it came in. Without this, a search for files
+                // from March finds none of the ones that arrived in March.
+                ...(message.date ? { sourceCreatedAt: message.date } : {})
             });
             const blob = await this.deps.client.uploadBlob(file.id, attachment.content, {
                 contentType: attachment.contentType,

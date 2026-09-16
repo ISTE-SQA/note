@@ -35,6 +35,17 @@ export interface ThreadSummary {
         date: string;
         preview: string;
     };
+    /**
+     * The date of the **oldest** message in the conversation, which is when the conversation started.
+     *
+     * Only the date: nothing draws the first message's sender or its opening words, and a second copy
+     * of an entry nobody reads is bytes in every folder listing. It is here rather than derived when
+     * needed because the incremental path ({@link withMessage}) never sees the other messages, and
+     * because it is what the thread container's `sourceCreatedAt` is written from (ADR 0182).
+     *
+     * Absent on a conversation summarised before this existed, and on one holding only a draft.
+     */
+    first?: string;
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -62,6 +73,7 @@ export function readSummary(container: Container): ThreadSummary | undefined {
         count: record.count,
         unread: record.unread === true,
         drafts: typeof record.drafts === "number" ? record.drafts : 0,
+        ...(typeof record.first === "string" ? { first: record.first } : {}),
         latest:
             latest && typeof latest.id === "string"
                 ? {
@@ -100,6 +112,8 @@ export function summarise(children: Container[]): ThreadSummary {
     const messages = children.filter((child) => child.type === "mail-message");
     let latest: NonNullable<ThreadSummary["latest"]> | undefined;
     let latestAt = Number.NEGATIVE_INFINITY;
+    let first: string | undefined;
+    let firstAt = Number.POSITIVE_INFINITY;
     let unread = false;
     for (const container of messages) {
         const info = readMessage(container);
@@ -109,12 +123,17 @@ export function summarise(children: Container[]): ThreadSummary {
             latest = entryOf(container, info);
             latestAt = Number.isFinite(at) ? at : latestAt;
         }
+        if (Number.isFinite(at) && at < firstAt) {
+            first = info.date;
+            firstAt = at;
+        }
     }
     return {
         count: messages.length,
         unread,
         drafts: children.filter((child) => child.type === "mail-draft").length,
-        latest
+        latest,
+        ...(first ? { first } : {})
     };
 }
 
@@ -131,15 +150,36 @@ export function withMessage(previous: ThreadSummary | undefined, container: Cont
     const at = Date.parse(info.date);
     const previousAt = base.latest ? Date.parse(base.latest.date) : Number.NEGATIVE_INFINITY;
     const newer = !base.latest || !Number.isFinite(previousAt) || (Number.isFinite(at) && at >= previousAt);
+    // The oldest is the mirror image of the newest, and it moves for the same reason: a mailbox is
+    // imported backwards, so the message that has just arrived here is frequently the first one there.
+    const firstAt = base.first ? Date.parse(base.first) : Number.POSITIVE_INFINITY;
+    const older = Number.isFinite(at) && !(at >= firstAt);
     return {
         count: base.count + 1,
         unread: base.unread || !info.seen,
         drafts: base.drafts,
-        latest: newer ? entryOf(container, info) : base.latest
+        latest: newer ? entryOf(container, info) : base.latest,
+        ...(older ? { first: info.date } : base.first ? { first: base.first } : {})
     };
 }
 
 /** The summary as it goes into `config`, merged over whatever else the thread carries. */
 export function withSummary(container: Container, summary: ThreadSummary): Record<string, unknown> {
     return { ...configOf(container), summary };
+}
+
+/**
+ * A conversation's own dates, out of the same summary (ADR 0182): when it started, and when the last
+ * thing in it was sent.
+ *
+ * Written beside `config` on every path that writes a summary, because they are the same fact and
+ * the alternative is a thread whose row says "yesterday" and whose container says today. A summary
+ * that predates {@link ThreadSummary.first} carries no start, and says so by leaving it out rather
+ * than guessing at the latest message's date.
+ */
+export function threadDates(summary: ThreadSummary): { sourceCreatedAt?: string; sourceUpdatedAt?: string } {
+    return {
+        ...(summary.first ? { sourceCreatedAt: summary.first } : {}),
+        ...(summary.latest?.date ? { sourceUpdatedAt: summary.latest.date } : {})
+    };
 }

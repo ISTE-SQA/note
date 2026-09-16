@@ -58,8 +58,11 @@ export interface LocalSearchQuery {
     type: string[];
     /** A subtree to search inside — the container search panel's whole question. */
     container?: string;
+    /** Bounds on when it last changed and on when it was made, both on the shown dates (ADR 0182). */
     from?: string;
     to?: string;
+    createdFrom?: string;
+    createdTo?: string;
     limit: number;
     offset: number;
 }
@@ -70,6 +73,7 @@ interface HitRow {
     title: string;
     icon: string | null;
     updated_at: string;
+    created_at: string;
     snippet: string;
     rank: number;
 }
@@ -87,7 +91,10 @@ export class LocalSearch {
 
     async search(query: LocalSearchQuery): Promise<SearchResponse> {
         const words = query.q.trim();
-        const scoped = query.type.length > 0 || query.container !== undefined || query.from || query.to;
+        const scoped =
+            query.type.length > 0 ||
+            query.container !== undefined ||
+            Boolean(query.from ?? query.to ?? query.createdFrom ?? query.createdTo);
         if (words === "" && !scoped) {
             // The server's rule, kept: neither words nor filters is not a question, and answering it
             // with everything would make an empty search box the most expensive query there is.
@@ -147,11 +154,19 @@ export class LocalSearch {
             if (query.type.length > 0) {
                 conditions.push(`sd.type = any(${bind(query.type)}::text[])`);
             }
+            // The shown dates, never the row's own — the server's columns and the server's rule, so
+            // the same filter answers the same offline (ADR 0182).
             if (query.from) {
-                conditions.push(`sd.updated_at >= ${bind(query.from)}::timestamptz`);
+                conditions.push(`sd.shown_updated_at >= ${bind(query.from)}::timestamptz`);
             }
             if (query.to) {
-                conditions.push(`sd.updated_at <= ${bind(query.to)}::timestamptz`);
+                conditions.push(`sd.shown_updated_at <= ${bind(query.to)}::timestamptz`);
+            }
+            if (query.createdFrom) {
+                conditions.push(`sd.shown_created_at >= ${bind(query.createdFrom)}::timestamptz`);
+            }
+            if (query.createdTo) {
+                conditions.push(`sd.shown_created_at <= ${bind(query.createdTo)}::timestamptz`);
             }
 
             // `word_similarity` is not symmetric, and the expression is `@note/search-sql`'s for
@@ -173,11 +188,11 @@ export class LocalSearch {
             // ranks by how close the title is: nothing matched the text, so there is no cover density
             // to measure and the whole claim being made is about the title.
             const ranking = alike
-                ? `${alike} desc, sd.updated_at desc, sd.container_id desc`
+                ? `${alike} desc, sd.shown_updated_at desc, sd.container_id desc`
                 : words === ""
-                  ? "sd.updated_at desc, sd.container_id desc"
+                  ? "sd.shown_updated_at desc, sd.container_id desc"
                   : `${nameTierSql("sd.title", "query.needle", "query.tsq")} asc, ` +
-                    `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
+                    `${rankSql("sd.tsv", "query.tsq")} desc, sd.shown_updated_at desc, sd.container_id desc`;
             const marked = words !== "" && alike === undefined;
             const rank = marked ? rankSql("sd.tsv", "query.tsq") : "0";
             const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", marked);
@@ -195,7 +210,22 @@ export class LocalSearch {
                     -- the list at once even though it only becomes matchable at the next harvest.
                     c.title as title,
                     c.icon as icon,
-                    sd.updated_at as updated_at,
+                    -- The container's dates rather than the indexed copy's, for the reason its title
+                    -- is read live: a row re-sent with a newer date shows it before the next harvest.
+                    coalesce(
+                        c.source_updated_at,
+                        c.source_created_at,
+                        -- The column's default is minus infinity, which a row this machine has only
+                        -- ever seen mentioned still carries. It is not a date and must not win a
+                        -- coalesce; the indexed copy is the better answer for such a row.
+                        nullif(c.updated_at, '-infinity'::timestamptz),
+                        sd.shown_updated_at
+                    ) as updated_at,
+                    coalesce(
+                        c.source_created_at,
+                        nullif(c.created_at, '-infinity'::timestamptz),
+                        sd.shown_created_at
+                    ) as created_at,
                     ${rank} as rank,
                     ${snippet} as snippet
              from search_document sd
@@ -253,7 +283,8 @@ export class LocalSearch {
             path: paths.get(row.container_id) ?? [],
             snippet: row.snippet ?? "",
             rank: Number(row.rank),
-            updatedAt: new Date(row.updated_at).toISOString()
+            updatedAt: new Date(row.updated_at).toISOString(),
+            createdAt: new Date(row.created_at).toISOString()
         }));
         return { hits, hasMore };
     }

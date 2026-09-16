@@ -25,9 +25,24 @@ export const searchQuerySchema = z.object({
         .transform((value) => (value === undefined ? [] : Array.isArray(value) ? value : [value])),
     /** Restrict to a subtree — the container itself and everything beneath it. */
     container: idSchema.optional(),
-    /** Inclusive bounds on the container's last change. */
+    /**
+     * Inclusive bounds on when it last changed — **where it is really from** (ADR 0182).
+     *
+     * `shownUpdatedAt`: the source's date for anything mirrored from another system, this instance's
+     * for everything else. A search for what changed last week therefore finds the mail that arrived
+     * last week and not the nine years of chat that were imported then, which is the question people
+     * were actually asking and the one this could not answer until the sources' dates were kept.
+     */
     from: z.iso.datetime().optional(),
     to: z.iso.datetime().optional(),
+    /**
+     * Inclusive bounds on when it was **made**, on the same rule (`shownCreatedAt`).
+     *
+     * A second pair rather than a mode on the first, because the two are different questions and a
+     * reader asks them together: everything written in March, edited since April.
+     */
+    createdFrom: z.iso.datetime().optional(),
+    createdTo: z.iso.datetime().optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
     /** Offset paging. The result set is ranked, so a keyset cursor would have nothing stable to key on. */
     offset: z.coerce.number().int().min(0).max(1000).default(0)
@@ -52,7 +67,15 @@ export const searchHitSchema = z.object({
     /** `ts_headline` output: the matching words wrapped in `<mark>`, everything else escaped. */
     snippet: z.string(),
     rank: z.number(),
-    updatedAt: z.iso.datetime()
+    /**
+     * When it last changed and when it was made, **as the reader is shown them** — the source's
+     * dates where the hit is mirrored from another system, this instance's otherwise (ADR 0182).
+     *
+     * The row's own `updated_at` is not here and has no reason to be: it says when this instance
+     * last wrote the row, which is a fact about our storage and not about the thing that was found.
+     */
+    updatedAt: z.iso.datetime(),
+    createdAt: z.iso.datetime()
 });
 
 export type SearchHit = z.infer<typeof searchHitSchema>;

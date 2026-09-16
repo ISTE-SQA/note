@@ -55,6 +55,14 @@ export interface WikiFileInfo {
      */
     sha1: string;
     size: number;
+    /**
+     * When this version of the file was uploaded, as the wiki reports it. Empty where it does not.
+     *
+     * Free — `iiprop` carries it in the same request as the URL and the hash — and it is what dates
+     * the mirrored file container, so a picture uploaded in 2019 is not filed under the afternoon it
+     * was downloaded here (ADR 0182).
+     */
+    uploadedAt: string;
     /** The picture's own dimensions, when it has any: a viewer that knows them does not jump. */
     width?: number;
     height?: number;
@@ -148,6 +156,18 @@ export interface WikiSource {
     listPages(namespace: number, limit: number): Promise<WikiPageStub[]>;
     /** The wikitext of specific pages, fetched in batches. Only ever called for pages that changed. */
     fetchPages(titles: string[]): Promise<WikiPageContent[]>;
+    /**
+     * When one page was **created** — the timestamp of its first revision (ADR 0182).
+     *
+     * Its own call, and one page at a time, because MediaWiki allows `rvlimit` only with a single
+     * title: asking for the oldest revision of fifty pages is an error rather than a batch. So the
+     * mirror asks once per page, the first time it stores that page's text, and never again — the
+     * date a page was created is the one fact about it that cannot change.
+     *
+     * Undefined where the wiki will not say: a page that has since been deleted, an API that refuses
+     * the query. A page with no creation date is dated by its latest revision like everything else.
+     */
+    firstEditedAt(title: string): Promise<string | undefined>;
     /** Where the files a page embeds live and what they are, without fetching any of them. */
     listFiles(names: string[]): Promise<WikiFileInfo[]>;
     /** The bytes of one file. Called only for a file that is new or whose hash moved. */

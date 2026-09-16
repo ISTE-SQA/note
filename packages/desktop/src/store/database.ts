@@ -77,6 +77,28 @@ const schemaVersion = 6;
  */
 const additions = `
 create table if not exists container_blob_listed (container_id uuid primary key);
+
+-- The source's dates, and the copy's resolved answer (ADR 0182). Columns rather than a new schema
+-- version for the reason stated above: a bump throws the checkpoint away, and these start empty
+-- meaning "not known yet", which is exactly what a container that has never been re-sent should say.
+alter table container add column if not exists source_created_at timestamptz;
+alter table container add column if not exists source_updated_at timestamptz;
+alter table search_document add column if not exists shown_created_at timestamptz;
+alter table search_document add column if not exists shown_updated_at timestamptz;
+create index if not exists search_document_shown_updated_idx on search_document (shown_updated_at);
+create index if not exists search_document_shown_created_idx on search_document (shown_created_at);
+
+-- Filled once, for the rows a copy already holds: the same expression the platform's own index uses,
+-- so a date filter answers the same offline as online without waiting for every row to be re-sent.
+-- The second statement is for an indexed body whose container row this machine has never been given,
+-- which is a real state here and not on the server (see "No foreign key between them" below).
+update search_document sd
+   set shown_created_at = coalesce(c.source_created_at, c.created_at),
+       shown_updated_at = coalesce(c.source_updated_at, c.source_created_at, c.updated_at)
+  from container c
+ where c.id = sd.container_id and sd.shown_updated_at is null;
+update search_document set shown_created_at = updated_at, shown_updated_at = updated_at
+ where shown_updated_at is null;
 `;
 
 /**

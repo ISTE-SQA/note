@@ -16,7 +16,7 @@ import { ImapMailProvider } from "./imap.js";
 import { searchContacts } from "./contacts.js";
 import { MailMirror } from "./mirror.js";
 import { readSettings, type MailAttachment } from "./provider.js";
-import { summarise, withSummary } from "../src/lib/thread.js";
+import { summarise, threadDates, withSummary } from "../src/lib/thread.js";
 
 /**
  * The mail plugin's backend service (D9) — the first one in this repository, and the reason
@@ -1006,8 +1006,10 @@ const rpc = serveRpc({
                 for await (const child of service.client.iterateChildren(threadId)) {
                     children.push(child);
                 }
+                const summary = summarise(children);
                 await service.client.updateContainer(threadId, {
-                    config: withSummary(thread, summarise(children))
+                    config: withSummary(thread, summary),
+                    ...threadDates(summary)
                 });
             }
             logger.info(`marked ${upstream.length} message(s) read in ${[...byPath.keys()].join(", ")}`);

@@ -68,6 +68,8 @@ interface RawSubscription {
 interface RawRoom {
     _id: string;
     topic?: string;
+    /** When the room was created. The room carries it; a subscription's `ts` is when *you* joined. */
+    ts?: string;
     /** The room's last message. Subscriptions carry it only sometimes; the room always does. */
     lm?: string;
     /** The handles in a direct message, this account's among them. Absent or empty for a channel. */
@@ -293,6 +295,9 @@ export class RocketChatSource implements ChatSource {
                         // sort it below rooms that are deader. Not the subscription's `_updatedAt`, which
                         // moves every time the room is *read* and would reorder the rail on a click.
                         lastAt: room?.lm ?? subscription.lm ?? subscription.ts ?? subscription._updatedAt,
+                        // The room's own, never the subscription's: `subscription.ts` is the day this
+                        // account joined, which is a fact about the account and not about the room.
+                        createdAt: room?.ts,
                         ...(subscription.t === "d" && room?.usernames?.length ? { members: room.usernames } : {}),
                         ...(typeof room?.usersCount === "number" ? { memberCount: room.usersCount } : {})
                     };

@@ -161,6 +161,14 @@ function stored(value: unknown): { emoji: string; usernames: string[] }[] {
     });
 }
 
+/** A message's two dates for the platform's columns: when it was said, and its edit if it has one. */
+function sourceDates(message: ChatMessage): { sourceCreatedAt?: string; sourceUpdatedAt?: string } {
+    return {
+        ...(message.at ? { sourceCreatedAt: message.at } : {}),
+        ...(message.editedAt ? { sourceUpdatedAt: message.editedAt } : {})
+    };
+}
+
 function messageConfig(message: ChatMessage): ChatMessageConfig {
     return {
         messageId: message.id,
@@ -174,6 +182,23 @@ function messageConfig(message: ChatMessage): ChatMessageConfig {
         ...(message.reactions.length > 0 ? { reactions: message.reactions } : {}),
         ...(message.editedAt ? { editedAt: message.editedAt } : {})
     };
+}
+
+/**
+ * Whether a patch would move either of the source's dates, so a pass that learnt nothing writes
+ * nothing (ADR 0182).
+ *
+ * The same rule `same` applies to configuration, one level out: this mirror runs a listing pass every
+ * fifteen minutes over every room, and a patch that rewrites a date to the value it already holds is
+ * a revision, a change frame and a reindex per room per pass.
+ */
+function datesMoved(container: Container, dates: { sourceCreatedAt?: string; sourceUpdatedAt?: string }): boolean {
+    const differs = (was: string | null, now: string | undefined): boolean =>
+        now !== undefined && (was === null || Date.parse(was) !== Date.parse(now));
+    return (
+        differs(container.sourceCreatedAt, dates.sourceCreatedAt) ||
+        differs(container.sourceUpdatedAt, dates.sourceUpdatedAt)
+    );
 }
 
 /**
@@ -205,7 +230,11 @@ export function roomOf(container: Container): ChatRoom {
         // Mirrored since the rail began sorting by it. It changes once per message, which is also
         // when the room gains a child and its unread count moves, so the revision it costs arrives
         // alongside two the room was already paying for.
-        lastAt: textAt(container, "lastAt")
+        lastAt: textAt(container, "lastAt"),
+        // Read back off the container rather than out of `config`: the room's creation date is one of
+        // the platform's own columns now (ADR 0182), and a second copy in the configuration would be
+        // a second answer to keep in step.
+        createdAt: container.sourceCreatedAt ?? undefined
     };
 }
 
@@ -395,10 +424,13 @@ export class ChatMirror {
         if (hints.lastAt && hints.lastAt > known) {
             patch.lastAt = hints.lastAt;
         }
+        // The same time on the platform's own column, so a room that has just been spoken in sorts and
+        // filters as having changed just now without anybody reading its configuration (ADR 0182).
+        const dates = typeof patch.lastAt === "string" ? { sourceUpdatedAt: patch.lastAt } : {};
         if (Object.keys(patch).length === 0) {
             return room;
         }
-        return this.deps.client.updateContainer(room.id, { config: { ...config, ...patch } });
+        return this.deps.client.updateContainer(room.id, { config: { ...config, ...patch }, ...dates });
     }
 
     /**
@@ -657,13 +689,26 @@ export class ChatMirror {
             ...(room.kind === "d" && room.members?.length ? { members: room.members } : {}),
             ...(room.memberCount ? { memberCount: room.memberCount } : {})
         };
+        /**
+         * The room's own dates, on the platform's columns rather than in the configuration (ADR 0182).
+         *
+         * A room was made when RocketChat says it was made and last changed when somebody last spoke
+         * in it — not when a sync pass happened to list it, which is the same instant for every room
+         * an account has. `lastAt` stays in `config` as well, because the rail reads it out of a
+         * listing it already has and would otherwise need a second field from every row.
+         */
+        const dates = {
+            ...(room.createdAt ? { sourceCreatedAt: room.createdAt } : {}),
+            ...(room.lastAt ? { sourceUpdatedAt: room.lastAt } : {})
+        };
         if (!existing) {
             return this.deps.client.createContainer({
                 type: "rocketchat-channel",
                 parentId: section.id,
                 title: room.name,
                 icon: iconOf(room),
-                config
+                config,
+                ...dates
             });
         }
 
@@ -671,13 +716,20 @@ export class ChatMirror {
             await this.deps.client.moveContainer(existing.id, { parentId: section.id });
         }
         const merged = { ...configOf(existing), ...config };
-        if (existing.title !== room.name || existing.icon !== iconOf(room) || !same(configOf(existing), merged)) {
+        const moved = datesMoved(existing, dates);
+        if (
+            existing.title !== room.name ||
+            existing.icon !== iconOf(room) ||
+            !same(configOf(existing), merged) ||
+            moved
+        ) {
             // `lastSync` lives in the same object and must survive this, which is why the update
             // merges rather than replaces.
             return this.deps.client.updateContainer(existing.id, {
                 title: room.name,
                 icon: iconOf(room),
-                config: merged
+                config: merged,
+                ...dates
             });
         }
         return existing;
@@ -1107,10 +1159,19 @@ export class ChatMirror {
         // Read **before** the container is updated: the trigger is a diff, and the old side of it is
         // whatever this mirror last stored. A moment later it is the new side.
         const arrived = newReactions(configOf(container).reactions, message.reactions);
-        if (!same(configOf(container), config) || container.title !== titleOf(message)) {
+        const dates = sourceDates(message);
+        if (
+            !same(configOf(container), config) ||
+            container.title !== titleOf(message) ||
+            datesMoved(container, dates)
+        ) {
             await this.deps.client.updateContainer(container.id, {
                 title: titleOf(message),
-                config: config as unknown as Record<string, unknown>
+                config: config as unknown as Record<string, unknown>,
+                // An edit upstream is the one thing that moves a message's own "last changed", and a
+                // message this mirror has held since before there were columns for it gets its sent
+                // date written the first time a pass looks at it again (ADR 0182).
+                ...dates
             });
         }
         if (message.editedAt) {
@@ -1192,7 +1253,12 @@ export class ChatMirror {
             type: messageType,
             parentId: room.id,
             title: titleOf(message),
-            config: { ...(messageConfig(message) as unknown as Record<string, unknown>), ...extra }
+            config: { ...(messageConfig(message) as unknown as Record<string, unknown>), ...extra },
+            // When it was said, and when it was corrected — the dates every reader of this container
+            // is shown and every date filter compares against (ADR 0182). `at` is in `config` as well
+            // because the transcript reads it from a listing it already has; this is the same fact
+            // where the platform can sort and filter by it.
+            ...sourceDates(message)
         });
         // Known before its own body is written, so that the next message in this same page can quote
         // it: a question and the answer quoting it arrive together far more often than not.
@@ -1213,7 +1279,10 @@ export class ChatMirror {
         const file = await this.deps.client.createContainer({
             type: "file",
             parentId: container.id,
-            title: attachment.filename
+            title: attachment.filename,
+            // A file is as old as the message it arrived in. Without this a folder of mirrored chat
+            // sorted by date is in order and every attachment in it is dated the day of the import.
+            ...sourceDates(message)
         });
         const blob = await this.deps.client.uploadBlob(file.id, attachment.content, {
             contentType: attachment.contentType,

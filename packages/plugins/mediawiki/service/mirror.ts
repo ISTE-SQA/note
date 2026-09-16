@@ -202,6 +202,21 @@ function same(left: unknown, right: unknown): boolean {
 }
 
 /**
+ * Whether a date the wiki reports is a different instant from the one the container already holds.
+ *
+ * **Compared as instants and not as strings**, which is the whole reason this is a function: MediaWiki
+ * writes `2019-03-04T11:00:00Z` and the platform reads its own column back as
+ * `2019-03-04T11:00:00.000Z`, so a string comparison is unequal every time and every page in the
+ * window is rewritten on every pass — the self-triggering write this mirror has been caught in before.
+ */
+function movedOn(stored: string | null, reported: string | undefined): boolean {
+    if (!reported) {
+        return false;
+    }
+    return stored === null || Date.parse(stored) !== Date.parse(reported);
+}
+
+/**
  * The settings a pass actually depends on, as one string.
  *
  * Every pass writes `lastCheckedAt` back to the site, and that write is an update event like any
@@ -512,6 +527,10 @@ export class WikiMirror {
                 parentId: siteId,
                 title: stub.title,
                 icon: "file-text",
+                // The revision the listing reports, as the page's own last change (ADR 0182). When it
+                // was *created* costs a request of its own and is asked once, the first time the
+                // page's text is stored — see `storePage`.
+                ...(stub.editedAt ? { sourceUpdatedAt: stub.editedAt } : {}),
                 config: {
                     pageId: stub.pageId,
                     revisionId: 0,
@@ -529,9 +548,17 @@ export class WikiMirror {
             wikiTitle: stub.title,
             editedAt: stub.editedAt
         };
-        // A page renamed on the wiki is renamed here: the mirror follows, silently (§3).
-        if (existing.title !== stub.title || !same(configOf(existing), merged)) {
-            return this.deps.client.updateContainer(existing.id, { title: stub.title, config: merged });
+        // The edit the listing reports, where it is newer than the one this row was stamped with.
+        // Guarded like the configuration beside it: this pass runs over every page in the window on a
+        // timer, and a patch that writes the date the row already holds is a revision per page per
+        // pass (ADR 0182).
+        const edited = movedOn(existing.sourceUpdatedAt, stub.editedAt);
+        if (existing.title !== stub.title || !same(configOf(existing), merged) || edited) {
+            return this.deps.client.updateContainer(existing.id, {
+                title: stub.title,
+                config: merged,
+                ...(stub.editedAt ? { sourceUpdatedAt: stub.editedAt } : {})
+            });
         }
         return existing;
     }
@@ -810,6 +837,9 @@ export class WikiMirror {
             folders.set(
                 name,
                 await this.deps.client.updateContainer(folder.id, {
+                    // When the wiki's own `Category:` page was last edited, which is the only date a
+                    // category folder has of its own (ADR 0182).
+                    ...(content.editedAt ? { sourceUpdatedAt: content.editedAt } : {}),
                     config: {
                         ...configOf(folder),
                         pageId: content.pageId,
@@ -976,7 +1006,7 @@ export class WikiMirror {
                     },
                     existing.get(page.pageId)
                 );
-                await this.storePage(container, page, ast, settings, this.filesFor(siteId, source, media));
+                await this.storePage(source, container, page, ast, settings, this.filesFor(siteId, source, media));
                 return container.id;
             } finally {
                 await source.close();
@@ -1066,7 +1096,7 @@ export class WikiMirror {
                 continue;
             }
             try {
-                await this.storePage(container, page, parseWikitext(page.wikitext), settings, files);
+                await this.storePage(source, container, page, parseWikitext(page.wikitext), settings, files);
                 written += 1;
             } catch (error) {
                 this.deps.logger.warn(`could not store ${page.title}`, error);
@@ -1076,6 +1106,7 @@ export class WikiMirror {
     }
 
     private async storePage(
+        source: WikiSource,
         container: Container,
         page: { pageId: number; title: string; revisionId: number; editedAt: string },
         ast: WikiPageAst,
@@ -1103,9 +1134,29 @@ export class WikiMirror {
             ...(files || names.length === 0 ? { filesAt: page.revisionId } : {})
         };
 
+        /**
+         * When the page was created, asked for **once per page, ever** (ADR 0182).
+         *
+         * Storing a page's text is already a request for that page, and a wiki page is the one thing
+         * in this product with a genuinely useful creation date — "what has been written since March"
+         * is a question about pages, not about when a mirror got round to them. It costs one more
+         * call the first time and none afterwards, because the date a page was created does not move.
+         *
+         * A wiki that will not answer leaves it null and the page is dated by its latest revision,
+         * which is what every page mirrored before this had.
+         */
+        const created =
+            container.sourceCreatedAt ??
+            (await source.firstEditedAt(page.title).catch((error: unknown) => {
+                this.deps.logger.debug(`could not read when ${page.title} was created`, error);
+                return undefined;
+            }));
+
         await this.deps.client.updateContainer(container.id, {
             title: page.title,
-            config: { ...configOf(container), ...config }
+            config: { ...configOf(container), ...config },
+            ...(created ? { sourceCreatedAt: created } : {}),
+            ...(page.editedAt ? { sourceUpdatedAt: page.editedAt } : {})
         });
 
         // Markdown, not the wikitext it came from. A `mediawiki-page` declares `document@1`, and that

@@ -61,6 +61,9 @@ interface ContainerRow {
     permission: string | null;
     created_at: Date | string;
     updated_at: Date | string;
+    /** The source's own dates, where this container is mirrored from another system (ADR 0182). */
+    source_created_at: Date | string | null;
+    source_updated_at: Date | string | null;
     deleted_at: Date | string | null;
 }
 
@@ -145,10 +148,12 @@ function sortExpression(sort: ChildrenSort): string {
     switch (sort) {
         case "title":
             return `(${displayedTitle} ${titleCollation})`;
+        // The shown dates, exactly as the server orders them (ADR 0182): a folder of mirrored
+        // messages is ordered by when they were said, online and off.
         case "updated":
-            return "c.updated_at";
+            return "coalesce(c.source_updated_at, c.source_created_at, c.updated_at)";
         case "created":
-            return "c.created_at";
+            return "coalesce(c.source_created_at, c.created_at)";
         case "tree":
             return "c.sort_key";
     }
@@ -496,6 +501,8 @@ function rowToContainer(row: ContainerRow): Container {
         permission: (row.permission ?? "view") as Container["permission"],
         createdAt: asIso(row.created_at),
         updatedAt: asIso(row.updated_at),
+        sourceCreatedAt: row.source_created_at === null ? null : asIso(row.source_created_at),
+        sourceUpdatedAt: row.source_updated_at === null ? null : asIso(row.source_updated_at),
         deletedAt: row.deleted_at === null ? null : asIso(row.deleted_at)
     };
 }

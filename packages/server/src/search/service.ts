@@ -1,6 +1,7 @@
 import { searchQuerySchema, type SearchHit, type SearchQuery, type SearchResponse } from "@note/protocol";
 import { eq, sql, type SQL } from "drizzle-orm";
 import type { AclService } from "../containers/acl.js";
+import { shownCreatedAt, shownUpdatedAt } from "../containers/dates.js";
 import type { ContainerService } from "../containers/service.js";
 import type { TextProjectionService } from "../containers/text.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -134,6 +135,7 @@ type HitRow = {
     /** `execute` runs through postgres.js's `unsafe`, which hands every column back as text. */
     rank: string;
     updated_at: string;
+    created_at: string;
 };
 
 type PathRow = {
@@ -221,10 +223,11 @@ export class SearchService {
     async search(userId: string, query: SearchQuery): Promise<SearchResponse> {
         // Parsed rather than trusted: the route has already validated its querystring, but the agent
         // (§8) will call this directly, and the defaults for `limit` and `offset` live in the schema.
-        const { q, type, container, from, to, limit, offset } = searchQuerySchema.parse(query);
+        const { q, type, container, from, to, createdFrom, createdTo, limit, offset } = searchQuerySchema.parse(query);
 
         const words = q.trim();
-        const filtered = type.length > 0 || container !== undefined || from !== undefined || to !== undefined;
+        const dated = from !== undefined || to !== undefined || createdFrom !== undefined || createdTo !== undefined;
+        const filtered = type.length > 0 || container !== undefined || dated;
         if (words === "" && !filtered) {
             // Neither words nor filters is not a question. Answering it with "everything you can read,
             // newest first" would make an empty search box the most expensive query in the instance.
@@ -243,11 +246,20 @@ export class SearchService {
         // Cast rather than bound as a Date: `execute` goes through postgres.js's `unsafe`, which
         // serialises parameters as text and refuses a Date outright. The DTO has already established
         // that these are ISO timestamps.
+        // **The shown dates, never the row's own** (ADR 0182): a question about when something
+        // changed is a question about the thing, and for anything mirrored the row's timestamp is the
+        // minute a sync pass happened to write it.
         if (from) {
-            filters.push(sql`and sd.updated_at >= ${from}::timestamptz`);
+            filters.push(sql`and sd.shown_updated_at >= ${from}::timestamptz`);
         }
         if (to) {
-            filters.push(sql`and sd.updated_at <= ${to}::timestamptz`);
+            filters.push(sql`and sd.shown_updated_at <= ${to}::timestamptz`);
+        }
+        if (createdFrom) {
+            filters.push(sql`and sd.shown_created_at >= ${createdFrom}::timestamptz`);
+        }
+        if (createdTo) {
+            filters.push(sql`and sd.shown_created_at <= ${createdTo}::timestamptz`);
         }
         const subtree = container ? await this.subtreeFilter(container) : undefined;
         if (subtree) {
@@ -270,8 +282,8 @@ export class SearchService {
                   : sql`(sd.tsv @@ query.tsq or ${bound(nameContainsSql("sd.title", "\u0000"), pattern)})`;
         const ranking =
             words === ""
-                ? sql`sd.updated_at desc, sd.container_id desc`
-                : sql`${sql.raw(nameTierSql("sd.title", "query.needle", "query.tsq"))} asc, ts_rank_cd(sd.tsv, query.tsq) desc, sd.updated_at desc, sd.container_id desc`;
+                ? sql`sd.shown_updated_at desc, sd.container_id desc`
+                : sql`${sql.raw(nameTierSql("sd.title", "query.needle", "query.tsq"))} asc, ts_rank_cd(sd.tsv, query.tsq) desc, sd.shown_updated_at desc, sd.container_id desc`;
 
         // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
         // page that survives, and the ACL filter needs nothing but the ids.
@@ -297,7 +309,7 @@ export class SearchService {
             const where = alike ? sql`${alike} >= ${fuzzyThreshold}` : matches;
             // Ranked by how close the title is, not by `ts_rank_cd`: nothing matched the text, so
             // there is no cover density to measure and the whole claim being made is about the title.
-            const order = alike ? sql`${alike} desc, sd.updated_at desc, sd.container_id desc` : ranking;
+            const order = alike ? sql`${alike} desc, sd.shown_updated_at desc, sd.container_id desc` : ranking;
 
             for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
                 const candidates = await this.db.execute<CandidateRow>(sql`
@@ -392,7 +404,8 @@ export class SearchService {
                 path: paths.get(row.container_id) ?? [],
                 snippet: row.snippet ?? "",
                 rank: Number(row.rank),
-                updatedAt: new Date(row.updated_at).toISOString()
+                updatedAt: new Date(row.updated_at).toISOString(),
+                createdAt: new Date(row.created_at).toISOString()
             });
         }
         return { hits, hasMore };
@@ -406,7 +419,10 @@ export class SearchService {
                 type: containers.type,
                 title: containers.title,
                 rootId: containers.rootId,
+                createdAt: containers.createdAt,
                 updatedAt: containers.updatedAt,
+                sourceCreatedAt: containers.sourceCreatedAt,
+                sourceUpdatedAt: containers.sourceUpdatedAt,
                 deletedAt: containers.deletedAt
             })
             .from(containers)
@@ -456,9 +472,15 @@ export class SearchService {
             type: row.type,
             title: row.title,
             body,
-            // The container's own timestamp, not `now()`: it is what the date filters compare against,
-            // and it is what makes a row detectably stale after a rename (see {@link sweep}).
-            updatedAt: row.updatedAt
+            // The container's own timestamp, not `now()`: it is what makes a row detectably stale
+            // after a rename (see {@link sweep}), and that is now the whole of its job.
+            updatedAt: row.updatedAt,
+            // What every date filter and the wordless ranking compare against: the source's dates
+            // where this container is mirrored from one, ours otherwise (ADR 0182). Resolved here so
+            // that the two databases that answer a search — Postgres and the copy's PGlite — compare
+            // a column and not an expression each has to spell the same way.
+            shownCreatedAt: shownCreatedAt(row),
+            shownUpdatedAt: shownUpdatedAt(row)
         };
         await this.db
             .insert(searchDocuments)
@@ -629,7 +651,11 @@ export class SearchService {
                 -- list at once even though it only becomes *matchable* at the next sweep.
                 c.title as title,
                 c.icon as icon,
-                sd.updated_at as updated_at,
+                -- The container's dates rather than the indexed copy's, for the reason its title is
+                -- read live: a mirror that has just learnt a message was edited upstream shows the
+                -- new date at once, and only becomes *matchable* under it at the next index.
+                coalesce(c.source_updated_at, c.source_created_at, c.updated_at) as updated_at,
+                coalesce(c.source_created_at, c.created_at) as created_at,
                 ${rank} as rank,
                 ${snippet} as snippet
             from ${searchDocuments} sd

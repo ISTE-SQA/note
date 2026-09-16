@@ -210,10 +210,65 @@ export const containerSchema = z.object({
     permission: z.enum(permissionLevels),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
+    /**
+     * **When the thing this container stands for was made, where it is really from** — and null for
+     * everything that is really from here (ADR 0182).
+     *
+     * A mirrored container has two pairs of dates and they answer different questions. `createdAt`
+     * and `updatedAt` above are this instance's: when the row was written and when it last changed
+     * here. For a chat message imported this afternoon out of a room somebody opened in 2019, both
+     * say this afternoon, which is true and is never what anybody meant by "when was this".
+     *
+     * So the source's own dates are carried, by the plugin that knows them: a message's sent time, a
+     * mail's date, the timestamp of a wiki page's first revision. Null where there is no other
+     * system — a document written here has one set of dates and they are the ones above.
+     *
+     * {@link shownCreatedAt} and {@link shownUpdatedAt} are the rule for choosing between them, and
+     * nothing a person reads should choose differently.
+     */
+    sourceCreatedAt: z.iso.datetime().nullable(),
+    /**
+     * When it last changed where it is really from: an edited message's edit, a wiki page's newest
+     * revision. Null where the source has no such fact, which is most of them — a mail is not edited
+     * after it is sent, and its `sourceCreatedAt` is the whole of what it has.
+     */
+    sourceUpdatedAt: z.iso.datetime().nullable(),
     deletedAt: z.iso.datetime().nullable()
 });
 
 export type Container = z.infer<typeof containerSchema>;
+
+/** The two dates of anything this rule can be applied to: a container DTO, or a row out of a store. */
+export interface DatedLikeContainer {
+    createdAt: string;
+    updatedAt: string;
+    sourceCreatedAt?: string | null;
+    sourceUpdatedAt?: string | null;
+}
+
+/**
+ * When it was made, as a person means it: the source's date where there is one, ours otherwise.
+ *
+ * One function rather than a `??` at each call site, because there are a dozen call sites across
+ * three processes — the shell, the server's index, the desktop copy — and a date filter that picks
+ * differently from the date beside the row is a search that lies about its own results.
+ */
+export function shownCreatedAt(container: DatedLikeContainer): string {
+    return container.sourceCreatedAt ?? container.createdAt;
+}
+
+/**
+ * When it last changed, as a person means it — and the fallback in the middle is the one that earns
+ * this its own function.
+ *
+ * A mail has a sent date and no edit date, so "when did this last change" is the sent date and not
+ * the afternoon it was mirrored. Falling straight through to `updatedAt` would put every message of
+ * a nine-year import at the top of "most recently changed", which is the failure this whole pair of
+ * columns exists to remove.
+ */
+export function shownUpdatedAt(container: DatedLikeContainer): string {
+    return container.sourceUpdatedAt ?? container.sourceCreatedAt ?? container.updatedAt;
+}
 
 export const createContainerRequestSchema = z.object({
     /**
@@ -240,7 +295,27 @@ export const createContainerRequestSchema = z.object({
      * takes one, and the target must be readable by whoever is asking: a link is a way to reach
      * something, and one to something you cannot read is a way to find out that it exists.
      */
-    linkTo: idSchema.nullable().default(null)
+    linkTo: idSchema.nullable().default(null),
+    /**
+     * The source's own dates, for a container that stands for something in another system (ADR 0182).
+     *
+     * Set by the mirror that is writing the row, because it is the only participant that knows them:
+     * the platform sees a container being created now and has no way to tell that what is in it was
+     * said in 2019. Left out by everything a person makes here, which is why they default to null
+     * rather than to the platform's own clock — a document written today is not "sourced" from
+     * anywhere, and a null says that much more clearly than a copy of `createdAt` would.
+     *
+     * Optional rather than defaulted to null, so that the dozen callers inside this repo that build
+     * a request literally — the agent's `create_container`, the seeds, the chat service — say nothing
+     * about a system they have never heard of.
+     *
+     * They are a *claim by the writer* and nothing validates them beyond being instants: the
+     * alternative is the platform second-guessing the one participant that has read the upstream.
+     * The agent cannot set them at all — `create_container` passes only what a type's `agentSchema`
+     * declares, and no manifest declares these.
+     */
+    sourceCreatedAt: z.iso.datetime().nullable().optional(),
+    sourceUpdatedAt: z.iso.datetime().nullable().optional()
 });
 
 export type CreateContainerRequest = z.infer<typeof createContainerRequestSchema>;
@@ -250,7 +325,14 @@ export const updateContainerRequestSchema = z
         title: z.string().max(1000).optional(),
         icon: z.string().max(120).nullable().optional(),
         color: labelColorSchema.nullable().optional(),
-        config: z.record(z.string(), z.unknown()).nullable().optional()
+        config: z.record(z.string(), z.unknown()).nullable().optional(),
+        /**
+         * The source's dates again — an edit upstream moves `sourceUpdatedAt`, and a mirror that
+         * learns a date it did not have on the first pass writes it here. See
+         * {@link createContainerRequestSchema}. Absent means "leave as it was"; null clears it.
+         */
+        sourceCreatedAt: z.iso.datetime().nullable().optional(),
+        sourceUpdatedAt: z.iso.datetime().nullable().optional()
     })
     .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
 
@@ -300,6 +382,11 @@ const queryBoolean = z
  *
  * Deliberately a closed set rather than a column name. A client naming a column is a client choosing
  * an index, and the two timestamps are the only ones a listing has any business ordering by.
+ *
+ * **`updated` and `created` are the shown dates** ({@link shownUpdatedAt}), not the row's own: a
+ * folder of mirrored messages sorted by "when it last changed" is sorted by when each message was
+ * said, because the afternoon they were all written here is the same afternoon for all of them and
+ * orders nothing (ADR 0182).
  */
 export const childrenSorts = ["tree", "title", "updated", "created"] as const;
 export type ChildrenSort = (typeof childrenSorts)[number];

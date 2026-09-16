@@ -101,12 +101,40 @@ function sortExpression(sort: ChildrenSort): SQL {
         case "title":
             return displayedTitle();
         case "updated":
-            return sql`${containers.updatedAt}`;
+            return shownUpdatedSql();
         case "created":
-            return sql`${containers.createdAt}`;
+            return shownCreatedSql();
         case "tree":
             return sql`${containers.sortKey}`;
     }
+}
+
+/**
+ * The two date orderings, as the reader means them (ADR 0182).
+ *
+ * `coalesce` in the `order by` rather than a column, because these are the only two queries in the
+ * server that ask a container for a date and neither has ever had an index to lose: a level is paged
+ * under `container_parent_sort_idx` and then ordered within the parent. The search index, where the
+ * same dates carry every filter in the instance, stores them resolved instead.
+ *
+ * {@link shownCursorValue} has to agree with this exactly — a keyset cursor compared against a
+ * different expression from the one the page was ordered by is a page boundary that skips rows.
+ */
+function shownUpdatedSql(): SQL {
+    return sql`coalesce(${containers.sourceUpdatedAt}, ${containers.sourceCreatedAt}, ${containers.updatedAt})`;
+}
+
+function shownCreatedSql(): SQL {
+    return sql`coalesce(${containers.sourceCreatedAt}, ${containers.createdAt})`;
+}
+
+/** The same two expressions evaluated in TypeScript, for the row the cursor names. */
+function shownCursorValue(row: ContainerRow, sort: "updated" | "created"): string {
+    const shown =
+        sort === "updated"
+            ? (row.sourceUpdatedAt ?? row.sourceCreatedAt ?? row.updatedAt)
+            : (row.sourceCreatedAt ?? row.createdAt);
+    return shown.toISOString();
 }
 
 export interface ContainerChangeEvent {
@@ -490,7 +518,12 @@ export class ContainerService {
                 icon: request.icon ?? descriptor.icon,
                 ownerId,
                 config,
-                linkTargetId
+                linkTargetId,
+                // The writer's claim about the system this stands for, or nothing (ADR 0182). A
+                // mirror sets them; everything made here leaves them null and is dated by the two
+                // columns above.
+                sourceCreatedAt: asInstant(request.sourceCreatedAt),
+                sourceUpdatedAt: asInstant(request.sourceUpdatedAt)
             })
             .returning();
 
@@ -539,6 +572,10 @@ export class ContainerService {
                 ...(patch.icon !== undefined && { icon: patch.icon }),
                 ...(patch.color !== undefined && { color: patch.color }),
                 ...(patch.config !== undefined && { config }),
+                // Absent leaves the source's dates alone, which is what every patch that is not about
+                // the upstream must do: a rename is not an edit somebody made on a wiki (ADR 0182).
+                ...(patch.sourceCreatedAt !== undefined && { sourceCreatedAt: asInstant(patch.sourceCreatedAt) }),
+                ...(patch.sourceUpdatedAt !== undefined && { sourceUpdatedAt: asInstant(patch.sourceUpdatedAt) }),
                 updatedAt: new Date()
             })
             .where(eq(containers.id, containerId))
@@ -1245,9 +1282,9 @@ export class ContainerService {
             case "title":
                 return sql`${await this.shownTitle(row)}`;
             case "updated":
-                return sql`${row.updatedAt.toISOString()}::timestamptz`;
+                return sql`${shownCursorValue(row, "updated")}::timestamptz`;
             case "created":
-                return sql`${row.createdAt.toISOString()}::timestamptz`;
+                return sql`${shownCursorValue(row, "created")}::timestamptz`;
             case "tree":
                 return sql`${row.sortKey}`;
         }
@@ -1428,6 +1465,18 @@ export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildre
         permission,
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
+        sourceCreatedAt: row.sourceCreatedAt?.toISOString() ?? null,
+        sourceUpdatedAt: row.sourceUpdatedAt?.toISOString() ?? null,
         deletedAt: row.deletedAt?.toISOString() ?? null
     };
+}
+
+/**
+ * An ISO instant from the wire as a `Date`, and null for null.
+ *
+ * The schema has already refused anything that is not an instant, so this is a conversion and not a
+ * check — drizzle wants a `Date` for a `timestamptz` and a string would go out as an untyped bind.
+ */
+function asInstant(value: string | null | undefined): Date | null {
+    return value === null || value === undefined ? null : new Date(value);
 }

@@ -37,6 +37,15 @@ export interface ChatRoom {
      */
     lastAt: string | undefined;
     /**
+     * When the room itself was made, as the server reports it (`ts`). Undefined where the listing did
+     * not carry one — an older server, or a room this account reached some other way.
+     *
+     * The mirror writes it onto the container as the room's own creation date (ADR 0182), so rooms
+     * can be ordered by when each conversation started rather than by the minute this instance first
+     * listed them, which is one minute for all of them.
+     */
+    createdAt: string | undefined;
+    /**
      * Who is in a direct message, by handle, this account included — as RocketChat lists them.
      * Absent for every other kind of room: a channel's membership is a directory, and the rail only
      * needs faces for the rooms that *are* people.

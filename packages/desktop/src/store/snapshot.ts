@@ -77,6 +77,15 @@ export interface StoredContainer {
     parentId: string | null;
     updatedAt: string;
     /**
+     * The source's own dates, where the container is mirrored from another system (ADR 0182).
+     *
+     * Carried because a restore can put them back — `POST /api/containers` takes them, as it takes
+     * the id — and a copy restored without them would date nine years of mirrored mail by the
+     * afternoon somebody pressed restore. Absent in a snapshot written before this existed.
+     */
+    sourceCreatedAt?: string | null;
+    sourceUpdatedAt?: string | null;
+    /**
      * What the container is *for* — a wiki's address, an appointment's start and end, a mirrored
      * page's upstream id (ADR 0120). `null` where the type has none.
      *
@@ -143,6 +152,8 @@ export class Snapshots {
             icon: container.icon,
             parentId: container.parentId,
             updatedAt: container.updatedAt,
+            sourceCreatedAt: container.sourceCreatedAt,
+            sourceUpdatedAt: container.sourceUpdatedAt,
             // Taken as it was answered. The platform has already removed the credentials (ADR 0010),
             // so this is a wiki's address and never its password.
             config: container.config,

@@ -35,6 +35,8 @@ export interface SettleOptions {
 
 export const SETTLE_QUIET = 200;
 export const SETTLE_CAP = 2500;
+/** The longest the first frame is waited for before carrying on without one. */
+export const FRAME_WAIT = 100;
 
 /** Something inside `root` (or inside a shadow root under it) is known to be still loading. */
 export function pendingIn(root: Element | ShadowRoot): boolean {
@@ -81,7 +83,16 @@ export async function settle(read: () => Element[], options: SettleOptions = {})
     let changedAt = started;
 
     // One frame first, so the rows have been laid out and an embed has had its first chance to start.
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    //
+    // Raced with a timer, because a frame is not owed to us: a window that is hidden, minimised,
+    // occluded or headless runs no frame loop at all, and `requestAnimationFrame` there is a callback
+    // that is never called rather than one that is late. Awaited bare, that is the one path out of
+    // this function the cap below does not govern — every row of a transcript stays `invisible` for
+    // the life of the room, which is exactly how it was found: rows in the page, nothing on screen.
+    await Promise.race([
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+        new Promise<void>((resolve) => setTimeout(resolve, Math.min(cap, FRAME_WAIT)))
+    ]);
 
     for (;;) {
         if (options.cancelled?.()) {

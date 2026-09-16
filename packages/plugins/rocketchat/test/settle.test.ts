@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { mayGrow, pendingIn, settle } from "../src/lib/settle.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 /**
  * What keeps a new message hidden (ADR 0186). jsdom lays nothing out, so heights are all zero and
@@ -64,5 +64,38 @@ describe("settling", () => {
         const took = performance.now() - started;
         expect(took).toBeGreaterThanOrEqual(290);
         expect(took).toBeLessThan(1500);
+    });
+});
+
+/**
+ * A window that is hidden, minimised, occluded or headless runs no frame loop, so the frame this
+ * asks for at the start is never given. Awaited bare it is the one way out of `settle` the cap does
+ * not govern, and every row of the transcript stays `invisible` for as long as the room is open.
+ */
+describe("a window that is given no frames", () => {
+    it("shows its messages anyway", async () => {
+        const frames = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(() => 0);
+        try {
+            const text = row("<p>hello</p>");
+            const raced = await Promise.race([
+                settle(() => [text], { cap: 2000, interval: 20 }).then(() => "shown"),
+                new Promise((resolve) => setTimeout(() => resolve("hidden for ever"), 1500))
+            ]);
+            expect(raced).toBe("shown");
+        } finally {
+            frames.mockRestore();
+        }
+    });
+
+    it("still gives up at the cap on something that never finishes", async () => {
+        const frames = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(() => 0);
+        try {
+            const stuck = row('<div data-chat-pending=""></div>');
+            const started = performance.now();
+            await settle(() => [stuck], { cap: 400, interval: 20 });
+            expect(performance.now() - started).toBeLessThan(1500);
+        } finally {
+            frames.mockRestore();
+        }
     });
 });

@@ -155,16 +155,28 @@ export function centreIn(viewport: HTMLElement, element: RevealBox, align: Revea
  */
 const settling = new WeakMap<HTMLElement, { retired: boolean }>();
 
-/** `requestAnimationFrame`, or a timer where there is no frame loop — a test environment, mostly. */
+/**
+ * `requestAnimationFrame`, or a timer where there is no frame loop — a test environment, mostly.
+ *
+ * Both are armed when there is a frame loop to ask, because *having* `requestAnimationFrame` and
+ * *being given a frame* are different things: a hidden, minimised, occluded or headless window runs
+ * no frame loop, and the callback is then never called rather than called late. Every await of a bare
+ * frame in that window is a wait that never ends — a reveal that never arrives, and a caller that
+ * never learns why.
+ */
 function nextFrame(): Promise<void> {
     return new Promise((resolve) => {
         if (typeof requestAnimationFrame === "function") {
             requestAnimationFrame(() => resolve());
+            setTimeout(resolve, FRAME_WAIT);
         } else {
             setTimeout(resolve, 16);
         }
     });
 }
+
+/** How long a frame is waited for before a loop carries on without one. */
+const FRAME_WAIT = 100;
 
 /**
  * Scrolls to whatever `find` returns, and keeps it there while the page settles around it.

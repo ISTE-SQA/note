@@ -73,6 +73,10 @@ export function createTray(icon: string, options: TrayOptions): Tray | undefined
         );
         return undefined;
     }
+    // Said on success too: "no tray icon" reports read the same whether the icon was never made or
+    // was made and hidden by the platform (Windows 11 puts every new icon behind the overflow arrow),
+    // and only this line tells them apart.
+    options.log.info({ size }, "put the app in the notification area");
     tray.setToolTip("Note");
     tray.setContextMenu(
         Menu.buildFromTemplate([

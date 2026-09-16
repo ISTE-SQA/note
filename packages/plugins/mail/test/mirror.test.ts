@@ -1083,6 +1083,33 @@ describe("the server's drafts mailbox", () => {
         expect(ofType(platform, "mail-draft")).toHaveLength(2);
     });
 
+    it("sweeps a link left in Drafts to a draft that was sent or thrown away", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = withDrafts(
+            [
+                message(1, "Re: Lunch?", {
+                    messageId: "<d1@note.test>",
+                    inReplyTo: "<1@note.test>",
+                    references: ["<1@note.test>"]
+                })
+            ],
+            [message(1, "Lunch?")]
+        );
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        const reply = ofType(platform, "mail-draft")[0]!;
+        expect(ofType(platform, "link").map((link) => link.linkTo)).toContain(reply.id);
+
+        // Thrown away here, and gone from the server; the link it had in Drafts is still standing,
+        // as the platform's settle used to leave it.
+        await platform.client.deleteContainer(reply.id);
+        state.set("Drafts", []);
+        await mirror.syncAccount(account.id);
+
+        expect(ofType(platform, "link").map((link) => link.linkTo)).not.toContain(reply.id);
+    });
+
     it("takes somebody's newer save of a draft, and lets go of one sent from another client", async () => {
         const platform = fakePlatform();
         const account = accountIn(platform);

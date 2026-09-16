@@ -1330,6 +1330,15 @@ export class MailMirror {
                 child.type === "link" && child.linkTo
                     ? await this.deps.client.getContainer(child.linkTo).catch(() => undefined)
                     : child;
+            if (child.type === "link" && draft?.deletedAt) {
+                // A link to a draft that was sent or thrown away. The platform trashes these with the
+                // draft, and until the tree's settle stopped restoring them a second later every one
+                // stayed behind in Drafts — so they are swept here, where the targets are read anyway.
+                await this.deps.client.deleteContainer(child.id).catch((error: unknown) => {
+                    this.deps.logger.warn(`could not remove the link ${child.id} to a deleted draft`, error);
+                });
+                continue;
+            }
             const messageId = draft?.type === "mail-draft" && !draft.deletedAt ? textAt(draft, "messageId") : undefined;
             if (draft && messageId) {
                 found.set(messageId, draft);

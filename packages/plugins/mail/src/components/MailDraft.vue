@@ -182,9 +182,15 @@ watch(
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let headersPending = false;
+/**
+ * Sent or thrown away. Nothing is written after that: the platform takes an update to a container in
+ * the trash, so a header save still pending — or the flush on the way out — would write a deleted
+ * draft, and every window with it open would redraw for a mail that no longer exists.
+ */
+let gone = false;
 
 function scheduleHeaders(): void {
-    if (!canEdit.value) {
+    if (!canEdit.value || gone) {
         return;
     }
     clearTimeout(timer);
@@ -195,6 +201,9 @@ function scheduleHeaders(): void {
 
 async function writeHeaders(): Promise<void> {
     headersPending = false;
+    if (gone) {
+        return;
+    }
     fields.value = {
         ...fields.value,
         to: parseAddresses(toField.value),
@@ -216,15 +225,31 @@ async function writeHeaders(): Promise<void> {
     }
 }
 
-props.ctx.onDispose(() => {
+/**
+ * Going away: what is pending is written now rather than when its timer would have fired.
+ *
+ * On unmount **and** on the view's disposal. A reply is drawn inside its conversation, whose context
+ * outlives the composer — collapsed to a row, sent, or discarded — so the context's disposal alone
+ * left the timers of every composer that had been closed running, and piled one hook per composer onto
+ * the conversation. Whichever of the two comes first does the flush.
+ */
+let flushed = false;
+function flush(): void {
+    if (flushed) {
+        return;
+    }
+    flushed = true;
     clearTimeout(timer);
     clearTimeout(pushTimer);
     stopWatching?.();
-    if (canEdit.value) {
-        // The headers first, then the server's copy with them in it.
-        void writeHeaders().then(() => (dirty ? push() : undefined));
+    if (canEdit.value && !gone) {
+        // The headers first, then the server's copy with them in it. Only what is pending: a draft
+        // opened, read and closed has nothing to write, and a write would move it up the list.
+        void (headersPending ? writeHeaders() : Promise.resolve()).then(() => (dirty ? push() : undefined));
     }
-});
+}
+onBeforeUnmount(flush);
+props.ctx.onDispose(flush);
 
 // --- the server's copy, which every other mail client shows (ADR 0164) ------------------------------
 
@@ -233,7 +258,7 @@ let dirty = false;
 
 /** A few seconds after the typing stops: a save per keystroke would be an upload per keystroke. */
 function schedulePush(): void {
-    if (!canEdit.value) {
+    if (!canEdit.value || gone) {
         return;
     }
     dirty = true;
@@ -242,7 +267,7 @@ function schedulePush(): void {
 }
 
 async function push(): Promise<void> {
-    if (!dirty || sending.value) {
+    if (!dirty || sending.value || gone) {
         return;
     }
     dirty = false;
@@ -385,6 +410,7 @@ async function send(): Promise<void> {
         // Gone once it has gone. What was sent comes back through the mirror as a message in the Sent
         // folder, which is the copy that is a record; a draft left behind here would be a second one
         // that quietly stops matching it.
+        forget();
         await props.ctx.containers.remove(props.draft.id);
         props.ctx.ui.toast("Sent", { kind: "success" });
         emit("sent");
@@ -404,12 +430,23 @@ async function discard(): Promise<void> {
     if (!sure) {
         return;
     }
+    forget();
     try {
         await props.ctx.containers.remove(props.draft.id);
         emit("discarded");
     } catch (error) {
+        gone = false;
         failure.value = error instanceof Error ? error.message : String(error);
     }
+}
+
+/** Before the delete, so a save that fires while it is on the wire does not write the draft back. */
+function forget(): void {
+    gone = true;
+    clearTimeout(timer);
+    clearTimeout(pushTimer);
+    headersPending = false;
+    dirty = false;
 }
 /**
  * What the ⋯ menu on each embedded card offers, and it is the same two facts the send negotiates

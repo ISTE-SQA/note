@@ -1007,6 +1007,22 @@ onMounted(() => {
     }
 
     const stop = props.ctx.containers.onChanged((event) => {
+        /**
+         * What a row is about has gone — a draft sent or thrown away, a mail deleted from the tree.
+         * Taken off the list, and out of the reader, **now**: the relist below is 200 ms and a
+         * listing away, and until it lands the reader embeds a container the shell has already
+         * dropped, which it draws as "not shared with you". A draft in a conversation is a row of
+         * the Drafts folder through a link, so its deletion is not an event about this folder at all.
+         */
+        if (event.change === "deleted" && rows.value.some((row) => row.container.id === event.containerId)) {
+            rows.value = rows.value.filter((row) => row.container.id !== event.containerId);
+            if (selected.value === event.containerId) {
+                closeReader();
+            }
+            reloading = true;
+            later();
+            return;
+        }
         const inside = rows.value.find((row) => row.container.id === event.parentId);
         const itself =
             event.change === "updated" ? rows.value.find((row) => row.container.id === event.containerId) : undefined;

@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { mayGrow, pendingIn, settle } from "../src/lib/settle.js";
+import { describe, expect, it } from "vitest";
+
+/**
+ * What keeps a new message hidden (ADR 0186). jsdom lays nothing out, so heights are all zero and
+ * what is under test is the evidence: what counts as still loading, and that the wait is bounded.
+ */
+
+function row(html: string): HTMLElement {
+    const element = document.createElement("article");
+    element.innerHTML = html;
+    document.body.append(element);
+    return element;
+}
+
+describe("pending work in a message", () => {
+    it("is nothing for a line of text", () => {
+        const text = row("<p>hello</p>");
+        expect(pendingIn(text)).toBe(false);
+        expect(mayGrow(text)).toBe(false);
+    });
+
+    it("is a body still asking what it carried", () => {
+        const body = row('<div data-chat-pending=""></div>');
+        expect(pendingIn(body)).toBe(true);
+        expect(mayGrow(body)).toBe(true);
+    });
+
+    it("is an embed host nothing has been mounted into, and stops once something is", () => {
+        const embed = row('<div class="note-embed"><div class="note-embed-host"></div></div>');
+        const host = embed.querySelector<HTMLElement>(".note-embed-host")!;
+        expect(pendingIn(embed)).toBe(true);
+        const root = host.attachShadow({ mode: "open" });
+        root.innerHTML =
+            '<div class="note-embedded-root"><p class="note-embedded-message select-none">Loading…</p></div>';
+        expect(pendingIn(embed)).toBe(true);
+        root.innerHTML = '<div class="note-embedded-root"><p>drawn</p></div>';
+        expect(pendingIn(embed)).toBe(false);
+    });
+
+    it("looks inside nested shadow roots", () => {
+        const embed = row('<div class="note-embed"><div class="note-embed-host"></div></div>');
+        const root = embed.querySelector<HTMLElement>(".note-embed-host")!.attachShadow({ mode: "open" });
+        root.innerHTML = "<div><span></span></div>";
+        const inner = root.querySelector("span")!.attachShadow({ mode: "open" });
+        inner.innerHTML = '<div data-slot="skeleton"></div>';
+        expect(pendingIn(embed)).toBe(true);
+    });
+});
+
+describe("settling", () => {
+    it("lets go of text at once", async () => {
+        const text = row("<p>hello</p>");
+        const started = performance.now();
+        await settle(() => [text], { cap: 2000 });
+        expect(performance.now() - started).toBeLessThan(500);
+    });
+
+    it("gives up at the cap on something that never finishes", async () => {
+        const stuck = row('<div data-chat-pending=""></div>');
+        const started = performance.now();
+        await settle(() => [stuck], { cap: 300, interval: 20 });
+        const took = performance.now() - started;
+        expect(took).toBeGreaterThanOrEqual(290);
+        expect(took).toBeLessThan(1500);
+    });
+});

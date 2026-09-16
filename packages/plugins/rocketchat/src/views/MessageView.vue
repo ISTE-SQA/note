@@ -23,6 +23,13 @@ const info = computed(() => readMessage(props.ctx.container.value));
 const room = shallowRef<Container>();
 const server = shallowRef<Container>();
 const body = ref("");
+/**
+ * Still reading the text, or still walking up to the room — both change this view's height. Said as
+ * `data-chat-pending`, which a conversation embedding this as a quote waits for before it shows the
+ * message quoting it (`lib/settle.ts`).
+ */
+const bodyRead = ref(false);
+const walked = ref(false);
 
 const avatarUrl = computed(() => {
     const blobId = readAvatars(server.value)[info.value.username];
@@ -63,6 +70,7 @@ async function readBody(): Promise<void> {
         );
         body.value = cache.get(container.id)?.text ?? "";
     }
+    bodyRead.value = true;
     failures = failed ? failures + 1 : 0;
     if ((failed && failures <= 5) || unsettled([row], cache, Date.now())) {
         retry = setTimeout(() => void readBody(), failed ? Math.min(30_000, 1000 * 2 ** failures) : 2000);
@@ -95,12 +103,18 @@ onMounted(async () => {
     } catch (error) {
         // The message is already drawn; the room and the faces are what a failed walk costs.
         props.ctx.log.debug("could not walk up from a message", { error: String(error) });
+    } finally {
+        walked.value = true;
     }
 });
 </script>
 
 <template>
-    <article class="chat-single flex gap-[0.65rem] px-4 py-3" data-slot="chat-message">
+    <article
+        class="chat-single flex gap-[0.65rem] px-4 py-3"
+        data-slot="chat-message"
+        :data-chat-pending="!bodyRead || !walked || undefined"
+    >
         <div class="flex flex-none basis-9 justify-center pt-[0.3rem]">
             <!-- Initials underneath, photograph over them: see `MessageRow`, where the same square
                  stops a transcript flashing as its faces arrive. -->

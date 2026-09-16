@@ -24,6 +24,7 @@ import {
 import { readSiteUrl, readUploadPolicy } from "../lib/config";
 import { recordBodies, unsettled, wantedBodies, type BodyEntry, type BodyRow } from "../lib/bodies";
 import { absorb, extend, PAGE, transcriptRows, type End, type Stored } from "../lib/window";
+import { settle } from "../lib/settle";
 import { restartAnimations, revealIn, settles } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
@@ -110,6 +111,8 @@ const failure = ref("");
 const refreshing = ref(false);
 /** A page of history is on its way; the reader is told, and a second request is not made. */
 const paging = ref(false);
+/** Which end that page is being read from, so the reader is told at the right edge. */
+const pagingEnd = ref<End>("older");
 const reachedStart = ref(false);
 /**
  * The room whose **first** read is in flight — the id, not a flag.
@@ -324,6 +327,73 @@ const transcript = computed<Entry[]>(() => {
  * "Loading earlier messages…". Which is what it is.
  */
 const fetching = computed(() => transcript.value.length === 0 && (fetchingRoom.value === roomId.value || paging.value));
+
+/**
+ * **Messages drawn but not yet shown**, because their height is not known yet (ADR 0186).
+ *
+ * A row is not its final size when it is rendered: its files are listed a request later, a picture
+ * decodes, an embed mounts a plugin two async hops away. Shown straight away, every page of history
+ * rearranged itself for a second after it arrived — "a lot of after-load scrolling". So a row that
+ * enters the transcript is rendered `invisible` — taking its real space, so that sticking to the
+ * bottom and holding the reader's place both work on true heights — and is shown once
+ * `lib/settle.ts` says it has stopped changing, or after a bounded wait when something never
+ * finishes.
+ *
+ * Keyed by container id, and only for rows that were **not** in the transcript a moment ago: an edit
+ * or a reaction replaces a row in place, and a message already on screen must not blink.
+ */
+const settling = shallowRef(new Set<string>());
+/** Every batch still being waited on, so a page can wait for its own rows before it lets go. */
+const batches = new Set<Promise<void>>();
+/** Nothing in the transcript is shown yet: what opening a room looks like until its first page settles. */
+const unshown = computed(
+    () => transcript.value.length > 0 && transcript.value.every((entry) => settling.value.has(entry.container.id))
+);
+
+watch(
+    () => transcript.value.map((entry) => entry.container.id),
+    (ids, previous) => {
+        const before = new Set(previous ?? []);
+        const arriving = ids.filter((id) => !before.has(id));
+        // Rows that left the window are not waited for any more.
+        const present = new Set(ids);
+        const kept = [...settling.value].filter((id) => present.has(id));
+        if (arriving.length === 0 && kept.length === settling.value.size) {
+            return;
+        }
+        settling.value = new Set([...kept, ...arriving]);
+        if (arriving.length === 0) {
+            return;
+        }
+        const room = roomId.value;
+        const batch = (async () => {
+            await nextTick();
+            await settle(
+                () => arriving.map((id) => messageRow(id)).filter((row): row is HTMLElement => row !== undefined),
+                { cancelled: () => roomId.value !== room }
+            );
+        })();
+        batches.add(batch);
+        void batch.finally(() => {
+            batches.delete(batch);
+            if (roomId.value !== room) {
+                return;
+            }
+            const next = new Set(settling.value);
+            for (const id of arriving) {
+                next.delete(id);
+            }
+            settling.value = next;
+        });
+    },
+    // Before the render, so a new row's first paint is already the hidden one.
+    { flush: "pre" }
+);
+
+/** Resolves when every row waiting to be shown *now* has been; rows arriving meanwhile are not waited for. */
+async function whenSettled(): Promise<void> {
+    await Promise.all([...batches]);
+}
 
 const threadParent = computed(() => messages.value.find((entry) => entry.container.id === threadOf.value));
 
@@ -1107,10 +1177,16 @@ async function pull(): Promise<boolean> {
  * bottom and paging down drops what is off the top, so the DOM is a fixed cost whatever the reader
  * does (ADR 0179).
  *
- * The reader's place is kept by measuring from the **far** end — the one nothing is being inserted
- * at. Going up, content arrives above, so the distance to the bottom is what has not changed; going
- * down it is the other way round. Measuring from the top while inserting above is the classic version
- * of this bug, and it moves the view by exactly the height of what arrived.
+ * **The reader's place is kept by a row, not by an end** ({@link holdAnchor}). This used to hold the
+ * distance to the far end — to the bottom when paging up — which is right only while nothing comes
+ * off that far end. Once the window is full every page drops as much as it adds, so the view moved
+ * by the height of what was dropped: paging up put the reader straight back at the top, where
+ * `scrollTop` had not changed and no scroll event fired to ask for the next page. That is "when I
+ * reach the top and keep scrolling it does not realise, and scrolling back a bit fixes it".
+ *
+ * And the page **waits for its own rows to settle** before it lets go of `paging`, so the next page
+ * is asked for against real heights — and then asks again itself if the reader is still at the edge
+ * ({@link checkEdges}), because a reader pushing against the top produces no scroll events at all.
  */
 async function pageTowards(end: End): Promise<boolean> {
     if (paging.value || loading.value) {
@@ -1126,11 +1202,14 @@ async function pageTowards(end: End): Promise<boolean> {
     }
 
     paging.value = true;
-    const element = log.value;
-    // Going up, hold the distance to the bottom; going down, hold the distance to the top.
-    const fromFarEnd = element ? (end === "older" ? element.scrollHeight - element.scrollTop : element.scrollTop) : 0;
+    pagingEnd.value = end;
+    const asking = roomId.value;
+    let landed = false;
     try {
         const page = await readPage(end === "older" ? { before: cursor } : { after: cursor });
+        if (roomId.value !== asking) {
+            return false;
+        }
         if (page.rows.length === 0) {
             // Nothing above (or below) after all. Said once and remembered, or the scroll position
             // that triggered this asks again on every frame.
@@ -1142,6 +1221,11 @@ async function pageTowards(end: End): Promise<boolean> {
             return false;
         }
         await loadBodies(page.rows);
+        if (roomId.value !== asking) {
+            return false;
+        }
+        // Taken now rather than before the request: the reader may have scrolled while it was out.
+        const held = pinned.value ? undefined : captureAnchor();
         const windowed = extend(messages.value, page.rows, end);
         messages.value = windowed.rows;
         if (end === "older") {
@@ -1150,6 +1234,7 @@ async function pageTowards(end: End): Promise<boolean> {
             // be able to get back to it.
             if (windowed.trimmed) {
                 atNewest.value = false;
+                pinned.value = false;
             }
         } else {
             atNewest.value = !page.more;
@@ -1159,18 +1244,22 @@ async function pageTowards(end: End): Promise<boolean> {
         }
 
         await nextTick();
-        if (element) {
-            element.scrollTop =
-                end === "older"
-                    ? element.scrollHeight - fromFarEnd
-                    : Math.max(0, Math.min(fromFarEnd, element.scrollHeight));
+        if (held) {
+            anchor = held;
+            holdAnchor();
         }
+        await whenSettled();
+        landed = true;
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
         // A page that could not be fetched is not a page that will arrive if asked again immediately.
         return false;
     } finally {
         paging.value = false;
+    }
+    if (landed) {
+        // Still at the edge — a short page, or a reader who kept pushing — asks for the next one.
+        void nextTick(() => checkEdges());
     }
     return true;
 }
@@ -1257,17 +1346,168 @@ function onScroll(): void {
      * scrolling** ({@link readerAt}): a scroll with no wheel, touch, key or scrollbar press behind it
      * is the layout moving the scroller, and the layout never decides where the reader wants to be.
      */
-    if (atBottom()) {
+    // Only the end of the *room* is worth holding on to. The bottom of a window paged away from the
+    // present is where the next page lands, and pinned there it scrolled the reader down onto each new
+    // page as it arrived — which reached the bottom again, and asked for another.
+    if (atBottom() && atNewest.value) {
         pinned.value = true;
     } else if (readerIsScrolling()) {
         pinned.value = false;
     }
+    anchor = captureAnchor();
+    checkEdges();
+}
+
+/**
+ * Near an end, ask for the page beyond it.
+ *
+ * Reaching the bottom of a window that has been paged away from the present asks for the page below
+ * it, which is the only way back down through a room a page at a time.
+ *
+ * Called from more than the scroll event, and that is the fix for the edges. A scroller already at
+ * `scrollTop` 0 fires **no** scroll event however hard the reader pushes, so a page that was refused
+ * because another was still out — or one that landed and left the reader at the edge — was never asked
+ * for again until they scrolled the other way first. So the reader's own input asks too
+ * ({@link pushAtEdge}), and every page that lands asks once more.
+ */
+function checkEdges(): void {
+    const element = log.value;
+    if (!element || loading.value || paging.value) {
+        return;
+    }
     if (element.scrollTop < NEAR_TOP) {
         void pageTowards("older");
     } else if (element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_TOP) {
-        // Reaching the bottom of a window that has been paged away from the present asks for the page
-        // below it, which is the only way back down through a room a page at a time.
         void pageTowards("newer");
+    }
+}
+
+/**
+ * The reader pushing towards an end — a wheel, a swipe or a key — whether or not anything scrolled.
+ *
+ * Only in the direction of the push, so a wheel turned downwards at the top of a short window does not
+ * fetch last year.
+ */
+function pushAtEdge(towards: End): void {
+    const element = log.value;
+    if (!element || loading.value || paging.value) {
+        return;
+    }
+    if (
+        towards === "older"
+            ? element.scrollTop < NEAR_TOP
+            : element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_TOP
+    ) {
+        void pageTowards(towards);
+    }
+}
+
+function onWheel(event: WheelEvent): void {
+    noteReader(event);
+    if (event.deltaY !== 0) {
+        pushAtEdge(event.deltaY < 0 ? "older" : "newer");
+    }
+}
+
+/** Where the finger was last, so a move can say which way it went. */
+let touchY: number | undefined;
+
+function onTouchStart(event: TouchEvent): void {
+    noteReader(event);
+    touchY = event.touches[0]?.clientY;
+}
+
+function onTouchMove(event: TouchEvent): void {
+    noteReader(event);
+    const y = event.touches[0]?.clientY;
+    if (y === undefined || touchY === undefined) {
+        touchY = y;
+        return;
+    }
+    const moved = y - touchY;
+    touchY = y;
+    // A finger moving down drags the content down, which is scrolling towards the top.
+    if (Math.abs(moved) >= 1) {
+        pushAtEdge(moved > 0 ? "older" : "newer");
+    }
+}
+
+const KEYS_UP = new Set(["ArrowUp", "PageUp", "Home"]);
+const KEYS_DOWN = new Set(["ArrowDown", "PageDown", "End", " "]);
+
+function onKeydown(event: KeyboardEvent): void {
+    noteReader(event);
+    if (KEYS_UP.has(event.key)) {
+        pushAtEdge("older");
+    } else if (KEYS_DOWN.has(event.key)) {
+        pushAtEdge("newer");
+    }
+}
+
+/**
+ * **The row the reader is looking at**, and where in the pane it is.
+ *
+ * The first shown row whose bottom is below the top of the pane: the one at the top of what is being
+ * read. Hidden rows are passed over, because they are the ones still changing size. Kept on every
+ * scroll and re-applied whenever the transcript changes height underneath a reader who is not pinned
+ * to the end — a page arriving above, rows dropped below, an embed above the view finishing — so
+ * nothing but the reader moves what the reader sees.
+ */
+interface Anchor {
+    id: string;
+    offset: number;
+}
+let anchor: Anchor | undefined;
+
+function messageRow(containerId: string): HTMLElement | undefined {
+    return (
+        log.value?.querySelector<HTMLElement>(
+            `[data-slot=chat-message][data-container-id="${CSS.escape(containerId)}"]`
+        ) ?? undefined
+    );
+}
+
+function captureAnchor(): Anchor | undefined {
+    const element = log.value;
+    if (!element) {
+        return undefined;
+    }
+    const top = element.getBoundingClientRect().top;
+    const rows = [...element.querySelectorAll<HTMLElement>("[data-slot=chat-message]")];
+    // In document order, so a binary search finds the first row reaching below the top of the pane.
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+        const middle = (low + high) >> 1;
+        if (rows[middle]!.getBoundingClientRect().bottom > top) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    for (let index = low; index < rows.length; index += 1) {
+        const row = rows[index]!;
+        if (row.dataset.settling === undefined && row.dataset.containerId) {
+            return { id: row.dataset.containerId, offset: row.getBoundingClientRect().top - top };
+        }
+    }
+    return undefined;
+}
+
+/** Puts the anchored row back where it was in the pane. Idempotent: a second call moves nothing. */
+function holdAnchor(): void {
+    const element = log.value;
+    const held = anchor;
+    if (!element || !held) {
+        return;
+    }
+    const row = messageRow(held.id);
+    if (!row) {
+        return;
+    }
+    const drift = row.getBoundingClientRect().top - element.getBoundingClientRect().top - held.offset;
+    if (Math.abs(drift) >= 1) {
+        element.scrollTop += drift;
     }
 }
 
@@ -1473,7 +1713,7 @@ function toBottom(): void {
  * as the room was open.
  */
 async function stickToBottom(force = false): Promise<void> {
-    if (force || atBottom()) {
+    if (force || (atBottom() && atNewest.value)) {
         pinned.value = true;
     }
     await nextTick();
@@ -1505,6 +1745,8 @@ onMounted(() => {
         seen = height;
         if (pinned.value) {
             toBottom();
+        } else {
+            holdAnchor();
         }
     });
     observer.observe(element);
@@ -1526,6 +1768,8 @@ onMounted(() => {
     const observer = new ResizeObserver(() => {
         if (pinned.value) {
             toBottom();
+        } else {
+            holdAnchor();
         }
     });
     observer.observe(element);
@@ -1582,6 +1826,8 @@ watch(roomId, () => {
     // A room opens on its newest message, whatever the reader was doing in the one being left.
     pinned.value = true;
     readerAt = 0;
+    anchor = undefined;
+    settling.value = new Set();
     // A refusal belongs to the room it was refused for: the rail shows one room after another
     // through this same component, and a shared account among them is the normal case.
     markRefused = false;
@@ -1965,9 +2211,10 @@ defineExpose({
                         class="min-h-0 flex-1"
                         data-slot="chat-log"
                         @scroll.capture="onScroll"
-                        @wheel.capture.passive="noteReader"
-                        @touchmove.capture.passive="noteReader"
-                        @keydown.capture="noteReader"
+                        @wheel.capture.passive="onWheel"
+                        @touchstart.capture.passive="onTouchStart"
+                        @touchmove.capture.passive="onTouchMove"
+                        @keydown.capture="onKeydown"
                         @pointerdown.capture="noteReader"
                     >
                         <!-- One element around everything in the scroller, so that its height can be
@@ -1997,12 +2244,6 @@ defineExpose({
                          page — an explicit act, because it re-reads somebody else's server. Scrolling
                          is not consent to read a company's RocketChat back to 2017. -->
                             <p
-                                v-else-if="paging"
-                                class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
-                            >
-                                <span class="select-none">Loading earlier messages…</span>
-                            </p>
-                            <p
                                 v-else-if="!hasOlder && reachedStart"
                                 class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
                             >
@@ -2028,6 +2269,7 @@ defineExpose({
                                 <p
                                     v-if="entry.day"
                                     class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                                    :class="{ invisible: settling.has(entry.container.id) }"
                                 >
                                     <span>{{ entry.day }}</span>
                                 </p>
@@ -2045,6 +2287,8 @@ defineExpose({
                                     :correcting="entry.container.id === correctingId"
                                     :flash="entry.container.id === landedOn"
                                     :can-edit="canEdit(entry)"
+                                    :class="{ invisible: settling.has(entry.container.id) }"
+                                    :data-settling="settling.has(entry.container.id) || undefined"
                                     @person="card = $event"
                                     @open-thread="openThread"
                                     @shown="stickToBottom()"
@@ -2071,6 +2315,29 @@ defineExpose({
                      So there has to be a way back that is not scrolling, and it has to be visible
                      exactly when the window has left the present — otherwise a transcript that has
                      quietly stopped following the room still looks like one that is. -->
+                    <!-- A page on its way, said over the edge it is arriving at rather than in the
+                     transcript: a line inserted at the top of the reel moved everything under the
+                     reader by its own height, twice per page. The same place says "Loading…" while a
+                     room's first page is drawn but not yet shown (`settling`). -->
+                    <div
+                        v-if="(paging && transcript.length > 0) || unshown"
+                        class="pointer-events-none absolute inset-x-0 flex justify-center"
+                        :class="paging && pagingEnd === 'newer' && !unshown ? 'bottom-11' : 'top-2'"
+                        data-testid="chat-paging"
+                    >
+                        <span
+                            class="rounded-full border border-border bg-popover px-3 py-[0.2rem] text-[0.75rem] text-muted-foreground shadow-sm select-none"
+                        >
+                            {{
+                                unshown
+                                    ? "Loading…"
+                                    : pagingEnd === "older"
+                                      ? "Loading earlier messages…"
+                                      : "Loading later messages…"
+                            }}
+                        </span>
+                    </div>
+
                     <div v-if="hasNewer" class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
                         <Button
                             variant="secondary"

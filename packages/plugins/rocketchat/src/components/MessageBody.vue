@@ -319,7 +319,24 @@ watch(
     { immediate: true }
 );
 
+/**
+ * Still finding out what this message carried — its files, what they were exported from, whether an
+ * invitation is in them. Said on the element as `data-chat-pending`, which is what the transcript
+ * waits for before it shows a message (`lib/settle.ts`): each of these answers changes the height.
+ */
+const loadingFiles = ref(false);
+const pending = computed(() => loadingFiles.value || (linkedContainers.value.length > 0 && !linksChecked.value));
+
 async function loadFiles(): Promise<void> {
+    loadingFiles.value = true;
+    try {
+        await readFiles();
+    } finally {
+        loadingFiles.value = false;
+    }
+}
+
+async function readFiles(): Promise<void> {
     const children = await props.ctx.containers.children(props.container.id, { limit: 20 });
     files.value = children.items.filter((child) => child.type === "file").map(describe);
     ready.value = true;
@@ -380,7 +397,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="chat-body pt-[0.05rem]">
+    <div class="chat-body pt-[0.05rem]" :data-chat-pending="pending || undefined">
         <!-- `embed` is what turns a link to a container in this instance into that container: an
              invitation carries a link to its event beside the exported `.ics` (ADR 0025), and a
              message that drew the URL instead would have forgotten what it sent. -->

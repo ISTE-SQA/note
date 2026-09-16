@@ -16,6 +16,13 @@ import { pageUrl } from "./shell-proxy.js";
  * rather than for a timeout or a network-idle heuristic is the whole synchronisation story — a
  * document that fetches its CRDT over a WebSocket has no "load" event worth the name.
  */
+/**
+ * The tallest page a fitted PDF is given: 200 inches, the largest page PDF readers agree to open
+ * (Acrobat's limit, 14 400 pt). A table taller than that continues on further pages of the same size,
+ * which is Chromium's own pagination and the right answer for a thousand rows.
+ */
+const maxPageHeightPx = 200 * 96;
+
 export class Renderer {
     private browser: Browser | undefined;
     private launching: Promise<Browser> | undefined;
@@ -123,6 +130,22 @@ export class Renderer {
             // laid out at a page-like width with a white background — and emulating print media here
             // would hand the plugin's stylesheet a second, untested layout to be wrong in.
             await page.emulateMedia({ media: "screen" });
+
+            // A projection with a size of its own (`data-export-page="fit"`, `ExportView.vue`) is
+            // printed on a page cut to it. Its padding is the margin, so the page adds none.
+            const fitted = page.locator('.note-export[data-export-page="fit"] .note-export-page');
+            const box = (await fitted.count()) > 0 ? await fitted.boundingBox() : null;
+            if (box) {
+                return await page.pdf({
+                    // Rounded up: a page a fraction of a pixel shorter than its content breaks the
+                    // last line onto a second page.
+                    width: `${Math.ceil(box.width) + 1}px`,
+                    height: `${Math.min(Math.ceil(box.height) + 1, maxPageHeightPx)}px`,
+                    printBackground: true,
+                    margin: { top: "0", bottom: "0", left: "0", right: "0" }
+                });
+            }
+
             return await page.pdf({
                 format: this.config.RENDER_PAGE_FORMAT,
                 printBackground: true,

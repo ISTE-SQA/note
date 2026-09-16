@@ -20,6 +20,11 @@ import { nextTick, ref, shallowRef } from "vue";
  *
  * It goes up after the grid has been read *and* painted — `nextTick`, because the attribute and the
  * rows are set in the same tick otherwise and the screenshot can catch the frame before the table.
+ *
+ * ## `data-export-page="fit"`
+ *
+ * A table has a size, and a PDF of one is a page that size — not four rows at the top of a sheet of
+ * A4, and not a wide grid squeezed into the text column a document is printed at (`ExportView.vue`).
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -35,7 +40,7 @@ void props.ctx.document(props.ctx.containerId).then(async (handle) => {
 </script>
 
 <template>
-    <div class="note-table-export-root" :data-export-ready="ready" data-testid="table-export">
+    <div class="note-table-export-root" :data-export-ready="ready" data-export-page="fit" data-testid="table-export">
         <table
             v-if="grid"
             class="border-collapse [&_td]:border [&_td]:border-border [&_td]:px-[0.6rem] [&_td]:py-[0.3rem] [&_td]:text-left [&_th]:border [&_th]:border-border [&_th]:px-[0.6rem] [&_th]:py-[0.3rem] [&_th]:text-left"

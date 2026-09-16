@@ -79,6 +79,17 @@ const hostRef = useTemplateRef<HTMLElement>("host");
 
 const ready = ref(false);
 const failure = ref<string | undefined>(undefined);
+/**
+ * The projection asked for a page the size of what it drew rather than a sheet of paper.
+ *
+ * A document is prose and belongs on A4: it flows, it wraps at a reading measure, it breaks across
+ * pages. A table is none of those. It has a width of its own, and printing four rows on an A4 page
+ * gave a PDF that was nine tenths white margin — and a table wider than the text column squeezed into
+ * it. So a projection that has a size puts `data-export-page="fit"` on its root, this page stops
+ * imposing the column, and the render service cuts the page to the rectangle (`renderer.ts`). The PNG
+ * gets the same rectangle for free, since it photographs the same element.
+ */
+const fit = ref(false);
 
 let instance: App | undefined;
 let disposeContext: (() => void) | undefined;
@@ -215,6 +226,9 @@ async function run(): Promise<void> {
             instance = app;
             app.mount(point);
             await whenProjectionReady(point);
+            // The projection's own root only. A document embedding a table must stay a document on
+            // A4; the table inside it saying "fit" is about the table.
+            fit.value = point.firstElementChild?.matches('[data-export-page="fit"]') ?? false;
             return shadow;
         })();
         return mounted;
@@ -287,13 +301,14 @@ onBeforeUnmount(() => {
         No shell around it, a white page and a fixed, page-like width: what this element contains is
         what ends up in the file, so its layout is the export's layout. The width is the A4 text
         column the render service prints at rather than the viewport, so a wide browser and a narrow
-        one produce the same document.
+        one produce the same document — unless the projection asked to be its own size (`fit`).
     -->
     <div
         class="note-export"
         :data-export-ready="ready ? 'true' : 'false'"
         :data-export-error="failure"
         :data-export-container="String(route.params.id ?? '')"
+        :data-export-page="fit ? 'fit' : undefined"
     >
         <div ref="host" class="note-export-page" />
         <p v-if="failure" class="note-export-failure">{{ failure }}</p>
@@ -344,6 +359,20 @@ html:has(.note-export) body {
     max-width: 46rem;
     margin: 0 auto;
     padding: 1.25rem 1rem;
+}
+
+/*
+ * A projection with a size of its own (see `fit`): as wide as it is and no wider, and not stretched to
+ * the viewport's height, so the rectangle the render service measures is the content's.
+ */
+.note-export[data-export-page="fit"] {
+    min-height: 0;
+}
+
+.note-export[data-export-page="fit"] .note-export-page {
+    width: max-content;
+    max-width: none;
+    margin: 0;
 }
 
 .note-export-failure {

@@ -13,7 +13,8 @@ import {
     editOnUp,
     exportEmbeds,
     sendOnEnter,
-    tableCommand
+    tableCommand,
+    tableImport
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -210,6 +211,8 @@ const extensions = computed(() => [
     // The grips, so a table can be moved around a message being written. `sections: false`: a chat
     // message has no headings worth dragging out of it.
     blockSource(props.ctx, { ...here.value, sections: false }),
+    // A markdown table pasted into a message becomes a table container, as it does on a page.
+    tableImport(props.ctx, here.value),
     sendOnEnter((typed) => void send(typed)),
     editOnUp(() => correct())
 ]);

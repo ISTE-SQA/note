@@ -1,10 +1,9 @@
-export { tableImport } from "./table-import.js";
-
 import {
     blockSource as sourceBlocks,
     containerCommands,
     containerDrop as dropContainers,
     tableCommand,
+    tableImport as importTables,
     type SlashCommand
 } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
@@ -55,4 +54,9 @@ export function containerDrop(ctx: ContainerContext): Extension {
  */
 export function blockSource(ctx: ContainerContext): Extension {
     return sourceBlocks(ctx);
+}
+
+/** Pasted markdown tables become table containers — the editor's importer, aimed at this page. */
+export function tableImport(ctx: ContainerContext): Extension {
+    return importTables(ctx);
 }

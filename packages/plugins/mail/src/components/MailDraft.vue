@@ -15,7 +15,8 @@ import {
     containerFromDrag,
     exportEmbeds,
     isContainerDrag,
-    tableCommand
+    tableCommand,
+    tableImport
 } from "@note/editor-document";
 import type { DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
@@ -123,7 +124,12 @@ const here = { containerId: props.draft.id };
 const commands = [tableCommand(props.ctx, here), ...containerCommands(props.ctx, here)];
 // `sections: false`: the grips are here to move a paragraph or a table around inside the reply, not
 // to drag a heading of an unsent mail into somebody's sidebar.
-const extensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...here, sections: false })];
+// `tableImport`: a markdown table pasted into a reply becomes a table container, as it does on a page.
+const extensions = [
+    containerDrop(props.ctx, here),
+    blockSource(props.ctx, { ...here, sections: false }),
+    tableImport(props.ctx, here)
+];
 
 /**
  * The shell floats the agent's button over the bottom right corner of the pane, which is where Send

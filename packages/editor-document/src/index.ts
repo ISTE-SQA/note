@@ -48,6 +48,7 @@ export {
     type ContainerCommandOptions,
     type ContainerDropOptions
 } from "./editor/containers.js";
+export { firstTable, tableImport, type FoundTable } from "./editor/table-import.js";
 export {
     containerUrl,
     exportEmbeds,

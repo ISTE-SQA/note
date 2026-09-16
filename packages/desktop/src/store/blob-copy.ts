@@ -73,8 +73,15 @@ export interface BlobCopyOptions {
      * is that the server being down does not stop you.
      */
     wanted(): boolean;
-    /** Whether the copy already holds a path, without unsealing it. */
-    has(path: string): boolean;
+    /**
+     * Which of these paths the copy already holds, without unsealing any of them.
+     *
+     * A set rather than a predicate, because {@link BlobCopy.sweep} asks about every file this
+     * machine has ever been told about and it runs on every welcome frame. One question per file was
+     * twenty thousand prepared statements per reconnection on a copy of twenty thousand files; the
+     * store answers five hundred at a time (`LocalStore.holdsAll`).
+     */
+    holds(paths: readonly string[]): Set<string>;
     /** Writes a body under the URL a client would have fetched it from — the proxy's own `keep`. */
     keep(path: string, contentType: string, body: Buffer): void;
     /** Sends a fetch frame, or answers false when there is no server to send it to. */
@@ -132,18 +139,18 @@ export class BlobCopy {
             } catch (error) {
                 this.options.log.warn({ err: error, containerId: item.containerId }, "could not keep a blob listing");
             }
-            for (const blob of item.blobs) {
-                if (blob.size > largestBytes) {
-                    continue;
-                }
+            const wanted = item.blobs.filter((blob) => {
                 const key = keyOf(blob.id, item.containerId);
-                if (this.queued.has(key) || this.outstanding.has(key)) {
+                return blob.size <= largestBytes && !this.queued.has(key) && !this.outstanding.has(key);
+            });
+            const held = this.options.holds(
+                wanted.map((blob) => url("blobContent", { id: blob.id }, { containerId: item.containerId }))
+            );
+            for (const blob of wanted) {
+                if (held.has(url("blobContent", { id: blob.id }, { containerId: item.containerId }))) {
                     continue;
                 }
-                if (this.options.has(url("blobContent", { id: blob.id }, { containerId: item.containerId }))) {
-                    continue;
-                }
-                this.queued.add(key);
+                this.queued.add(keyOf(blob.id, item.containerId));
                 this.queue.push({ blobId: blob.id, containerId: item.containerId });
             }
         }
@@ -236,15 +243,27 @@ export class BlobCopy {
                 return;
             }
             after = page[page.length - 1];
-            for (const row of page) {
+            /*
+             * **The whole page's worth of "do I have this" in one question.**
+             *
+             * It was one per file, and this loop is the reason ADR 0140 needed amending: the sweep
+             * runs on every welcome — so every launch, and every reconnection on a link that flaps —
+             * and a copy of twenty thousand files therefore ran twenty thousand statements against a
+             * store measured in gigabytes to discover, nearly always, that nothing was missing.
+             * Asked first and in one go, so the loop below is a set lookup.
+             */
+            const wanted = page.filter((row) => {
                 const key = keyOf(row.blobId, row.containerId);
-                if (this.queued.has(key) || this.outstanding.has(key)) {
+                return !this.queued.has(key) && !this.outstanding.has(key);
+            });
+            const held = this.options.holds(
+                wanted.map((row) => url("blobContent", { id: row.blobId }, { containerId: row.containerId }))
+            );
+            for (const row of wanted) {
+                if (held.has(url("blobContent", { id: row.blobId }, { containerId: row.containerId }))) {
                     continue;
                 }
-                if (this.options.has(url("blobContent", { id: row.blobId }, { containerId: row.containerId }))) {
-                    continue;
-                }
-                this.queued.add(key);
+                this.queued.add(keyOf(row.blobId, row.containerId));
                 this.queue.push(row);
             }
             this.pump();

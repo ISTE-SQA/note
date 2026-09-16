@@ -42,7 +42,7 @@ let onDisk: { containerId: string; blobId: string }[];
 function copy(): BlobCopy {
     return new BlobCopy({
         wanted: () => wanted,
-        has: (path) => holds.has(path),
+        holds: (paths) => new Set(paths.filter((path) => holds.has(path))),
         listed: async (after, limit) => {
             const sorted = [...onDisk].sort((left, right) =>
                 `${left.containerId}${left.blobId}`.localeCompare(`${right.containerId}${right.blobId}`)

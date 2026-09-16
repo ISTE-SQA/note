@@ -101,7 +101,101 @@ create table if not exists response (
 ) strict;
 create index if not exists response_used_idx on response (used_at);
 create table if not exists meta (key text primary key, value text not null) strict;
+create table if not exists held (
+    kind text not null,
+    container_id text not null,
+    rows integer not null,
+    bytes integer not null,
+    primary key (kind, container_id)
+) strict;
 `;
+
+/**
+ * Which of the three things a row is, as SQL over one path column (ADR 0163).
+ *
+ * Written once and used twice — by the triggers that maintain {@link LocalStore.held}'s table and by
+ * the one-time sum that fills it — because the two disagreeing is a breakdown that is quietly wrong
+ * rather than one that fails.
+ */
+function kindSql(path: string): string {
+    return `case
+        when ${path} glob '/api/plugins/*/assets/*' then 'code'
+        when ${path} >= '${blobPrefix}' and ${path} < '${ceiling(blobPrefix)}'
+             and instr(${path}, 'containerId=') > 0 then 'file'
+        else 'document'
+    end`;
+}
+
+/**
+ * Which container a row belongs to, as SQL over one path column, or `''` for the rows that belong to
+ * none — a listing across containers, the account, a plugin's bundle.
+ *
+ * The empty string rather than `null`, because this is half of a primary key and SQLite would let two
+ * `null`s be two rows.
+ */
+function containerSql(path: string): string {
+    return `coalesce(case
+        when ${path} glob '/api/containers/????????-????-????-????-????????????*' then substr(${path}, 17, 36)
+        when ${path} glob 'crdt:content:*' then substr(${path}, 14, 36)
+        when ${path} glob 'crdt:tree:*' then substr(${path}, 11, 36)
+        when ${path} glob 'crdt-log:content:*' then substr(${path}, 18, 36)
+        when ${path} glob 'crdt-log:tree:*' then substr(${path}, 15, 36)
+        when ${path} >= '${blobPrefix}' and ${path} < '${ceiling(blobPrefix)}'
+             and instr(${path}, 'containerId=') > 0
+            then substr(${path}, instr(${path}, 'containerId=') + 12, 36)
+    end, '')`;
+}
+
+/**
+ * The triggers that keep the `held` table true, and the names to drop them by.
+ *
+ * **Why a trigger rather than arithmetic beside each write.** Rows leave this table from five places
+ * — a put that replaces one, a forget, the eviction, a body that would not open, and `clear` — and a
+ * breakdown that is wrong is worse than one that is slow, because nothing anywhere reports it. A
+ * trigger cannot be forgotten by a sixth caller written next year.
+ *
+ * `after update of bytes` **and** the `when`, because the ordinary update on this table is `used_at`
+ * on every cache hit: without both, every read would run a write against `held` to add zero.
+ */
+const heldTriggers = `
+create trigger if not exists held_insert after insert on response begin
+    insert into held (kind, container_id, rows, bytes)
+    values (${kindSql("new.path")}, ${containerSql("new.path")}, 1, new.bytes)
+    on conflict(kind, container_id) do update set rows = held.rows + 1, bytes = held.bytes + excluded.bytes;
+end;
+create trigger if not exists held_delete after delete on response begin
+    update held set rows = rows - 1, bytes = bytes - old.bytes
+        where kind = ${kindSql("old.path")} and container_id = ${containerSql("old.path")};
+    delete from held
+        where kind = ${kindSql("old.path")} and container_id = ${containerSql("old.path")} and rows <= 0;
+end;
+create trigger if not exists held_update after update of bytes on response when old.bytes <> new.bytes begin
+    update held set bytes = bytes - old.bytes + new.bytes
+        where kind = ${kindSql("new.path")} and container_id = ${containerSql("new.path")};
+end;
+`;
+
+const heldTriggerNames = ["held_insert", "held_delete", "held_update"];
+
+/** Says the `held` table has been summed from the rows that were already here. See {@link LocalStore.held}. */
+const heldBuiltKey = "held.built";
+
+/**
+ * How many paths {@link LocalStore.holdsAll} asks about at once.
+ *
+ * Fixed, and the last chunk is padded to it, so this is **one** prepared statement for the life of
+ * the process rather than one per distinct remainder. Far below SQLite's parameter ceiling.
+ */
+const holdsChunk = 500;
+
+/**
+ * How many of the least recently used rows {@link LocalStore.enforce} looks at in one go.
+ *
+ * Large enough that a copy well over its limit is brought back in a handful of pages, small enough
+ * that the ordinary case — a copy a few megabytes over — allocates a few thousand strings rather than
+ * one per row in the table.
+ */
+const evictPage = 5_000;
 
 /**
  * Columns added to {@link schema} after copies of it existed in the wild.
@@ -145,6 +239,7 @@ export class LocalStore {
         this.db.exec("pragma journal_mode = wal");
         this.db.exec("pragma synchronous = normal");
         this.db.exec(schema);
+        this.db.exec(heldTriggers);
         for (const { table, column, definition } of additions) {
             const present = this.db
                 .prepare(`select count(*) as n from pragma_table_info(?) where name = ?`)
@@ -376,20 +471,46 @@ export class LocalStore {
         return rows.map((row) => row.path);
     }
 
-    /** Everything, for a sign-out or a change of account. The file stays; what was in it does not. */
+    /**
+     * Everything, for a sign-out or a change of account. The file stays; what was in it does not.
+     *
+     * **The triggers come off first and go back on after.** SQLite turns `delete from <table>` with no
+     * `where` into a truncate — unless the table has delete triggers, in which case it walks the rows
+     * one at a time and fires one per row. On a copy of a few million rows that is the difference
+     * between an instant sign-out and a minute of it, to maintain a table this method is about to
+     * empty anyway.
+     */
     clear(): void {
         this.group();
+        for (const name of heldTriggerNames) {
+            this.db.exec(`drop trigger if exists ${name}`);
+        }
         this.db.exec("delete from response");
+        this.db.exec("delete from held");
+        this.db.exec(heldTriggers);
         // And the watermarks with it. Every one of them is a statement *about the contents* — how far
         // the walk got, which registry version's plugin files are all here — and the contents are now
         // gone. Left behind, they would tell the next pass that its work was already done.
         this.db.exec("delete from meta");
+        // Including the one that says the sums above were built, which they now trivially are: an
+        // empty table needs no scan, and leaving the flag off would buy one on the next breakdown.
+        this.setMeta(heldBuiltKey, "1");
     }
 
+    /**
+     * How much is in here, out of the sums {@link held} maintains rather than off the rows.
+     *
+     * `select sum(bytes) from response` is a scan, `bytes` cannot usefully be indexed, and
+     * {@link enforce} asks this **every sixty seconds for the life of the process** — so on a copy of
+     * a few gigabytes this was a minute-by-minute pass over the whole table to learn a number that
+     * had not moved. The `held` table has one row per container instead of one per stored answer, and
+     * it is kept true by the triggers rather than by anything a caller has to remember.
+     */
     size(): { bytes: number; rows: number } {
-        const row = this.statement("select coalesce(sum(bytes), 0) as bytes, count(*) as rows from response").get() as
-            | { bytes: number; rows: number }
-            | undefined;
+        this.buildHeld();
+        const row = this.statement(
+            "select coalesce(sum(rows), 0) as rows, coalesce(sum(bytes), 0) as bytes from held"
+        ).get() as { bytes: number; rows: number } | undefined;
         return { bytes: row?.bytes ?? 0, rows: row?.rows ?? 0 };
     }
 
@@ -402,34 +523,21 @@ export class LocalStore {
      * across containers, the account, a plugin's bundle — belongs to none, and is counted as such
      * rather than dropped, so the parts add up to the total.
      *
-     * One pass over the table, grouped in SQLite. It is a scan, which is why the caller caches it.
+     * **A read of a table that is kept up to date, not a scan** (ADR 0163 amended). It was the scan
+     * its shape suggests — `glob` and `substr` over every row, which no index can serve — and the
+     * settings panel asks for this every thirty seconds it is open, so on a copy of a hundred
+     * thousand containers it was seconds of the main process spent re-deriving a number that had
+     * changed by one row. {@link heldTriggers} maintains the sums as the rows arrive and leave; this
+     * adds up one row per container instead of one per stored answer.
      */
     held(): LocalHeld {
-        const rows = this.statement(
-            `
-            select kind, container_id, count(*) as rows, coalesce(sum(bytes), 0) as bytes from (
-                select bytes,
-                    case
-                        when path glob '/api/plugins/*/assets/*' then 'code'
-                        when path >= '${blobPrefix}' and path < '${ceiling(blobPrefix)}'
-                             and instr(path, 'containerId=') > 0 then 'file'
-                        else 'document'
-                    end as kind,
-                    case
-                        when path glob '/api/containers/????????-????-????-????-????????????*' then substr(path, 17, 36)
-                        when path glob 'crdt:content:*' then substr(path, 14, 36)
-                        when path glob 'crdt:tree:*' then substr(path, 11, 36)
-                        when path glob 'crdt-log:content:*' then substr(path, 18, 36)
-                        when path glob 'crdt-log:tree:*' then substr(path, 15, 36)
-                        when path >= '${blobPrefix}' and path < '${ceiling(blobPrefix)}'
-                             and instr(path, 'containerId=') > 0
-                            then substr(path, instr(path, 'containerId=') + 12, 36)
-                    end as container_id
-                from response
-            )
-            group by kind, container_id
-        `
-        ).all() as { kind: "code" | "file" | "document"; container_id: string | null; rows: number; bytes: number }[];
+        this.buildHeld();
+        const rows = this.statement("select kind, container_id, rows, bytes from held").all() as {
+            kind: "code" | "file" | "document";
+            container_id: string;
+            rows: number;
+            bytes: number;
+        }[];
 
         const byContainer = new Map<string, HeldByContainer>();
         const held: LocalHeld = { containers: [], code: { rows: 0, bytes: 0 }, other: { rows: 0, bytes: 0 } };
@@ -439,7 +547,7 @@ export class LocalStore {
                 held.code.bytes += row.bytes;
                 continue;
             }
-            if (row.container_id === null) {
+            if (row.container_id === "") {
                 held.other.rows += row.rows;
                 held.other.bytes += row.bytes;
                 continue;
@@ -480,37 +588,57 @@ export class LocalStore {
         if (bytes <= policy.limitBytes) {
             return { dropped: 0, bytes };
         }
-        const victims = this.statement("select path, bytes from response order by used_at asc").all() as {
-            path: string;
-            bytes: number;
-        }[];
+        /*
+         * **A page of the oldest at a time, not all of them.**
+         *
+         * This used to read `path` and `bytes` for every row in the table into one array before
+         * dropping the first few — on a copy at its two-gigabyte limit that is hundreds of thousands
+         * of strings allocated every sixty seconds, nearly all of them to be skipped, and a copy that
+         * sits just over its limit does it for ever. The cursor is `used_at`, which {@link stamp}
+         * guarantees is strictly increasing and therefore unique, so a page that turns out to be
+         * entirely rows this must not evict still moves the cursor past them.
+         */
         this.group();
         const remove = this.statement("delete from response where path = ?");
+        const page = this.statement(
+            "select path, bytes, used_at from response where used_at > ? order by used_at asc limit ?"
+        );
         let dropped = 0;
-        for (const victim of victims) {
+        let after = 0;
+        for (;;) {
             if (bytes <= policy.limitBytes) {
                 break;
             }
-            /*
-             * A plugin's code is not a page, and is not evicted like one.
-             *
-             * Everything else in here is *content* — one container the person can be without — and
-             * dropping the least recently used of those costs them that one thing. A plugin bundle
-             * is the machinery that draws all of them: evict the document plugin's chunks to make
-             * room for a document, and the document no longer opens. It is also small (every
-             * first-party plugin together is a few tens of megabytes, against a limit measured in
-             * gigabytes) and it is fetched deliberately in advance rather than as a side effect of
-             * reading something, so it is not "least recently used" in any sense that means what
-             * the sort means.
-             *
-             * Turning the copy off entirely still takes it: `clear()` is not this loop.
-             */
-            if (pluginAsset(victim.path) || document(victim.path)) {
-                continue;
+            const victims = page.all(after, evictPage) as { path: string; bytes: number; used_at: number }[];
+            if (victims.length === 0) {
+                break;
             }
-            remove.run(victim.path);
-            bytes -= victim.bytes;
-            dropped += 1;
+            for (const victim of victims) {
+                after = victim.used_at;
+                if (bytes <= policy.limitBytes) {
+                    break;
+                }
+                /*
+                 * A plugin's code is not a page, and is not evicted like one.
+                 *
+                 * Everything else in here is *content* — one container the person can be without —
+                 * and dropping the least recently used of those costs them that one thing. A plugin
+                 * bundle is the machinery that draws all of them: evict the document plugin's chunks
+                 * to make room for a document, and the document no longer opens. It is also small
+                 * (every first-party plugin together is a few tens of megabytes, against a limit
+                 * measured in gigabytes) and it is fetched deliberately in advance rather than as a
+                 * side effect of reading something, so it is not "least recently used" in any sense
+                 * that means what the sort means.
+                 *
+                 * Turning the copy off entirely still takes it: `clear()` is not this loop.
+                 */
+                if (pluginAsset(victim.path) || document(victim.path)) {
+                    continue;
+                }
+                remove.run(victim.path);
+                bytes -= victim.bytes;
+                dropped += 1;
+            }
         }
         this.log.info({ dropped, bytes }, "brought the local copy within its limit");
         return { dropped, bytes };
@@ -527,6 +655,61 @@ export class LocalStore {
      */
     has(path: string): boolean {
         return this.statement("select 1 from response where path = ?").get(path) !== undefined;
+    }
+
+    /**
+     * Which of these paths the copy holds — **one question about five hundred, not five hundred
+     * questions** (ADR 0140 amended).
+     *
+     * `BlobCopy.sweep` is the caller that made this necessary. It works out which files are still
+     * missing by walking every blob the listings mention and asking {@link has} about each, and it
+     * runs on **every** welcome frame — so a copy of twenty thousand files ran twenty thousand
+     * prepared statements on every launch and every reconnection, which on a flaky link is every few
+     * seconds. The same page of the sweep is now one statement.
+     *
+     * The chunk is padded to a fixed width so there is one prepared statement rather than one per
+     * distinct remainder; the empty string is not a path anything can ask about, and matches nothing.
+     */
+    holdsAll(paths: readonly string[]): Set<string> {
+        const found = new Set<string>();
+        if (paths.length === 0) {
+            return found;
+        }
+        const sql = `select path from response where path in (${new Array(holdsChunk).fill("?").join(", ")})`;
+        for (let from = 0; from < paths.length; from += holdsChunk) {
+            const chunk = paths.slice(from, from + holdsChunk);
+            const padded = [...chunk, ...new Array(holdsChunk - chunk.length).fill("")] as string[];
+            for (const row of this.statement(sql).all(...padded) as { path: string }[]) {
+                found.add(row.path);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Sums the `held` table from the rows that were already here, once, on a copy that predates it.
+     *
+     * The triggers keep it true from the moment they exist; they cannot know about the gigabytes
+     * written before. This is the scan `held()` used to be, run **once in the life of a copy** rather
+     * than twice a minute — and it runs on the first breakdown somebody asks for rather than at
+     * launch, so an upgrade costs a slow settings panel once and never a slow start.
+     *
+     * The `delete` before it is not redundant: the triggers have been live since this object was
+     * constructed, so anything written in between is in the table already and the scan is about to
+     * count it a second time. One statement pair, one transaction, the truth either way.
+     */
+    private buildHeld(): void {
+        if (this.meta(heldBuiltKey) === "1") {
+            return;
+        }
+        this.group();
+        this.db.exec("delete from held");
+        this.db.exec(`
+            insert into held (kind, container_id, rows, bytes)
+            select ${kindSql("path")}, ${containerSql("path")}, count(*), coalesce(sum(bytes), 0)
+            from response group by 1, 2
+        `);
+        this.setMeta(heldBuiltKey, "1");
     }
 
     /** Every path the copy holds, for the offline index to walk. */

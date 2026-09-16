@@ -1983,6 +1983,16 @@ export class LocalOrigin {
         return this.options.store?.has(path) ?? false;
     }
 
+    /**
+     * {@link holds}, for a set of paths, in one question.
+     *
+     * The file copy's sweep asks this about every file the copy has ever been told about, on every
+     * welcome frame. See `LocalStore.holdsAll`.
+     */
+    holdsAll(paths: readonly string[]): Set<string> {
+        return this.options.store?.holdsAll(paths) ?? new Set<string>();
+    }
+
     private rememberBearer(header: string | null): void {
         if (!header?.startsWith("Bearer ")) {
             return;

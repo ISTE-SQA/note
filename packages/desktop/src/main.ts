@@ -468,7 +468,7 @@ function openCopy(account: { id: string; email: string }): void {
      */
     blobCopy = new BlobCopy({
         wanted: () => held.policy().mode === "all",
-        has: (path) => origin?.holds(path) ?? false,
+        holds: (paths) => origin?.holdsAll(paths) ?? new Set<string>(),
         keep: (path, contentType, body) => origin?.keep(path, contentType, body),
         ask: (items) => gateway?.askForBlobs(items) ?? false,
         // From the listings already on disk, which is what lets a connection pick up a copy an
@@ -1276,14 +1276,27 @@ function registerHandlers(): void {
     /**
      * What the copy holds by container type (ADR 0163), at most once every half minute.
      *
-     * The settings panel polls `note:offline` every two seconds, and this is a scan of the store plus
-     * a lookup of every container id in the index — tens of milliseconds on a large copy, which is
-     * nothing once and a steady drain every two seconds. A breakdown half a minute old is as true as
-     * a storage figure needs to be. Keyed by the store, so a change of account never shows the last
-     * account's numbers.
+     * The settings panel polls `note:offline` every two seconds, so this is held for half a minute at
+     * a time: a breakdown that old is as true as a storage figure needs to be. Keyed by the store, so
+     * a change of account never shows the last account's numbers.
+     *
+     * Both halves of it used to be a pass over everything — a scan of the store, and then the id of
+     * every container in the copy sent into PGlite as one array — which is tens of milliseconds on a
+     * small copy and seconds of the main process on the large one this is for. The store now keeps
+     * its sums as the rows arrive (`LocalStore.held`), and the types below are asked for once each.
      */
     let measured: { store: LocalStore; at: number; report: LocalStorageReport } | undefined;
     let measuring: Promise<LocalStorageReport | undefined> | undefined;
+    /**
+     * What type each container is, remembered between measurements.
+     *
+     * A container's type is fixed when it is made, so this is a fact that cannot go stale — and
+     * without it every measurement sent **every container id in the copy** into PGlite as one array
+     * parameter, twice a minute for as long as the panel was open. Ids it has no answer for are asked
+     * about again: that is a copy mid-walk, and the index learning the row later is the ordinary case.
+     * Keyed by the store so a change of account starts again.
+     */
+    let typeOf: { store: LocalStore; types: Map<string, string> } | undefined;
     const measureStorage = (): Promise<LocalStorageReport | undefined> => {
         const current = store;
         if (!current) {
@@ -1295,15 +1308,21 @@ function registerHandlers(): void {
         measuring ??= (async () => {
             try {
                 const held = current.held();
-                const ids = held.containers.map((container) => container.containerId);
-                const rows =
-                    database && ids.length > 0
-                        ? await database.query<{ id: string; type: string }>(
-                              "select id::text as id, type from container where id = any($1::uuid[])",
-                              [ids]
-                          )
-                        : [];
-                const report = byType(held, new Map(rows.map((row) => [row.id, row.type])));
+                if (typeOf?.store !== current) {
+                    typeOf = { store: current, types: new Map() };
+                }
+                const known = typeOf.types;
+                const asking = held.containers.map((container) => container.containerId).filter((id) => !known.has(id));
+                if (database && asking.length > 0) {
+                    const rows = await database.query<{ id: string; type: string }>(
+                        "select id::text as id, type from container where id = any($1::uuid[])",
+                        [asking]
+                    );
+                    for (const row of rows) {
+                        known.set(row.id, row.type);
+                    }
+                }
+                const report = byType(held, known);
                 measured = { store: current, at: Date.now(), report };
                 return report;
             } catch (error) {

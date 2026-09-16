@@ -138,7 +138,7 @@ beforeEach(async () => {
     session.setServerUrl(upstreamUrl);
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
-    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    database = new LocalDatabase(dir, sealer, log);
     await database.open();
     projection = new Projection(database, store, new LocalDocuments(store, log), log);
     const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });

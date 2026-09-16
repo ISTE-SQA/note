@@ -1,14 +1,15 @@
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { fuzzyExtensionSql, fuzzyIndexSql, searchVectorSql } from "@note/search-sql";
+import { SealedFilesystem, sealedDatabaseExists } from "./sealed-fs.js";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
 /**
- * The local copy's **database** (ADR 0061, widened by ADR 0135): Postgres, compiled to WebAssembly,
- * held in memory and checkpointed to disk as one sealed file.
+ * The local copy's **database** (ADR 0061, widened by ADR 0135, moved onto disk by ADR 0182):
+ * Postgres, compiled to WebAssembly, reading and writing a directory whose every block is sealed.
  *
  * ### Why this exists at all
  *
@@ -32,16 +33,24 @@ import type { Logger } from "../logger.js";
  * nothing. The moment something in here starts *deciding* rather than *remembering*, this is a second
  * platform and the two will drift.
  *
- * ### Why memory, and what a checkpoint is not
+ * ### Why a directory, and not the sealed dump it used to be
  *
- * `memoryfs` and a sealed dump, rather than a filesystem that seals blocks as it writes them. A
- * block-sealing `Filesystem` is reachable — `BaseFilesystem` is a documented extension point — and it
- * is the right endpoint when the copy outgrows memory. It is also the most security-sensitive code
- * that would exist in this repository and its failure mode is silent, which makes it the wrong place
- * to start.
+ * Until ADR 0182 this ran on `memoryfs` and was written out as one sealed, gzipped file every thirty
+ * seconds. That shape had three costs and all of them grew with the copy: the whole datadir sat in
+ * the WebAssembly heap, so memory tracked the size of the instance rather than what was being looked
+ * at; a checkpoint re-encrypted and rewrote the **entire** database because one row had arrived; and
+ * the heap tops out at two gigabytes, which a copy of a large instance simply cannot fit in.
  *
- * So: a **checkpoint is not durability**. A crash loses whatever arrived since the last one. For a
- * cache that is a rebuild rather than a loss, which is exactly why nothing of record may live here.
+ * Measured at a hundred thousand containers: 415 MB of heap held for the life of the process, and a
+ * checkpoint of 940 ms and 13 MB written for a single changed row. On {@link SealedFilesystem} the
+ * same database is 356 MB **on disk**, opens in half a second, and a changed row costs a page.
+ *
+ * What was given up with the dump is the one-file backup it accidentally was. Nothing depended on
+ * that — `Snapshots` writes the copy out properly, from the store and the documents — and what
+ * replaces it is ordinary Postgres durability: the WAL, written as it goes.
+ *
+ * It is still a **cache**, and nothing of record may live here: `fsync` is off in PGlite, so a crash
+ * costs whatever the operating system had not flushed, and the answer to that is a rebuild.
  */
 
 /**
@@ -192,29 +201,52 @@ create index if not exists search_document_updated_idx on search_document (updat
 create table if not exists meta (key text primary key, value text not null);
 `;
 
+/**
+ * What Postgres is told to keep in memory, which is now a **budget rather than a consequence**.
+ *
+ * On `memoryfs` these numbers meant nothing: the whole datadir was resident anyway, so the page cache
+ * was a copy of something already in the heap. On a real filesystem `shared_buffers` is the memory
+ * this process spends, and everything else is paged in and out as queries touch it — which is the
+ * whole point of the move, so the number is set deliberately and small.
+ *
+ * 32 MB rather than PGlite's 128 MB default: measured, a database of twenty thousand containers opens
+ * at 295 MB of resident memory against 428 MB, and search stays in single-digit milliseconds because
+ * the working set of a search is the index, not the table. `max_connections` is 8 because there is
+ * exactly one connection and the rest is per-backend bookkeeping.
+ *
+ * **This replaces the file rather than adding to it.** PGlite writes `postgresql.conf` out with these
+ * lines and nothing else, so anything not named here is Postgres's compiled-in default — which is
+ * what `initdb` would have written for most of them anyway.
+ */
+const settings = ["shared_buffers = 32MB", "work_mem = 4MB", "maintenance_work_mem = 32MB", "max_connections = 8"];
+
 export class LocalDatabase {
     private db: PGlite | undefined;
     /**
      * The opening, in flight.
      *
-     * Every query waits on this rather than the launch waiting on it. Reading a checkpoint back is
-     * about a quarter of a second and a cold boot is a second and a bit, and neither is time a window
-     * should spend not existing — nothing on the launch path searches, and the first thing that does
-     * is a person pressing `Ctrl+F`.
+     * Every query waits on this rather than the launch waiting on it. Opening a database that is
+     * already on disk is about half a second and a cold boot is a second and a bit, and neither is
+     * time a window should spend not existing — nothing on the launch path searches, and the first
+     * thing that does is a person pressing `Ctrl+F`.
      */
     private opening: Promise<{ loaded: boolean }> | undefined;
-    /** Set by every write, cleared by a checkpoint: a quiet app writes its dump once and stops. */
-    private dirty = false;
-    private checkpointing: Promise<void> | undefined;
+    /** The directory Postgres lives in, under the copy's own. */
+    private readonly data: string;
+    /** The sealed dump an installation before ADR 0182 left behind. Imported once, then deleted. */
+    private readonly dump: string;
 
     constructor(
-        private readonly file: string,
+        directory: string,
         private readonly sealer: Sealer,
         private readonly log: Logger
-    ) {}
+    ) {
+        this.data = join(directory, "index.pgdata");
+        this.dump = join(directory, "index.pglite");
+    }
 
     /**
-     * Brings the database up: the checkpoint if there is one that opens, an empty database if not.
+     * Brings the database up: what is on disk if it opens, an empty database if not.
      *
      * Returns a promise the caller need not await — every query awaits it internally. What it
      * resolves to is whether the database was **loaded**, which is the question the projection asks:
@@ -227,12 +259,11 @@ export class LocalDatabase {
     }
 
     private async bringUp(): Promise<{ loaded: boolean }> {
-        const dump = this.readDump();
-        if (dump) {
+        const held = sealedDatabaseExists(this.data);
+        const importing = !held && existsSync(this.dump);
+        if (held || importing) {
             try {
-                // `extensions` at construction, not `create extension` in SQL: PGlite compiles each
-                // one in, so a database opened without it cannot gain it afterwards.
-                const db = new PGlite({ loadDataDir: new Blob([new Uint8Array(dump)]), extensions: { pg_trgm } });
+                const db = this.pglite(importing ? this.readDump() : undefined);
                 await db.waitReady;
                 const version = await db
                     .query<{ value: string }>("select value from meta where key = 'schema'")
@@ -240,19 +271,29 @@ export class LocalDatabase {
                 if (Number(version?.rows[0]?.value) === schemaVersion) {
                     await db.exec(additions);
                     this.db = db;
-                    this.log.info("opened the local database from its checkpoint");
+                    if (importing) {
+                        // Only once it has opened and answered: a dump deleted before that is a copy
+                        // thrown away on the strength of a migration nobody has seen work.
+                        rmSync(this.dump, { force: true });
+                        this.log.info("moved the local database out of its checkpoint and onto the disk");
+                    } else {
+                        this.log.info("opened the local database");
+                    }
                     return { loaded: true };
                 }
-                this.log.info("the checkpoint was written by a different schema; starting again");
+                this.log.info("the local database was written by a different schema; starting again");
                 await db.close();
             } catch (error) {
-                // A dump that will not open is a dump written by a different key, a different build,
-                // or a half-finished write. All three mean the same thing for a cache.
-                this.log.warn({ err: error }, "the checkpoint could not be opened; starting again");
+                // A database that will not open was written by a different key, a different build, or
+                // a half-finished write. All three mean the same thing for a cache.
+                this.log.warn({ err: error }, "the local database could not be opened; starting again");
             }
+            // Whatever is there is not usable, and leaving it would be read again on the next launch.
+            rmSync(this.data, { recursive: true, force: true });
+            rmSync(this.dump, { force: true });
         }
 
-        const db = new PGlite({ extensions: { pg_trgm } });
+        const db = this.pglite();
         await db.waitReady;
         await db.exec(schema);
         await db.query(
@@ -260,8 +301,22 @@ export class LocalDatabase {
             [String(schemaVersion)]
         );
         this.db = db;
-        this.dirty = true;
         return { loaded: false };
+    }
+
+    /**
+     * One PGlite, on the sealing filesystem.
+     *
+     * `extensions` at construction, not `create extension` in SQL: PGlite compiles each one in, so a
+     * database opened without it cannot gain it afterwards.
+     */
+    private pglite(dump?: Buffer): PGlite {
+        return new PGlite({
+            fs: new SealedFilesystem(this.data, this.sealer),
+            extensions: { pg_trgm },
+            postgresqlconf: settings,
+            ...(dump && { loadDataDir: new Blob([new Uint8Array(dump)]) })
+        });
     }
 
     /**
@@ -286,90 +341,54 @@ export class LocalDatabase {
         return result.rows;
     }
 
-    /** A write. Identical to {@link query} except that it arms the next checkpoint. */
+    /**
+     * A write.
+     *
+     * Identical to {@link query}, and kept apart from it because the two say different things at the
+     * call site. It used to arm the next checkpoint as well; since ADR 0182 a write is on disk by the
+     * time it returns, in the WAL, the way Postgres has always done it.
+     */
     async write(text: string, params: unknown[] = []): Promise<void> {
         await (await this.connection()).query(text, params);
-        this.dirty = true;
     }
 
     /** Several writes in one round trip, for the harvest. */
     async exec(text: string): Promise<void> {
         await (await this.connection()).exec(text);
-        this.dirty = true;
-    }
-
-    /**
-     * Writes the database out, sealed, if anything has changed since the last time.
-     *
-     * Through a temporary file and a rename, because the alternative to an atomic replace is a window
-     * in which the checkpoint on disk is half of one — and the whole file is a single sealed value, so
-     * half of it authenticates as nothing at all.
-     *
-     * `dumpDataDir` gzips by default, which is worth having: 2000 rows are 41 MB raw and 4.6 MB
-     * compressed, and the compression costs about a quarter of a second against six hundredths.
-     * Written on a timer rather than per write for exactly that reason.
-     */
-    async checkpoint(): Promise<void> {
-        if (!this.db || !this.dirty) {
-            return;
-        }
-        // Serialised: two dumps at once on a single-connection database is one of them waiting, and
-        // the timer must not stack up behind a slow one.
-        this.checkpointing ??= this.writeDump().finally(() => {
-            this.checkpointing = undefined;
-        });
-        await this.checkpointing;
     }
 
     async close(): Promise<void> {
         // Awaited before anything is torn down: closing while the open is still in flight would leave
         // a PGlite instance nobody holds, still finishing its boot, after the process has decided to go.
         await this.opening?.catch(() => undefined);
-        await this.checkpoint().catch((error: unknown) => {
-            this.log.warn({ err: error }, "could not write the last checkpoint");
-        });
         const db = this.db;
         this.db = undefined;
         this.opening = undefined;
+        // Which closes the filesystem under it, and with it every descriptor this process holds.
         await db?.close();
     }
 
-    /** Everything, for a sign-out or a change of account. The checkpoint goes with it. */
+    /**
+     * Everything, for a sign-out or a change of account.
+     *
+     * The tables are emptied rather than the directory removed, because this database is open and
+     * about to answer more queries; the directory goes when the copy does, with the rest of it.
+     */
     async clear(): Promise<void> {
         await this.exec(
             "truncate container; truncate container_text; truncate container_blob; truncate container_blob_listed; truncate search_document;"
         );
-        rmSync(this.file, { force: true });
-        this.dirty = false;
     }
 
     // --- internals --------------------------------------------------------------------------------
 
-    private async writeDump(): Promise<void> {
-        const started = Date.now();
-        const dumped = await (await this.connection()).dumpDataDir();
-        const bytes = Buffer.from(await dumped.arrayBuffer());
-        const sealed = this.sealer.seal(bytes);
-        mkdirSync(dirname(this.file), { recursive: true });
-        const temporary = `${this.file}.writing`;
-        writeFileSync(temporary, sealed);
-        renameSync(temporary, this.file);
-        this.dirty = false;
-        this.log.debug({ bytes: sealed.length, ms: Date.now() - started }, "checkpointed the local database");
-    }
-
+    /** The sealed dump of an installation older than ADR 0182, for the one launch that imports it. */
     private readDump(): Buffer | undefined {
-        let sealed: Buffer;
         try {
-            sealed = readFileSync(this.file);
-        } catch {
-            return undefined;
-        }
-        try {
-            return this.sealer.open(sealed);
+            return this.sealer.open(readFileSync(this.dump));
         } catch (error) {
-            this.log.warn({ err: error }, "the checkpoint would not unseal; dropping it");
-            rmSync(this.file, { force: true });
+            this.log.warn({ err: error }, "the old checkpoint would not unseal; starting the database again");
+            rmSync(this.dump, { force: true });
             return undefined;
         }
     }

@@ -83,6 +83,42 @@ export class Sealer {
         return nonce;
     }
 
+    /**
+     * `nonce | ciphertext | tag`, **bound to something that is not the value itself**.
+     *
+     * The local database's filesystem (`sealed-fs.ts`) is the caller. It seals a file a block at a
+     * time and has to be able to read block nine without reading blocks one to eight, so a block
+     * carries its own nonce — and nothing in the block says *which* block it is. Without that said
+     * somewhere, a copy of block nine written over block three authenticates perfectly: the bytes
+     * were sealed by this key, they are simply in the wrong place, and what comes back is a valid
+     * page of the wrong data. The extra data is the file's id and the block's index, so a block that
+     * has been moved fails to open instead.
+     *
+     * Not verified against the disk by anything here — `cipher.final()` does it, because GCM's tag
+     * covers the additional data as well as the ciphertext.
+     */
+    sealWith(plain: Buffer, extra: Buffer): Buffer {
+        const nonce = this.nonce();
+        const cipher = createCipheriv(algorithm, this.secret, nonce);
+        cipher.setAAD(extra);
+        const body = Buffer.concat([cipher.update(plain), cipher.final()]);
+        return Buffer.concat([nonce, body, cipher.getAuthTag()]);
+    }
+
+    /** Undoes {@link sealWith}, or throws — including when `extra` is not what it was sealed with. */
+    openWith(sealed: Buffer, extra: Buffer): Buffer {
+        if (sealed.length < nonceBytes + tagBytes) {
+            throw new Error("Sealed value is too short to be one");
+        }
+        const decipher = createDecipheriv(algorithm, this.secret, sealed.subarray(0, nonceBytes));
+        decipher.setAAD(extra);
+        decipher.setAuthTag(sealed.subarray(sealed.length - tagBytes));
+        return Buffer.concat([
+            decipher.update(sealed.subarray(nonceBytes, sealed.length - tagBytes)),
+            decipher.final()
+        ]);
+    }
+
     /** `nonce | ciphertext | tag`, which is self-contained: nothing else has to be stored beside it. */
     seal(plain: Buffer | string): Buffer {
         const nonce = this.nonce();

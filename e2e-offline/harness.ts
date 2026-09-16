@@ -571,7 +571,7 @@ export async function startHarness(): Promise<Harness> {
      * The lesson is the one this suite exists for. Every conclusion it draws is only about the app
      * to the extent that it is *built* like the app.
      */
-    const database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    const database = new LocalDatabase(dir, sealer, log);
     await database.open();
     const projection = new Projection(database, store, documents, log);
     documents.onChanged((containerId) => projection.touched(containerId));

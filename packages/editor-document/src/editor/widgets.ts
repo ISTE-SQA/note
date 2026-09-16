@@ -619,6 +619,15 @@ function watchCard(view: EditorView, wrapper: HTMLElement, host: HTMLElement, ke
         remeasureHeights(view);
     });
     observer.observe(host);
+    /*
+     * The wrapper as well, because the insets `traceExtent` writes are measured *from* its edges.
+     *
+     * A card capped at the embed measure does not change size when the window does — only the
+     * wrapper around it does — so a narrowed window left a ring whose right edge was the old inset
+     * taken from the new, nearer edge: 340px short of the table it was drawn around (2026-09-16).
+     * Observing a second element costs one more callback on the resizes that already happen.
+     */
+    observer.observe(wrapper);
     return () => {
         cancelAnimationFrame(frame);
         clearTimeout(settling);

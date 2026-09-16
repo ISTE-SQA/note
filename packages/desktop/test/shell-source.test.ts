@@ -229,6 +229,24 @@ describe("the shell source", () => {
     });
 
     /**
+     * A path that names a **directory** of the cache is not a file in it. `existsSync` said yes to
+     * `assets/`, and reading it threw `EISDIR` out of `serve` — a failed request rather than the
+     * client route an extensionless path is.
+     */
+    it("does not read a directory of the cache as a file", async () => {
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/", capture().response);
+        await shell.serve("/assets/app-abc123.js", capture().response);
+
+        await new Promise<void>((resolve) => upstream.close(() => resolve()));
+        const answer = capture();
+        await shell.serve("/assets", answer.response);
+        expect(answer.status()).toBe(200);
+        expect(answer.body()).toContain("server shell");
+    });
+
+    /**
      * A development server is not a deployment: its shell needs the module graph behind it, so a
      * cached copy is a blank window on the next launch with no server — which is exactly what one
      * was, with a console full of 404s for dependency URLs whose hashes had moved on.

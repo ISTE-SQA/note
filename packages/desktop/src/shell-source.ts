@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, join, normalize, sep } from "node:path";
+import { dirname, extname, join, posix, sep } from "node:path";
 import type { ServerResponse } from "node:http";
 import type { Logger } from "./logger.js";
 import type { Session } from "./session.js";
@@ -478,12 +478,7 @@ export class ShellSource {
      * nothing and is what makes the app usable against a dev server at all.
      */
     private resolve(pathname: string): string {
-        const [path = "/", query] = pathname.split("?");
-        const clean = normalize(path);
-        if (clean === "/" || clean === "" || clean.includes("..")) {
-            return "/index.html";
-        }
-        return query === undefined ? clean : `${clean}?${query}`;
+        return shellRequestPath(pathname);
     }
 
     /**
@@ -518,7 +513,7 @@ export class ShellSource {
             return undefined;
         }
         const file = join(dir, key.replaceAll("/", sep));
-        if (!existsSync(file)) {
+        if (!isFile(file)) {
             return undefined;
         }
         const bytes = readFileSync(file);
@@ -568,7 +563,7 @@ export class ShellSource {
             return undefined;
         }
         const file = join(this.options.bundled, key.replaceAll("/", sep));
-        if (!existsSync(file)) {
+        if (!isFile(file)) {
             return undefined;
         }
         this.served.bundled += 1;
@@ -785,5 +780,34 @@ function declaredContract(body: string | undefined): number {
         return typeof declared === "number" ? declared : 0;
     } catch {
         return 0;
+    }
+}
+
+/**
+ * The path a shell request names, keeping the query and refusing anything that climbs out.
+ *
+ * **URL paths are POSIX on every platform**, so this is `posix.normalize` and never the platform's
+ * own. On Windows `normalize("/")` is `"\\"`, which is not `"/"`: the request for the shell itself
+ * resolved to a backslash, joined onto the cache directory as the directory itself, passed the
+ * `existsSync` in front of it and was read — `EISDIR: illegal operation on a directory, read`, and a
+ * window with nothing in it, on exactly the launch where the cache was the only source left. Every
+ * other path survived by accident, because `join` on Windows accepts backslashes, while each
+ * comparison against `"/index.html"` in this file quietly failed.
+ */
+export function shellRequestPath(pathname: string): string {
+    const [path = "/", query] = pathname.split("?");
+    const clean = posix.normalize(path);
+    if (clean === "/" || clean === "" || clean === "." || clean.includes("..")) {
+        return "/index.html";
+    }
+    return query === undefined ? clean : `${clean}?${query}`;
+}
+
+/** Whether a path is a file that can be read — a directory of the cache, such as `assets/`, is not. */
+function isFile(path: string): boolean {
+    try {
+        return statSync(path).isFile();
+    } catch {
+        return false;
     }
 }

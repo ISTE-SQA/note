@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-09-16 — the desktop copy stops holding the main process, and the sync socket stops giving up on working handshakes (ADR 0188).**
+
+Reported from the Windows app: the first copy timed out several times, the shell lagged while it ran,
+the launch took more than 15 s, then "connecting", then "starting…" with heavy disk, and sometimes
+"reconnecting" for good while a reload worked. Fixed in `packages/desktop` (five commits), each with a
+test that fails with the fault put back:
+
+- `LocalDatabase` yields before every statement (PGlite never does; a 20,000-row apply was one 579 ms
+  stall, now 41 ms) and **checkpoints 30 s after a write** — PGlite has no checkpointer, so the WAL grew
+  for the process's life and the next launch after a kill replayed it (2.1 s → 0.29 s at 20k).
+- Upserts are conditional: 20,000 unchanged rows wrote 89 MB via the walk, now 8.7 MB.
+- `SyncGateway`: `serverAnswered` no longer kills an unwelcomed handshake younger than 5 s (it killed
+  any over 2 s, on every HTTP answer — a permanent "reconnecting" behind a slow TLS/VPN handshake);
+  heartbeat/open deadlines that fire late re-arm instead of dropping the socket; the newest window
+  token is dialled with; pushed batches apply in order.
+- The walk: 60 s to first byte and 30 s body silence instead of the window's 10 s-whole-body deadline,
+  three retries then stand down instead of `failed`; catch-up progress reported per page.
+- Launch steps log `sinceLaunchMs`.
+
+**Not done, planned in ADR 0188:** the copy in a `utilityProcess`, and one first copy instead of the
+push and the walk both paging everything. **Needs a desktop release**; nothing here was run in Electron
+(no display on this box) or against a server (the dev stack was down after a reboot).
+
 **2026-09-16 (latest) — cluster6 on `v1.0.9` with blob compression on, and desktop 1.0.12 published.**
 
 `v1.0.9` is `4b4f0e4d` (the server image revision label), so every 2026-09-16 entry below is

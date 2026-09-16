@@ -208,3 +208,4 @@ Nothing outstanding.
 | [0172](0172-a-desktop-window-draws-the-tree-from-its-copy-first.md)            | A desktop window draws the tree from its copy first, then from the server                                | accepted   |
 | [0173](0173-a-plugin-view-may-be-drawn-twice.md)                               | A plugin view may be drawn twice: the copy first, then the server                                        | accepted   |
 | [0174](0174-the-window-opens-on-the-shell-this-machine-has.md)                 | The window opens on what this machine has                                                                | accepted   |
+| [0175](0175-the-window-is-let-in-on-the-session-this-machine-remembers.md)     | The window is let in on the session this machine remembers                                               | accepted   |

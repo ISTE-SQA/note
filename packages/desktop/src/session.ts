@@ -36,13 +36,12 @@ import { emptyVpnSettings, type VpnMode, type VpnSettings } from "./vpn/settings
  * origin is guarded by its launch secret and the copy answers by path. Everything in this process
  * that would otherwise pick a bearer up and send it upstream — the updater's, and the socket's hello
  * — checks for this and treats it as not being signed in, which is what it is.
+ *
+ * Re-exported from `@note/protocol`, where it moved when the **shell** started needing to recognise
+ * one too (ADR 0175): a window holding one knows it is running on this machine's own session and
+ * asks for the real thing behind it.
  */
-export const offlineTokenPrefix = "note-offline.";
-
-/** Whether an access token is one this process invented rather than one a server issued. */
-export function isOfflineToken(token: string | undefined): boolean {
-    return token !== undefined && token.startsWith(offlineTokenPrefix);
-}
+export { isOfflineToken, offlineTokenPrefix } from "@note/protocol";
 
 /** The subset of Electron's `safeStorage` this needs, so the store can be tested without Electron. */
 export interface SecretBox {

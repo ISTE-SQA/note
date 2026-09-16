@@ -1,6 +1,7 @@
 import { ApiClient, ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { runningInDesktop } from "@/lib/window-controls";
+import { isOfflineToken } from "@note/protocol";
 import type { AuthResult, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
 import { computed, readonly, ref, shallowRef } from "vue";
 
@@ -100,6 +101,32 @@ export function adoptSession(result: AuthResult): void {
  */
 export async function restoreSession(): Promise<void> {
     restoring ??= (async () => {
+        /*
+         * **The desktop app lets the window in on the session it remembers** (ADR 0175).
+         *
+         * Nothing renders until this resolves — the router awaits it before the first route — so on a
+         * slow connection the window is blank for as long as one round trip takes, in front of an app
+         * holding a copy of everything it was about to draw. Asked copy-first, the local origin
+         * answers at once with the session it is already holding, and hands over a token it made up
+         * to say so.
+         *
+         * What follows is **offline, exactly as the app already means it**: that token never leaves
+         * the machine, so anything the copy cannot answer is the honest 503 rather than a request the
+         * server would refuse. The real session is chased immediately, and replaces this one when it
+         * arrives — or does not, and the app is simply offline, which is a state it knows how to be
+         * in.
+         *
+         * A browser gets `undefined` from the first call and falls through to the second, which is
+         * the only path this function had before.
+         */
+        const early = await fromThisMachine();
+        if (early) {
+            adopt(early.session);
+            if (early.local) {
+                void chaseTheRealSession();
+            }
+            return;
+        }
         const result = await refreshPatiently();
         if (result) {
             adopt(result);
@@ -108,6 +135,43 @@ export async function restoreSession(): Promise<void> {
         }
     })();
     return restoring;
+}
+
+/**
+ * The first refresh, asked of this machine before the server.
+ *
+ * `local` says which of the two answered. Only the desktop app's own origin mints a token with that
+ * prefix, and only for a session it can vouch for; a server never answers this way. So `local` false
+ * is an ordinary server-issued session — a browser, or an app too old to know the header — with
+ * nothing to chase, and `undefined` is "ask the server properly", which is what happens next.
+ */
+async function fromThisMachine(): Promise<{ session: AuthResult; local: boolean } | undefined> {
+    try {
+        const answer = await api.refresh({ copyFirst: true });
+        return answer ? { session: answer, local: isOfflineToken(answer.accessToken) } : undefined;
+    } catch (error) {
+        // The server is where the answer is, then, and `refreshPatiently` is about to ask it.
+        logger.debug("this machine had no session to let the window in on", error);
+        return undefined;
+    }
+}
+
+/**
+ * The real session, behind the one this machine let the window in on.
+ *
+ * Failing is not an error to show. Either the server refused the cookie — a genuine sign-out, and the
+ * router puts up the sign-in page — or it could not be reached, in which case the local origin
+ * answers with the remembered session again and the app stays exactly as it is: offline, and working.
+ */
+async function chaseTheRealSession(): Promise<void> {
+    const result = await refreshPatiently();
+    if (result) {
+        adopt(result);
+        return;
+    }
+    logger.info("the session this machine remembered was not one the server would renew");
+    status.value = "anonymous";
+    user.value = undefined;
 }
 
 /** How long a cold load keeps asking a server that does not answer before showing the sign-in page. */

@@ -2,7 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — the launch does not wait for the server either (ADR 0174).**
+**2026-09-16 (latest) — and the sign-in wait is gone too (ADR 0175).**
+
+The last blocking round trip. The shell asks its first `POST /api/auth/refresh` **copy-first**; the
+local origin answers with the session it remembers (the offline answer, offline header and all, token
+prefixed `note-offline.`), the window opens on it, and the shell asks for the real one behind it. If
+the server refuses the cookie that is a genuine sign-out and the router shows the sign-in page.
+
+**What makes it safe is the other half: a token this process invented never leaves the machine.** A
+request carrying one is answered out of the copy or refused with the offline 503 — never forwarded,
+where it would be a 401, a retry, a second 401 and `clearSession()`. That also fixes the pre-existing
+case where an offline window's requests were forwarded and refused the moment the server came back.
+`isOfflineToken` moved to `@note/protocol` so both ends read the same constant.
+
+Only where there is a local store: an installation with no copy (no keyring) falls through and waits
+for the server, as before — which is also what keeps `test:desktop` on this box on the old path.
+
+**2026-09-16 — the launch does not wait for the server either (ADR 0174).**
 
 An audit of a connected desktop launch against a slow server found six things in front of the first
 paint, every one of them a round trip for something this machine holds. Five are fixed:

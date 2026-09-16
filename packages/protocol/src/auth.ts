@@ -379,3 +379,22 @@ export const passkeySupportSchema = z.object({
 });
 
 export type PasskeySupport = z.infer<typeof passkeySupportSchema>;
+
+/**
+ * The prefix on an access token the **desktop app minted for itself**, with no server involved.
+ *
+ * It authenticates nothing. The local origin hands one over when it is answering for a session it
+ * remembers — with no server at all (ADR 0043), or ahead of one while the real refresh is still on
+ * its way (ADR 0175) — and the shell carries it as an ordinary bearer, because the shell's belief
+ * that it is a page on a server is what the rest of the product is built on.
+ *
+ * It lives here, in the wire contract, because **both ends have to recognise it**: the app so that it
+ * never sends one upstream or remembers it as a credential, and the shell so that it knows the
+ * session it is holding is the local one and asks for the real thing behind it.
+ */
+export const offlineTokenPrefix = "note-offline.";
+
+/** Whether a token is one of those. A server never issues one, so this is false everywhere else. */
+export function isOfflineToken(token: string | undefined): boolean {
+    return token !== undefined && token.startsWith(offlineTokenPrefix);
+}

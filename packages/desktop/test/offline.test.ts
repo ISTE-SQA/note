@@ -508,6 +508,90 @@ describe("the policy on a file this machine kept", () => {
 });
 
 /**
+ * Letting the window in on the session this machine remembers, ahead of the server (ADR 0175).
+ *
+ * The router will not render a route until the refresh answers, so a slow one is a blank window in
+ * front of a complete copy. Answered from here the app is up at once and behaves **exactly as it does
+ * offline** — including the part that makes that safe: the token it is given never leaves this
+ * machine, so nothing the copy cannot answer is put to a server that would refuse it.
+ */
+describe("the session, asked of this machine first", () => {
+    const early = (path: string, init: RequestInit = {}): Promise<Response> =>
+        ask(path, { ...init, headers: { ...(init.headers ?? {}), [copyFirstHeader]: "1" } });
+
+    /** What a launch does: one real refresh, so this machine has a session to remember. */
+    async function signedInOnce(): Promise<void> {
+        expect((await ask("/api/auth/refresh", { method: "POST" })).status).toBe(200);
+        asked = [];
+    }
+
+    it("hands the window the remembered session without asking the server", async () => {
+        await signedInOnce();
+
+        const answer = await early("/api/auth/refresh", { method: "POST" });
+        expect(answer.status).toBe(200);
+        // Offline, deliberately: this *is* the offline session, and the shell should say so until the
+        // real one lands.
+        expect(answer.headers.get(offlineHeader)).toBe("1");
+        const session = (await answer.json()) as { accessToken: string; user: { id: string } };
+        expect(session.user.id).toBe(signedIn.id);
+        expect(session.accessToken.startsWith("note-offline.")).toBe(true);
+        expect(asked).toEqual([]);
+    });
+
+    it("still goes to the server for the refresh the shell asks behind it", async () => {
+        await signedInOnce();
+
+        const answer = await ask("/api/auth/refresh", { method: "POST" });
+        expect(((await answer.json()) as { accessToken: string }).accessToken).toBe("real-token");
+        expect(asked).toEqual(["/api/auth/refresh"]);
+    });
+
+    it("falls through to the server when there is no session to let anybody in on", async () => {
+        const answer = await early("/api/auth/refresh", { method: "POST" });
+        expect(answer.status).toBe(200);
+        expect(((await answer.json()) as { accessToken: string }).accessToken).toBe("real-token");
+        expect(asked).toEqual(["/api/auth/refresh"]);
+    });
+
+    /**
+     * The half that makes the rest safe. A token this process invented is not one the server would
+     * accept: forwarded, it is a 401, a refresh, a second 401 and the sign-in page — a launch that
+     * painted quickly signing the user out for it.
+     */
+    it("never sends a token it invented upstream, and answers out of the copy instead", async () => {
+        await signedInOnce();
+        expect((await ask("/api/containers/roots")).status).toBe(200);
+        const session = (await (await early("/api/auth/refresh", { method: "POST" })).json()) as {
+            accessToken: string;
+        };
+        asked = [];
+
+        const answer = await ask("/api/containers/roots", {
+            headers: { authorization: `Bearer ${session.accessToken}` }
+        });
+        expect(answer.status).toBe(200);
+        expect(answer.headers.get(offlineHeader)).toBe("1");
+        expect(asked).toEqual([]);
+    });
+
+    it("refuses what the copy cannot answer, rather than asking with an invented token", async () => {
+        await signedInOnce();
+        const session = (await (await early("/api/auth/refresh", { method: "POST" })).json()) as {
+            accessToken: string;
+        };
+        asked = [];
+
+        const answer = await ask("/api/containers/never-fetched", {
+            headers: { authorization: `Bearer ${session.accessToken}` }
+        });
+        expect(answer.status).toBe(503);
+        expect(await answer.json()).toMatchObject({ code: "offline" });
+        expect(asked).toEqual([]);
+    });
+});
+
+/**
  * The launch reads, answered out of the store while the server is there (ADR 0174).
  *
  * Between them these are the difference between a window that is drawn and a window that is chrome

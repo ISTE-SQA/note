@@ -85,3 +85,8 @@ cannot answer early: the access token it would have to invent is not one the rea
 accept, and every request the copy does not answer carries it. Letting the window render on a session
 this machine remembers while the token is still on its way is a change to how the app decides somebody
 is signed in, and it needs its own decision.
+
+— It got one the same day.
+[ADR 0175](0175-the-window-is-let-in-on-the-session-this-machine-remembers.md) does exactly that, and
+answers the objection above by never letting an invented token leave the machine: until the real
+session lands, the window **is** offline.

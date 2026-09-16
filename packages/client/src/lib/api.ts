@@ -613,18 +613,23 @@ export class ApiClient {
      * screen to somebody whose session was fine, and a socket reconnecting on a dead network went to
      * `closed`, which the rest of the shell reads as signed out.
      */
-    async refresh(): Promise<AuthResult | undefined> {
-        this.refreshInFlight ??= this.doRefresh().finally(() => {
+    /**
+     * `copyFirst` asks the desktop app to answer with the session it remembers rather than going to
+     * the server for one (ADR 0175). A browser ignores it and a server never sees it.
+     */
+    async refresh(read: { copyFirst?: boolean } = {}): Promise<AuthResult | undefined> {
+        this.refreshInFlight ??= this.doRefresh(read).finally(() => {
             this.refreshInFlight = undefined;
         });
         return this.refreshInFlight;
     }
 
-    private async doRefresh(): Promise<AuthResult | undefined> {
+    private async doRefresh(read: { copyFirst?: boolean } = {}): Promise<AuthResult | undefined> {
         try {
             const result = await this.request<AuthResult>("/api/auth/refresh", {
                 method: "POST",
-                skipAuth: true
+                skipAuth: true,
+                ...(read.copyFirst === true && { copyFirst: true })
             });
             this.setSession(result);
             return result;

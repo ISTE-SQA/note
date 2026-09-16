@@ -659,6 +659,28 @@ export class LocalOrigin {
          * messages this machine holds, whose text it also holds, and both of them behind the network.
          */
         if (request.headers[copyFirstHeader] === "1") {
+            /*
+             * **The session this machine remembers, ahead of the server** (ADR 0175).
+             *
+             * Everything above is a read the window makes *after* it is let in, and it is not let in
+             * until this answers: the router awaits the refresh before it renders a route, so a slow
+             * one is a blank window with a copy of everything sitting behind it. Answered from here
+             * the app is up at once and **behaves exactly as it does offline** — which is what it is,
+             * until the shell's own second call comes back with a session the server issued.
+             */
+            if (
+                request.method === "POST" &&
+                url.pathname === "/api/auth/refresh" &&
+                // Only where there is a copy to be offline *with*. An installation without one — no
+                // keyring, so no store and no rows — would let the window in and then have nothing to
+                // answer it with, which is a blank window with a spinner instead of a blank window.
+                // `this.options.store`, not the `store` above: that one is deliberately refused for
+                // `/api/auth/*`, because a session is the one thing a cache must not answer for.
+                this.options.store !== undefined &&
+                this.answerRefreshOffline(response, true)
+            ) {
+                return;
+            }
             const route = match("GET", url.pathname) as RouteName | undefined;
             if (
                 copyFirstRoutes.has(route as RouteName) &&
@@ -685,6 +707,24 @@ export class LocalOrigin {
                     return;
                 }
             }
+        }
+
+        /*
+         * **A token this process invented never leaves this machine** (ADR 0175).
+         *
+         * The window holds one whenever it was let in without a server — offline, or in the moment
+         * before the real refresh comes back. Forwarding it would be authenticating with a string we
+         * made up: the server answers 401, the shell refreshes and retries, and a second 401 is a
+         * `clearSession()` and the sign-in page. A launch that painted instantly would sign the user
+         * out for the sin of being quick.
+         *
+         * So a request carrying one is answered the way it would be with no server at all: out of the
+         * copy, or with the 503 that says which of those two things went wrong. That *is* offline, and
+         * it lasts exactly as long as the real refresh takes.
+         */
+        if (isOfflineToken(bearerOf(request))) {
+            await this.answerWithoutServer(request, url, response, path, store);
+            return;
         }
 
         // A send with nowhere to send it. Written down and answered as accepted, because it has
@@ -1206,11 +1246,26 @@ export class LocalOrigin {
         return false;
     }
 
-    private answerRefreshOffline(response: ServerResponse): void {
+    /**
+     * The session this machine remembers, handed over without a server (ADR 0043) — or ahead of one
+     * (ADR 0175).
+     *
+     * `early` is the second case: the window has just opened and is asking to be let in, and the real
+     * refresh is a round trip away on a connection that may be dreadful. Answering it from here puts
+     * the app on screen at once, **behaving exactly as it does offline**, and the shell asks for the
+     * real session behind it. So an early call must not produce the 401: a machine with nothing to
+     * continue simply falls through and waits for the server, as it always did.
+     *
+     * Returns whether it answered, so the early caller can fall through.
+     */
+    private answerRefreshOffline(response: ServerResponse, early = false): boolean {
         const session = this.options.session;
         const user = session.user();
         const proven = session.provenAt();
         if (!session.refreshCookie() || !user || proven === undefined || Date.now() - proven > offlineSessionFor) {
+            if (early) {
+                return false;
+            }
             this.answerJson(
                 response,
                 401,
@@ -1218,14 +1273,20 @@ export class LocalOrigin {
                     copyable: false
                 })
             );
-            return;
+            return true;
         }
-        this.options.log.info({ proven: new Date(proven).toISOString() }, "continued the session with no server");
+        this.options.log.info(
+            { proven: new Date(proven).toISOString(), early },
+            early
+                ? "let the window in on the session this machine remembers, ahead of the server"
+                : "continued the session with no server"
+        );
         this.answerJson(response, 200, {
             accessToken: `${offlineTokenPrefix}${randomBytes(18).toString("base64url")}`,
             expiresIn: offlineSessionSeconds,
             user
         });
+        return true;
     }
 
     /**
@@ -2037,6 +2098,12 @@ function immutableAsset(url: URL): boolean {
  */
 function immutableBlob(url: URL): boolean {
     return /^\/api\/blobs\/[^/]+\/content$/.test(url.pathname);
+}
+
+/** The bearer a request carries, or nothing. */
+function bearerOf(request: IncomingMessage): string | undefined {
+    const header = request.headers.authorization;
+    return typeof header === "string" && header.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
 }
 
 /**

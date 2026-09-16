@@ -197,6 +197,7 @@ Nothing outstanding.
 | [0156](0156-a-name-match-is-a-tier-not-a-weight.md)                            | A name match is a tier, not a weight                                                                     | accepted   |
 | [0157](0157-a-file-is-opened-as-itself.md)                                     | A file is opened as itself, and an open is not captured into the view it came from                       | accepted   |
 | [0158](0158-what-a-row-does-not-say-still-reaches-the-copy.md)                 | What a row does not say still reaches the copy                                                           | accepted   |
+| [0159](0159-the-agent-edits-a-document-as-markdown.md)                         | The agent edits a document as markdown (its "no references" half superseded by 0176)                     | accepted   |
 | [0161](0161-the-export-page-is-loaded-from-loopback.md)                        | The export page is loaded from loopback, not from the public address                                     | accepted   |
 | [0162](0162-a-mail-writes-in-what-html-can-show.md)                            | A mail writes in what HTML can show                                                                      | accepted   |
 | [0164](0164-drafts-and-deletion-reach-the-server.md)                           | Drafts and deletion reach the server                                                                     | accepted   |
@@ -209,3 +210,4 @@ Nothing outstanding.
 | [0173](0173-a-plugin-view-may-be-drawn-twice.md)                               | A plugin view may be drawn twice: the copy first, then the server                                        | accepted   |
 | [0174](0174-the-window-opens-on-the-shell-this-machine-has.md)                 | The window opens on what this machine has                                                                | accepted   |
 | [0175](0175-the-window-is-let-in-on-the-session-this-machine-remembers.md)     | The window is let in on the session this machine remembers                                               | accepted   |
+| [0176](0176-a-document-makes-references-again.md)                              | A document makes references again                                                                        | accepted   |

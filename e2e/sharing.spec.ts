@@ -235,10 +235,9 @@ test.describe("what somebody shared with me", () => {
         await header(section, pageTitle).click();
 
         await expect(page.getByTestId("embed-denied")).toContainText("This is not shared with you");
-        // A page draws a `{mode=link}` reference as a link rather than the shell's badge since ADR 0159
-        // (`plugins/document/src/lib/references.ts`), and one it may not follow says so in place of a
-        // title.
-        await expect(page.getByTestId("document-reference-link")).toHaveText("a container you cannot open");
+        // The badge the shell draws for a `{mode=link}` reference, in the one state it may show for a
+        // container this reader may not open: that there is one, and nothing else.
+        await expect(page.getByTestId("reference-denied")).toHaveText("Not shared with you");
         // The title is what must not be anywhere on screen, in either placeholder. `getByText`
         // rather than a look at `body.innerText`: both placeholders are inside shadow roots, which a
         // text search over the document cannot see into and would therefore always pass.

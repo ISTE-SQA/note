@@ -1,6 +1,8 @@
 # 0159 — The agent edits a document as markdown, and a document has no references
 
-- **Status:** accepted
+- **Status:** accepted; **§4 (a document has no references) superseded by
+  [ADR 0176](0176-a-document-makes-references-again.md)** — the badge is back in a page, and so is the
+  shift-drop that makes one. Everything else here stands.
 - **Date:** 2026-09-15
 - **Follows:** [ADR 0036](0036-a-containers-text-is-its-plugins-answer.md) — `read_container` is the text
   projection; [ADR 0012](0012-one-drag-many-drop-targets.md) and

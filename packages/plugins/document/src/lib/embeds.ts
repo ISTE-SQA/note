@@ -20,14 +20,16 @@ import type { Extension } from "@codemirror/state";
  */
 
 /**
- * **No references in a document** (ADR 0159). A mail reply and a chat composer keep the badge — one
- * becomes the container's title when it is sent, the other is where a chip is what the reader wants —
- * but in a page it did not work, so the page offers no way to make one: no `/reference`, shift does
- * not change what a drop writes, and an embed that would contain its own page is refused rather than
- * quietly turned into one. A link to a container is still a link, pasted or typed.
+ * `/table`, `/embed` and `/reference` — the editor's own list, with nothing taken out of it.
+ *
+ * For one day (ADR 0159) a page made no reference at all: the badge was reported as not working
+ * there, and the answer was to stop offering it rather than to find out what was wrong. ADR 0176 puts
+ * it back. Shift held over a drop is the only way to put a container *into a sentence* without
+ * leaving the sentence, and the thing left in its place — type a markdown link, having first found
+ * the id — is not the same gesture.
  */
 export function embedCommands(ctx: ContainerContext): SlashCommand[] {
-    return [tableCommand(ctx), ...containerCommands(ctx, { references: false })];
+    return [tableCommand(ctx), ...containerCommands(ctx)];
 }
 
 /**
@@ -40,7 +42,6 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
  */
 export function containerDrop(ctx: ContainerContext): Extension {
     return dropContainers(ctx, {
-        references: false,
         reject: (drag) => drag.origin === "block" && drag.block?.documentId === ctx.containerId
     });
 }

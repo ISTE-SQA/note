@@ -36,15 +36,6 @@ export interface ContainerCommandOptions {
      * close a ring, which container to leave out of the search results — means the draft.
      */
     containerId?: string;
-    /**
-     * Whether a container may be written as a **reference** — `{mode=link}`, a badge naming it — at all.
-     *
-     * Default yes: a mail reply and a chat message use the badge, and sending turns it into the
-     * container's title. A document says no (ADR 0159): there is then no `/reference`, shift does not
-     * change what a drop writes, and an embed that would contain its own page is refused instead of
-     * becoming one.
-     */
-    references?: boolean;
 }
 
 /**
@@ -87,7 +78,6 @@ export function tableCommand(ctx: ContainerContext, options: ContainerCommandOpt
 /** "Embed a container" and "Reference a container", for any editor with a context behind it. */
 export function containerCommands(ctx: ContainerContext, options: ContainerCommandOptions = {}): SlashCommand[] {
     const into = options.containerId ?? ctx.containerId;
-    const references = options.references !== false;
     return [
         {
             id: "embed",
@@ -105,30 +95,26 @@ export function containerCommands(ctx: ContainerContext, options: ContainerComma
                 view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
                 const containerId = await ctx.ui.pickContainer({ title: "Embed a container" });
                 if (containerId) {
-                    await insertRef(ctx, into, view, from, from, containerId, "embed", references);
+                    await insertRef(ctx, into, view, from, from, containerId, "embed");
                 }
             },
-            search: (query) => findContainers(ctx, into, query, "embed", references)
+            search: (query) => findContainers(ctx, into, query, "embed")
         },
-        ...(references ? [referenceCommand(ctx, into)] : [])
+        {
+            id: "reference",
+            label: "Reference a container",
+            detail: "type to search",
+            keywords: ["link", "mention", "badge", "@"],
+            async apply(view, from, to) {
+                view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+                const containerId = await ctx.ui.pickContainer({ title: "Reference a container" });
+                if (containerId) {
+                    await insertRef(ctx, into, view, from, from, containerId, "link");
+                }
+            },
+            search: (query) => findContainers(ctx, into, query, "link")
+        }
     ];
-}
-
-function referenceCommand(ctx: ContainerContext, into: string): SlashCommand {
-    return {
-        id: "reference",
-        label: "Reference a container",
-        detail: "type to search",
-        keywords: ["link", "mention", "badge", "@"],
-        async apply(view, from, to) {
-            view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
-            const containerId = await ctx.ui.pickContainer({ title: "Reference a container" });
-            if (containerId) {
-                await insertRef(ctx, into, view, from, from, containerId, "link");
-            }
-        },
-        search: (query) => findContainers(ctx, into, query, "link")
-    };
 }
 
 /**
@@ -142,8 +128,7 @@ async function findContainers(
     ctx: ContainerContext,
     into: string,
     query: string,
-    mode: EmbedMode,
-    references = true
+    mode: EmbedMode
 ): Promise<SlashResult[]> {
     const hits = await ctx.containers.search(query, { limit: 8 });
     return hits
@@ -152,8 +137,7 @@ async function findContainers(
             id: hit.id,
             label: hit.title || "Untitled",
             detail: hit.type,
-            apply: (view: EditorView, from: number, to: number) =>
-                insertRef(ctx, into, view, from, to, hit.id, mode, references)
+            apply: (view: EditorView, from: number, to: number) => insertRef(ctx, into, view, from, to, hit.id, mode)
         }));
 }
 
@@ -174,23 +158,10 @@ async function resolveMode(
     ctx: ContainerContext,
     into: string,
     containerId: string,
-    mode: EmbedMode,
-    references = true
-): Promise<EmbedMode | undefined> {
-    if (mode === "link" && references) {
+    mode: EmbedMode
+): Promise<EmbedMode> {
+    if (mode === "link" || (await ctx.containers.canEmbed(into, containerId))) {
         return mode;
-    }
-    if (await ctx.containers.canEmbed(into, containerId)) {
-        return "embed";
-    }
-    // Where there are no references (ADR 0159) there is nothing smaller to offer, so the answer is
-    // no — said, because a drop that silently does nothing reads as a drop that did not register.
-    if (!references) {
-        ctx.ui.toast("Not embedded", {
-            kind: "info",
-            description: "Embedding this container here would put the page inside itself."
-        });
-        return undefined;
     }
     ctx.ui.toast("Added as a reference instead", {
         kind: "info",
@@ -206,13 +177,9 @@ async function insertRef(
     from: number,
     to: number,
     containerId: string,
-    requested: EmbedMode,
-    references = true
+    requested: EmbedMode
 ): Promise<void> {
-    const mode = await resolveMode(ctx, into, containerId, requested, references);
-    if (!mode) {
-        return;
-    }
+    const mode = await resolveMode(ctx, into, containerId, requested);
     // An embed is a block and goes on a line of its own; a reference is a word and stays in the
     // sentence it was typed into.
     const encoded = encodeEmbed({ containerId, mode });
@@ -240,13 +207,9 @@ async function placeEmbed(
     aimedAt: number,
     containerId: string,
     requested: EmbedMode,
-    insertLine?: number | null,
-    references = true
-): Promise<boolean> {
-    const mode = await resolveMode(ctx, into, containerId, requested, references);
-    if (!mode) {
-        return false;
-    }
+    insertLine?: number | null
+): Promise<void> {
+    const mode = await resolveMode(ctx, into, containerId, requested);
     // A block lands **between** blocks, which is what the rule drawn during the drag promised: at the
     // start of the line it was drawn above, or at the end of the document when it was drawn under the
     // last one. It used to land at the exact character under the pointer and open a `\n` in front of
@@ -277,7 +240,7 @@ async function placeEmbed(
                 selection: { anchor: landing.from + text.length },
                 scrollIntoView: true
             });
-            return true;
+            return;
         }
         // Before a line that has something on it, the embed takes the line and pushes that one down —
         // no trailing newline, because the blank line it leaves is the one it pushed.
@@ -295,7 +258,7 @@ async function placeEmbed(
             selection: { anchor: from + text.length },
             scrollIntoView: true
         });
-        return true;
+        return;
     }
     /*
      * The pointerless path — the slash menu, `appendEmbedToEditor` — and every **reference**, which is
@@ -324,7 +287,6 @@ async function placeEmbed(
         selection: { anchor: at + text.length },
         scrollIntoView: true
     });
-    return true;
 }
 
 /**
@@ -351,16 +313,7 @@ export async function appendEmbedToEditor(
     requested: EmbedMode,
     options: ContainerCommandOptions = {}
 ): Promise<void> {
-    await placeEmbed(
-        ctx,
-        options.containerId ?? ctx.containerId,
-        view,
-        view.state.doc.length,
-        containerId,
-        requested,
-        null,
-        options.references !== false
-    );
+    await placeEmbed(ctx, options.containerId ?? ctx.containerId, view, view.state.doc.length, containerId, requested);
     view.focus();
 }
 
@@ -618,16 +571,7 @@ export async function placeEmbedInEditor(
     options: ContainerCommandOptions = {}
 ): Promise<void> {
     const at = line == null ? view.state.doc.length : insertionPosFor(view.state, line);
-    await placeEmbed(
-        ctx,
-        options.containerId ?? ctx.containerId,
-        view,
-        at,
-        containerId,
-        requested,
-        line,
-        options.references !== false
-    );
+    await placeEmbed(ctx, options.containerId ?? ctx.containerId, view, at, containerId, requested, line);
     view.focus();
 }
 
@@ -658,8 +602,6 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
  */
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
-    /** Shift makes a reference only where there are references (ADR 0159); elsewhere it is ignored. */
-    const references = options.references !== false;
 
     /**
      * Whether this drag is one we would take, and therefore one the pointer should offer.
@@ -676,10 +618,9 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         event.preventDefault();
         // `link`, so the cursor itself changes the moment shift goes down: the browser draws a
         // different badge for each effect, and both are in the sidebar's `effectAllowed`.
-        const referencing = references && event.shiftKey;
-        event.dataTransfer.dropEffect = referencing ? "link" : "copy";
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
         if (view) {
-            showBlockDropLine(view, referencing ? null : insertionLineAt(view, event));
+            showBlockDropLine(view, event.shiftKey ? null : insertionLineAt(view, event));
         }
         return true;
     };
@@ -700,12 +641,11 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         // `dropPointAt` rather than the precise `posAtCoords`, which answers `null` for a point on a
         // line with no text under it and sent a shift-held reference to wherever the *cursor* was.
         const at = dropPointAt(view, event);
-        const referencing = references && event.shiftKey;
-        const requested: EmbedMode = referencing ? "link" : "embed";
+        const requested: EmbedMode = event.shiftKey ? "link" : "embed";
         // The line the rule was drawn on, read before it is taken away: the drop lands where the drag
         // said it would, and not one line off because the pointer moved between the last `dragover`
         // and the release.
-        const insertLine = referencing ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
+        const insertLine = event.shiftKey ? null : (blockDropLineOf(view) ?? insertionLineAt(view, event));
         showBlockDropLine(view, null);
 
         // **Inserted first, and only then announced.** The source is told to let go of the block by
@@ -718,12 +658,8 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         // Measured on 2026-08-27 as `e2e/documents.spec.ts` → "drops a card from the page into a cell
         // of the table below it": the cell stayed empty and the page lost the card. Nothing announces
         // until the block is somewhere.
-        // Only a block that went somewhere is let go of: a refused embed must not take the block
-        // out of the page it was dragged from.
-        void placeEmbed(ctx, into, view, at, containerId, requested, insertLine, references).then((placed) => {
-            if (placed) {
-                announceBlockTaken(drag, view.contentDOM);
-            }
+        void placeEmbed(ctx, into, view, at, containerId, requested, insertLine).then(() => {
+            announceBlockTaken(drag, view.contentDOM);
         });
         return true;
     };
@@ -1032,9 +968,6 @@ export async function appendEmbed(
     requested: EmbedMode
 ): Promise<void> {
     const mode = await resolveMode(ctx, into, containerId, requested);
-    if (!mode) {
-        return;
-    }
     const content = handle.doc.getText(CONTENT);
     const current = content.toString();
     // An embed is a block and needs a line of its own; a reference is a word and can follow a

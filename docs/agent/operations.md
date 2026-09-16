@@ -174,9 +174,9 @@ or nothing: one that does not match refuses the whole call, naming which and why
 whitespace changed, text taken from `read_container`). The change is spliced into the document where
 the text was, so everything else on the page — carets, sections, embeds — keeps its identity; the answer
 quotes the changed lines as they now read. It is `edit_container` for a part of a document, and like it
-**never escalates**. Into a `document` it will not write a reference (`{mode=link}`): a document has none
-since ADR 0159, and `create_container` / `edit_container` turn one into a markdown link
-`[title](/c/<id>)` for the same reason.
+**never escalates**. A reference (`{mode=link}`) is an ordinary thing to write into a page and is
+written through unchanged — for one day it was refused and rewritten as a markdown link (ADR 0159,
+reversed by ADR 0176).
 
 **`remember`** — keeps one short line about the person or how they work, for later conversations
 (ADR 0050). It is appended to an ordinary **document** called `Memory` in their own root, made the
@@ -331,7 +331,7 @@ The one layout the platform reads and writes itself (`document@1`, ADR 0001).
 
 - **Text:** the plain-text projection — no markup, no link targets, no embeds. `read_document` is the
   markdown source.
-- **Assistant may create:** yes, with content. A reference written into it becomes a link.
+- **Assistant may create:** yes, with content, embeds and references included.
 
 | Operation                    | Class | What it does                                                                                                                       |
 | ---------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------- |

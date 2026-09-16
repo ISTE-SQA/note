@@ -1,5 +1,5 @@
 import { documentSections, findEmbeds, flattenSections } from "@note/editor-model";
-import { lineAt, planEdits, type TextEdit } from "../../containers/text-edits.js";
+import { lineAt, type TextEdit } from "../../containers/text-edits.js";
 import { asNumber, maxTextChars, named, requireId } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
@@ -227,16 +227,6 @@ export function documentOperations(deps: OperationDeps): Operation[] {
                 const containerId = requireId(args.containerId);
                 const edits = readEdits(args.edits);
                 const container = await markdownContainer(ctx, containerId, "edit");
-                // A reference is not something a document has any more (ADR 0159). Checked on the
-                // planned result rather than on each `replace`, because `{mode=embed}` → `{mode=link}`
-                // makes one without either string being an embed.
-                if (container.type === "document") {
-                    const source = await deps.content.source(containerId);
-                    const plan = planEdits(source, edits);
-                    if (plan.ok && references(plan.result) > references(source)) {
-                        throw new Error(referenceRefusal);
-                    }
-                }
                 const { result, changed } = await deps.content.edit(containerId, edits);
 
                 // What the changed lines say now, numbered as read_document numbers them, so the model
@@ -270,47 +260,6 @@ export function documentOperations(deps: OperationDeps): Operation[] {
             }
         }
     ];
-}
-
-const referenceRefusal =
-    "A document has no reference chips, so `{mode=link}` cannot be written into one. Link to a container " +
-    "with [its title](/c/<container-id>), or embed it whole with !embed[<container-id>] on a line of its own.";
-
-function references(markdown: string): number {
-    return findEmbeds(markdown).filter((embed) => embed.ref.mode === "link").length;
-}
-
-/**
- * Markdown on its way into a **document**, with every reference turned into a link (ADR 0159).
- *
- * A document no longer offers `{mode=link}` — the badge did not work there, and the editor stopped
- * making one — so the agent must not write one either. The prompt says so; this is what makes it
- * true, for `create_container` and `edit_container`, which take a whole body and cannot sensibly be
- * refused over one badge in it. A link to `/c/<id>` is what a person gets by pasting one, and it opens
- * the same container. Only `document`: a draft's reference becomes the container's title when it is
- * sent (`outbound.ts`), and a chat answer is where a chip still is one.
- */
-export async function withoutReferences(
-    deps: OperationDeps,
-    ctx: OperationContext,
-    type: string,
-    markdown: string
-): Promise<string> {
-    if (type !== "document") {
-        return markdown;
-    }
-    const found = findEmbeds(markdown).filter((embed) => embed.ref.mode === "link");
-    let result = markdown;
-    // From the end, so the positions of the ones still to do are not moved by the ones done.
-    for (const embed of found.reverse()) {
-        const title = await deps.containers
-            .get(ctx.userId, embed.ref.containerId)
-            .then((target) => target.title || "Untitled")
-            .catch(() => "a container");
-        const label = title.replace(/[[\]\\]/g, (character) => `\\${character}`);
-        result = `${result.slice(0, embed.from)}[${label}](/c/${embed.ref.containerId})${result.slice(embed.to)}`;
-    }
-    return result;
 }
 
 /** The model's edit list, checked: a malformed entry is a sentence, not a crash. */

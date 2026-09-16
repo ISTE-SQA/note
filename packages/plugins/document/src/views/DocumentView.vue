@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { blockSource, containerDrop, embedCommands, tableImport } from "../lib/embeds";
-import { referenceAsLink } from "../lib/references";
 import { registerEditor } from "../lib/editors";
 import { MarkdownView, NoteEditor, OutlineFrame, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
@@ -79,13 +78,15 @@ const box = paned ? "h-full" : "h-auto px-4 py-3";
 const hostClass = paned ? "note-outer-scroll" : "note-outer-scroll note-in-flow";
 
 /**
- * The shell mounts embedded containers; this plugin only says where they go — except a reference,
- * which a page draws as a plain link now (`lib/references.ts`, ADR 0159).
+ * The shell mounts embedded containers; this plugin only says where they go.
+ *
+ * A `reference` included, which for one day it drew itself as a plain link (ADR 0159, reversed by
+ * ADR 0176). The badge is the shell's to draw — its icon from the type registry, its title from the
+ * container row, its click from the one door — and a page drawing its own was a second kind of
+ * reference in a product that has one.
  */
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
-    options?.mode === "reference"
-        ? referenceAsLink(props.ctx, containerId, element)
-        : props.ctx.ui.embed(containerId, element, options);
+    props.ctx.ui.embed(containerId, element, options);
 
 watchEffect(async () => {
     try {

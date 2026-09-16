@@ -744,7 +744,10 @@ describe("the tools", () => {
         expect(await stored()).toContain("See below.");
     });
 
-    it("writes a link rather than a reference into a document, and will not edit one in", async () => {
+    // A reference is an ordinary thing to write into a page, and for one day it was not: ADR 0159 had
+    // `create_container` rewrite one as a markdown link and `edit_document` refuse to introduce one.
+    // ADR 0176 puts the badge back in the editor, so the agent may write what a person can drop.
+    it("writes a reference into a document as it was given, and edits one in", async () => {
         const root = await containers.ensureUserRoot(owner.id);
         const target = await containers.create(owner.id, {
             type: "document",
@@ -757,20 +760,21 @@ describe("the tools", () => {
         const made = await registry.get("create_container")!.run(asUser(owner.id), {
             parentId: root.id,
             type: "document",
-            title: "Links, not chips",
+            title: "Chips, not links",
             fields: { content: `See !embed[${target.id}]{mode=link} first.` }
         });
         const pageId = (made.value as { containerId: string }).containerId;
         const stored = async (): Promise<string> =>
             (await toolDeps().crdt.document(pageId, "content")).getText("content").toString();
-        expect(await stored()).toBe(`See [Gear \\[2026\\]](/c/${target.id}) first.`);
+        expect(await stored()).toBe(`See !embed[${target.id}]{mode=link} first.`);
 
-        await expect(
-            registry.get("edit_document")!.run(asUser(owner.id), {
-                containerId: pageId,
-                edits: [{ find: `[Gear \\[2026\\]](/c/${target.id})`, replace: `!embed[${target.id}]{mode=link}` }]
-            })
-        ).rejects.toThrow(/no reference chips/);
+        // And the other direction, which is the edit ADR 0159 refused: an embed turned into a badge
+        // without either string being an embed on its own.
+        await registry.get("edit_document")!.run(asUser(owner.id), {
+            containerId: pageId,
+            edits: [{ find: "{mode=link}", replace: "{mode=embed}" }]
+        });
+        expect(await stored()).toBe(`See !embed[${target.id}]{mode=embed} first.`);
     });
 
     it("refuses to edit a document the user may only read", async () => {

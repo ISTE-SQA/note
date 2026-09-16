@@ -1,7 +1,6 @@
 import type { Risk } from "@note/protocol";
 import type { ContainerTypeDescriptor } from "../../containers/registry.js";
 import { describeFields, describesCreation, filterAgentFields } from "./fields.js";
-import { withoutReferences } from "./documents.js";
 import { asNumber, asRecord, named, requireId, subtreeSize } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
@@ -116,7 +115,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                 ctx.own.add(created.id);
 
                 if (fields.content) {
-                    await writeMarkdown(deps, ctx, created.id, created.type, fields.content, "replace");
+                    await writeMarkdown(deps, created.id, created.type, fields.content, "replace");
                 }
                 /*
                  * `title` is never actually ignored, so it is never reported as ignored.
@@ -196,11 +195,11 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                     changed.push(...Object.keys(fields.config));
                 }
                 if (fields.content !== undefined) {
-                    await writeMarkdown(deps, ctx, containerId, container.type, fields.content, "replace");
+                    await writeMarkdown(deps, containerId, container.type, fields.content, "replace");
                     changed.push("content");
                 }
                 if (fields.append !== undefined) {
-                    await writeMarkdown(deps, ctx, containerId, container.type, fields.append, "append");
+                    await writeMarkdown(deps, containerId, container.type, fields.append, "append");
                     changed.push("append");
                 }
                 if (changed.length === 0) {
@@ -594,7 +593,6 @@ async function title(deps: OperationDeps, containerId: string): Promise<string> 
  */
 async function writeMarkdown(
     deps: OperationDeps,
-    ctx: OperationContext,
     containerId: string,
     type: string,
     content: string,
@@ -603,7 +601,7 @@ async function writeMarkdown(
     if (!(await deps.content.writable(type))) {
         throw new Error(`A ${type} container's content is not markdown; the assistant cannot write it directly.`);
     }
-    return deps.content.apply(containerId, await withoutReferences(deps, ctx, type, content), mode);
+    return deps.content.apply(containerId, content, mode);
 }
 
 /** Exported for the tests, which assert the escalation table rather than re-deriving it. */

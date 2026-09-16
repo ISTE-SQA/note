@@ -51,6 +51,14 @@ const props = defineProps<{
      * decision somebody already made about this mail (`main.ts`, `loadImages`).
      */
     attachments: Container[];
+    /**
+     * Draw this one mail on paper, whatever the reader's theme is — the toggle in the message header
+     * (`MailEntry.vue`). Adapting is a guess about somebody else's design, and sometimes the guess is
+     * wrong: a colour chart, a mail that is mostly one photograph, a design somebody needs to see as
+     * it was sent. Then the honest answer is not "the original colours on a dark page", which is a
+     * third thing nobody designed, but the mail exactly as it left: light.
+     */
+    light?: boolean;
 }>();
 
 const frame = ref<HTMLIFrameElement>();
@@ -64,7 +72,12 @@ const shown = ref("");
 /** The measured height of the document in the frame, in pixels. Zero until it has been measured once. */
 const contentHeight = ref(0);
 
-const dark = computed(() => props.ctx.platform.theme.value === "dark");
+/**
+ * Whether this mail is being drawn for a dark reader — which is the theme, unless this message has
+ * been put on paper. Everything downstream reads this rather than the theme: the frame's ground, its
+ * `color-scheme`, and whether the sender's colours are adapted at all.
+ */
+const dark = computed(() => props.ctx.platform.theme.value === "dark" && !props.light);
 
 /**
  * Whether the sender styled this mail for a dark page themselves (`lib/dark.ts`). Such a mail is drawn
@@ -73,31 +86,12 @@ const dark = computed(() => props.ctx.platform.theme.value === "dark");
  */
 const selfStyled = computed(() => declaresDarkSupport(props.source));
 
-/**
- * "Show the original colours" — per message, for as long as it is on screen.
- *
- * Adapting is a guess about somebody else's design, and sometimes the guess is wrong: a colour chart,
- * a mail that is mostly one photograph. So the original is one click away, as in Outlook.
- */
-const originalColours = ref(false);
-
-/** How many colours the last draw adapted. Zero means the control has nothing to offer. */
-const adapted = ref(0);
-
-/** Adapts the frame's document for a dark reader, unless the sender did or the reader asked not to. */
+/** Adapts the frame's document for a dark reader, unless the sender did it or this mail is on paper. */
 function adaptColours(frameDocument: Document): void {
-    adapted.value = 0;
-    if (!dark.value || selfStyled.value || originalColours.value) {
+    if (!dark.value || selfStyled.value) {
         return;
     }
-    adapted.value = adaptDocument(frameDocument);
-}
-
-function toggleOriginalColours(): void {
-    originalColours.value = !originalColours.value;
-    // A fresh document rather than undoing the writes: the originals are the sender's markup, and
-    // redrawing it is the one way back that cannot miss a property.
-    draw();
+    adaptDocument(frameDocument);
 }
 
 /**
@@ -124,6 +118,11 @@ const UNMEASURABLE_HEIGHT = 384;
  * The reader's own colours, read off the shadow root so the frame's floor matches the page around it.
  * A mail that sets its own colours overrides these; one that sets none stops being a white rectangle
  * in a dark window.
+ *
+ * **A mail put on paper takes paper instead**, and not the reader's tokens — a dark reader's
+ * `--foreground` is nearly white, and handing it to a mail that is about to be drawn on white is how
+ * a message switched to light mode comes back unreadable. The accent still comes from the theme: the
+ * find marks belong to the reader's `Ctrl+F` rather than to the sender, in either mode.
  */
 function themeColours(): {
     foreground: string;
@@ -135,15 +134,16 @@ function themeColours(): {
 } {
     const host = props.ctx.root.host;
     const styles = getComputedStyle(host);
-    const value = (token: string, fallback: string): string => styles.getPropertyValue(token).trim() || fallback;
+    const value = (token: string, fallback: string): string =>
+        props.light ? fallback : styles.getPropertyValue(token).trim() || fallback;
     return {
         foreground: value("--foreground", dark.value ? "#e7e7e7" : "#111111"),
         background: value("--background", dark.value ? "#101010" : "#ffffff"),
         border: value("--border", dark.value ? "#454545" : "#d4d4d4"),
         // Only for the find marks, and only the accent: a mail is not styled in the reader's colours,
         // it is styled in the sender's.
-        primary: value("--primary", ""),
-        primaryForeground: value("--primary-foreground", ""),
+        primary: styles.getPropertyValue("--primary").trim(),
+        primaryForeground: styles.getPropertyValue("--primary-foreground").trim(),
         dark: dark.value
     };
 }
@@ -427,7 +427,10 @@ watch(
     () => void resolveStored()
 );
 // The frame is a document of its own and does not inherit the theme; it is redrawn when the shell's
-// changes, rather than left as a light rectangle in a dark window.
+// changes, rather than left as a light rectangle in a dark window — and when the reader puts this one
+// message on paper, which is the same question asked about one mail. A fresh document rather than
+// undoing the writes: what the adaptation overwrote is the sender's own markup, and drawing it again
+// is the one way back that cannot miss a property.
 watch(dark, draw);
 </script>
 
@@ -472,23 +475,9 @@ watch(dark, draw);
                 height: frameHeight,
                 // What a frame's `prefers-color-scheme` answers is the colour scheme of the element that
                 // embeds it, so this is what lets a mail's own dark rules apply.
-                ...(dark && selfStyled && !originalColours ? { colorScheme: 'dark' } : {})
+                ...(dark && selfStyled ? { colorScheme: 'dark' } : {})
             }"
             @load="onFrameLoad"
         ></iframe>
-        <!-- Only when there is something to switch: a dark reader, and colours that were adapted. -->
-        <div v-if="dark && (adapted > 0 || originalColours)" class="flex justify-end">
-            <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                class="h-7 text-[0.8125rem] text-muted-foreground"
-                :aria-pressed="originalColours"
-                data-testid="mail-original-colours"
-                @click="toggleOriginalColours"
-            >
-                {{ originalColours ? "Adapt colours to the dark theme" : "Show original colours" }}
-            </Button>
-        </div>
     </div>
 </template>

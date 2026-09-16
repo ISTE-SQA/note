@@ -2,7 +2,43 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — and the sign-in wait is gone too (ADR 0175).**
+**2026-09-16 (latest) — mail: sending, sideways scrolling, and a dark theme worth reading.**
+
+- **Sending works when the account has the TLS box the wrong way round.** "SMTP over TLS" beside a
+  port of 587 asked for a handshake against a server waiting to say `220 … ESMTP`, and every send died
+  on OpenSSL's `wrong version number`. `transmit` (`service/imap.ts`) tries the configured shape and,
+  **only on a `command: "CONN"` failure** — nothing offered, nothing that could be delivered twice —
+  retries with the other one, remembers what worked, and logs which way round the account has it. The
+  corrected path sets `requireTLS`, so the fallback can never hand the password to a server with no
+  `STARTTLS`; the account's own choice is left as it was, because GreenMail's plain port offers none.
+  The setting is renamed **"Implicit TLS (port 465)"** and `readSettings` defaults it from the port.
+  Verified against GreenMail: all four combinations deliver, both misconfigurations self-correct. The
+  reverse mistake (465 with the box off) costs 30s on the first send — nodemailer's greeting timeout.
+- **A mail wider than the pane no longer scrolls down as well as sideways.** The frame was sized to the
+  body's height, and the horizontal scrollbar stands _inside_ the frame's viewport, so it was ten
+  pixels short of its own contents and the browser added a vertical bar. `measure()` adds the gutter
+  back (`innerHeight − documentElement.clientHeight`, zero where scrollbars are overlays).
+- **The dark theme lost the message.** `adaptDocument` walked `body.querySelectorAll("*")` — everything
+  _inside_ the body and not the body — so a generated mail whose stylesheet says
+  `body { background: #FFFFFF; color: #000000 }` kept a white page while every element on it had its
+  text flipped to white. White on white, with only a link and a green "ja" still visible; reproduced
+  from the C@MPUS send protocol the user sent. The page is in the walk now.
+- **And the black it used was wrong.** A straight flip sent the sender's paper to `L = 0`, a hole cut
+  in the window. Light tones now slide onto a surface of about `#242424` — Outlook's is `#262626` —
+  keeping the _differences_ between them, so a zebra-striped table still has stripes. Borders are
+  moved whatever they started as, into a band above the backgrounds', because a black table rule is as
+  invisible on a dark page as a white one is loud. Checked against **Dark Reader's**
+  `modify-colors.ts` afterwards: same structure, and its border rule is this one arrived at twice.
+  Thunderbird's answer is to strip the colours altogether (Mozilla bug 1993913 is somebody asking why
+  their sender's coloured text came out white), which is why it is not this.
+- **A light/dark switch per message**, in the mail's header rather than under its body. It draws that
+  one mail on paper — the sender's colours on white, which is Apple Mail's answer — for a colour
+  chart, a photograph, or a design that has to be seen as it was sent. Replaces "Show original
+  colours", which showed the sender's colours on a dark ground: a third thing nobody designed.
+- Checked in a browser on the reported mail, a banner newsletter and a plain one, in both modes and
+  through the switch. **Not run:** `test:e2e` (no dev stack up in this session).
+
+**2026-09-16 — and the sign-in wait is gone too (ADR 0175).**
 
 The last blocking round trip. The shell asks its first `POST /api/auth/refresh` **copy-first**; the
 local origin answers with the session it remembers (the offline answer, offline header and all, token

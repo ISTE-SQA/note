@@ -12,17 +12,31 @@
  * ## What mail clients do about it
  *
  * - **Honour the sender's own dark mode.** A mail that says `color-scheme: light dark` or carries
- *   `@media (prefers-color-scheme: dark)` has styled itself for both, and is left alone.
+ *   `@media (prefers-color-scheme: dark)` has styled itself for both, and is left alone. Every client
+ *   below does this first, and so does this file.
+ * - **Strip the colours** (Thunderbird): drop what the sender declared and paint white on black, per
+ *   element. Never unreadable, and it loses the message — Mozilla bug 1993913 is somebody asking why
+ *   the text their sender coloured came out white like everything else.
  * - **Put it on paper** (Apple Mail, for a mail with its own colours): a light page inside the dark
- *   window. Always readable, never what the reader chose.
+ *   window. Always readable, never what the reader chose. That is what this plugin's per-message
+ *   switch does (`MailEntry.vue`), which is the right shape for an escape hatch and the wrong one for
+ *   a default.
  * - **Invert every colour** (the Gmail apps): readable, but it turns brand colours and photographs
  *   of text into their negatives.
- * - **Adapt the lightness and keep the hue** (Outlook): a light background becomes a dark one of
- *   the same tint, dark text becomes light text, and anything already dark enough stays as it is.
- *   A per-message control shows the original.
+ * - **Adapt the lightness and keep the hue** (Outlook; Dark Reader, whose implementation is the one
+ *   worth reading): a light background becomes a dark one of the same tint, dark text becomes light
+ *   text, and anything already dark enough stays as it is. A per-message control shows the original.
  *
  * This file is the last of those, because it is the only one that looks like the reader's theme and
  * still like the sender's mail. Images are never touched.
+ *
+ * It lands close to Dark Reader's `modify-colors.ts` without having been copied from it, which is
+ * reassuring rather than surprising — there are not many ways to do this well. Where it differs:
+ * Dark Reader works in HSL and this works in OKLab (see below); its background ceiling is HSL `0.4`
+ * and this one is OKLab `0.4`, which is darker; and its text floor is low enough (HSL `0.55`) that a
+ * mid-grey on a mid-light card can come out under 4.5:1, where the floor here is set so that the
+ * worst pair this can produce still passes. Its border rule and the one here are the same idea
+ * arrived at twice, and the comment on it below says why.
  *
  * ## How
  *
@@ -102,22 +116,49 @@ function fromOklab(L: number, a: number, b: number, alpha: number): Rgba {
 export type ColourRole = "text" | "background" | "border";
 
 /**
- * The darkest a text colour may be and the lightest a background may be, in OKLab lightness.
+ * The darkest a text colour may be, in OKLab lightness.
  *
- * Chosen so that the worst pair this can produce — the lightest allowed background under the darkest
- * allowed text — still reads: 0.70 on 0.32 is roughly 4.5:1, the WCAG body-text threshold.
+ * Paired with the background ceiling below so that the worst pair this can produce — the darkest
+ * allowed text on the lightest allowed background — still reads at about 4.9:1, past the WCAG
+ * body-text threshold of 4.5.
  */
-const TEXT_FLOOR = 0.7;
-const BACKGROUND_CEILING = 0.32;
+const TEXT_FLOOR = 0.8;
+
+/**
+ * Where a background and a border land, in OKLab lightness.
+ *
+ * **`floor` is not zero, and that is the whole point.** A straight flip sends the sender's white page
+ * to `L = 0` — a pure black rectangle, which is what this produced and what looked so much worse than
+ * Outlook beside it. Nobody's dark theme is black: Outlook's message surface is about `#262626`, which
+ * is `L ≈ 0.27`. So the light end of the scale is *slid down* onto a surface of that kind rather than
+ * being squashed against the bottom.
+ *
+ * The slide is `floor + (1 − L)`, which keeps the **differences** between light tones at full size
+ * instead of compressing them: white and the `#F1F1F1` of a zebra-striped table are 0.055 apart before
+ * and 0.055 apart after, so the stripes are still stripes. Only once a colour is dark enough to reach
+ * the ceiling does the scale flatten, which costs nothing — those are mid tones, and a mail has few.
+ *
+ * Borders sit in a band of their own, above the background band, and — unlike a background — a border
+ * is moved *whatever* it started as. A border's whole job is to divide, and on a dark page both ends
+ * of the scale fail at it: the black rule a plain HTML mail draws its tables with disappears into the
+ * surface, and a white one is a glare. Landing every border between 0.36 and 0.56 keeps a hairline a
+ * hairline against any background this produces. Dark Reader reaches the same conclusion and states it
+ * plainly — `scale(l, 0, 1, 0.5, 0.2)`, a mid-tone whatever came in, "unlike backgrounds and text,
+ * which preserve relative contrast".
+ */
+const BACKGROUND = { floor: 0.26, ceiling: 0.4, damp: 0.75 };
+const BORDER = { floor: 0.36, ceiling: 0.56, damp: 0.85 };
 
 /**
  * The colour a dark reader should see in place of `colour`, or `undefined` when it is fine as it is.
  *
  * - **Text** darker than the floor is flipped (`1 − L`) and lifted to at least the floor; text that
  *   is already light stays — a white headline on a blue banner is correct in both themes.
- * - **Backgrounds** lighter than the ceiling are flipped and held under it; a dark one stays. Colour
- *   is kept but damped a little, because a saturated tint that was pleasant at L=0.95 is garish at 0.2.
- * - **Borders** follow backgrounds, but gentler, so a hairline stays a hairline rather than vanishing.
+ * - **Backgrounds** lighter than the ceiling slide down onto the band described above; one that is
+ *   already dark stays, because it was already right for a dark page. Colour is kept but damped a
+ *   little, because a saturated tint that was pleasant at L=0.95 is garish at 0.3.
+ * - **Borders** are moved either way, into a band above the backgrounds': a divider is the one thing
+ *   that has to be seen against whatever is on both sides of it.
  * - A fully transparent colour is never touched: it paints nothing, and giving it a value would paint.
  */
 export function adaptColour(colour: Rgba, role: ColourRole): Rgba | undefined {
@@ -131,12 +172,11 @@ export function adaptColour(colour: Rgba, role: ColourRole): Rgba | undefined {
         }
         return fromOklab(Math.max(TEXT_FLOOR, 1 - L), a, b, colour.a);
     }
-    const ceiling = role === "border" ? 0.45 : BACKGROUND_CEILING;
-    if (L <= ceiling) {
+    const { floor, ceiling, damp } = role === "border" ? BORDER : BACKGROUND;
+    if (role === "background" && L <= ceiling) {
         return undefined;
     }
-    const damp = role === "background" ? 0.75 : 0.85;
-    return fromOklab(Math.min(ceiling, 1 - L + 0.08), a * damp, b * damp, colour.a);
+    return fromOklab(Math.min(ceiling, floor + (1 - L)), a * damp, b * damp, colour.a);
 }
 
 export function formatColour({ r, g, b, a }: Rgba): string {
@@ -169,6 +209,14 @@ export function declaresDarkSupport(html: string): boolean {
 /**
  * Adapts every element of a rendered mail in place. Returns how many colours it changed.
  *
+ * **The page itself is in the walk, and used not to be.** This read `body.querySelectorAll("*")`,
+ * which is everything *inside* the body and not the body — so a mail whose stylesheet says
+ * `body { background: #FFFFFF; color: #000000 }`, which is how a generated mail states its
+ * assumptions, kept a white page while every element on it had its text flipped to white. The result
+ * was white on white: a mail that looked like it had lost its contents, with only the coloured
+ * fragments (a link, a green "ja") still visible. `documentElement` is here for the same reason one
+ * step up, and costs nothing when it paints nothing.
+ *
  * Computed values are all read **before** any is written: a write invalidates style, and reading
  * after one forces a recalculation per element — a newsletter of two thousand cells went from one
  * layout to two thousand of them.
@@ -179,7 +227,8 @@ export function adaptDocument(document: Document): number {
         return 0;
     }
     const writes: [HTMLElement, string, string][] = [];
-    for (const element of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+    const page = [document.documentElement, document.body].filter((element) => element !== null);
+    for (const element of [...page, ...Array.from(document.body.querySelectorAll<HTMLElement>("*"))]) {
         if (UNTOUCHED.has(element.tagName.toUpperCase()) || !("style" in element)) {
             continue;
         }

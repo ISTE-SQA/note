@@ -38,8 +38,30 @@ describe("reading a computed colour", () => {
 describe("adapting a colour for a dark reader", () => {
     it("turns a white background dark and dark text light", () => {
         expect(luminance(adapt("rgb(255, 255, 255)", "background")!)).toBeLessThan(0.1);
-        // OKLab lightness 0.7, the text floor, is a relative luminance of about a third.
+        // OKLab lightness 0.8, the text floor, is a relative luminance of about a half.
         expect(luminance(adapt("rgb(51, 51, 51)", "text")!)).toBeGreaterThan(0.3);
+    });
+
+    it("puts a white page on a surface rather than in a hole", () => {
+        // The complaint this answers: a straight flip sends white to black, which reads as a rectangle
+        // cut out of the window. A dark theme's paper is a dark grey — Outlook's is about #262626.
+        const paper = parseComputedColour(adapt("rgb(255, 255, 255)", "background")!)!;
+        expect(paper.r).toBeGreaterThan(24);
+        expect(paper.r).toBeLessThan(56);
+    });
+
+    it("keeps light tones apart, so a zebra-striped table still has stripes", () => {
+        // #FFFFFF and #F1F1F1 are one step apart in a generated mail's table. Compressing the light
+        // end into a narrow band would land them on the same grey and flatten the table.
+        const white = parseComputedColour(adapt("rgb(255, 255, 255)", "background")!)!;
+        const offWhite = parseComputedColour(adapt("rgb(241, 241, 241)", "background")!)!;
+        expect(offWhite.r - white.r).toBeGreaterThanOrEqual(8);
+    });
+
+    it("keeps a border visible against the surface it divides", () => {
+        // A plain HTML mail rules its table in black on white; both have to survive the flip.
+        const rule = luminance(adapt("rgb(0, 0, 0)", "border")!);
+        expect(rule).toBeGreaterThan(luminance(adapt("rgb(255, 255, 255)", "background")!));
     });
 
     it("leaves what is already right on a dark page alone", () => {

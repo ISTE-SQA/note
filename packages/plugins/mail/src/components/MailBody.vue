@@ -36,7 +36,23 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTem
  * plugin already knows how to preview a PDF and how to refuse to show something nobody has marked
  * safe, and mail is not the place to have a second opinion about either.
  */
-const props = defineProps<{ ctx: ContainerContext; container: Container; info: MessageInfo }>();
+const props = defineProps<{
+    ctx: ContainerContext;
+    container: Container;
+    info: MessageInfo;
+    /** Draw the sender's document on paper rather than adapted to a dark reader (`MailHtmlView.vue`). */
+    light?: boolean;
+}>();
+
+/**
+ * Whether this mail is being drawn as the sender's own HTML, which is the only thing the light/dark
+ * toggle in the header has anything to say about.
+ *
+ * Announced rather than asked for, because the header is drawn before this component knows: which of
+ * the two renderings a message gets depends on a `htmlBlobId` in its config and on the bytes arriving.
+ * A mail rendered from markdown is drawn in the reader's own colours and has nothing to put on paper.
+ */
+const emit = defineEmits<{ "sender-document": [boolean] }>();
 
 /**
  * The sender's own document, when this mail has one, so `Ctrl+F` can look inside it.
@@ -52,6 +68,8 @@ const children = shallowRef<Container[]>([]);
 const loading = ref(true);
 const html = ref("");
 const htmlFailure = ref("");
+
+watch(html, (markup) => emit("sender-document", markup.length > 0), { immediate: true });
 
 const htmlBlobId = computed(() => text(props.container, "htmlBlobId"));
 
@@ -298,6 +316,7 @@ watch(
             :source="html"
             :container-id="container.id"
             :attachments="children"
+            :light="light"
         />
         <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground select-none">
             Loading…

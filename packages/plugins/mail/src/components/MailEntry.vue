@@ -6,7 +6,7 @@ import { registerBody } from "../lib/finder";
 import { startMailDrag } from "../lib/drag";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { onBeforeUnmount, useTemplateRef } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef } from "vue";
 
 /**
  * **One mail on the page** — the whole of how a message looks, wherever it is read.
@@ -47,6 +47,33 @@ function onHeaderClick(): void {
     if (props.collapsible) {
         emit("toggle");
     }
+}
+
+/**
+ * **This mail, on paper** — the light/dark switch in the header (`lib/dark.ts`, `MailHtmlView.vue`).
+ *
+ * A dark reader is shown a mail with the sender's lightness flipped, which is a guess about somebody
+ * else's design and is sometimes wrong: a colour chart, a mail that is mostly one photograph, a design
+ * that has to be seen as it was sent. The escape is per message and it lasts as long as the message is
+ * on screen — a mail is read once, and a mailbox-wide preference is a settings page for a decision
+ * nobody wants to make in advance.
+ *
+ * It sits in the header rather than under the body, where it used to, because that is where controls
+ * *about* a message belong and because the bottom of a long mail is a place nobody is when they decide
+ * they cannot read it.
+ */
+const onPaper = ref(false);
+
+/** Whether this mail is drawn as the sender's own document, which is the only kind there is a switch for. */
+const senderDocument = ref(false);
+
+const readerIsDark = computed(() => props.ctx.platform.theme.value === "dark");
+
+/** Nothing to offer a light reader: the mail is already on paper, and the switch would be a no-op. */
+const canSwitch = computed(() => props.open && senderDocument.value && readerIsDark.value);
+
+function toggleOnPaper(): void {
+    onPaper.value = !onPaper.value;
 }
 
 /**
@@ -139,12 +166,73 @@ onBeforeUnmount(
                 <p v-else-if="!open" class="m-0 truncate text-[0.8125rem] text-muted-foreground">{{ info.preview }}</p>
             </div>
 
-            <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground" :data-tip="info.date">{{
-                whenLabel(info.date)
-            }}</span>
+            <div class="flex items-center gap-1">
+                <!--
+                    Stops the click and the keys: this button is inside the header, and the header is
+                    what opens and closes the message. Without it, switching a mail to paper in a
+                    conversation would also collapse the mail you switched.
+                -->
+                <button
+                    v-if="canSwitch"
+                    type="button"
+                    class="grid size-6 shrink-0 cursor-pointer place-items-center rounded-[calc(var(--radius)-4px)] text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                    :aria-pressed="onPaper"
+                    :aria-label="onPaper ? 'Adapt this mail to the dark theme' : 'Show this mail in light mode'"
+                    :data-tip="onPaper ? 'Adapt to the dark theme' : 'Show in light mode'"
+                    data-testid="mail-light-mode"
+                    @click.stop="toggleOnPaper"
+                    @keydown.enter.stop="toggleOnPaper"
+                    @keydown.space.stop.prevent="toggleOnPaper"
+                >
+                    <!-- The icon is what you get, not what you have: a sun switches the mail to light. -->
+                    <svg
+                        v-if="!onPaper"
+                        viewBox="0 0 24 24"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <circle cx="12" cy="12" r="4" />
+                        <path
+                            d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+                        />
+                    </svg>
+                    <svg
+                        v-else
+                        viewBox="0 0 24 24"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                    </svg>
+                </button>
+
+                <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground" :data-tip="info.date">{{
+                    whenLabel(info.date)
+                }}</span>
+            </div>
         </div>
 
-        <MailBody v-if="open" ref="bodyEl" :ctx="ctx" :container="container" :info="info" />
+        <MailBody
+            v-if="open"
+            ref="bodyEl"
+            :ctx="ctx"
+            :container="container"
+            :info="info"
+            :light="onPaper"
+            @sender-document="senderDocument = $event"
+        />
 
         <!-- What can be done about this mail — Reply, Reply all, Forward — passed in by whoever is
              drawing the conversation, because what those buttons make is a draft filed somewhere and

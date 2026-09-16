@@ -75,6 +75,25 @@ describe("the reachability probe", () => {
         expect(reconnectNow).toHaveBeenCalled();
     });
 
+    /**
+     * **Unauthenticated, which this always claimed to be and was not.**
+     *
+     * `ApiClient` puts the access token on everything, and the token a window holds offline is the
+     * placeholder the desktop app signed it in with — which the app answers out of the copy instead
+     * of forwarding, because an invented credential must never leave that machine (ADR 0175). So the
+     * one request whose whole job is to reach the server was the one guaranteed not to, and an app
+     * that started offline stayed offline with the server up. `/api/health` needs no credential in
+     * the first place: the platform answers it before it looks at one.
+     */
+    it("asks without a credential, so the app has no reason to answer it itself", async () => {
+        socketState.value = "closed";
+        const stop = watchReachability();
+        await vi.advanceTimersByTimeAsync(20_000);
+        stop();
+
+        expect(request.mock.calls[0]?.[1]).toMatchObject({ skipAuth: true });
+    });
+
     it("keeps asking in the desktop app even with an open socket", async () => {
         // Its socket ends in the main process and stays open through anything the network does, so
         // there the header on this request is the only thing that knows (ADR 0042).

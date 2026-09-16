@@ -722,7 +722,19 @@ export class LocalOrigin {
          * copy, or with the 503 that says which of those two things went wrong. That *is* offline, and
          * it lasts exactly as long as the real refresh takes.
          */
-        if (isOfflineToken(bearerOf(request))) {
+        /*
+         * **Except the probe, which is the way out of this.**
+         *
+         * `/api/health` needs no credential — the platform answers it before it looks at one — and it
+         * is the only request a settled window makes. Answering it here means an app that started
+         * with no server can never find out that there is one: the window holds a placeholder, so
+         * every request is answered from the copy, so nothing ever reaches the network, so the
+         * placeholder is never traded and the app never dials. Offline for ever, with the server up,
+         * and a rail dot that says so. Forwarding this one costs nothing that the rule above is
+         * protecting against: a public route cannot answer 401, so there is no refusal to mistake for
+         * a dead session.
+         */
+        if (url.pathname !== probePath && isOfflineToken(bearerOf(request))) {
             await this.answerWithoutServer(request, url, response, path, store);
             return;
         }

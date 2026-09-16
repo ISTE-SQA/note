@@ -2,7 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — a mirrored thing keeps its own dates (ADR 0184).**
+**2026-09-16 (latest) — an app that started offline could never come back, and only `test:offline`
+could see it.**
+
+Found by running `npm run test:offline` after merging the dates work, which is the suite nothing in
+`check` runs. `comes online after starting with no server` failed on the branch and on `main` alike —
+the cause was a change from 04:09 this morning, five commits before the merge, and the suite had not
+been run since.
+
+**The circle.** A window the app signs in itself holds a placeholder token, and since ADR 0175
+anything carrying one is answered out of the copy rather than forwarded — rightly: forwarding an
+invented credential is how a fast launch used to sign somebody out. But `ApiClient` puts the access
+token on every request, including `/api/health`, and that probe is the only request a settled window
+makes. So: no real token, so nothing is forwarded; nothing forwarded, so the server is never found;
+the server never found, so the placeholder is never traded. The app sat answering its own 503 every
+four seconds with the server up the whole time, which is exactly the report ADR 0175 was written
+about.
+
+Both halves are fixed, because the two are installed independently (ADR 0101): the shell now sends
+the probe with `skipAuth`, which is what its own comment always claimed, and the app forwards
+`/api/health` past an offline token, which protects the combination of a new main process serving an
+older cached shell. Two unit tests hold it now — one in `origin.test.ts`, one in `probe.test.ts` —
+because the suite that caught it is outside the gate and rots quietly.
+
+**2026-09-16 — a mirrored thing keeps its own dates (ADR 0184).**
 
 The question that started it: can the agent find chat messages by when they were **sent**? It could
 not, and neither could anybody else. A room imported this afternoon writes nine years of messages

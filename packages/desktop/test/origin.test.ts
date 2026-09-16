@@ -6,6 +6,7 @@ import { createLogger } from "../src/logger.js";
 import type { SetupDefaults } from "../src/setup-page.js";
 import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
+import { offlineTokenPrefix } from "@note/protocol";
 import { ShellSource } from "../src/shell-source.js";
 import { tempDir } from "./harness/tmp.js";
 
@@ -320,6 +321,32 @@ describe("the API proxy", () => {
 
         await withSecret("/api/containers/roots");
         expect(seen.at(-1)?.cookie).toBeUndefined();
+    });
+
+    /**
+     * **The probe goes out even when the window has nothing real to say hello with** (ADR 0175).
+     *
+     * A window the app signed in itself holds a placeholder token, and anything carrying one is
+     * answered from the copy rather than forwarded — forwarding an invented credential is how a fast
+     * launch used to sign somebody out. `/api/health` is the exception, and it has to be: it is the
+     * only request a settled window makes, the platform answers it without looking at a credential,
+     * and it is how the app learns there is a server again. Without the exception the three facts
+     * close into a circle — no real token, so nothing is forwarded; nothing forwarded, so the server
+     * is never found; the server never found, so no real token — and the app sits offline with the
+     * server up, answering its own 503 every four seconds. That is what it did for five minutes in
+     * front of a reporter, and `e2e-offline` is the only other place it shows.
+     */
+    it("forwards the reachability probe past an offline token, and nothing else", async () => {
+        const offline = { authorization: `Bearer ${offlineTokenPrefix}whatever` };
+
+        const probe = await withSecret("/api/health", { headers: offline });
+        expect(probe.status).toBe(200);
+        expect(seen.at(-1)?.url).toBe("/api/health");
+
+        const read = await withSecret("/api/containers/roots", { headers: offline });
+        expect(read.status).toBe(503);
+        // Still the probe: the read never reached the fake server at all.
+        expect(seen.at(-1)?.url).toBe("/api/health");
     });
 
     /**

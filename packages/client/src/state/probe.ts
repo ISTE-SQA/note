@@ -95,7 +95,19 @@ async function ask(): Promise<void> {
     }
     asking = true;
     try {
-        await api.request("/api/health", { signal: AbortSignal.timeout(patienceMs) });
+        /*
+         * **`skipAuth`, because this is the request that has to get out** (ADR 0175).
+         *
+         * The comment above has always said this probe is unauthenticated, and until now it was not:
+         * `ApiClient` puts the access token on everything, and offline that token is the placeholder
+         * the app signed this window in with. The desktop app answers anything carrying one out of
+         * the copy without going near the network — rightly, since forwarding an invented credential
+         * is how a launch used to sign somebody out — and this is the one request that must not be
+         * treated that way. A window with a placeholder cannot learn the server is back; it cannot
+         * trade the placeholder without learning that; and so the app sat there answering its own
+         * 503 every four seconds with the server up the whole time.
+         */
+        await api.request("/api/health", { skipAuth: true, signal: AbortSignal.timeout(patienceMs) });
         // Through, and *not* out of the local copy: this window has just been handed something by the
         // server itself. Nothing else in the shell knows that as certainly, so it is worth spending
         // on the socket as well — `reconnectNow` does nothing when one is open or being opened, which

@@ -50,9 +50,13 @@ services:
     # probed from the host instead, by the harness that needs it (`scripts/integration-targets.mjs`).
 
   # RocketChat insists on a replica set even standalone, because it tails the oplog for realtime.
+  #
+  # **8.0 because RocketChat 8 requires it**, not as a routine bump: 8.x refuses to start against the
+  # 7.0 this used to run. Moving both at once is why the version below is not a one-line change — and
+  # since Mongo does not upgrade across a major version in place either, a `down -v` is the way to it.
   mongo:
     logging: *default-logging
-    image: mongo:7.0
+    image: mongo:8.0
     restart: unless-stopped
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     volumes:
@@ -70,9 +74,13 @@ services:
       retries: 30
       start_period: 20s
 
+  # **8.x, matching what this mirrors in production.** It ran 7.10.15 for months, and the gap cost a
+  # delivered bug: 8.0.0 removed `rooms.upload`, the endpoint every attachment went through, and on
+  # 7.x it still answered — so every test passed while sending an image to the real server failed with
+  # a bare 404. A test target a major version behind the thing it stands in for is not a test target.
   rocketchat:
     logging: *default-logging
-    image: registry.rocket.chat/rocketchat/rocket.chat:7.10.15
+    image: registry.rocket.chat/rocketchat/rocket.chat:8.8.1
     restart: unless-stopped
     depends_on:
       mongo:
@@ -91,6 +99,13 @@ services:
       # second channel a test cannot read.
       OVERWRITE_SETTING_Accounts_TwoFactorAuthentication_Enabled: "false"
       OVERWRITE_SETTING_Accounts_TwoFactorAuthentication_By_Email_Enabled: "false"
+      # **On, because a production server has it on.** It was off here, which made the one behaviour
+      # the plugin has a whole rate-limiting layer for impossible to meet locally: `ratelimit.test.ts`
+      # and `session.test.ts` are stub-only out of necessity, and anything pointed at this container
+      # got an answer no real server would give. Ten calls a minute per endpoint is the stock budget
+      # and is left at it. Note `admin` bypasses the limiter — `seed-chat.mjs` runs as admin and is
+      # unaffected — so meeting it means asking as somebody else.
+      OVERWRITE_SETTING_API_Enable_Rate_Limiter: "true"
     ports:
       - "127.0.0.1:3000:3000"
     # Same as GreenMail: nothing in the image can make an HTTP request, so readiness is the harness's

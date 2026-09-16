@@ -14982,6 +14982,19 @@ been logging `search_document` and `crdt_snapshot` foreign-key violations since 
 deleted between a sweep's scan and its insert — and the upstream half of a search still declines to
 ask when a date filter is set, now only because `searchUpstream` has nowhere to put a range.
 
+**Where it was still our date, found by going looking.** `ContainerList` — the shell's listing, a
+directory's and a wiki category's — drew its date column from `item.updatedAt`, so a folder of
+mirrored things was _ordered_ by the source's dates and _labelled_ with ours. `@note/ui` now imports
+the two helpers rather than the two fields, and `packages/client/test/container-list-dates.test.ts`
+mounts the component and reads `<time datetime>` back, which nothing had done before. Everything else
+that shows a date was checked and was already right: the plugin hit rows read their own `config`, the
+chat and mail views read theirs, and `bodyRow`'s `createdAt` is a cache key for a body we stored, so
+it is ours on purpose.
+
+Still ours by necessity: a **wiki page mirrored before this** has no `source_created_at` until the
+next time its text is stored, because the first revision is a request and a SQL migration cannot make
+one. It is dated by its latest revision until then.
+
 Open: **not run through the e2e suite**, which on this box attaches to whichever stack is already
 running, and that is the main checkout's; and the desktop app's own copy is covered by its unit suites
 only.

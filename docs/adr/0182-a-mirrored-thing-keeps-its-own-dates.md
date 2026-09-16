@@ -81,8 +81,10 @@ change is when it was sent; without that step every message of a nine-year impor
 the top of "most recently changed", which is the failure this whole change exists to remove.
 
 **Nothing a person reads chooses differently.** The search index, every date filter, both listing
-sorts, the quick pick's recency, the agent's three read operations and the hit rows all resolve
-through that rule. `updated_at` keeps the sweep, the cache key and the debugging, and appears in no
+sorts _and the date column that explains them_, the quick pick's recency, the agent's three read
+operations and the hit rows all resolve through that rule. The column was the one that was missed
+first time round: the rows were ordered by the thing's own date and labelled with ours, which is the
+single worst version of this — a number on screen contradicting the order it is there to explain. `updated_at` keeps the sweep, the cache key and the debugging, and appears in no
 answer to a user — the one exception is `container_info`, which names the day something was copied
 here _as well_, and only for a container that is mirrored, because for that container it is a
 different fact rather than the same one twice.

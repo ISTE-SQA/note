@@ -101,12 +101,16 @@ function toggleOriginalColours(): void {
 }
 
 /**
- * The frame is exactly as tall as the mail, and never has a scrollbar of its own.
+ * The frame is exactly as tall as the mail, and never scrolls vertically.
  *
  * It was capped, with a "Show more" under it, which is what a mail client does when it cannot measure
  * a message — and this one can. What the cap actually bought was a *second* scrollbar inside the one
  * the reader was already using: the mail scrolled in its box, the box scrolled in the pane, and the
  * wheel moved whichever the pointer happened to be over. A message is part of the page it is read on.
+ *
+ * Sideways is the exception, and it is not the same thing. A mail laid out wider than the pane has to
+ * scroll somewhere, and scrolling it in place is what every client does; `measure()` counts the bar
+ * that does so, so it never costs the mail the vertical one this was written to be rid of.
  *
  * Long mail is dealt with where it should be: a conversation collapses the messages you are not
  * reading (`MailEntry.vue`), so the page is as long as what you asked to see.
@@ -173,7 +177,9 @@ function draw(): void {
  * viewport it is displayed in — which here is the frame, whose height is what this is measuring — so
  * reading it means asking a box how tall it is and being told how tall it already is. A short mail in
  * a 28rem frame measured 28rem and stayed there, with the empty half of the box below the text, which
- * is precisely the complaint this was written to answer. The body's height is its content's.
+ * is precisely the complaint this was written to answer. The body's height is its content's. The root
+ * element is read for one thing only, and it is not a height of anything: `clientHeight` on it reports
+ * the *viewport*, which is how {@link sidewaysGutter} finds what a horizontal scrollbar has taken.
  *
  * The observer matters as much as the first read: a mail's height changes when an image the reader has
  * just approved is inlined, and when the pane it sits in is narrowed and its tables reflow. A height
@@ -182,14 +188,35 @@ function draw(): void {
 let observer: ResizeObserver | undefined;
 
 function measure(): void {
-    const body = frame.value?.contentDocument?.body;
-    if (!body) {
+    const view = frame.value?.contentWindow;
+    const body = view?.document.body;
+    if (!view || !body) {
         return;
     }
-    const height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height));
+    const content = Math.max(body.scrollHeight, body.getBoundingClientRect().height);
+    const height = Math.ceil(content + sidewaysGutter(view));
     if (height > 0) {
         contentHeight.value = height;
     }
+}
+
+/**
+ * The height a horizontal scrollbar has taken out of the frame's viewport, and zero when there is none.
+ *
+ * A mail wider than the pane — a table laid out at 800px, a `<pre>` nobody wrapped — scrolls sideways,
+ * which is right and is what every mail client does. But the bar that scrolls it stands *inside* the
+ * frame, and a frame sized to the body alone is then ten pixels too short for its own contents: the
+ * browser answers that by adding a **vertical** scrollbar for the ten pixels, so a message that fits
+ * perfectly well gets a second bar and a wheel that moves the wrong thing. Giving the frame the bar's
+ * height back is the whole fix, and it settles in one pass — the gutter depends on the width, which
+ * this does not change.
+ *
+ * `innerHeight` counts the scrollbars and `documentElement.clientHeight` does not, so the difference is
+ * exactly what the bar occupies — nothing where the platform draws them as an overlay, which is also
+ * correct, because there it costs no height.
+ */
+function sidewaysGutter(view: Window): number {
+    return Math.max(0, view.innerHeight - view.document.documentElement.clientHeight);
 }
 
 function onFrameLoad(): void {

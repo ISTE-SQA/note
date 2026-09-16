@@ -4,7 +4,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/logger.js";
-import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
+import {
+    LocalOrigin,
+    copyFirstHeader,
+    fromCopyHeader,
+    launchHeader,
+    offlineHeader,
+    type RunningOrigin
+} from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { Sealer, loadKey } from "../src/store/crypto.js";
@@ -41,6 +48,8 @@ let store: LocalStore;
 let dir: string;
 /** Flipped to make the server unreachable without changing anything the client does. */
 let answering = true;
+/** Every path the server was asked for, so a test can say the copy answered without it. */
+let asked: string[] = [];
 
 /** Whoever the server says is signed in. A whole `User`, because that is what the shell is given. */
 const signedIn = {
@@ -55,6 +64,7 @@ const signedIn = {
 
 async function startUpstream(): Promise<void> {
     upstream = createServer((request, response) => {
+        asked.push(request.url ?? "");
         if (!answering) {
             request.socket.destroy();
             return;
@@ -114,6 +124,7 @@ async function startUpstream(): Promise<void> {
 
 beforeEach(async () => {
     answering = true;
+    asked = [];
     await startUpstream();
     dir = tempDir("note-offline-");
     mkdirSync(join(dir, "bundled"), { recursive: true });
@@ -467,6 +478,12 @@ describe("the policy on a file this machine kept", () => {
         expect(online.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
 
         disconnect();
+        // Something has to *find out* the server has gone, and since ADR 0174 it is never a blob: the
+        // bytes behind an id cannot change, so they are answered off the disk without the network
+        // being touched. Until another request fails, this proxy has no evidence and says "early".
+        expect((await ask(drawing)).headers.get(fromCopyHeader)).toBe("1");
+        await ask("/api/containers/roots");
+
         const offline = await ask(drawing);
         expect(offline.status).toBe(200);
         expect(offline.headers.get(offlineHeader)).toBe("1");
@@ -487,5 +504,73 @@ describe("the policy on a file this machine kept", () => {
         const offline = await ask(asset);
         expect(offline.status).toBe(200);
         expect(offline.headers.get("content-security-policy")).toBeNull();
+    });
+});
+
+/**
+ * The launch reads, answered out of the store while the server is there (ADR 0174).
+ *
+ * Between them these are the difference between a window that is drawn and a window that is chrome
+ * around a skeleton: no pane can mount without the plugin registry, and the pane area is a
+ * placeholder until the saved workspaces land. Every one of them has a URL that *is* the question, so
+ * what the last online launch stored under it answers the same question this launch is asking.
+ */
+describe("a launch read asked for copy-first while connected", () => {
+    const early = (path: string): Promise<Response> => ask(path, { headers: { [copyFirstHeader]: "1" } });
+
+    it("answers the plugin registry and the workspaces without asking the server", async () => {
+        for (const path of ["/api/plugins/runtime", "/api/view-groups"]) {
+            expect((await ask(path)).status).toBe(200);
+        }
+        asked = [];
+
+        for (const path of ["/api/plugins/runtime", "/api/view-groups"]) {
+            const answer = await early(path);
+            expect(answer.status).toBe(200);
+            expect(answer.headers.get(fromCopyHeader)).toBe("1");
+            // Early, not offline: the server is there and is about to be asked again.
+            expect(answer.headers.get(offlineHeader)).toBeNull();
+            expect(await answer.json()).toEqual({ path });
+        }
+        expect(asked).toEqual([]);
+    });
+
+    it("goes to the server for the same read without the header", async () => {
+        expect((await ask("/api/plugins/runtime")).status).toBe(200);
+        asked = [];
+
+        const answer = await ask("/api/plugins/runtime");
+        expect(answer.headers.get(fromCopyHeader)).toBeNull();
+        expect(asked).toEqual(["/api/plugins/runtime"]);
+    });
+
+    it("falls through to the server for a launch read it has never stored", async () => {
+        const answer = await early("/api/view-groups");
+        expect(answer.headers.get(fromCopyHeader)).toBeNull();
+        expect(asked).toEqual(["/api/view-groups"]);
+    });
+
+    it("is not offered for a route whose URL is not the whole question", async () => {
+        expect((await ask("/api/search?q=a")).status).toBe(200);
+        asked = [];
+
+        const answer = await early("/api/search?q=a");
+        expect(answer.headers.get(fromCopyHeader)).toBeNull();
+        expect(asked).toEqual(["/api/search?q=a"]);
+    });
+
+    /**
+     * A blob's bytes are content-addressed, so they are answered from the store whether or not there
+     * is a server and whether or not anything asked for that — an `<img src>` cannot send a header.
+     */
+    it("answers a blob's bytes off the disk while connected, with no header asked for", async () => {
+        expect((await ask("/api/blobs/drawing/content?containerId=c1")).status).toBe(200);
+        asked = [];
+
+        const answer = await ask("/api/blobs/drawing/content?containerId=c1");
+        expect(answer.status).toBe(200);
+        expect(answer.headers.get(fromCopyHeader)).toBe("1");
+        expect(await answer.text()).toContain("<svg");
+        expect(asked).toEqual([]);
     });
 });

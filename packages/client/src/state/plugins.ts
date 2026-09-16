@@ -14,6 +14,7 @@ import {
     uploadBlob
 } from "@/lib/blobs";
 import { connection } from "@/lib/connection";
+import { answeredFromCopy } from "@/lib/api";
 import { copyFirst } from "@/lib/copy-first";
 import type { ClientMessage } from "@note/protocol";
 import { documents } from "@/lib/document";
@@ -239,6 +240,22 @@ export async function whenPluginsSettled(): Promise<void> {
     await Promise.race([queue.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }
 
+/**
+ * Whether two registry listings mean the same plugins.
+ *
+ * The three fields `runRefresh` itself branches on below — a version bump or a new entry URL is new
+ * code, and anything absent has been removed or disabled. A plugin whose settings moved and whose
+ * bundle did not is not a reason to tear every instance down and build it again.
+ */
+function sameRegistry(left: readonly PluginRuntime[], right: readonly PluginRuntime[]): boolean {
+    const key = (runtimes: readonly PluginRuntime[]) =>
+        runtimes
+            .map((runtime) => `${runtime.id}@${runtime.version}:${runtime.entry}`)
+            .sort()
+            .join("|");
+    return key(left) === key(right);
+}
+
 async function runRefresh(): Promise<void> {
     settling = true;
     // A rebuilt plugin must not keep the context built against the version before it.
@@ -249,7 +266,22 @@ async function runRefresh(): Promise<void> {
 
     let listing: PluginRuntime[];
     try {
-        listing = await api.listPluginRuntimes();
+        /*
+         * **Out of the copy first** (ADR 0174). Nothing can mount until this answers — the type→plugin
+         * map, every `ContainerHost`, every pane's content — so on a slow connection this one request
+         * is the difference between a window that is drawn and a window that is chrome around nothing.
+         * A registry that has really moved queues another pass, which is what any other change to it
+         * does; the pass after an update reads the server, so it settles in one.
+         */
+        listing = await copyFirst<PluginRuntime[]>({
+            key: "plugins:runtime",
+            ask: async (fromTheCopy) => {
+                const answer = await api.listPluginRuntimes({ copyFirst: fromTheCopy });
+                return { value: answer, fromCopy: answeredFromCopy(answer) };
+            },
+            onUpdate: () => void refreshPluginRegistry(),
+            same: sameRegistry
+        });
     } catch (error) {
         status.value = "error";
         logger.warn("could not load the plugin registry", error);

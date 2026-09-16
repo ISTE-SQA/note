@@ -453,3 +453,96 @@ describe("what the shell source reports", () => {
         expect(report.message).toContain("could not be reached");
     });
 });
+
+/**
+ * The window opens before the server has been asked anything (ADR 0174).
+ *
+ * The check used to be awaited in front of the first paint, which on a slow-but-reachable server is
+ * four seconds of nothing on screen — in front of an app that is holding the whole shell on disk. So
+ * `serve` has to answer out of the cache before `refresh` has run, and `refresh` has to say whether
+ * what it found is worth reloading the window for.
+ */
+describe("a launch that does not wait for the check", () => {
+    /** Fills the cache and stamps it, as a previous launch would have. */
+    async function aPreviousLaunch(): Promise<void> {
+        const shell = source();
+        await shell.refresh();
+        await shell.serve("/", capture().response);
+        await shell.serve("/theme.js", capture().response);
+    }
+
+    it("answers out of a stamped cache before anything has been asked of the server", async () => {
+        await aPreviousLaunch();
+
+        asked = [];
+        const shell = source();
+        const index = capture();
+        await shell.serve("/", index.response);
+        const theme = capture();
+        await shell.serve("/theme.js", theme.response);
+
+        expect(index.body()).toContain("server shell");
+        expect(theme.body()).toBe("window.theme = 1;");
+        expect(asked).toEqual([]);
+    });
+
+    it("reports nothing to reload when the server is serving the build the cache holds", async () => {
+        await aPreviousLaunch();
+
+        const shell = source();
+        await shell.serve("/", capture().response);
+        await expect(shell.refresh()).resolves.toEqual({ changed: false });
+    });
+
+    it("asks for a reload when the build has really moved", async () => {
+        await aPreviousLaunch();
+        build = "build-two";
+        indexHtml = "<!doctype html><title>server shell two</title>";
+
+        const shell = source();
+        const early = capture();
+        await shell.serve("/", early.response);
+        // What the window opened on: this machine's shell, drawn without asking.
+        expect(early.body()).toContain("server shell");
+
+        await expect(shell.refresh()).resolves.toEqual({ changed: true });
+        const later = capture();
+        await shell.serve("/", later.response);
+        expect(later.body()).toContain("server shell two");
+    });
+
+    it("asks for a reload when the server's shell needs a newer installer", async () => {
+        await aPreviousLaunch();
+        contract = nativeContract + 1;
+
+        const shell = source();
+        await expect(shell.refresh()).resolves.toEqual({ changed: true });
+        const answer = capture();
+        await shell.serve("/", answer.response);
+        expect(answer.body()).toContain("bundled shell");
+    });
+
+    /**
+     * With nothing stamped there is no coherent shell to be early with — a cache half-filled by a
+     * launch that never confirmed a build — so the server is asked first, as it always was.
+     */
+    it("still asks the server first when the cache has no stamp", async () => {
+        build = undefined;
+        const first = source();
+        await first.refresh();
+        await first.serve("/", capture().response);
+
+        asked = [];
+        const second = source();
+        await second.serve("/", capture().response);
+        expect(asked).toContain("/index.html");
+    });
+
+    it("does not ask for a reload when the server cannot be reached at all", async () => {
+        await aPreviousLaunch();
+        session.setServerUrl("http://127.0.0.1:1");
+
+        const shell = source();
+        await expect(shell.refresh()).resolves.toEqual({ changed: false });
+    });
+});

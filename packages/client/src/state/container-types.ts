@@ -1,5 +1,7 @@
 import { placementAllowed } from "@note/container-model";
 import { connection } from "@/lib/connection";
+import { copyFirst } from "@/lib/copy-first";
+import { answeredFromCopy } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import type { ContainerAction } from "@note/protocol";
@@ -220,8 +222,23 @@ let wait = FIRST_RETRY_MS;
 
 async function load(): Promise<void> {
     try {
-        const descriptors = await api.listContainerTypes();
-        byType.value = new Map(descriptors.map((descriptor) => [descriptor.type, descriptor]));
+        // The copy first on a desktop app (ADR 0174), because what waits on this is the sidebar's
+        // whole idea of what may be made and where — and the registry it describes moves with a
+        // deploy, not with anything somebody is doing right now.
+        const keep = (descriptors: ContainerTypeDescriptor[]): void => {
+            byType.value = new Map(descriptors.map((descriptor) => [descriptor.type, descriptor]));
+        };
+        keep(
+            await copyFirst<ContainerTypeDescriptor[]>({
+                key: "container-types",
+                ask: async (fromTheCopy) => {
+                    const answer = await api.listContainerTypes(undefined, { copyFirst: fromTheCopy });
+                    return { value: answer, fromCopy: answeredFromCopy(answer) };
+                },
+                onUpdate: keep,
+                same: (left, right) => JSON.stringify(left) === JSON.stringify(right)
+            })
+        );
         loaded.value = true;
         clearTimeout(retry);
         retry = undefined;

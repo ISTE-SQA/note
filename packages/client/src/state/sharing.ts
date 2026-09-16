@@ -1,8 +1,10 @@
 import { api, currentUser } from "@/state/auth";
 import { adopt, containersById, dropContainer } from "@/state/containers";
 import { connection } from "@/lib/connection";
+import { answeredFromCopy } from "@/lib/api";
+import { copyFirst } from "@/lib/copy-first";
 import { logger } from "@/lib/logger";
-import type { Container, PermissionLevel, UserSummary } from "@note/protocol";
+import type { Container, PermissionLevel, ShareOverview, UserSummary } from "@note/protocol";
 import { toast } from "vue-sonner";
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 
@@ -185,16 +187,30 @@ export async function refreshShares(): Promise<void> {
     }
     loading.value = true;
     try {
-        const overview = await api.listShares();
         // Into the container store first: the ids below are only useful once the rows they name can
         // be resolved, and a render between the two would draw an empty section.
-        adopt(overview.withMe);
-        rememberPeople(overview.users);
-        sharedIds.value = overview.withMe.map((container) => container.id);
-        byMe.clear();
-        for (const id of overview.byMe) {
-            byMe.add(id);
-        }
+        const keep = (overview: ShareOverview): void => {
+            adopt(overview.withMe);
+            rememberPeople(overview.users);
+            sharedIds.value = overview.withMe.map((container) => container.id);
+            byMe.clear();
+            for (const id of overview.byMe) {
+                byMe.add(id);
+            }
+        };
+        // The copy first on a desktop app (ADR 0174): without this the sidebar is a section short,
+        // and the section is other people's work, which is the half somebody opens the app for.
+        keep(
+            await copyFirst<ShareOverview>({
+                key: "container-shares",
+                ask: async (fromTheCopy) => {
+                    const answer = await api.listShares({ copyFirst: fromTheCopy });
+                    return { value: answer, fromCopy: answeredFromCopy(answer) };
+                },
+                onUpdate: keep,
+                same: (left, right) => JSON.stringify(left) === JSON.stringify(right)
+            })
+        );
         loaded.value = true;
     } catch (error) {
         // Deliberately quiet. The sidebar draws without this — the tree, the favourites and the

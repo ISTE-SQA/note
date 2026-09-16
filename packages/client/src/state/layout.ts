@@ -1,5 +1,6 @@
 import type { LabelColor } from "@note/protocol";
-import { ApiRequestError } from "@/lib/api";
+import { ApiRequestError, answeredFromCopy } from "@/lib/api";
+import { copyFirst } from "@/lib/copy-first";
 import {
     isLocalGroupId,
     newLocalGroupId,
@@ -174,9 +175,29 @@ async function load(): Promise<void> {
         drafts.set(id, layout);
     }
     try {
-        for (const group of await api.listViewGroups()) {
-            adopt(group);
-        }
+        /*
+         * **The saved workspaces out of the copy first** (ADR 0174). Until this answers, the pane area
+         * is a skeleton — `LayoutRoot` draws one while `layoutReady` is false — so on a slow
+         * connection the largest thing on screen is a placeholder for rows a desktop app is holding.
+         * `adopt` is idempotent and is how a group arrives from anywhere else, so the server's answer
+         * behind this one needs nothing but the same loop.
+         */
+        const adoptAll = (groups: readonly ViewGroup[]): void => {
+            for (const group of groups) {
+                adopt(group);
+            }
+        };
+        adoptAll(
+            await copyFirst<ViewGroup[]>({
+                key: "view-groups",
+                ask: async (fromTheCopy) => {
+                    const groups = await api.listViewGroups({ copyFirst: fromTheCopy });
+                    return { value: groups, fromCopy: answeredFromCopy(groups) };
+                },
+                onUpdate: adoptAll,
+                same: sameGroups
+            })
+        );
     } catch (error) {
         // Cleared so that a later caller retries: a shell with no saved layouts in it is not a state
         // to be stuck in. The local groups are already adopted, so the window still opens on what it
@@ -193,6 +214,19 @@ async function load(): Promise<void> {
     // (§6.1). A saved workspace is *not* opened on the user's behalf — a workspace opens because
     // somebody opened it — and nothing is created either, because an empty workspace is not a thing.
     layoutReady.value = true;
+}
+
+/**
+ * Whether the server's workspaces say what this machine's copy said.
+ *
+ * `updatedAt` rather than the whole row: every write to a group moves it, and the arrangement inside
+ * one is a draft this browser holds anyway.
+ */
+function sameGroups(left: readonly ViewGroup[], right: readonly ViewGroup[]): boolean {
+    return (
+        left.length === right.length &&
+        left.every((group, at) => group.id === right[at]?.id && group.updatedAt === right[at]?.updatedAt)
+    );
 }
 
 function mostRecent(groups: readonly ViewGroup[]): ViewGroup | undefined {

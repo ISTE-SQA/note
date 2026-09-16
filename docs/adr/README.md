@@ -207,3 +207,4 @@ Nothing outstanding.
 | [0171](0171-an-export-is-made-by-the-cheapest-thing-that-can-make-it.md)       | An export is made by the cheapest thing that can make it                                                 | accepted   |
 | [0172](0172-a-desktop-window-draws-the-tree-from-its-copy-first.md)            | A desktop window draws the tree from its copy first, then from the server                                | accepted   |
 | [0173](0173-a-plugin-view-may-be-drawn-twice.md)                               | A plugin view may be drawn twice: the copy first, then the server                                        | accepted   |
+| [0174](0174-the-window-opens-on-the-shell-this-machine-has.md)                 | The window opens on what this machine has                                                                | accepted   |

@@ -287,9 +287,6 @@ async function start(): Promise<void> {
     // request below goes through it instead of failing and falling back to the bundled floor.
     await vpn.refresh();
 
-    // Before the window, so the first paint is the newest shell rather than the previous one being
-    // replaced a second later. It is bounded and it is allowed to fail; see `ShellSource.refresh`.
-    await shellSource.refresh();
     running = await origin.start();
 
     registerHandlers();
@@ -301,6 +298,46 @@ async function start(): Promise<void> {
         onQuit: () => app.quit()
     });
     openWindow();
+
+    /*
+     * **The check runs behind the window** (ADR 0174).
+     *
+     * It was awaited up there, so that the first paint was the newest shell rather than the previous
+     * one replaced a second later. What that costs against a server that is merely slow is up to four
+     * seconds of nothing on screen before the app starts — and another four when the build has moved —
+     * in front of an application whose whole claim is that it is holding everything already.
+     *
+     * So the window opens on what this machine has, and a shell that has really moved is a reload a
+     * moment later. The common launch — the server serving the build the cache was filled from —
+     * costs one request that nobody is waiting on and reloads nothing.
+     */
+    void shellSource
+        .refresh()
+        .then(({ changed }) => {
+            if (changed) {
+                reloadTheShell();
+            }
+        })
+        .catch((error: unknown) => log.warn({ err: error }, "could not check the shell behind the window"));
+}
+
+/**
+ * Puts every window that is showing the shell back on it, for a shell that changed under them.
+ *
+ * Only the shell: a window on the first-run page is asking a question the answer to which is what
+ * would reload it, and `changeServer` has its own handling for those.
+ */
+function reloadTheShell(): void {
+    if (!running) {
+        return;
+    }
+    const shell = running.url;
+    for (const window of windows) {
+        if (!window.isDestroyed() && !onSetupPage(window)) {
+            log.info("the server is serving a different shell; reloading the window onto it");
+            void window.loadURL(shell);
+        }
+    }
 }
 
 /** Where one account's copy lives: its own directory, so that opening one never touches another. */

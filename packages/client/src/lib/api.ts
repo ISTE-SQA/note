@@ -892,8 +892,8 @@ export class ApiClient {
      * rows of the tree are `byMe`, and `users` is what lets the section group by the person who
      * shared rather than by a uuid.
      */
-    async listShares(): Promise<ShareOverview> {
-        return this.request<ShareOverview>(url("containerShares"));
+    async listShares(read: { copyFirst?: boolean } = {}): Promise<ShareOverview> {
+        return this.request<ShareOverview>(url("containerShares"), read);
     }
 
     /** Who reaches one container, and whether this account may change that. */
@@ -932,9 +932,12 @@ export class ApiClient {
     }
 
     /** What the sidebar's "New…" menu may offer; without a parent type, every known type. */
-    async listContainerTypes(parentType?: string): Promise<ContainerTypeDescriptor[]> {
+    async listContainerTypes(
+        parentType?: string,
+        read: { copyFirst?: boolean } = {}
+    ): Promise<ContainerTypeDescriptor[]> {
         const suffix = parentType ? `?parentType=${encodeURIComponent(parentType)}` : "";
-        return this.request<ContainerTypeDescriptor[]>(`/api/container-types${suffix}`);
+        return this.request<ContainerTypeDescriptor[]>(`/api/container-types${suffix}`, read);
     }
 
     // --- search -----------------------------------------------------------------------------------
@@ -1009,8 +1012,8 @@ export class ApiClient {
     // --- view groups (§6.1, §6.3) -------------------------------------------------------------------
 
     /** Every view group this user has, pinned and open alike, in rail order. */
-    async listViewGroups(): Promise<ViewGroup[]> {
-        return this.request<ViewGroup[]>("/api/view-groups");
+    async listViewGroups(read: { copyFirst?: boolean } = {}): Promise<ViewGroup[]> {
+        return this.request<ViewGroup[]>("/api/view-groups", read);
     }
 
     async createViewGroup(request: ViewGroupCreateRequest = {}): Promise<ViewGroup> {
@@ -1155,8 +1158,8 @@ export class ApiClient {
      * platform's own asset proxy. The client never composes those URLs itself — the proxy layout is
      * the server's business, and keeping it there is what makes `connect-src 'self'` true.
      */
-    async listPluginRuntimes(): Promise<PluginRuntime[]> {
-        return this.request<PluginRuntime[]>("/api/plugins/runtime");
+    async listPluginRuntimes(read: { copyFirst?: boolean } = {}): Promise<PluginRuntime[]> {
+        return this.request<PluginRuntime[]>("/api/plugins/runtime", read);
     }
 
     /** Per-instance plugin settings. Administrator-only server-side; a plugin may still ask. */

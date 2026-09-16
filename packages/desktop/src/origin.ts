@@ -166,6 +166,26 @@ const copyFirstRoutes = new Set<RouteName>([
 ]);
 
 /**
+ * The reads answered early out of the **response cache** rather than from rows (ADR 0174).
+ *
+ * Every one of them is a route whose URL is the whole question — no ids in a query string, nothing
+ * assembled at render time — so the body the last online launch stored under that URL answers the
+ * same question the shell is asking now. `store/offline.ts` already classifies all of them `copy` for
+ * the offline case; this is the same answer, given while the server is there and asked again behind.
+ *
+ * They are what stands between a window that is drawn and one that is a skeleton: no pane can mount
+ * without the plugin registry, and the pane area is a skeleton until the workspaces land.
+ */
+const storedCopyFirstRoutes = new Set<RouteName>([
+    "pluginRuntime",
+    "viewGroups",
+    "containerTypes",
+    "containerShares",
+    "notifications",
+    "notificationMutes"
+]);
+
+/**
  * The policy a file's bytes carry, whoever is answering for them (M2, the 2026-09-08 protocol
  * review).
  *
@@ -600,10 +620,27 @@ export class LocalOrigin {
         // A content-hashed plugin asset cannot have changed, so the cached copy is the answer whether
         // or not there is a network — the same rule `packages/client/public/sw.js` follows, and the
         // reason a plugin bundle is not re-fetched on every launch.
+        //
+        // **A blob's bytes are the same kind of thing** (ADR 0174). A blob is content-addressed — its
+        // id names a sha256, and the platform deduplicates by it — so the bytes behind an id cannot
+        // become different bytes. They were fetched over the network on every launch anyway, which is
+        // every face in a chat rail and every picture in a document waiting for a round trip to be
+        // told what this machine is holding. An `<img src>` cannot carry a header, so there is nothing
+        // for the shell to ask for here: this is the answer whenever the copy has it.
         if (store && immutableAsset(url)) {
             const held = store.get(path);
             if (held) {
                 this.answerFromStore(path, response, held);
+                return;
+            }
+        }
+        if (store && immutableBlob(url)) {
+            const held = store.get(path);
+            if (held) {
+                // Early, unless this proxy has evidence the server is not there — in which case the
+                // honest word for the same bytes is "offline", and the shell shows it. A blob read is
+                // never the one that *finds out*, since it no longer touches the network.
+                this.answerFromStore(path, response, held, {}, this.failedAt <= this.reachedAt);
                 return;
             }
         }
@@ -621,13 +658,33 @@ export class LocalOrigin {
          * as rows (`answerBatched`). A transcript needs the second as much as the first — a page of
          * messages this machine holds, whose text it also holds, and both of them behind the network.
          */
-        if (
-            request.headers[copyFirstHeader] === "1" &&
-            copyFirstRoutes.has(match("GET", url.pathname) as RouteName) &&
-            ((await this.answerFromModel(request, url, response, true)) ||
-                this.answerBatched(request, url, response, true))
-        ) {
-            return;
+        if (request.headers[copyFirstHeader] === "1") {
+            const route = match("GET", url.pathname) as RouteName | undefined;
+            if (
+                copyFirstRoutes.has(route as RouteName) &&
+                ((await this.answerFromModel(request, url, response, true)) ||
+                    this.answerBatched(request, url, response, true))
+            ) {
+                return;
+            }
+            /*
+             * **The launch reads, out of the response cache** (ADR 0174).
+             *
+             * These are the handful whose URL *is* the question — the plugin registry, the saved
+             * workspaces, the container types, the shares, the notifications — so what the last
+             * online launch stored under that URL is the answer to the same question, and the store
+             * has held every one of them for the offline case all along. They were nonetheless
+             * fetched over the network on every launch, and between them they are the difference
+             * between a window that is drawn and a window that is a skeleton with no panes in it.
+             */
+            if (storedCopyFirstRoutes.has(route as RouteName)) {
+                const held = store?.get(path);
+                if (held && held.status < 400) {
+                    this.options.log.debug({ route }, "answered a launch read from the store, ahead of the server");
+                    this.answerFromStore(path, response, held, {}, true);
+                    return;
+                }
+            }
         }
 
         // A send with nowhere to send it. Written down and answered as accepted, because it has
@@ -1583,13 +1640,15 @@ export class LocalOrigin {
         path: string,
         response: ServerResponse,
         held: { status: number; contentType: string; body: Buffer; fetchedAt: number },
-        extra: Record<string, string> = {}
+        extra: Record<string, string> = {},
+        ahead = false
     ): void {
         response.writeHead(held.status, {
             "content-type": held.contentType,
             // Said out loud, so the shell can tell the difference between "the server says this" and
-            // "this is what this machine remembers", and show it.
-            [offlineHeader]: "1",
+            // "this is what this machine remembers", and show it. Early is not offline (ADR 0174):
+            // the server is there and is being asked, so the window must not conclude it has gone.
+            ...(ahead ? { [fromCopyHeader]: "1" } : { [offlineHeader]: "1" }),
             "x-note-fetched-at": new Date(held.fetchedAt).toISOString(),
             ...blobPolicy(path),
             ...extra
@@ -1963,6 +2022,21 @@ export class LocalOrigin {
  */
 function immutableAsset(url: URL): boolean {
     return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && isContentHashed(url.pathname);
+}
+
+/**
+ * A blob's bytes, which are the same bytes for ever (ADR 0007, ADR 0174).
+ *
+ * The id names a sha256 and the platform deduplicates by it, so "the content of blob X" is a question
+ * with one answer for the life of the instance. What can change is whether this reader may still have
+ * it — which is exactly the staleness the copy already accepts everywhere else, on a machine that is
+ * holding the bytes on its own disk either way.
+ *
+ * The blob's **row** is not this: `safety` is a decision a person makes later (§3.4), so it is a read
+ * like any other and is asked of the server while there is one.
+ */
+function immutableBlob(url: URL): boolean {
+    return /^\/api\/blobs\/[^/]+\/content$/.test(url.pathname);
 }
 
 /**

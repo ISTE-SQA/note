@@ -164,6 +164,8 @@ export class ShellSource {
      * answerable only by asking the server, into "is this the same shell?", asked once at launch.
      */
     private trusted = false;
+    /** Whether a stamp is on disk, which is what lets the cache answer before the check has run. */
+    private hasStamp: boolean | undefined;
     /** When the network is worth asking again, after one attempt failed. */
     private unreachableUntil = 0;
     private readonly typeIndex = new Map<string, Record<string, string>>();
@@ -265,17 +267,25 @@ export class ShellSource {
     }
 
     /**
-     * Asks the server what it is serving, once per launch, before the window opens.
+     * Asks the server what it is serving, once per launch, **behind the window** (ADR 0174).
      *
      * Failing is normal — this is an application that is expected to run with no network — and the
      * only consequence is that the cached or bundled shell is used.
+     *
+     * It used to be awaited before the window opened, so that the first paint was the newest shell
+     * rather than the previous one replaced a second later. Against a slow server that is four
+     * seconds of nothing on screen before anything starts, and another four when the build has moved
+     * — in front of an app whose whole point is that it is holding everything already. So the window
+     * opens on what this machine has and this runs behind it; `changed` is the caller's cue to reload
+     * it, and is false for the launch where the server is serving exactly what the cache holds, which
+     * is nearly every launch.
      */
-    async refresh(): Promise<void> {
+    async refresh(): Promise<{ changed: boolean }> {
         this.checked = true;
         const server = this.options.session.serverUrl();
         if (!server) {
             this.lastCheck = { at: new Date().toISOString(), message: "No server is configured yet." };
-            return;
+            return { changed: false };
         }
         try {
             const contract = await this.fetchText(new URL("/native-contract.json", server), 4000);
@@ -290,7 +300,9 @@ export class ShellSource {
                     { needs, have: nativeContract },
                     "the server's shell needs a newer desktop app; using the bundled one"
                 );
-                return;
+                // Whatever the window is showing, it is not the installer's copy, which is the only
+                // one this app may run against that server.
+                return { changed: true };
             }
             this.refused = undefined;
 
@@ -306,7 +318,7 @@ export class ShellSource {
                 this.trusted = true;
                 this.lastCheck = { at: new Date().toISOString(), build };
                 this.options.log.info({ build }, "the server is serving the shell this machine has");
-                return;
+                return { changed: false };
             }
 
             const html = await this.fetchText(new URL("/index.html", server), 4000);
@@ -316,11 +328,11 @@ export class ShellSource {
                     ...(build && { build }),
                     message: "The server did not answer for the shell. What is here is being used."
                 };
-                return;
+                return { changed: false };
             }
             if (isDevelopmentShell(html)) {
                 this.developmentServer();
-                return;
+                return { changed: true };
             }
             this.development = false;
             if (build) {
@@ -339,6 +351,7 @@ export class ShellSource {
                 ...(build ? {} : { message: "This server declares no build, so every file is asked about." })
             };
             this.options.log.info({ ...(build && { build }) }, "refreshed the shell from the server");
+            return { changed: true };
         } catch (error) {
             // Nothing else this launch should wait on the same address to fail again.
             this.unreachableUntil = Date.now() + unreachableFor;
@@ -347,6 +360,7 @@ export class ShellSource {
                 message: "The server could not be reached, so this machine's own copy is being used."
             };
             this.options.log.info({ err: error }, "could not reach the server for the shell; using what is here");
+            return { changed: false };
         }
     }
 
@@ -422,14 +436,29 @@ export class ShellSource {
      * The cache, the server and the installer's copy, in the order this particular path deserves.
      *
      * Content-hashed names are asked of the cache first because the answer cannot have changed and a
-     * request would be a round trip to be told so. Everything else is asked of the server first,
-     * because everything else *can* have changed and the cache is a fallback rather than a record.
+     * request would be a round trip to be told so.
+     *
+     * **A stamped cache is asked first too** (ADR 0174). The stamp names the build every file in the
+     * cache came from, so what it answers with is a whole coherent shell — this machine's, possibly
+     * one deploy behind. Asking the server first for the index and the handful of other mutable names
+     * is a round trip *per file* in front of the first paint, on a connection that may be the reason
+     * somebody is glad this app keeps a copy at all. The check runs behind the window now and reloads
+     * it if the build has really moved, which is the same bargain the tree and a plugin view make.
+     *
+     * With no stamp there is nothing to be coherent about — a cache half-filled by a launch that
+     * never confirmed a build — and the server is asked first, as it always was.
      */
     private async sources(wanted: string): Promise<Answer | undefined> {
-        if (this.trusted || contentHashed(wanted)) {
+        if (this.trusted || this.stamped() || contentHashed(wanted)) {
             return (await this.fromCache(wanted)) ?? (await this.fromServer(wanted)) ?? this.fromBundle(wanted);
         }
         return (await this.fromServer(wanted)) ?? (await this.fromCache(wanted)) ?? this.fromBundle(wanted);
+    }
+
+    /** Whether this cache knows which build filled it. Read once per launch; `refresh` rewrites it. */
+    private stamped(): boolean {
+        this.hasStamp ??= this.stamp() !== undefined;
+        return this.hasStamp;
     }
 
     /** The shell itself, for a path that named no file and no server answered. */

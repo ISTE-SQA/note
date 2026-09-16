@@ -2,7 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — oxlint and oxfmt, and the secure-context shims are gone.**
+**2026-09-16 (latest) — the launch does not wait for the server either (ADR 0174).**
+
+An audit of a connected desktop launch against a slow server found six things in front of the first
+paint, every one of them a round trip for something this machine holds. Five are fixed:
+
+- `shellSource.refresh()` was awaited **before the window was created** (4 s, twice on a build
+  change). It runs behind the window now and returns `{ changed }`; only a build that really moved
+  reloads the window.
+- `/index.html`, `/theme.js` and friends were fetched server-first unless that launch's check had
+  already confirmed the build. A **stamped** cache is now asked first, since the stamp says every file
+  in it came from one build.
+- `/api/plugins/runtime`, `/api/view-groups`, `/api/container-types`, `/api/container-shares` and the
+  two notification routes are answered early out of the response cache on the copy-first header, and
+  re-asked behind through `lib/copy-first.ts` like everything else.
+- `GET /api/blobs/:id/content` is answered from the store whenever it is there, with no header at all:
+  a blob is content-addressed, so the bytes behind an id cannot change, and an `<img src>` cannot ask.
+
+**Still waiting: `POST /api/auth/refresh`**, which the router guard awaits before any route renders —
+so the window is blank until it answers. It cannot be answered early without inventing an access token
+the real server would reject. The fix is to let the window render on the session this machine
+remembers while the token is on its way, and that is a change to how the app decides somebody is
+signed in. Not done; see the end of ADR 0174.
+
+**2026-09-16 — oxlint and oxfmt, and the secure-context shims are gone.**
 
 `npm run lint:check` was two minutes sixteen seconds of ESLint and is now 0.04 s of `oxlint`;
 `format:check` was seventeen seconds of prettier and is now a second of `oxfmt` plus five of prettier

@@ -97,6 +97,8 @@ export interface WriteResult {
 /** The half of this the operations use. Keeps their dependency on the workflow half one-way. */
 export interface WorkflowAuthor {
     steps(): Promise<WorkflowNodeTemplate[]>;
+    /** The graph as it stands, for a caller about to replace it. */
+    read(containerId: string): Promise<WorkflowGraph>;
     write(containerId: string, spec: GraphSpec): Promise<WriteResult>;
 }
 
@@ -133,6 +135,22 @@ export class WorkflowAuthoring implements WorkflowAuthor {
     private async context(): Promise<NodeContext> {
         const [templates, containerTypes] = await Promise.all([this.steps(), buildContainerTypes(this.deps.types)]);
         return { templates, containerTypes };
+    }
+
+    /**
+     * The graph, as it is stored (ADR 0180).
+     *
+     * The other half of "read it first if you are changing one", which ADR 0057 asked of every caller
+     * of {@link write} and gave none of them a way to do: the text projection is prose written for a
+     * reader and an index — a step's label and its one quotable line, with the wires collapsed into
+     * "after X and Y" — so a caller rebuilding a graph from it loses the ports, the bindings and the
+     * trigger's own filters, and writes them back as nothing.
+     *
+     * No permission check, as {@link write} has none: the operation is where "who may do this" is
+     * answered, once, exactly as `ContentWriter.apply` splits it.
+     */
+    async read(containerId: string): Promise<WorkflowGraph> {
+        return readGraph(await this.deps.crdt.document(containerId));
     }
 
     /**

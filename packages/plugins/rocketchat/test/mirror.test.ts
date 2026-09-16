@@ -1376,9 +1376,57 @@ describe("fetching a whole room", () => {
             "Mine",
             "Ben's"
         ]);
-        expect(platform.triggers.map((entry) => [entry.triggerId, entry.payload.from])).toEqual([
-            ["rocketchat.reaction", "chris"],
-            ["rocketchat.message", "ben"]
+        // `direct` rides on both of them, and a channel is where it is false (ADR 0180).
+        expect(platform.triggers.map((entry) => [entry.triggerId, entry.payload.from, entry.payload.direct])).toEqual([
+            ["rocketchat.reaction", "chris", false],
+            ["rocketchat.message", "ben", false]
+        ]);
+    });
+
+    /**
+     * ADR 0180: the one fact a notification about a chat message is built wrong without.
+     *
+     * A graph asked "is there one other person here" could previously only guess — by reading the
+     * path of the message it was handed and looking for a folder called "Direct messages", which is a
+     * folder a person may rename. Both names are here for the same reason: in a one-to-one the room
+     * is named after the other person's *display* name and the sender arrives as their *handle*, so a
+     * title concatenated out of `from` and `channel` reads `ben in Ben Falk`.
+     */
+    it("says a one-to-one is one, and names the sender by handle and by profile", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const direct: ChatRoom = {
+            id: "D1",
+            name: "Ben Falk",
+            kind: "d",
+            parentRoomId: undefined,
+            topic: "",
+            unread: 0,
+            lastAt: "2026-08-01T10:00:00.000Z"
+        };
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "ben" })];
+        const { source } = fakeSource(messages, [direct]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server, "Ben Falk");
+
+        messages.push(
+            message("m2", "2026-08-01T10:05:00.000Z", "Just us two", {
+                username: "ben",
+                authorName: "Ben Falk"
+            })
+        );
+        await mirror.syncOneRoom(server.id, "D1");
+
+        expect(platform.triggers.map((entry) => entry.payload)).toEqual([
+            {
+                channel: "Ben Falk",
+                from: "ben",
+                fromName: "Ben Falk",
+                text: "Just us two",
+                direct: true,
+                sentAt: "2026-08-01T10:05:00.000Z"
+            }
         ]);
     });
 

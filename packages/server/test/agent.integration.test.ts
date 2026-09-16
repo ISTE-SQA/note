@@ -895,6 +895,108 @@ describe("building a workflow", () => {
         expect((outcome.value as { steps: number; wires: number }).steps).toBe(2);
         expect(write.risk).toBe("write");
     });
+
+    /**
+     * ADR 0180. `write_workflow` has said "read it first" since ADR 0057 and there was nothing that
+     * could: the text projection is prose, so the wiring and the constants came back as nothing and a
+     * caller changing one step deleted the rest of the graph by writing it out of the paraphrase.
+     *
+     * What is asserted is the round trip, because that is what the operation is *for*: what comes out
+     * of the read goes into the write unchanged and the graph is the same afterwards.
+     */
+    it("reads a graph back in the shape a write takes, bindings and all", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const workflow = await containers.create(owner.id, {
+            type: "workflow",
+            parentId: root.id,
+            title: "Worth keeping",
+            icon: null,
+            config: null
+        });
+        const registry = await buildRegistry(toolDeps());
+        const write = registry.get("write_workflow")!;
+        const read = registry.get("read_workflow")!;
+
+        await write.run(asUser(owner.id), {
+            containerId: workflow.id,
+            steps: [
+                { id: "start", step: "trigger:manual" },
+                { id: "pick", step: "branch", label: "Urgent?", config: { condition: 'value == "urgent"' } },
+                { id: "tell", step: "notify", config: { bindings: { icon: "flame", color: "red" } } }
+            ],
+            wires: [
+                { from: "start", fromPort: "done", to: "pick", toPort: "after" },
+                { from: "pick", fromPort: "then", to: "tell", toPort: "title" }
+            ]
+        });
+
+        const outcome = await read.run(asUser(owner.id), { containerId: workflow.id });
+        const graph = outcome.value as {
+            enabled: boolean;
+            steps: { id: string; step: string; label?: string; config: Record<string, unknown> }[];
+            wires: { from: string; fromPort: string; to: string; toPort: string }[];
+        };
+
+        expect(read.risk).toBe("read");
+        // The step ids are the ones a write takes, not the kinds they are stored as. In the document's
+        // own order, which is not the order they were written in and is not a promise either way.
+        expect(Object.fromEntries(graph.steps.map((step) => [step.id, step.step]))).toEqual({
+            start: "trigger:manual",
+            pick: "branch",
+            tell: "notify"
+        });
+        // The two things prose loses: what a port is bound to, and which port a wire lands on.
+        expect(graph.steps.find((step) => step.id === "tell")!.config.bindings).toEqual({
+            icon: "flame",
+            color: "red"
+        });
+        expect(graph.wires).toContainEqual({ from: "pick", fromPort: "then", to: "tell", toPort: "title" });
+        expect(graph.steps.find((step) => step.id === "pick")!.label).toBe("Urgent?");
+        // `trigger` is the step's identity and `step` already says it, so it is not repeated in config.
+        expect(graph.steps.find((step) => step.id === "start")!.config).not.toHaveProperty("trigger");
+
+        // And back in, unchanged: the round trip is the whole point.
+        await write.run(asUser(owner.id), { containerId: workflow.id, steps: graph.steps, wires: graph.wires });
+        const again = await read.run(asUser(owner.id), { containerId: workflow.id });
+        expect((again.value as { steps: unknown; wires: unknown }).steps).toEqual(graph.steps);
+        expect((again.value as { steps: unknown; wires: unknown }).wires).toEqual(graph.wires);
+    });
+
+    it("refuses to read a graph out of something that is not a workflow", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const document = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Not a workflow",
+            icon: null,
+            config: null
+        });
+        const registry = await buildRegistry(toolDeps());
+
+        await expect(
+            registry.get("read_workflow")!.run(asUser(owner.id), { containerId: document.id })
+        ).rejects.toThrow(/is a document, not a workflow/);
+    });
+
+    /**
+     * ADR 0180's other half. The expression language was documented in the properties panel and
+     * nowhere a caller without a browser could reach, so a model could see two worked examples and
+     * had to guess at everything else.
+     */
+    it("prints the expression language with the steps that are written in it", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const steps = registry.get("list_workflow_steps")!;
+
+        const branch = await steps.run(asUser(owner.id), { q: "branch" });
+        expect(branch.detail).toContain("contains(a, b)");
+        expect(branch.detail).toContain("if(test, then, else)");
+        // The scope rule, which is the mistake the planner keeps having to report afterwards.
+        expect(branch.detail).toContain("that step's own input ports");
+
+        // Not with every answer: a listing of container operations is not about expressions.
+        const unrelated = await steps.run(asUser(owner.id), { q: "create container" });
+        expect(unrelated.detail).not.toContain("if(test, then, else)");
+    });
 });
 
 describe("looking up how to do something", () => {

@@ -61,8 +61,33 @@ export const manifest = {
                 properties: {
                     container: { type: "string", description: "The message that arrived." },
                     channel: { type: "string", description: "The room's name." },
-                    from: { type: "string", description: "Who sent it." },
+                    from: { type: "string", description: "Who sent it, as their handle." },
+                    /**
+                     * The same person as `from`, written as they are on their profile — and the same
+                     * string a direct message's room is named with, which is why both are here.
+                     *
+                     * A notification built from `from` and `channel` alone reads
+                     * `anna.meier in Anna Meier` in a one-to-one, because those are two renderings of
+                     * one person: a handle and a display name. Empty for an account that has no
+                     * display name, so a graph that wants one name for certain asks for
+                     * `coalesce(fromName, from)`.
+                     */
+                    fromName: { type: "string", description: "Who sent it, as their display name." },
                     text: { type: "string", description: "What it says." },
+                    /**
+                     * Whether this is a one-to-one conversation (ADR 0180).
+                     *
+                     * The mirror has always known — a room's `kind` is `d`, and the room container's
+                     * config says so — and the platform did not: a graph could reach it only by
+                     * guessing from the folder the message sits under, which is a folder a person may
+                     * rename.
+                     *
+                     * A boolean rather than the room kind, because what a workflow asks is "is there
+                     * one other person here". `c` and `p` are a distinction about who may join, which
+                     * is the rail's business and not a branch's. It wires straight into a `branch`,
+                     * whose condition is then `value`.
+                     */
+                    direct: { type: "boolean", description: "Whether this is a one-to-one conversation." },
                     sentAt: { type: "string", description: "An ISO instant." }
                 }
             }
@@ -99,9 +124,18 @@ export const manifest = {
                     container: { type: "string", description: "The message that was reacted to." },
                     channel: { type: "string", description: "The room's name." },
                     emoji: { type: "string", description: "The reaction, as :shortcode:." },
-                    from: { type: "string", description: "Who reacted." },
+                    from: { type: "string", description: "Who reacted, as their handle." },
                     text: { type: "string", description: "What the message says." },
-                    author: { type: "string", description: "Who wrote the message." },
+                    author: { type: "string", description: "Who wrote the message, as their handle." },
+                    /**
+                     * The message's author as they are written on their profile. There is no such
+                     * port for the *reactor*: a reaction arrives as a list of handles and nothing
+                     * else, so this mirror cannot name that person without asking upstream once per
+                     * reaction, for ever.
+                     */
+                    authorName: { type: "string", description: "Who wrote the message, as their display name." },
+                    /** Whether this is a one-to-one conversation. See `rocketchat.message` (ADR 0180). */
+                    direct: { type: "boolean", description: "Whether this is a one-to-one conversation." },
                     reactedAt: { type: "string", description: "An ISO instant." }
                 }
             }

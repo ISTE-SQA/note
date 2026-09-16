@@ -27,7 +27,7 @@ export const platformSkills: PluginSkillInput[] = [
         name: "Build a workflow",
         description:
             "Building or changing a workflow: the order to do it in, the wires, and what to tell the user afterwards.",
-        when: { containerTypes: ["workflow"], operations: ["write_workflow", "list_workflow_steps"] },
+        when: { containerTypes: ["workflow"], operations: ["write_workflow", "read_workflow", "list_workflow_steps"] },
         body: `# Building a workflow
 
 A workflow is a graph of steps the platform runs by itself — when a mail arrives, on a schedule, on a
@@ -38,8 +38,14 @@ button. Four things, in this order:
 2. **\`list_workflow_steps\`**, once per thing you mean to do, with \`q\` set to a word for it. Which
    steps exist depends on what is installed *here*. Never write a step id you have not seen in an
    answer.
-3. **\`write_workflow\`**. It replaces the whole graph, so if you are changing one, read it first.
+3. **\`write_workflow\`**. It replaces the whole graph.
 4. **Say where it is and that it is off.** Only a person turns a workflow on.
+
+**Changing one that exists is \`read_workflow\` first**, every time. It answers in the shape
+\`write_workflow\` takes — the steps with their \`config\`, the wires with their ports, the \`x\` and
+\`y\` — so you edit that and send it back. Do not rebuild a graph from \`read_container\`: that is the
+same workflow as prose, it has no ports in it, and what it leaves out is what you would silently
+delete — the constants in \`config.bindings\`, the trigger's filters, the icon and colour on a notify.
 
 Do not describe a graph you could write. Write it, then say what is in it.
 
@@ -62,6 +68,10 @@ keyed by the port's own name.
 
 That is the folder to file things in, the document to append to, the calendar to add to — anything a
 wire would otherwise have to carry from nowhere. A port that a wire feeds needs neither.
+
+A \`branch\` and a \`transform\` are the two steps you **write** rather than configure — a condition and
+an expression, over that step's own input ports and nothing else. \`list_workflow_steps\` prints the
+whole language, with every function there is, whenever one of those rows is in the answer.
 
 Every step also has an \`after\` input and a \`done\` output. They carry no value; they are for putting
 two steps in an order when neither feeds the other.

@@ -14775,3 +14775,38 @@ Three reports from one screenshot of a chat, worked in a worktree and cherry-pic
 Open: HyLiMo's SVG still needs Chromium. A service-written event's `DESCRIPTION` comes from the notes'
 text projection, not the document's markdown, and whether the calendar service may read the notes at
 all was not exercised by the probe (the probe event had none). The browser e2e suite was not run.
+
+## 2026-09-16 — Three things a workflow author could not see (ADR 0180)
+
+Worked in a worktree, from one report: the assistant was asked to drop the room from a chat
+notification when the chat is a one-to-one, and answered that it could not do it safely. Three of its
+five reasons were the platform's fault, and this is those three. The workflow that prompted it is
+**not** touched here — it is switched on, in the user's own instance, and writing a graph switches one
+off.
+
+- **`trigger:rocketchat.message` now says `direct`**, and carries `fromName` beside `from`;
+  `rocketchat.reaction` gained `direct` and `authorName`. The mirror always knew — a room's `kind` is
+  `d` — and the only handle a graph had was `operate:container_info` and the words "Direct messages"
+  in the path, which is a folder a person may rename and which the mirror never re-titles. Both names
+  are there because in a one-to-one they differ: the room is named with the other person's display
+  name and `from` is their handle, so `X in Y` reads `ben in Ben Falk`.
+- **`list_workflow_steps` prints the expression language** whenever a `branch` or a `transform` is in
+  the answer — the scope rule, the operators and every function, generated from `functionDocs`. It was
+  documented in the canvas properties panel and nowhere else, so a caller without a browser knew
+  `value == "now"` and `concat(a, " ", b)` and had to guess the rest.
+- **`read_workflow` (🟢)** answers with the graph in the shape `write_workflow` takes — steps with
+  their config and bindings, wires with their ports, coordinates — so changing one step is read, edit,
+  write. `write_workflow` has said "read the workflow first" since ADR 0057 and nothing could: the
+  text projection is prose, and a graph rebuilt from it loses the bindings, the ports and the
+  trigger's filters. The round trip has a test, and the skill and `docs/agent/operations.md` now point
+  at it.
+
+Green: the server group this reaches (agent, workflows, manifests, scope, operations — 169), the
+rocketchat and container-model suites (294), `tsc -b`, oxlint and both formatters on the touched
+paths. **Not run:** the browser e2e suite, and nothing here was driven in a browser — the canvas draws
+`direct` as an ordinary boolean port and the simulate dialog already had a switch for one, but neither
+was looked at.
+
+The ADR was written as 0178, then 0179, and is **0180**: the other session in this tree was writing
+two of its own at the same time and landed them first. Renumbering in the branch before the
+cherry-pick, rather than after it, is what kept there from being two of any number.

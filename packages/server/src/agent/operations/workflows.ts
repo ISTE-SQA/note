@@ -1,3 +1,4 @@
+import { functionDocs, templateKeyOf } from "@note/container-model";
 import { requireId } from "./helpers.js";
 import type { Operation, OperationDeps } from "./registry.js";
 import type { GraphSpec, WorkflowEdgeSpec, WorkflowNodeSpec } from "../../workflows/authoring.js";
@@ -15,6 +16,13 @@ import type { WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
  *
  * Two operations, because authoring anything has two halves — finding out what the parts are, and
  * putting them together — and because the first is a `read` and the second is a `write`.
+ *
+ * **Three, since ADR 0180.** `write_workflow` has said "read the workflow first if you are changing
+ * one" since the day it was written, and until now there was nothing that could: a workflow's text
+ * projection is its steps as prose (ADR 0036), which has the labels and none of the wiring, so a
+ * caller that followed the instruction still rebuilt the graph out of a paraphrase and wrote the
+ * ports, the bindings and the trigger's filters back as nothing. `read_workflow` answers in the shape
+ * `write_workflow` takes, so changing one step is now read, edit, write instead of reconstruct.
  *
  * They are offered in the **workflow picker** as well, like every other operation, which reads oddly
  * for about a second: a workflow step that writes a workflow. `remember` is in the same position and
@@ -87,11 +95,14 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
                     matched.length > shown.length
                         ? `\n(${matched.length - shown.length} more; narrow the search with q)`
                         : "";
+                // The language comes with the steps that are written in it, and only with those: see
+                // `expressionHelp`.
+                const help = shown.some(writtenAsAnExpression) ? `\n\n${expressionHelp()}` : "";
                 return {
                     summary: `${matched.length} steps${q ? ` matching “${q}”` : ""}`,
                     detail:
                         shown.length > 0
-                            ? `${lines.join("\n")}${more}`
+                            ? `${lines.join("\n")}${more}${help}`
                             : `Nothing matches “${q}”. Try a shorter word, or leave q out to see everything.`,
                     value: {
                         steps: shown.map((template) => ({
@@ -109,6 +120,80 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
             }
         },
         {
+            name: "read_workflow",
+            label: "Read a workflow",
+            risk: "read",
+            description:
+                "The graph inside a workflow container, in the shape write_workflow takes: every " +
+                "step with its `step` id, its own id, its label and its `config` — bindings and " +
+                "trigger filters included — and every wire as from/fromPort/to/toPort. **Read this " +
+                "before changing a workflow.** `read_container` answers with the same graph as prose " +
+                "for somebody reading it, and prose has no ports in it: rebuilding from that and " +
+                "writing it back drops the constants and the filters. Hand the steps and wires back " +
+                "to write_workflow with your change made, and keep the `x` and `y` to leave the " +
+                "picture where the user arranged it.",
+            args: {
+                type: "object",
+                properties: {
+                    containerId: { type: "string", description: "An existing container of type `workflow`." }
+                },
+                required: ["containerId"]
+            },
+            result: {
+                type: "object",
+                properties: {
+                    containerId: { type: "string" },
+                    title: { type: "string" },
+                    /** Whether it is live now — which a write would end. */
+                    enabled: { type: "boolean" },
+                    steps: { type: "array", items: { type: "object", additionalProperties: true } },
+                    wires: { type: "array", items: { type: "object", additionalProperties: true } }
+                }
+            },
+            async run(ctx, args) {
+                const containerId = requireId(args.containerId);
+                // `get` resolves the ACL for this user, which is the whole permission check a read needs.
+                const container = await deps.containers.get(ctx.userId, containerId);
+                if (container.type !== "workflow") {
+                    throw new Error(`“${container.title}” is a ${container.type}, not a workflow.`);
+                }
+                const graph = await deps.workflows.read(containerId);
+                const spec = {
+                    steps: graph.nodes.map((node) => ({
+                        id: node.id,
+                        step: templateKeyOf(node),
+                        ...(node.label ? { label: node.label } : {}),
+                        // Without the identity keys, which are what `step` already says — the same
+                        // line `list_workflow_steps` draws between a step's identity and its settings.
+                        // What is left is exactly what a caller has to send back to keep.
+                        config: settings(node.config),
+                        x: node.x,
+                        y: node.y
+                    })),
+                    wires: graph.edges.map((edge) => ({
+                        from: edge.from,
+                        fromPort: edge.fromPort,
+                        to: edge.to,
+                        toPort: edge.toPort
+                    }))
+                };
+                const counts = `${spec.steps.length} step${spec.steps.length === 1 ? "" : "s"} and ${spec.wires.length} wire${spec.wires.length === 1 ? "" : "s"}`;
+                const state = graph.enabled
+                    ? "It is switched **on**, and writing a graph switches it off — say so when you change it."
+                    : "It is switched off.";
+                return {
+                    summary: `“${container.title}” — ${counts}`,
+                    detail:
+                        graph.nodes.length === 0
+                            ? `“${container.title}” is an empty workflow. ${state}`
+                            : `“${container.title}”: ${counts}. ${state}\n` +
+                              "This is what write_workflow would take back, unchanged:\n" +
+                              `\`\`\`json\n${JSON.stringify(spec, null, 4)}\n\`\`\``,
+                    value: { containerId, title: container.title, enabled: graph.enabled, ...spec }
+                };
+            }
+        },
+        {
             name: "write_workflow",
             label: "Write a workflow",
             risk: "write",
@@ -119,7 +204,8 @@ export function workflowOperations(deps: OperationDeps): Operation[] {
                 "filters; a constant for an **input port** goes in `config.bindings` keyed by the " +
                 "port's name, and anything a wire supplies needs neither. A wire runs from one step's " +
                 "output port to another's input port, named as list_workflow_steps names them. " +
-                "**This replaces the whole graph** — read the workflow first if you are changing one — " +
+                "**This replaces the whole graph** — read_workflow first if you are changing one, and " +
+                "send back the steps you mean to keep — " +
                 "and it lays the boxes out for you unless you give coordinates. The result tells you " +
                 "what is still wrong with it, in the same words the editor shows the user. " +
                 "A workflow you write is left switched **off**: only a person turns one on.",
@@ -283,6 +369,47 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * `value.urgent`, and built a branch that could never fire.
  */
 const identity = new Set(["operation", "trigger", "preset"]);
+
+/** The two kinds that are written in the expression language, as `shapeOf` has it. */
+const writtenAsAnExpression = (template: WorkflowNodeTemplate): boolean =>
+    template.kind === "branch" || template.kind === "transform";
+
+/**
+ * The expression language, for a caller who cannot see the panel that documents it (ADR 0180).
+ *
+ * A `branch` and a `transform` are the two steps somebody has to *write* rather than configure, and
+ * the language they are written in was reachable from one place: the properties panel on the canvas,
+ * which draws {@link functionDocs} beside the field. A model building a graph had the catalogue's two
+ * worked examples — `value == "now"` on the branch row, `concat(a, " ", b)` on a transform preset —
+ * and no way to learn that `contains`, `if` or `coalesce` exist. Measured on 2026-09-16: an assistant
+ * asked to tell a one-to-one chat from a group one reported the language as undocumented and offered
+ * to guess at the syntax.
+ *
+ * **Generated from the same table the evaluator uses**, which is the rule this file's other listing
+ * follows: a reference typed out in prose here is a second copy that disagrees with the first the day
+ * somebody adds a function. It rides on `list_workflow_steps` rather than on an operation of its own
+ * because it is not a thing to go looking for — you meet it when you find the step that needs it.
+ */
+function expressionHelp(): string {
+    return [
+        "Writing a `branch` condition or a `transform` expression:",
+        "",
+        "The scope is exactly that step's own input ports — a name outside it is always empty. Text in",
+        "double quotes, numbers, `true`, `false`, `null`; `+ - * / %`; `== != < <= > >=`; `&& || !`;",
+        "`a ? b : c`; `a.b` and `a[0]` into an object or a list. No methods on values, and no functions",
+        "but these:",
+        "",
+        ...functionDocs.map((entry) => `    ${entry.signature} — ${entry.description}`),
+        "",
+        'For instance `urgent`, `value == "overdue"`, `contains(text, "invoice")`,',
+        '`if(urgent, "red", "blue")`, `coalesce(name, handle)`.'
+    ].join("\n");
+}
+
+/** A node's configuration without the keys that are its identity — what a caller has to send back. */
+function settings(config: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(config).filter(([key]) => !identity.has(key)));
+}
 
 function settable(template: WorkflowNodeTemplate): string[] {
     const declared = (template.configSchema?.properties ?? {}) as Record<string, unknown>;

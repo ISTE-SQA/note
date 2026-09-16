@@ -1153,6 +1153,8 @@ export class ChatMirror {
                     from: reaction.username,
                     text: message.markdown,
                     author: message.username ?? "",
+                    authorName: message.authorName ?? "",
+                    direct: channel.kind === "d",
                     reactedAt: message.updatedAt || new Date().toISOString()
                 },
                 dedupeKey: `${server.id}:${message.id}:${reaction.emoji}:${reaction.username}`
@@ -1253,7 +1255,11 @@ export class ChatMirror {
                 payload: {
                     channel: channel.name,
                     from: message.username ?? "",
+                    // Both names, because they are different strings and a graph cannot derive
+                    // either from the other — see the manifest's `fromName`.
+                    fromName: message.authorName ?? "",
                     text: message.markdown,
+                    direct: channel.kind === "d",
                     sentAt: message.at
                 },
                 dedupeKey: `${server.id}:${message.id}`

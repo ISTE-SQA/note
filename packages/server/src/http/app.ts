@@ -458,6 +458,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         upstream: upstreamSearch,
         workflows: {
             steps: () => workflowAuthoring.steps(),
+            read: (containerId) => workflowAuthoring.read(containerId),
             write: (containerId, spec) => workflowAuthoring.write(containerId, spec)
         }
     };

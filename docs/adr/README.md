@@ -214,3 +214,4 @@ Nothing outstanding.
 | [0177](0177-a-link-to-a-container-is-drawn-as-a-badge.md)                      | A link to a container is drawn as a badge, in the editor too                                             | accepted   |
 | [0178](0178-a-mirrored-room-is-imported-in-order.md)                           | A mirrored room is imported in order, and never backfilled into                                          | accepted   |
 | [0179](0179-a-transcript-is-a-window-around-an-anchor.md)                      | A transcript is a bounded window around an anchor                                                        | accepted   |
+| [0180](0180-a-graph-is-written-blind-in-three-places.md)                       | A graph is written blind in three places                                                                 | accepted   |

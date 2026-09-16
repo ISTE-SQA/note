@@ -369,13 +369,15 @@ split between the assistant and them (ADR 0057).
 | Operation             | Class | What it does                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_workflow_steps` | 🟢    | The steps a graph may be built from, with the ports each takes and gives. Depends on what is installed, so it is asked rather than remembered.                                                                                                                                                                                                                                          |
+| `read_workflow`       | 🟢    | The graph as it stands, in the shape `write_workflow` takes — steps with their config and bindings, wires with their ports, coordinates. What the text projection leaves out (ADR 0180).                                                                                                                                                                                                |
 | `write_workflow`      | 🔵    | Replaces the steps and wires. Lays the boxes out when no coordinates are given, and answers with what is still missing — the same sentences the canvas shows.                                                                                                                                                                                                                           |
 | `edit_container`      | —     | Not offered: a workflow's content is not markdown. It answers "no editable field called content".                                                                                                                                                                                                                                                                                       |
 | turning a workflow on | 🔴    | **There is no operation for it, in any mode**, and writing a graph switches the workflow off. Since ADR 0091 a `confirm` step in a graph runs rather than parking — it was approved by being drawn — which makes the switch the _only_ place that authority is granted, and the reason it is the person's alone. Authoring is the assistant's; enabling is the person's, on the canvas. |
 
 > `write_workflow` replaces the whole graph rather than merging into it. Merging needs a rule for what
-> happens to a step nobody mentioned, and every answer to that surprises somebody. Read the workflow
-> first if you are changing one.
+> happens to a step nobody mentioned, and every answer to that surprises somebody. So `read_workflow`
+> first if you are changing one, and send back the steps you mean to keep — not `read_container`,
+> whose prose has no ports and no bindings in it (ADR 0180).
 
 ### `link` — a second name for something
 

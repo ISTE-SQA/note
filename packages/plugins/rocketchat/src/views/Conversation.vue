@@ -316,6 +316,62 @@ const becoming = computed(() => new Set(outgoing.value.flatMap((entry) => entry.
 const outgoingHere = computed(() => outgoing.value.filter((entry) => !entry.threadId));
 
 /**
+ * Which pending row each sent message was on screen as: upstream id → draft id.
+ *
+ * What lets the row that said "Sending…" **become** the message instead of being replaced by it. The
+ * adopted message is drawn under the draft's key, so Vue keeps the component — the table in it stays
+ * mounted, and the row is not hidden again while it settles (ADR 0186), which is what made a sent
+ * message vanish and redraw itself as it arrived. Recorded the moment the service names the ids, which
+ * is before the draft is gone; kept for the life of the view, because a key that changed back would
+ * remount the row on its next reaction.
+ */
+const sentAs = new Map<string, string>();
+/** Drafts that have been drawn as pending rows in this view. */
+const drawnDrafts = new Set<string>();
+watch(
+    outgoing,
+    (entries) => {
+        for (const entry of entries) {
+            drawnDrafts.add(entry.draft.id);
+            const first = entry.sending.messageIds?.[0];
+            if (first) {
+                sentAs.set(first, entry.draft.id);
+            }
+        }
+    },
+    { immediate: true, flush: "sync" }
+);
+
+/** A row as the template draws it: a message, or a sent draft (`sent`), under a key that survives the one becoming the other. */
+interface Drawn extends Entry {
+    key: string;
+    sent?: Outgoing;
+}
+
+/** Messages and the sent drafts after them as **one** list, so a draft's row and its message share a key and a place. */
+function withOutgoing(messageRows: { container: Container; info: MessageInfo }[], sent: Outgoing[]): Drawn[] {
+    const rows = [
+        ...messageRows.map((entry) => ({
+            key: sentAs.get(entry.info.messageId) ?? entry.container.id,
+            container: entry.container,
+            info: entry.info
+        })),
+        // Grouped and dated like the messages, so the row does not grow a name or lose one as it arrives.
+        ...sent.map((entry) => ({
+            key: entry.draft.id,
+            container: entry.draft,
+            info: outgoingInfo(entry),
+            sent: entry
+        }))
+    ];
+    return rows.map((row, index) => ({
+        ...row,
+        run: continues(rows[index - 1]?.info, row.info),
+        day: index === 0 || !sameDay(rows[index - 1]!.info.at, row.info.at) ? dayLabel(row.info.at) : ""
+    }));
+}
+
+/**
  * This account's display name, as the last thing it said here carries it — so a row on its way is
  * signed the way the message it becomes will be, and does not change its name when it arrives.
  */
@@ -403,6 +459,9 @@ const transcript = computed<Entry[]>(() => {
     }));
 });
 
+/** The transcript as drawn: its messages, then what was sent from here and is not a message yet. */
+const drawn = computed(() => withOutgoing(channel.value, outgoingHere.value));
+
 /**
  * Waiting on RocketChat with **nothing yet to show for it** — the state this pane has to say out loud.
  *
@@ -444,7 +503,8 @@ watch(
     () => transcript.value.map((entry) => entry.container.id),
     (ids, previous) => {
         const before = new Set(previous ?? []);
-        const arriving = ids.filter((id) => !before.has(id));
+        // A sent message taking over its pending row (see `sentAs`) is already on screen at its height.
+        const arriving = ids.filter((id) => !before.has(id) && !wasPending(id));
         // Rows that left the window are not waited for any more.
         const present = new Set(ids);
         const kept = [...settling.value].filter((id) => present.has(id));
@@ -479,6 +539,13 @@ watch(
     // Before the render, so a new row's first paint is already the hidden one.
     { flush: "pre" }
 );
+
+/** Whether this message is drawn in the place of a draft that was already on screen. */
+function wasPending(containerId: string): boolean {
+    const entry = messages.value.find((row) => row.container.id === containerId);
+    const draftId = entry ? sentAs.get(entry.info.messageId) : undefined;
+    return draftId !== undefined && drawnDrafts.has(draftId);
+}
 
 /** Resolves when every row waiting to be shown *now* has been; rows arriving meanwhile are not waited for. */
 async function whenSettled(): Promise<void> {
@@ -600,6 +667,14 @@ const threadReplies = computed<Entry[]>(() => {
         day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
     }));
 });
+
+/** The thread as drawn, with what was sent into it from here — see {@link drawn}. */
+const drawnThread = computed(() =>
+    withOutgoing(
+        threadReplies.value,
+        outgoing.value.filter((sent) => sent.threadId && sent.threadId === threadParent.value?.info.messageId)
+    )
+);
 
 function bodyOf(container: Container): string {
     return bodies.value.get(container.id)?.text ?? "";
@@ -2492,7 +2567,9 @@ defineExpose({
                                 </Button>
                             </p>
 
-                            <template v-for="entry in transcript" :key="entry.container.id">
+                            <!-- One list for messages and what is being sent, so a sent draft's row becomes its
+                             message rather than being replaced by it (`sentAs`, ADR 0190). -->
+                            <template v-for="entry in drawn" :key="entry.key">
                                 <p
                                     v-if="entry.day"
                                     class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
@@ -2504,45 +2581,30 @@ defineExpose({
                                     :ctx="ctx"
                                     :container="entry.container"
                                     :info="entry.info"
-                                    :body="bodyOf(entry.container)"
+                                    :body="entry.sent ? entry.sent.body : bodyOf(entry.container)"
                                     :run="entry.run && !entry.day"
                                     :avatars="avatars"
                                     :people="people"
                                     :server-id="server?.id ?? ''"
                                     :self="self"
-                                    :active="entry.container.id === threadOf"
-                                    :correcting="entry.container.id === correctingId"
-                                    :flash="entry.container.id === landedOn"
-                                    :can-edit="canEdit(entry)"
+                                    :pending="entry.sent && outgoingState(entry.sent)"
+                                    :active="!entry.sent && entry.container.id === threadOf"
+                                    :correcting="!entry.sent && entry.container.id === correctingId"
+                                    :flash="!entry.sent && entry.container.id === landedOn"
+                                    :can-edit="!entry.sent && canEdit(entry)"
                                     :class="{ invisible: settling.has(entry.container.id) }"
                                     :data-settling="settling.has(entry.container.id) || undefined"
                                     @person="card = $event"
                                     @open-thread="openThread"
                                     @shown="stickToBottom()"
-                                    @menu="openMessageMenu(entry, $event, 'room')"
+                                    @menu="!entry.sent && openMessageMenu(entry, $event, 'room')"
                                     @quote="quote($event, 'room')"
                                     @jump="jumpTo"
                                     @edit="composer?.startCorrection($event.id)"
+                                    @retry="entry.sent && retryOutgoing(entry.sent)"
+                                    @take-back="entry.sent && editOutgoing(entry.sent)"
                                 />
                             </template>
-                            <!-- What was sent from here and is not a message yet (ADR 0190), as written. -->
-                            <MessageRow
-                                v-for="entry in outgoingHere"
-                                :key="entry.draft.id"
-                                :ctx="ctx"
-                                :container="entry.draft"
-                                :info="outgoingInfo(entry)"
-                                :body="entry.body"
-                                :run="false"
-                                :avatars="avatars"
-                                :people="people"
-                                :server-id="server?.id ?? ''"
-                                :self="self"
-                                :pending="outgoingState(entry)"
-                                @shown="stickToBottom()"
-                                @retry="retryOutgoing(entry)"
-                                @take-back="editOutgoing(entry)"
-                            />
                             <!-- Under the transcript and not instead of it: what was read is still worth
                              reading, and the rest is being asked for again. -->
                             <p
@@ -2741,7 +2803,7 @@ defineExpose({
                                 @jump="jumpTo"
                                 @edit="threadComposer?.startCorrection($event.id)"
                             />
-                            <template v-for="reply in threadReplies" :key="reply.container.id">
+                            <template v-for="reply in drawnThread" :key="reply.key">
                                 <p
                                     v-if="reply.day"
                                     class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
@@ -2752,40 +2814,25 @@ defineExpose({
                                     :ctx="ctx"
                                     :container="reply.container"
                                     :info="reply.info"
-                                    :body="bodyOf(reply.container)"
+                                    :body="reply.sent ? reply.sent.body : bodyOf(reply.container)"
                                     :run="reply.run && !reply.day"
                                     :avatars="avatars"
                                     :people="people"
                                     :server-id="server?.id ?? ''"
                                     :self="self"
-                                    :correcting="reply.container.id === correctingId"
-                                    :flash="reply.container.id === landedOn"
-                                    :can-edit="canEdit(reply)"
+                                    :pending="reply.sent && outgoingState(reply.sent)"
+                                    :correcting="!reply.sent && reply.container.id === correctingId"
+                                    :flash="!reply.sent && reply.container.id === landedOn"
+                                    :can-edit="!reply.sent && canEdit(reply)"
                                     @person="card = $event"
-                                    @menu="openMessageMenu(reply, $event, 'thread')"
+                                    @menu="!reply.sent && openMessageMenu(reply, $event, 'thread')"
                                     @quote="quote($event, 'thread')"
                                     @jump="jumpTo"
                                     @edit="threadComposer?.startCorrection($event.id)"
+                                    @retry="reply.sent && retryOutgoing(reply.sent)"
+                                    @take-back="reply.sent && editOutgoing(reply.sent)"
                                 />
                             </template>
-                            <MessageRow
-                                v-for="entry in outgoing.filter(
-                                    (sent) => sent.threadId === threadParent?.info.messageId
-                                )"
-                                :key="entry.draft.id"
-                                :ctx="ctx"
-                                :container="entry.draft"
-                                :info="outgoingInfo(entry)"
-                                :body="entry.body"
-                                :run="false"
-                                :avatars="avatars"
-                                :people="people"
-                                :server-id="server?.id ?? ''"
-                                :self="self"
-                                :pending="outgoingState(entry)"
-                                @retry="retryOutgoing(entry)"
-                                @take-back="editOutgoing(entry)"
-                            />
                         </div>
                     </ScrollArea>
                     <Composer

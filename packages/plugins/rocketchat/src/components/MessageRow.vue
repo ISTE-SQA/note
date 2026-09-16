@@ -224,8 +224,6 @@ const GLYPH = "size-[15px]";
         :data-active="active || undefined"
         :data-correcting="correcting || undefined"
         :data-flash="flash || undefined"
-        draggable="true"
-        @dragstart="startChatDrag($event, container.id, container.title)"
         @contextmenu.prevent="emit('menu', { x: $event.clientX, y: $event.clientY })"
     >
         <!--
@@ -376,8 +374,18 @@ const GLYPH = "size-[15px]";
         </div>
 
         <!-- `items-start`, or the face's box stretches to the height of the whole message and the dot
-             positioned against its bottom corner lands beside the last line of the text. -->
-        <div class="flex flex-none basis-9 items-start justify-center pt-[0.3rem]">
+             positioned against its bottom corner lands beside the last line of the text.
+
+             The gutter and the header line are what picks a message up, not the whole row (ADR 0012,
+             and the mail plugin's header for the same reason): inside a `draggable` element Chromium
+             starts a drag on press instead of a selection, so a draggable article made the words
+             impossible to select. The gutter is the handle a run's continuation lines have, since
+             they have no header. -->
+        <div
+            class="flex flex-none basis-9 cursor-grab items-start justify-center pt-[0.3rem]"
+            draggable="true"
+            @dragstart="startChatDrag($event, container.id, container.title)"
+        >
             <!-- The initials are the picture's own backdrop rather than a state before it: a face that
                  fades up out of a coloured square with the right letters in it never flashes, and an
                  account with no photograph simply keeps the square. Once the picture has drawn the
@@ -420,7 +428,12 @@ const GLYPH = "size-[15px]";
         </div>
 
         <div class="min-w-0 flex-1">
-            <p v-if="!run" class="mt-1 flex items-baseline gap-[0.4rem]">
+            <p
+                v-if="!run"
+                class="mt-1 flex cursor-grab items-baseline gap-[0.4rem]"
+                draggable="true"
+                @dragstart="startChatDrag($event, container.id, container.title)"
+            >
                 <component
                     :is="person ? 'button' : 'span'"
                     :type="person ? 'button' : undefined"

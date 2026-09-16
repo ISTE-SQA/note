@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { documentText } from "./collab";
-import { cardInRange, selectEmbed } from "./embed-select";
+import { cardInRange, landAt, selectEmbed } from "./embed-select";
 import { editorSetup } from "./setup";
 import type { OutboundConfig } from "./outbound-facet";
 import type { SlashCommand } from "./slash";
@@ -168,6 +168,23 @@ function lineAt(editor: EditorView, position: number): HTMLElement | undefined {
 
 defineExpose({
     focus: () => view.value?.focus(),
+    /**
+     * Focuses the editor with the caret at the very end — or, when the last line is a card, with that
+     * card selected, since there is no place after it on its own line to type (`landAt`).
+     *
+     * For a box that is *arrived at* rather than clicked into: a chat composer when its room opens, or
+     * after a quote was put into it. Plain `focus()` keeps whatever selection the state holds, which
+     * for an editor nobody has touched is position 0 — in front of a card, when the text starts with
+     * one, where no caret can be.
+     */
+    toEnd: (): boolean => {
+        const editor = view.value;
+        if (!editor) {
+            return false;
+        }
+        landAt(editor, editor.state.doc.length);
+        return true;
+    },
     /** The markdown source, for callers that need it without reading the CRDT. */
     source: () => view.value?.state.doc.toString() ?? "",
     /**

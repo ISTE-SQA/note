@@ -622,6 +622,28 @@ function typeOverEmbed(): Extension {
  */
 const CLAIM = "note-embed-claim";
 
+/**
+ * **Taking the focus with the caret on a card's line selects that card.**
+ *
+ * The one way onto that line no transaction reports: an editor nobody has touched has its caret at
+ * position 0, which is *in front of* the card when the text starts with one — and focusing it (tabbing
+ * in, a chat composer focused when its room opens) moves nothing, so {@link caretPutOnACard} is never
+ * asked. What was drawn was the caret before the first embed, which is not a place (reported
+ * 2026-09-16). The field was deliberately left empty until somebody selects something; taking the
+ * focus is that somebody.
+ */
+function selectCardUnderCaret(view: EditorView): void {
+    const state = view.state;
+    const head = state.selection.main;
+    if (!head.empty || state.field(selectedEmbedField, false) !== null) {
+        return;
+    }
+    const card = blockEmbedLine(state.doc, head.head);
+    if (card) {
+        view.dispatch({ selection: EditorSelection.cursor(park(state, card)), effects: setSelected.of(card.from) });
+    }
+}
+
 function onlySelectionOnThePage(): Extension {
     return [
         // The claim goes out on focus, from CodeMirror's own handler on `contentDOM` — `focus` does
@@ -629,6 +651,7 @@ function onlySelectionOnThePage(): Extension {
         EditorView.domEventHandlers({
             focus: (_event, view) => {
                 document.dispatchEvent(new CustomEvent(CLAIM, { detail: view.contentDOM }));
+                selectCardUnderCaret(view);
                 return false;
             }
         }),

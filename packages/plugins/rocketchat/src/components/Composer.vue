@@ -145,7 +145,7 @@ let typedAhead = "";
 const box = useTemplateRef<HTMLElement>("box");
 const host = useTemplateRef<HTMLElement>("host");
 const rest = useTemplateRef<HTMLButtonElement>("rest");
-const editor = useTemplateRef<{ select(from: number, to: number): boolean }>("editor");
+const editor = useTemplateRef<{ select(from: number, to: number): boolean; toEnd(): boolean }>("editor");
 let release: (() => void) | undefined;
 let stopChanges: (() => void) | undefined;
 /** The box changing shape — a drag on the grip, a pane resized, a line wrapping — is a remeasure. */
@@ -689,6 +689,14 @@ async function another(): Promise<void> {
  */
 function focusWhenReady(attempts = 40): void {
     const target = host.value?.querySelector<HTMLElement>('[contenteditable="true"]');
+    // **At the end**, not wherever the editor's state happens to hold the caret. A box that has just
+    // been opened, filled or quoted into holds position 0 until somebody clicks, and when the draft
+    // starts with an embed — a quote, as every quote does — position 0 is in front of the card, where
+    // no caret can be. The end is where the next word goes; a card that ends the text is selected
+    // instead (`landAt`).
+    if (target && editor.value?.toEnd()) {
+        return;
+    }
     if (target) {
         target.focus();
         return;

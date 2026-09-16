@@ -449,6 +449,25 @@ describe("a caret left on a card's line", () => {
         expect(selectedEmbed(view.state)).toBeNull();
     });
 
+    it("selects a leading card when an untouched editor takes the focus", () => {
+        // Nobody has touched it, so the caret is at 0 — in front of the card, which is not a place.
+        // Focusing moves nothing, so no transaction ever reported it (2026-09-16: a chat composer
+        // holding a quote, opened with its room).
+        const view = open(`${EMBED}\nafter`);
+        expect(selectedEmbed(view.state)).toBeNull();
+        view.contentDOM.dispatchEvent(new FocusEvent("focus"));
+        expect(selectedEmbed(view.state)?.from).toBe(0);
+        // Parked on the text below it, where the DOM can hold a caret.
+        expect(view.state.selection.main.head).toBe(EMBED.length + 1);
+    });
+
+    it("leaves a caret in text alone when the editor takes the focus", () => {
+        const view = open(`before\n${EMBED}`);
+        view.contentDOM.dispatchEvent(new FocusEvent("focus"));
+        expect(selectedEmbed(view.state)).toBeNull();
+        expect(view.state.selection.main.head).toBe(0);
+    });
+
     it("does not take back a ring another editor has claimed", () => {
         // Two cards and nothing else, so the caret is parked on a card's own line and stays there.
         const view = open(`${EMBED}\n${EMBED}`);

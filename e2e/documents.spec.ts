@@ -10,7 +10,8 @@ import {
     revealRow,
     testsRoot,
     testsRootId,
-    waitUntilFindable
+    waitUntilFindable,
+    type Admin
 } from "./fixtures.js";
 
 /**
@@ -230,6 +231,24 @@ async function tableOf(page: Page): Promise<string> {
     const host = shown(page).locator("[data-note-embed]").first();
     await expect(host).toBeVisible({ timeout: 20_000 });
     return (await host.getAttribute("data-note-embed")) ?? "";
+}
+
+/**
+ * The id of the child of `parentId` with this title, or undefined while there is not one.
+ *
+ * For waiting on a **container the projection makes** rather than on the row that draws it: a
+ * section exists when the server says it does, and the sidebar is one of several things that finds
+ * out afterwards.
+ */
+async function childTitled({ api, token }: Admin, parentId: string, title: string): Promise<string | undefined> {
+    const listed = await api.get(`/api/containers/${parentId}/children`, {
+        headers: { authorization: `Bearer ${token}` }
+    });
+    if (!listed.ok()) {
+        return undefined;
+    }
+    const { items } = (await listed.json()) as { items: { id: string; title: string }[] };
+    return items.find((item) => item.title === title)?.id;
 }
 
 /** The middle of a locator, for aiming a drop. */
@@ -612,10 +631,24 @@ test.describe("the document editor", () => {
         await createDocument(page, title);
         await type(page, "# Alpha\nfirst body\n# Beta\nsecond body\n");
 
-        // A heading is only a container once the projection has made the row, and the grip can only
-        // carry an id the editor already knows about. The document growing a chevron is that moment.
+        // A heading is only a container once the projection has made it, and a drop can only file a
+        // link to a container that exists. The document growing a chevron says *a* section landed;
+        // what this drag needs is that **Beta** did, which is a different moment and was being waited
+        // for with a fixed 700 ms. At four workers that was short often enough to fail every parallel
+        // run of 2026-09-16 and pass every time the file was run alone.
         await expect(row(page, title).getByRole("button").first()).toBeVisible({ timeout: 20_000 });
-        await page.waitForTimeout(700);
+        const admin = await adminApi();
+        const testsId = await testsRootId(admin);
+        await expect
+            .poll(
+                async () => {
+                    const documentId = await childTitled(admin, testsId, title);
+                    return documentId ? Boolean(await childTitled(admin, documentId, "Beta")) : false;
+                },
+                { timeout: 20_000, message: "the section the drag carries has to exist before it is dragged" }
+            )
+            .toBe(true);
+        await admin.api.dispose();
 
         // The row has to be in the DOM to have a centre: the tree is a virtual list and the waits
         // above scrolled it to this document. See `shell.spec.ts`.

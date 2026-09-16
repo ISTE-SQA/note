@@ -1303,6 +1303,25 @@ async function absorbChange(containerId: string): Promise<void> {
     messages.value = absorb(messages.value, arrival);
 }
 
+/** The {@link absorbChange} reads that have not finished, in the order the changes arrived. */
+const changesInFlight = new Set<Promise<void>>();
+
+/**
+ * A sent draft going, which is the service having turned it into its message — the pending row
+ * dropped **once what came before the deletion has been drawn**.
+ *
+ * The service names the message on the draft, the mirror writes the message, and only then is the
+ * draft deleted, so the events arrive in that order. But a deletion needs no read and each of the
+ * others needs one or two, so dropping the row on the spot took it off screen while the message was
+ * still being read: measured at 400 ms of latency, the message was gone for 560–680 ms between the
+ * "Sending…" row and itself. Waiting on the reads already under way keeps one of the two on screen,
+ * and the message takes the row's place under the same key (`sentAs`).
+ */
+function handOver(draftId: string): void {
+    const room = roomId.value;
+    void Promise.allSettled([...changesInFlight]).then(() => dropOutgoing(room, draftId));
+}
+
 /**
  * The room's own row, and anything the window has been told about, read again once for a burst.
  *
@@ -2132,12 +2151,15 @@ onMounted(() => {
                 arrivalsMayBeAnImport();
             }
             if (event.change === "deleted") {
-                // A sent draft going is the service having turned it into its message.
-                dropOutgoing(roomId.value, event.containerId);
+                if (isOutgoing(roomId.value, event.containerId)) {
+                    handOver(event.containerId);
+                    return;
+                }
                 messages.value = messages.value.filter((row) => row.container.id !== event.containerId);
                 return;
             }
-            void absorbChange(event.containerId);
+            const absorbing = absorbChange(event.containerId).finally(() => changesInFlight.delete(absorbing));
+            changesInFlight.add(absorbing);
             return;
         }
         // The **server** container as well as the room: it is where the mirror writes the editing

@@ -14927,7 +14927,22 @@ are 1- and 3-byte rows under a `test/` prefix from August whose objects were alr
 grace period the undo is only a repoint, because the object compaction replaced is still there — the
 two-step paying for itself a second time.
 
+**Merged and the development instance migrated.** Cherry-picked onto a main that had reached ADR
+0180 while the branch was open, so this record is **0181** and not 0176 — 0176 is "A document makes
+references again", which keeps its number. `.env` gained `BLOB_COMPACTION_ENABLED=true`, the stack
+was restarted onto the merged tree, and **the background sweep did the whole instance on its own**
+before anything was run by hand: 200 of 394 blobs compressed, the bucket 5.64 MiB → 4.22 MiB, **25.1%
+smaller**. Verified rather than assumed — every stored object decoded and hashed against the digest
+its row records came back `392 ok, 0 wrong` (the two absent are 1- and 3-byte rows under a `test/`
+prefix from August whose objects were already gone), and a 2.2 MB compacted PDF fetched through the
+running API returned 200 with exactly its 2,215,244 bytes, hashing to the digest on the row. The 200
+objects the sweep replaced are queued for the collector, so **the bucket grows before it shrinks** and
+settles a day later.
+
+One correction worth recording: the API listens on **8080**, not 4000. Checking 4000 made a healthy
+stack look dead and it was restarted for nothing. `PORT=8080` in `.env`, and `PUBLIC_ORIGIN` is 4242,
+which is the client.
+
 Open: **not run in a browser, and no desktop installer built** — `verify-package.mjs` is the only
 thing that sees whether `@note/compression` actually ships in the asar, and an undeclared sibling
-import has broken both installers before. The compaction sweep has not been left running against the
-dev instance long enough to watch it work through a real corpus.
+import has broken both installers before.

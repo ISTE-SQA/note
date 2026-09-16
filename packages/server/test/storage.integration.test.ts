@@ -274,16 +274,21 @@ describe("the triggers keep the count a recount would take", () => {
     it("costs a rename nothing", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const page = await document(root.id, "renamed");
-        const [{ last }] = await db.execute<{ last: string | null }>(
-            sql`select max(id)::text as last from storage_usage_delta`
-        );
+        // This owner's rows and not the table's, because the table is the whole instance's: a dev
+        // stack on the same database, or any other suite in the same run, appends rows of its own
+        // between these two reads, and a global `max(id)` then moves for reasons this test is not
+        // about. It said "expected 95023 to be 95020" in a full run on 2026-09-16 and passed alone.
+        const deltasHere = async (): Promise<string | null> => {
+            const [row] = await db.execute<{ last: string | null }>(
+                sql`select max(id)::text as last from storage_usage_delta where user_id = ${owner.id}`
+            );
+            return row!.last;
+        };
+        const last = await deltasHere();
 
         await db.update(containers).set({ title: "renamed again" }).where(eq(containers.id, page.id));
 
-        const [{ after }] = await db.execute<{ after: string | null }>(
-            sql`select max(id)::text as after from storage_usage_delta`
-        );
-        expect(after).toBe(last);
+        expect(await deltasHere()).toBe(last);
     });
 });
 

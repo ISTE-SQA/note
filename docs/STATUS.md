@@ -2,7 +2,61 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-09-16 (latest) — a chat room is imported in order, and drawn a window at a time (ADR 0178, ADR 0179).**
+**2026-09-16 (latest) — the desktop app stops holding the copy in memory (ADR 0182), and stops
+re-deriving what it already knows.**
+
+Reported: the app takes "absurd amounts of memory, in particular after startup (up to 5G)", plus heavy
+disk and CPU while idle with no window open. The developer tools had already ruled out the renderer,
+which was right — all of it was the main process.
+
+Three things, all of which scaled with the size of the copy rather than with what anybody was looking
+at. Measured here with the repo's own schema and pglite 0.5.7:
+
+- **The projection database was held entirely in the WebAssembly heap** and written out every thirty
+  seconds as one gzipped, sealed file. At 100,000 containers that is 415 MB of heap for the life of the
+  process, and a checkpoint of **940 ms of CPU and 13 MB written because one row arrived**. PGlite's
+  heap also stops at 2 GiB, which is a copy that cannot open at all.
+- **`size()` was `select sum(bytes) from response`** — an unindexed scan of a multi-gigabyte SQLite
+  file, run by the eviction **every sixty seconds for the life of the process**. `held()` was the same
+  scan with `glob` and `substr` per row, twice a minute while the settings panel was open, and then
+  sent the id of every container in the copy into PGlite as one array parameter.
+- **The file sweep asked "do I hold this" once per file**, on every welcome frame — so every launch and
+  every reconnection, which on a link that flaps is every few seconds.
+
+What is there now: a `SealedFilesystem` under PGlite that seals every 8 KiB page with AES-256-GCM, so
+the database is a directory on disk and memory is flat — **366 MB at 20,000 containers and 371 MB at
+100,000**, 4 ms for a changed row, single-digit milliseconds for a search, and no checkpoint timer at
+all. A `held` table in the store, maintained by triggers, so both sums are a read of one row per
+container: 44 ms → 4.6 ms at 240,000 rows, and it no longer grows. The eviction pages through the
+oldest rows instead of reading every path in the table into one array. The sweep asks about 500 paths
+per statement, and the breakdown remembers the type of each container, which cannot change.
+
+ADR 0061 declined the sealing filesystem because "its failure mode is silent". Half right, and the half
+that is wrong is why this was buildable: the corruption half is loud (PGlite runs `data_checksums = on`,
+Postgres seeds a page's checksum with its own block number, the block index is in the additional data).
+What is genuinely silent is a reused nonce and a gap in what is sealed, so both have a test that cannot
+pass by accident — writing one block twice and demanding the stored bytes differ, and running a real
+Postgres on it, then grepping every byte of the datadir. Put the bugs back by hand: the nonce test
+fails alone, the no-op cipher fails four.
+
+**Open, and worth knowing.**
+
+- **None of this reaches an installed app until an installer is built and published** (ADR 0101). No
+  version bump has been made. The first launch of that installer is the one that migrates
+  `index.pglite` onto the new filesystem — it is loaded through PGlite's own `loadDataDir` and deleted
+  only after it has opened and answered, because since ADR 0137 the push writes rows nothing re-fetches.
+- **`e2e-offline` has one failing test, and it is not from this work**: "comes online after starting
+  with no server, with nobody touching the window" fails identically on the commit before it (checked
+  by stashing). 25 of 26 pass.
+- **The Loro document cache is still unbounded** (`LocalDocuments.entries`). It is the other gigabyte:
+  every document the copy touches stays resident for the life of the process, ~3.4x its snapshot size,
+  and the first copy touches all of them. That is the next thing to do if the app is still heavy.
+- **`safeStorage` is not checked for its backend.** On Linux with no keyring Electron falls back to
+  `basic_text`, which encrypts with a hardcoded password while `isEncryptionAvailable()` still answers
+  true — so on such a machine everything sealed here is openable by anyone with the file, and the app
+  believes otherwise. `getSelectedStorageBackend()` is the check, and nothing calls it.
+
+**2026-09-16 — a chat room is imported in order, and drawn a window at a time (ADR 0178, ADR 0179).**
 
 Reported against the deployed instance: a message arrived in a channel, was findable by search and had
 fired a notification, and the transcript did not draw it. Clicking the search hit hung for about six

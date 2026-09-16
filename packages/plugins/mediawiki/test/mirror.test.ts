@@ -810,6 +810,10 @@ describe("fetching a whole wiki", () => {
         expect(media).toMatchObject({ parentId: site.id, title: "Media" });
         expect(file).toMatchObject({ parentId: media.id, title: "Diagram.png" });
         expect(wiki.downloaded).toEqual(["Diagram.png"]);
+        // Dated by the upload the wiki reports, not by the afternoon the bytes were fetched — a
+        // drawer of pictures sorted by date is otherwise every picture at once (ADR 0182).
+        expect(file.sourceCreatedAt).toBe("2026-08-12T09:00:00Z");
+        expect(file.sourceUpdatedAt).toBe("2026-08-12T09:00:00Z");
         for (const title of ["Export pipeline", "Deployment runbook"]) {
             expect(platform.content.get(pageNamed(platform, title).id)).toContain(`!embed[${file.id}]{mode=embed}`);
         }

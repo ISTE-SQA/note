@@ -1265,6 +1265,18 @@ class WikiFiles {
         });
         await this.deps.client.updateContainer(container.id, {
             title: file.name,
+            /**
+             * When the wiki says this file was uploaded (ADR 0182), and not when we fetched it.
+             *
+             * `imageinfo` answers with the timestamp of the **current** version, so a picture
+             * re-uploaded in 2024 is dated 2024 even if it first appeared in 2019 — the same
+             * approximation a page carries until its first revision is asked for, and the same
+             * reason: the older date is another request per file, and these are already the
+             * expensive part of a pass. Written on every store because a re-upload is exactly
+             * what moves it.
+             */
+            ...(file.uploadedAt ? { sourceUpdatedAt: file.uploadedAt } : {}),
+            ...(file.uploadedAt && !container.sourceCreatedAt ? { sourceCreatedAt: file.uploadedAt } : {}),
             config: {
                 ...configOf(container),
                 blobId: blob.id,

@@ -4,7 +4,7 @@ import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
 import { containerIdOfLink } from "../container-link.js";
 import { toAst, type Block, type Inline } from "@note/editor-model";
-import { h, type VNode } from "vue";
+import { Fragment, h, type VNode } from "vue";
 
 /**
  * Markdown AST → Vue nodes, for everywhere a document is shown but not edited: `embed` mode, the
@@ -100,6 +100,9 @@ function renderBlock(block: Block, options: RenderContext, key: number): VNode {
     }
     switch (block.kind) {
         case "paragraph":
+            if (block.children.some(isCardEmbed)) {
+                return h(Fragment, { key }, splitAtCards(block.children, options));
+            }
             return h("p", { key }, renderInlines(block.children, options));
         case "heading":
             return h(`h${block.level}`, { key }, renderInlines(block.children, options));
@@ -155,6 +158,52 @@ function renderBlock(block: Block, options: RenderContext, key: number): VNode {
  */
 export function renderMarkdown(source: string, options: RenderOptions = {}): VNode[] {
     return renderBlocks(toAst(source).blocks, options);
+}
+
+/** An embed drawn as a card rather than a chip — which is a block, wherever in a line it was written. */
+function isCardEmbed(inline: Inline): inline is Extract<Inline, { kind: "embed" }> {
+    return inline.kind === "embed" && inline.ref.mode !== "link";
+}
+
+/**
+ * A paragraph with a card in it, drawn as the paragraphs either side of the card and the card between.
+ *
+ * Markdown joins lines with no blank between them into one paragraph, so `Hi\n!embed[…]\nthanks` —
+ * which is what a chat reply under a quote is — is one `<p>` holding text, a break, the embed, a break,
+ * text. The card is a block, and a `<br>` straight after a block starts a line of its own with nothing
+ * on it: the reply sat a whole empty line below the quote. The editor draws the same source as a card
+ * on its own line (`embedFillsItsLine`), so the breaks that only put the card on its own line are
+ * dropped here, and what is left of the text either side is a paragraph like any other.
+ */
+function splitAtCards(inlines: Inline[], options: RenderContext): VNode[] {
+    const out: VNode[] = [];
+    let run: Inline[] = [];
+    const flush = (): void => {
+        let from = 0;
+        let to = run.length;
+        const blank = (inline: Inline | undefined) =>
+            inline?.kind === "break" || (inline?.kind === "text" && inline.value.trim().length === 0);
+        while (from < to && blank(run[from])) {
+            from += 1;
+        }
+        while (to > from && blank(run[to - 1])) {
+            to -= 1;
+        }
+        if (to > from) {
+            out.push(h("p", { key: out.length }, renderInlines(run.slice(from, to), options)));
+        }
+        run = [];
+    };
+    for (const inline of inlines) {
+        if (isCardEmbed(inline)) {
+            flush();
+            out.push(renderInline(inline, options, out.length) as VNode);
+        } else {
+            run.push(inline);
+        }
+    }
+    flush();
+    return out;
 }
 
 function renderInlines(inlines: Inline[], options: RenderContext): (VNode | string)[] {

@@ -112,3 +112,32 @@ describe("an embed whose source is still arriving", () => {
         expect(drawn.disposed).toBe(0);
     });
 });
+
+/**
+ * A card written between two lines of text is not inside a paragraph.
+ *
+ * `Hi\n!embed[…]\nthanks` is one markdown paragraph — which is exactly what a chat reply under a quote
+ * is — and drawn as one `<p>`, the `<br>` after the card started a line with nothing on it: the reply
+ * sat a whole empty line below the quote.
+ */
+describe("a card between lines of text", () => {
+    it("is drawn between two paragraphs, with no break left beside it", async () => {
+        show({ value: `Test\n!embed[${id}]{mode=embed}\nwhat` });
+        await settle();
+
+        const root = document.querySelector("[data-slot=markdown-view]")!;
+        expect([...root.children].map((child) => child.tagName.toLowerCase())).toEqual(["p", "div", "p"]);
+        expect(root.querySelectorAll("br")).toHaveLength(0);
+        expect(root.children[0]!.textContent).toBe("Test");
+        expect(root.children[2]!.textContent).toBe("what");
+    });
+
+    it("leaves a reference in its sentence", async () => {
+        show({ value: `See !embed[${id}]{mode=link}\nthanks` });
+        await settle();
+
+        const root = document.querySelector("[data-slot=markdown-view]")!;
+        expect([...root.children].map((child) => child.tagName.toLowerCase())).toEqual(["p"]);
+        expect(root.querySelectorAll("br")).toHaveLength(1);
+    });
+});

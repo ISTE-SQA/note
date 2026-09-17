@@ -116,8 +116,8 @@ function urlRuleFor(name: string): "href" | "src" | "action" | undefined {
  * only ever be http(s).
  */
 function schemeAllowed(attribute: "href" | "src" | "action", value: string): boolean {
-    // eslint-disable-next-line no-control-regex
     const normalised = value
+        // eslint-disable-next-line no-control-regex
         .replace(/[\u0000-\u001f\u007f]/g, "")
         .trim()
         .toLowerCase();

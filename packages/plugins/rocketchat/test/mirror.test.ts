@@ -1485,6 +1485,36 @@ describe("fetching a whole room", () => {
         ]);
     });
 
+    it("does not announce an old message a rename touched, nor an edited one", async () => {
+        // Somebody changing their display name rewrites every message they ever wrote, and
+        // `chat.syncMessages` hands all of them back — including ones outside the stored window.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "ben" })];
+        const { source } = fakeSource(messages);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        messages.push(
+            message("m0", "2026-07-01T09:00:00.000Z", "@anna an old question", {
+                username: "ben",
+                authorName: "Ben Falk",
+                updatedAt: "2026-08-01T10:30:00.000Z"
+            }),
+            message("m2", "2026-08-01T10:20:00.000Z", "Said and corrected", {
+                username: "ben",
+                updatedAt: "2026-08-01T10:25:00.000Z",
+                editedAt: "2026-08-01T10:25:00.000Z"
+            }),
+            message("m3", "2026-08-01T10:21:00.000Z", "Actually new", { username: "ben" })
+        );
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toContain("@anna an old question");
+        expect(platform.triggers.map((entry) => entry.payload.text)).toEqual(["Actually new"]);
+    });
+
     /**
      * ADR 0180: the one fact a notification about a chat message is built wrong without.
      *

@@ -186,6 +186,25 @@ export function newReactions(
     );
 }
 
+/**
+ * Whether a message this mirror has not stored yet is something that has **just been said**.
+ *
+ * `chat.syncMessages` answers with every message whose `_updatedAt` moved, and RocketChat moves it on
+ * far more than a new message: somebody changing their display name rewrites `u.name` on every
+ * message they ever wrote. A message outside the stored window then looks new here, and the delivery
+ * key that would have held it back is forgotten after an hour — so one rename announced every old
+ * message that mentioned you. A message said before the last pass read the room is history, and an
+ * edited one is a correction, not news; both are stored and neither is announced.
+ */
+export function isNews(message: Pick<ChatMessage, "at" | "editedAt">, mark: string): boolean {
+    if (message.editedAt) {
+        return false;
+    }
+    const at = Date.parse(message.at);
+    const since = Date.parse(mark);
+    return Number.isNaN(at) || Number.isNaN(since) || at > since;
+}
+
 /** The reactions as they were last stored, with anything unrecognisable dropped. */
 function stored(value: unknown): { emoji: string; usernames: string[] }[] {
     if (!Array.isArray(value)) {
@@ -984,7 +1003,7 @@ export class ChatMirror {
                      * time it was mirrored.
                      */
                     const message_ = await this.storeMessage(source, container, message, stored);
-                    if (!self || message.username !== self) {
+                    if ((!self || message.username !== self) && isNews(message, mark)) {
                         await this.announce(message_, message, room, server);
                     }
                 }

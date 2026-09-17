@@ -29,8 +29,14 @@ installer.
 Verified in a browser against the dev stack and the test RocketChat (probe scripts, not specs). **Not
 verified against the original bugs** for the three RocketChat view fixes: reverting them to watch the
 probe fail was refused as a destructive local action. The rename notification fix has a unit test that
-fails without it; the running `chat-svc` is plain `tsx` and was not restarted, so the dev stack still
-runs the old mirror until it is.
+fails without it. (`chat-svc` runs under `tsx watch`, so service edits are live on the dev stack at
+once.)
+
+Later the same day, `storedMessages` stopped listing a whole room before every read (newest first, one
+page past the oldest message being written). A send in a 2,400-message room went from about 560 to
+440 ms on this box; the saving grows with room size and with request latency to the platform. One send
+right after an account was added took 5.2 s, at the read-back's 5 s cap, most likely waiting behind
+that account's first pass; that queue is not what the listing fix addresses.
 
 **2026-09-16 — desktop 1.0.16 published.**
 

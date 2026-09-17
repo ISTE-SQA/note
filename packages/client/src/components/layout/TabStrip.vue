@@ -105,11 +105,7 @@ const carryingSomething = computed(() => activeDrag.value !== undefined || dragg
 
 const holdsControls = computed(() => {
     const layout = activeLayout.value;
-    return (
-        (isDesktop.value || besideControls.value > 0) &&
-        layout !== undefined &&
-        topRightLeaf(layout)?.id === props.pane.id
-    );
+    return isDesktop.value && layout !== undefined && topRightLeaf(layout)?.id === props.pane.id;
 });
 
 /**

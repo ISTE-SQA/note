@@ -36,8 +36,7 @@ export const controlsInset: Ref<ControlsInset> = ref(none);
  *
  * The downloads button sits in the same corner as the platform's buttons and is kept clear of the
  * same way: the strip underneath pads itself by both. Zero while there is nothing there — the
- * downloads button only exists while something has been downloaded — and, unlike the controls, it
- * can be non-zero in a browser, so the strips that make room read this rather than `isDesktop`.
+ * downloads button only exists while something has been downloaded.
  */
 export const besideControls: Ref<number> = ref(0);
 

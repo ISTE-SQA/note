@@ -34,15 +34,12 @@ straight into Downloads, and a button in the toolbar lists what arrived.
    seconds.
 6. **Not a contract raise.** The shell feature-detects `note.downloads`. An app older than this shell
    has no button and keeps its save dialog.
-7. **For now, a browser shows a pretend list** (`lib/dummy-downloads.ts`, switched by `dummyInBrowser`
-   in `state/downloads.ts`), so the UI can be tried without an installer. Under automation
-   (`navigator.webdriver`) it is off, unless local storage holds `note:dummy-downloads=on`.
+7. **A browser has no button.** It has its own downloads UI. (While the UI was being tried, a browser
+   showed a pretend list; it was removed the same day.)
 
 ## Consequences
 
 - The main-process half reaches people with the next installer. Until then the shell has no button in
   the app, which is the state before this ADR.
-- The pretend list is visible to anyone using the web client while `dummyInBrowser` is true. It has to
-  be switched off before a release.
 - A file is marked "Deleted" when it has gone from disk. The list checks this each time it is sent,
   which is at most a hundred `stat` calls.

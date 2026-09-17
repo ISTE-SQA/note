@@ -1,5 +1,4 @@
 import { logger } from "@/lib/logger";
-import { dummyDownloads } from "@/lib/dummy-downloads";
 import { computed, ref, type Ref } from "vue";
 
 /**
@@ -9,13 +8,8 @@ import { computed, ref, type Ref } from "vue";
  * this is the window's view of it: filled once, replaced whenever the app says it changed, and acted
  * on by id. The page never holds a path.
  *
- * A browser has its own downloads UI and needs none of this. Until the feature has been tried in the
- * app, though, a browser gets a **pretend list** (`lib/dummy-downloads.ts`) so the button and the popup
- * can be looked at without building an installer. `dummyInBrowser` is the switch.
+ * A browser has its own downloads UI and needs none of this, so there it follows nothing.
  */
-
-/** Temporary: show made-up downloads in a browser, so the UI can be tried there. */
-export const dummyInBrowser = true;
 
 export type DownloadState = "progressing" | "completed" | "cancelled" | "interrupted";
 
@@ -33,7 +27,7 @@ export interface DownloadEntry {
 
 export type DownloadCommand = { action: "open" | "reveal" | "cancel" | "clear"; id: string } | { action: "clearAll" };
 
-/** Where the list comes from: the desktop app, or the pretend one. */
+/** Where the list comes from: the desktop app's bridge, or a test's stand-in. */
 export interface DownloadsSource {
     list(): Promise<unknown>;
     act(command: DownloadCommand): Promise<unknown>;
@@ -78,7 +72,6 @@ export const overallProgress = computed(() => {
 });
 
 let source: DownloadsSource | undefined;
-let dummy: DownloadsSource | undefined;
 
 function bridgeSource(bridge: Bridge): DownloadsSource | undefined {
     const call = bridge.downloads;
@@ -93,33 +86,9 @@ function bridgeSource(bridge: Bridge): DownloadsSource | undefined {
     };
 }
 
-/**
- * Whether to show the pretend list: in a browser a person is using, and not in one a test drives — a
- * popup that opens by itself four seconds in lands on top of whatever the e2e suite is clicking. A
- * probe that wants it anyway sets `note:dummy-downloads` in local storage.
- */
-function pretend(): boolean {
-    if (!dummyInBrowser) {
-        return false;
-    }
-    try {
-        if (globalThis.localStorage?.getItem("note:dummy-downloads") === "on") {
-            return true;
-        }
-    } catch {
-        // Storage refused: fall through to the ordinary answer.
-    }
-    return globalThis.navigator?.webdriver !== true;
-}
-
-/** The source this shell should read, or `undefined` for none — an app that predates downloads. */
+/** The source this shell should read, or `undefined` for none: a browser, or an app that predates downloads. */
 function pickSource(): DownloadsSource | undefined {
-    const bridge = (globalThis as { note?: Bridge }).note;
-    if (bridge?.desktop === true) {
-        return bridgeSource(bridge);
-    }
-    // One pretend list per page, however often the shell is mounted again (signing out and in).
-    return pretend() ? (dummy ??= dummyDownloads()) : undefined;
+    return bridgeSource((globalThis as { note?: Bridge }).note ?? {});
 }
 
 /**

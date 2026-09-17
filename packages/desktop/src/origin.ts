@@ -749,14 +749,29 @@ export class LocalOrigin {
          * protecting against: a public route cannot answer 401, so there is no refusal to mistake for
          * a dead session.
          */
+        /*
+         * **The writes as well as the reads.** This branch used to go straight to
+         * `answerWithoutServer`, which holds the read paths only, so the three write paths below were
+         * never reached with an invented token: a page made or a message sent in a window that had
+         * been let in offline was a 503 saying it had been queued, with nothing in the outbox (ADR
+         * 0043 and 0046 not holding). They are run here with the network attempt switched off rather
+         * than forwarded, because forwarding is exactly what the rule above forbids.
+         */
         if (url.pathname !== probePath && isOfflineToken(bearerOf(request))) {
+            if (
+                (await this.deferIfSend(request, url, response, false)) ||
+                (await this.structureOffline(request, url, response, false)) ||
+                (await this.layoutOffline(request, url, response, false))
+            ) {
+                return;
+            }
             await this.answerWithoutServer(request, url, response, path, store);
             return;
         }
 
         // A send with nowhere to send it. Written down and answered as accepted, because it has
         // been — by this machine, which will finish the job (ADR 0043).
-        const deferred = await this.deferIfSend(request, url, response);
+        const deferred = await this.deferIfSend(request, url, response, true);
         if (deferred) {
             return;
         }
@@ -764,13 +779,13 @@ export class LocalOrigin {
         // Structure with no server (ADR 0046): making, renaming, moving and deleting a container.
         // Same shape as the send above — tried against the network first, and answered here only
         // when there is nothing to try.
-        if (await this.structureOffline(request, url, response)) {
+        if (await this.structureOffline(request, url, response, true)) {
             return;
         }
 
         // A saved workspace opened, closed, renamed or refiled with no server (ADR 0008, 0043). Same
         // shape again: the network first, then this machine's own copy plus the queue.
-        if (await this.layoutOffline(request, url, response)) {
+        if (await this.layoutOffline(request, url, response, true)) {
             return;
         }
 
@@ -1368,7 +1383,12 @@ export class LocalOrigin {
      * Only for `POST /api/plugins/:id/rpc`, only when the request could not be made, and only for an
      * action the plugin declared deferrable.
      */
-    private async deferIfSend(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+    private async deferIfSend(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        tryServer: boolean
+    ): Promise<boolean> {
         const outbox = this.options.outbox;
         const match = /^\/api\/plugins\/([^/]+)\/rpc$/.exec(url.pathname);
         if (!outbox || !match || request.method !== "POST") {
@@ -1389,7 +1409,9 @@ export class LocalOrigin {
 
         // Is the server there? Asked by trying, because there is no other way to know and because a
         // reachable server must never end up with a send sitting in a queue instead.
-        const server = this.options.session.serverUrl();
+        // Not asked at all when the window holds a token this process invented: that token must never
+        // leave this machine, and a request carrying one is offline by definition (ADR 0175).
+        const server = tryServer ? this.options.session.serverUrl() : undefined;
         if (server) {
             try {
                 const forwarded = await this.forwardJson(request, url, body, server);
@@ -1430,7 +1452,12 @@ export class LocalOrigin {
      * first, because a reachable server must always be the one that decides; only a request that
      * could not be made at all is answered from here.
      */
-    private async structureOffline(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+    private async structureOffline(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        tryServer: boolean
+    ): Promise<boolean> {
         const containers = this.options.containers;
         if (!containers) {
             return false;
@@ -1446,7 +1473,8 @@ export class LocalOrigin {
         }
 
         const body = method === "DELETE" ? Buffer.alloc(0) : await collect(request);
-        const server = this.options.session.serverUrl();
+        // Not asked with an invented token, as in `deferIfSend`.
+        const server = tryServer ? this.options.session.serverUrl() : undefined;
         if (server) {
             try {
                 const forwarded = await this.forwardJson(request, url, body, server, method);
@@ -1556,7 +1584,12 @@ export class LocalOrigin {
      * (`lib/local-view-groups.ts`), so the ordinary "open a new workspace" costs no request offline
      * and never did.
      */
-    private async layoutOffline(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+    private async layoutOffline(
+        request: IncomingMessage,
+        url: URL,
+        response: ServerResponse,
+        tryServer: boolean
+    ): Promise<boolean> {
         const id = /^\/api\/view-groups\/([^/]+)$/.exec(url.pathname)?.[1];
         if (request.method !== "PATCH" || !id) {
             return false;
@@ -1565,7 +1598,8 @@ export class LocalOrigin {
         const body = await collect(request);
         // Is the server there? Asked by trying, as everywhere else on this path: a reachable server
         // must always be the one that decides, and must never end up with a patch in a queue instead.
-        const server = this.options.session.serverUrl();
+        // Not asked with an invented token, as in `deferIfSend`.
+        const server = tryServer ? this.options.session.serverUrl() : undefined;
         if (server) {
             try {
                 const forwarded = await this.forwardJson(request, url, body, server, "PATCH");

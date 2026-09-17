@@ -442,6 +442,57 @@ describe("when there is a server", () => {
 });
 
 /**
+ * A window let in without a server holds a token this process invented (ADR 0175), and that token
+ * must never be forwarded. The writes were answered like the reads — out of the copy or a 503 — so a
+ * page made in such a window was refused with a sentence saying it had been queued, while nothing
+ * was. The server here is up and would answer, which is the point: the token alone must keep the
+ * write on this machine.
+ */
+describe("a write carrying the token this machine invented", () => {
+    const offline = (method: string, path: string, body?: unknown): Promise<Response> =>
+        fetch(`http://127.0.0.1:${running.port}${path}`, {
+            method,
+            headers: {
+                [launchHeader]: running.secret,
+                "content-type": "application/json",
+                authorization: "Bearer note-offline.x"
+            },
+            ...(body !== undefined && { body: JSON.stringify(body) })
+        });
+
+    it("makes the container here and queues it, without asking the server", async () => {
+        const port = await reservePort();
+        await startServer(port);
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+
+        const response = await offline("POST", "/api/containers", {
+            type: "document",
+            parentId: folderId,
+            title: "Invented"
+        });
+        expect(response.status).toBe(200);
+        const container = (await response.json()) as Container;
+        expect(container.title).toBe("Invented");
+
+        const queued = outbox.pending();
+        expect(queued).toHaveLength(1);
+        expect(queued[0]).toMatchObject({ method: "POST", path: "/api/containers" });
+        expect(made).toHaveLength(0);
+    });
+
+    it("renames one here and queues it, without asking the server", async () => {
+        const port = await reservePort();
+        await startServer(port);
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+
+        const response = await offline("PATCH", `/api/containers/${folderId}`, { title: "Renamed offline" });
+        expect(response.status).toBe(200);
+        expect(outbox.pending()[0]).toMatchObject({ method: "PATCH", label: "Rename" });
+        expect(made).toHaveLength(0);
+    });
+});
+
+/**
  * The batched reads, with no server (ADR 0059).
  *
  * These were the last routes declared copyable that nothing could ever copy: their subjects are in

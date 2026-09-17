@@ -4,7 +4,7 @@ import type { Container } from "@note/protocol";
 import type { RoomHints } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/lib/outbound.js";
-import { embedQuotes } from "../src/lib/quote.js";
+import { embedQuotes, quotedIds } from "../src/lib/quote.js";
 import {
     groupOf,
     missingCredential,
@@ -961,16 +961,36 @@ export class ChatMirror {
             return;
         }
         const history = await source.fetchSince(room, recent, mark);
-        const stored = await this.storedMessages(container.id);
+        const written = history.messages.filter((message) => !message.system);
+        // Nothing to write and nothing to delete needs nothing from the room; the mark still moves below.
+        const stored =
+            written.length === 0 && history.deletedIds.length === 0
+                ? new Map<string, Container>()
+                : await this.storedMessages(container.id, {
+                      // `history.messages` is oldest first (`toHistory`).
+                      ...(written[0] && { since: written[0].at }),
+                      ids: history.deletedIds
+                  });
+        // A new message quoting one further back than that is worth the rest of the room, once: the
+        // quote becomes an embed of it. Not for a message already here — its reactions would pay for
+        // a quote of another room, which is never found, every time.
+        const unresolved = written
+            .filter((message) => !stored.has(message.id))
+            .flatMap((message) => quotedIds(message.markdown))
+            .filter((id) => !stored.has(id));
+        if (unresolved.length > 0) {
+            for (const [id, child] of await this.storedMessages(container.id)) {
+                stored.set(id, child);
+            }
+        }
         // Who this account is, so that what it did itself is stored but never announced: a message
         // you wrote is not news to you, whichever client you wrote it from. Free here — `fetchSince`
         // has just made the login `whoami` reads. Unknown means nothing is held back.
         const self = await source.whoami().catch(() => undefined);
 
-        // Everybody who has *ever* spoken in this room, not only in this pass. The people folder is
-        // the account's address book (§7.9), and an address book that only holds whoever happened to
-        // talk in the last thirty seconds is one that is empty almost all of the time. Read off the
-        // containers that are already here, so it costs no call to anybody's server.
+        // Everybody this read had to look at, not only who spoke in this pass. The people folder is the
+        // account's address book (§7.9), and nobody leaves it: someone who spoke long ago already has
+        // a person there, and a full pass refreshes everybody in it (`syncPeople`).
         for (const message of stored.values()) {
             const username = textAt(message, "username");
             if (username) {
@@ -1097,21 +1117,59 @@ export class ChatMirror {
     }
 
     /**
-     * Every message this room already holds, by its upstream id — including the ids a message sent
-     * from Note absorbed (`alsoMessageIds`), so the uploads behind one written message are not
-     * mirrored a second time as messages of their own.
+     * The messages this room already holds, by upstream id — including the ids a message sent from
+     * Note absorbed (`alsoMessageIds`), so the uploads behind one written message are not mirrored a
+     * second time as messages of their own.
+     *
+     * **Only as far back as the question needs.** This used to page through the whole room, 200
+     * containers a request, before every read — every incoming message, every reaction, and the
+     * read-back after every send. A room of 8,000 messages was forty requests to learn that one new
+     * message was new, twice per send, because the socket's read and the send's read-back queue behind
+     * each other. That was most of the seconds between Send and the message being filed.
+     *
+     * A room's children are in the order the messages were said (ADR 0178), so the listing runs newest
+     * first and stops once it has passed `since`, the oldest message the caller is about to write,
+     * plus one more page for anything stored slightly out of order. `ids` must all be found before it
+     * stops — a deletion carries no date, and a quote can point anywhere in the room — and with
+     * neither the whole room is read, as before.
      */
-    private async storedMessages(roomContainerId: string): Promise<Map<string, Container>> {
+    private async storedMessages(
+        roomContainerId: string,
+        need: { since?: string; ids?: Iterable<string> } = {}
+    ): Promise<Map<string, Container>> {
         const stored = new Map<string, Container>();
-        for await (const child of this.deps.client.iterateChildren(roomContainerId)) {
-            const id = textAt(child, "messageId");
-            if (id) {
-                stored.set(id, child);
+        const missing = new Set(need.ids ?? []);
+        const since = need.since === undefined ? undefined : Date.parse(need.since);
+        const bounded = (since !== undefined && !Number.isNaN(since)) || missing.size > 0;
+        let passed = false;
+        let after: string | undefined;
+        do {
+            const page = await this.deps.client.listChildren(roomContainerId, { dir: "desc", limit: 200, after });
+            let reachedSince = false;
+            for (const child of page.items) {
+                const id = textAt(child, "messageId");
+                if (id) {
+                    stored.set(id, child);
+                    missing.delete(id);
+                }
+                for (const also of absorbedIds(child)) {
+                    stored.set(also, child);
+                    missing.delete(also);
+                }
+                const at = Date.parse(textAt(child, "at") ?? "");
+                if (since !== undefined && at < since) {
+                    reachedSince = true;
+                }
             }
-            for (const also of absorbedIds(child)) {
-                stored.set(also, child);
+            if (bounded && missing.size === 0) {
+                if (since === undefined || Number.isNaN(since) || passed) {
+                    break;
+                }
+                // One page past the first message older than `since`, then stop.
+                passed = reachedSince;
             }
-        }
+            after = page.nextCursor ?? undefined;
+        } while (after);
         return stored;
     }
 
@@ -1393,7 +1451,7 @@ export class ChatMirror {
                 container = await this.ensureRoom(listed, section, undefined);
             }
 
-            const stored = await this.storedMessages(container.id);
+            const stored = await this.storedMessages(container.id, { ids: [messageId] });
             const already = stored.get(messageId);
             if (already) {
                 return already.id;
@@ -1785,7 +1843,7 @@ export class ChatMirror {
         if (self) {
             wanted.add(self);
         }
-        if (wanted.size === 0) {
+        if (wanted.size === 0 && options.onlyNew) {
             return;
         }
 
@@ -1809,6 +1867,13 @@ export class ChatMirror {
         // what keeps a status from going stale.
         // "New" includes somebody whose face has only just been fetched: a person made before their
         // avatar was known would otherwise carry no picture until a full pass rewrote them.
+        // A full pass also asks about everybody already in the folder. It used to reach them through
+        // every message of every room, which is a listing no read makes any more (`storedMessages`).
+        if (!options.onlyNew) {
+            for (const username of existing.keys()) {
+                wanted.add(username);
+            }
+        }
         const asking = options.onlyNew
             ? [...wanted].filter((username) => {
                   const person = existing.get(username);

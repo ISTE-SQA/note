@@ -20,6 +20,8 @@ function fakePlatform() {
     const content = new Map<string, string>();
     /** Every trigger this platform was told about, so a test can check who was announced. */
     const triggers: { triggerId: string; payload: Record<string, unknown> }[] = [];
+    /** The parent of every page of children asked for, so a test can count what a read cost. */
+    const listings: string[] = [];
 
     const make = (input: Record<string, unknown>): Container => {
         const id = `c${++nextId}`;
@@ -61,11 +63,26 @@ function fakePlatform() {
             }
         },
         async *iterateChildren(parentId: string) {
-            for (const container of containers.values()) {
-                if (container.parentId === parentId) {
-                    yield container;
-                }
+            let after: string | undefined;
+            do {
+                const page = await client.listChildren(parentId, { after });
+                yield* page.items;
+                after = page.nextCursor ?? undefined;
+            } while (after);
+        },
+        /** Paged like the platform's, in tree order — which for a room is the order things were said. */
+        async listChildren(parentId: string, options: { dir?: "asc" | "desc"; limit?: number; after?: string } = {}) {
+            listings.push(parentId);
+            const children = [...containers.values()].filter((container) => container.parentId === parentId);
+            if (options.dir === "desc") {
+                children.reverse();
             }
+            const start = options.after ? Number(options.after) : 0;
+            const end = start + (options.limit ?? 200);
+            return {
+                items: children.slice(start, end),
+                nextCursor: end < children.length ? String(end) : null
+            };
         },
         async getContainer(id: string) {
             return containers.get(id)!;
@@ -146,7 +163,7 @@ function fakePlatform() {
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, make, written, triggers };
+    return { client, containers, content, make, written, triggers, listings };
 }
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
@@ -315,6 +332,66 @@ async function open(
     const room = ofType(platform, "rocketchat-channel").find((container) => container.title === title)!;
     return mirror.importRoom(server.id, room.id, { depth: "window" });
 }
+
+/**
+ * A room already holding a long history, written straight into the fake platform in the order it was
+ * said, with its mark set as though it had been opened — so a read has something to page through.
+ */
+async function bigRoom(size: number) {
+    const platform = fakePlatform();
+    const server = serverIn(platform);
+    const messages: ChatMessage[] = [];
+    const fake = fakeSource(messages);
+    const mirror = mirrorFor(platform, fake.source);
+    await mirror.syncServer(server.id);
+    const room = ofType(platform, "rocketchat-channel").find((container) => container.title === "general")!;
+    for (let index = 0; index < size; index += 1) {
+        platform.make({
+            type: "rocketchat-message",
+            parentId: room.id,
+            title: `old ${index}`,
+            config: { messageId: `old${index}`, at: new Date(Date.UTC(2026, 6, 1, 0, index)).toISOString() }
+        });
+    }
+    room.config = { ...room.config, lastSync: "2026-08-01T00:00:00.000Z" };
+    platform.listings.length = 0;
+    return { platform, server, room, messages, mirror, ...fake };
+}
+
+describe("reading a room that holds a long history", () => {
+    it("pages only as far back as the messages it is about to write", async () => {
+        const { platform, server, room, messages, mirror } = await bigRoom(1000);
+        messages.push(message("new1", "2026-08-01T10:00:00.000Z", "Just now"));
+
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toContain("Just now");
+        // The newest page reaches past it, and one more page is read for anything out of order.
+        expect(platform.listings.filter((id) => id === room.id).length).toBeLessThanOrEqual(2);
+    });
+
+    it("still finds a deleted message wherever it is", async () => {
+        const { platform, server, messages, mirror, remove } = await bigRoom(1000);
+        messages.push(message("new1", "2026-08-01T10:00:00.000Z", "Just now"));
+        remove(["old3"]);
+
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).not.toContain("old 3");
+    });
+
+    it("still turns a quote of a message far back into an embed", async () => {
+        const { platform, server, messages, mirror } = await bigRoom(1000);
+        messages.push(
+            message("new1", "2026-08-01T10:00:00.000Z", "[ ](http://chat.example/channel/general?msg=old3) yes")
+        );
+
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        const quoted = ofType(platform, "rocketchat-message").find((entry) => entry.config?.messageId === "old3")!;
+        expect([...platform.content.values()]).toContain(`!embed[${quoted.id}]{mode=embed} yes`);
+    });
+});
 
 describe("mirroring a chat server", () => {
     it("makes a section, a room and its messages, and writes each body", async () => {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { configuredInstead, defaultLabel, layoutGraph, shapeOf, type NodeContext } from "@note/container-model";
+import { layoutGraph, type NodeContext } from "@note/container-model";
 import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
 import { Label } from "@note/ui/label";
@@ -10,9 +10,7 @@ import {
     type AgentModel,
     type WorkflowCatalogue,
     type WorkflowContainerType,
-    type WorkflowNode,
     type WorkflowNodeTemplate,
-    type WorkflowPort,
     type WorkflowRun,
     type WorkflowRunPage
 } from "@note/protocol";
@@ -28,6 +26,7 @@ import RunHistory from "../components/RunHistory.vue";
 import SimulateTriggerDialog from "../components/SimulateTriggerDialog.vue";
 import WorkflowEdgeWire from "../components/WorkflowEdgeWire.vue";
 import WorkflowNodeCard from "../components/WorkflowNodeCard.vue";
+import { flowEdges, flowNodes } from "../lib/canvas";
 import { elkLayout, type MeasuredNode } from "../lib/layout";
 import { registerGraph } from "../lib/graphs";
 import { useWorkflowGraph } from "../lib/useWorkflowGraph";
@@ -315,158 +314,32 @@ onBeforeUnmount(() => window.clearInterval(poll));
 const shownRun = computed(() => runs.value.find((run) => run.id === selectedRunId.value));
 
 /**
- * Which input ports have a wire, per node.
+ * The graph as the canvas wants it (`lib/canvas.ts`).
  *
- * One pass over the edges rather than a filter per node: a card asks this about every one of its
- * inputs on every render, and a graph is re-rendered on every keystroke somewhere in the panel.
+ * The mapping is shared with the export projection rather than restated here: a PDF of a pipeline has
+ * to be a picture of *this* canvas, down to the label a node with no name of its own is given. What
+ * stays here is what only an editor knows — which wire is selected, which run is being replayed, and
+ * the two closures a drag needs to write a route.
  */
-const wiredByNode = computed(() => {
-    const byNode = new Map<string, Set<string>>();
-    for (const edge of graph.graph.value.edges) {
-        const ports = byNode.get(edge.to) ?? new Set<string>();
-        ports.add(edge.toPort);
-        byNode.set(edge.to, ports);
-    }
-    return byNode;
-});
-
 const nodes = computed<Node[]>(() =>
-    graph.graph.value.nodes.map((node) => {
-        const shape = shapeOf(node, context.value);
-        const template = templates.value.find((entry) =>
-            node.kind === "operate"
-                ? entry.id === `operate:${String(node.config.operation ?? "")}`
-                : node.kind === "trigger"
-                  ? entry.id === `trigger:${String(node.config.trigger ?? "")}`
-                  : entry.kind === node.kind
-        );
-        const outcome = shownRun.value?.nodes.find((entry) => entry.nodeId === node.id);
-        return {
-            id: node.id,
-            type: "workflow",
-            position: { x: node.x, y: node.y },
-            data: {
-                kind: node.kind,
-                label: node.label || defaultLabel(node, context.value),
-                detail: detailOf(node.kind, node.config, template),
-                // A container node wears its **type's** icon — a folder looks like a folder, a
-                // conversation like a conversation — which is what makes it recognisable as the thing
-                // that was dragged in rather than as one more box with a cog on it.
-                icon:
-                    node.kind === "container"
-                        ? (typeOf(node.config.containerType)?.icon ?? "box")
-                        : (template?.icon ?? "square-function"),
-                risk: shape.risk,
-                // A wire, or a value in the node's own configuration — the same two answers
-                // `resolveInputs` accepts, so the star on the card goes out exactly when the runner
-                // would find something there.
-                answered: answersOf(node, shape),
-                fixed: fixedOn(node, shape),
-                inputs: shape.inputs,
-                outputs: shape.outputs,
-                problems: graph.problemsByNode.value.get(node.id) ?? [],
-                ...(outcome && { outcome: { state: outcome.state, summary: outcome.summary } })
-            }
-        } satisfies Node;
+    flowNodes(graph.graph.value, context.value, {
+        run: shownRun.value,
+        problems: graph.problemsByNode.value
     })
 );
 
 const edges = computed<Edge[]>(() =>
-    graph.graph.value.edges.map((edge) => ({
-        id: edge.id,
-        // Our own edge component rather than the library's bezier, so a wire can carry the bends
-        // somebody has put in it. `WorkflowEdgeWire.vue` falls back to the same bezier when it has
-        // none, which is most wires and must go on looking exactly as it did.
-        type: "workflow",
-        source: edge.from,
-        sourceHandle: edge.fromPort,
-        target: edge.to,
-        targetHandle: edge.toPort,
-        selected: edge.id === selectedEdgeId.value,
-        animated: false,
-        data: {
-            ...(edge.waypoints && { waypoints: edge.waypoints }),
-            // A control wire is drawn dashed, because it carries no value: what it means is "after
-            // this", and a reader should be able to tell that from the line rather than from the port
-            // names.
-            control: isControlWire(edge.fromPort, edge.toPort),
-            /*
-             * The two things a wire may do to the document, handed to it rather than reached for.
-             *
-             * An edge component rendered in a slot has no route to `graph` — it is not a descendant
-             * of this component in the way `provide` needs — and passing the binding itself would give
-             * a presentational component the whole document. These two closures are the entire surface
-             * it needs, which keeps "the canvas never writes, it asks the binding to" true one level
-             * further down.
-             */
-            route: graph.route,
-            select: selectEdge
-        },
-        class: isControlWire(edge.fromPort, edge.toPort) ? "workflow-edge-control" : "workflow-edge-data"
-    }))
+    flowEdges(graph.graph.value, {
+        selectedId: selectedEdgeId.value,
+        route: graph.route,
+        select: selectEdge
+    })
 );
-
-function answersOf(node: WorkflowNode, shape: { inputs: WorkflowPort[] }): Set<string> {
-    const wired = wiredByNode.value.get(node.id);
-    return new Set(
-        shape.inputs.filter((port) => wired?.has(port.id) || configuredInstead(node, port.id)).map((port) => port.id)
-    );
-}
-
-/**
- * The inputs answered by the node's own configuration and by no wire — the ones the card draws
- * without a dot (ADR 0054's "one answer per port", enforced by the shape of the box rather than by a
- * rule that fires afterwards).
- */
-function fixedOn(node: WorkflowNode, shape: { inputs: WorkflowPort[] }): Set<string> {
-    const wired = wiredByNode.value.get(node.id);
-    return new Set(
-        shape.inputs.filter((port) => !wired?.has(port.id) && configuredInstead(node, port.id)).map((port) => port.id)
-    );
-}
 
 function selectEdge(edgeId: string): void {
     selectedEdgeId.value = edgeId;
     selectedNodeId.value = undefined;
     focusCanvas();
-}
-
-function isControlWire(fromPort: string, toPort: string): boolean {
-    return fromPort === "done" || toPort === "after";
-}
-
-/** What the catalogue says about a container type, by name. */
-function typeOf(type: unknown): WorkflowContainerType | undefined {
-    return typeof type === "string" ? containerTypes.value.find((entry) => entry.type === type) : undefined;
-}
-
-/** The one line of configuration worth showing on the box itself. */
-function detailOf(kind: string, config: Record<string, unknown>, template: WorkflowNodeTemplate | undefined): string {
-    const str = (value: unknown): string => (typeof value === "string" ? value : "");
-    switch (kind) {
-        // The label of the node *is* the container's title, so the line under it is what kind of
-        // thing it is — the same pair the sidebar draws.
-        case "container":
-            return typeOf(config.containerType)?.label ?? str(config.containerType);
-        case "trigger":
-            return template?.description ?? str(config.trigger);
-        case "operate":
-            return str(config.operation);
-        case "analyze":
-            return str(config.prompt);
-        // The task, not the kind's description: what *this* box will do is the one line worth the
-        // room, and every agent node would otherwise carry the same paragraph about agent nodes.
-        case "agent":
-            return str(config.task);
-        case "transform":
-            return str(config.expression);
-        case "branch":
-            return str(config.condition);
-        case "ask":
-            return str(config.question);
-        default:
-            return template?.description ?? "";
-    }
 }
 
 const selectedNode = computed(() => graph.graph.value.nodes.find((node) => node.id === selectedNodeId.value));

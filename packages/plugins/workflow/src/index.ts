@@ -1,3 +1,4 @@
+import WorkflowExport from "./views/WorkflowExport.vue";
 import WorkflowView from "./views/WorkflowView.vue";
 import { graphFor } from "./lib/graphs.js";
 import { isNodeLocator, searchWorkflow } from "./lib/find.js";
@@ -56,6 +57,23 @@ const workflow: ContainerTypeImpl = {
     /** Selects that step and centres on it. `false` for a locator this type did not write. */
     reveal(ctx, hit) {
         return isNodeLocator(hit.locator) ? (graphFor(ctx)?.select(hit.locator.nodeId) ?? false) : false;
+    },
+
+    /**
+     * A picture of the pipeline (§5.2).
+     *
+     * No `exportFormats` beside it, which is the point rather than an omission: a type that declares
+     * nothing offers what the render service can make of this projection — a PDF and a PNG — and for a
+     * graph those are the two honest answers. Its *words* are already `GET /containers/:id/text`,
+     * which is what the agent and the index read, and the drawing is the only thing a file can carry
+     * that they cannot.
+     *
+     * Not `render()`: the canvas is an editor with a toolbar, a side panel and a run history, and it
+     * sizes itself to the pane it is in. `WorkflowExport.vue` is the same boxes and the same wires cut
+     * to the graph's own rectangle.
+     */
+    async toExportable(): Promise<Component> {
+        return WorkflowExport;
     }
 
     /**

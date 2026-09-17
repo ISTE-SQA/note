@@ -12,7 +12,7 @@ import {
     type Logger
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
-import { ImapMailProvider } from "./imap.js";
+import { ImapMailProvider, tlsInsecure } from "./imap.js";
 import { searchContacts } from "./contacts.js";
 import { MailMirror } from "./mirror.js";
 import { readSettings, type MailAttachment } from "./provider.js";
@@ -38,6 +38,10 @@ const logger: Logger = {
     warn: (message, meta) => !quiet && console.warn(`[mail] ${message}`, meta ?? ""),
     error: (message, meta) => !quiet && console.error(`[mail] ${message}`, meta ?? "")
 };
+
+// Throws for `MAIL_TLS_INSECURE=true` in production, so a deployment with the development switch left
+// on never starts rather than starting and sending passwords unprotected on its first poll.
+tlsInsecure();
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
 /**

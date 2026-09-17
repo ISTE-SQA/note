@@ -157,6 +157,30 @@ function orderedForSearch(folders: MailFolder[]): string[] {
 }
 
 /**
+ * Whether `MAIL_TLS_INSECURE` is set: accept a self-signed certificate, and a submission server that
+ * offers no `STARTTLS`, which is what a local test server looks like and nothing real should.
+ *
+ * **Refused in production**, the way the server refuses its development `AUTH_SECRET` outside
+ * development: both switches exist so a laptop can run the stack, and either one left on in a
+ * deployment hands the account's password to whoever sits on the path. Plugin services are deployed
+ * with `NODE_ENV=production` (`infra/tofu/plugin-services.tf`), so that is the marker. The service
+ * asks once at startup so a misconfigured pod never comes up, and every connection asks again so a
+ * provider used outside the service cannot skip it.
+ */
+export function tlsInsecure(env: NodeJS.ProcessEnv = process.env): boolean {
+    if (env.MAIL_TLS_INSECURE !== "true") {
+        return false;
+    }
+    if (env.NODE_ENV === "production") {
+        throw new Error(
+            "MAIL_TLS_INSECURE=true is refused with NODE_ENV=production: it sends mail passwords over " +
+                "connections that may be unencrypted or unauthenticated"
+        );
+    }
+    return true;
+}
+
+/**
  * One parsed MIME message, as the mirror's containers are written from.
  *
  * Extracted so that {@link ImapMailProvider.fetchOne} — the mirror-on-demand path — produces exactly
@@ -215,7 +239,7 @@ export class ImapMailProvider implements MailProvider {
             // A test server has a self-signed certificate and a real one does not. Refusing the first
             // would mean no local development; accepting the second silently would be a hole, so the
             // decision is the deployment's to make and its default is strict.
-            tls: { rejectUnauthorized: process.env.MAIL_TLS_INSECURE !== "true" }
+            tls: { rejectUnauthorized: !tlsInsecure() }
         });
         await client.connect();
         this.client = client;
@@ -734,35 +758,32 @@ export class ImapMailProvider implements MailProvider {
     /**
      * One attempt at submission, with TLS taken the given way.
      *
-     * **`requireTLS` only where this file chose the way**, which is the narrow half of a rule that
-     * ought to be wider. Without `secure`, nodemailer upgrades when the server offers `STARTTLS` and
-     * otherwise carries on in the clear — so a plaintext conversation this *fell back to*, having been
-     * told to use TLS, could end up carrying the account's password in the open, which would make the
-     * correction above worse than the failure it repairs. Where the account asked for `STARTTLS` in so
-     * many words the behaviour is left exactly as it was, because a local test server is configured
-     * that way and has no `STARTTLS` to offer (GreenMail's plain port), and breaking every development
-     * mailbox is not this fix's to do. A deployment that wants cleartext refused everywhere is a
-     * setting this does not have yet.
+     * **`requireTLS` whenever TLS is not implicit.** Without `secure`, nodemailer upgrades when the
+     * server offers `STARTTLS` and otherwise carries on in the clear, authenticating on the plaintext
+     * socket — so anybody between this pod and a real submission server could strip `STARTTLS` from the
+     * `EHLO` answer and read the account's password. That used to be refused only on the path this
+     * file corrected to STARTTLS, and left alone for an account that asked for STARTTLS itself, which
+     * is the default for every port but 465. Now a server that offers no `STARTTLS` is refused before
+     * `AUTH`, whichever way the account came to be on STARTTLS.
      *
      * `MAIL_TLS_INSECURE` lifts it, as it lifts the certificate check, and for the same reason: a
-     * server on this machine with a self-signed certificate and no `STARTTLS` is the one place where
-     * there is nothing to protect.
+     * server on this machine with a self-signed certificate and no `STARTTLS` (GreenMail's plain port)
+     * is the one place where there is nothing to protect. {@link tlsInsecure} refuses it in production.
      */
     private async transmitOver(
         raw: Buffer,
         envelope: { from: string; to: string[] },
         implicitTls: boolean
     ): Promise<void> {
-        const corrected = implicitTls !== this.settings.smtpSecure;
         const transport = createTransport({
             host: this.settings.smtpHost,
             port: this.settings.smtpPort,
             secure: implicitTls,
-            requireTLS: corrected && !implicitTls && process.env.MAIL_TLS_INSECURE !== "true",
+            requireTLS: !implicitTls && !tlsInsecure(),
             // A server that offers no authentication — the local test one — must not be sent
             // credentials, and a real one must.
             ...(this.settings.password ? { auth: { user: this.settings.username, pass: this.settings.password } } : {}),
-            tls: { rejectUnauthorized: process.env.MAIL_TLS_INSECURE !== "true" },
+            tls: { rejectUnauthorized: !tlsInsecure() },
             /**
              * Dialled by Node, not by nodemailer. nodemailer resolves the host itself and connects to
              * a random one of its addresses, and in a pod with an IPv6 interface and no IPv6 route

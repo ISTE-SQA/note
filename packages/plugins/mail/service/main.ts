@@ -273,7 +273,19 @@ async function moveMail(envelope: PluginRpcEnvelope, to: "trash" | "junk" | "inb
     const account = await ancestorOfType(folder, "mail-account");
     const fallback = configOf(folder).path;
     mirror ??= new MailMirror({ client: service.client, logger });
-    const moved = await mirror.moveMail(account.id, messages, to, typeof fallback === "string" ? fallback : undefined);
+    // Who asked, beside whose account it ran on: every one of these runs on the owner's credential,
+    // and on a shared account (ADR 0117) the upstream server's own log names only the owner.
+    logger.info(`moving ${messages.length} mail(s) in ${account.title} to ${to}`, {
+        accountId: account.id,
+        userId: envelope.userId
+    });
+    const moved = await mirror.moveMail(
+        account.id,
+        messages,
+        to,
+        typeof fallback === "string" ? fallback : undefined,
+        envelope.userId
+    );
     // Where it went is mirrored now rather than in a minute: whoever pressed Delete may open Trash next.
     void mirror.syncAccount(account.id).catch((error: unknown) => {
         logger.warn(`could not mirror ${account.title} after moving mail`, error);
@@ -1089,14 +1101,17 @@ const rpc = serveRpc({
             return await mirror.saveDraft(account.id, draft.id, payload.markdown);
         },
 
-        /** Delete: to Trash, or for good when it is already there (ADR 0164). */
+        /**
+         * Delete: to Trash, or for good when it is already there (ADR 0164) — and for good only when the
+         * person asking owns the account (ADR 0196).
+         */
         trash: (envelope: PluginRpcEnvelope) => moveMail(envelope, "trash"),
         /** Junk: into the account's Junk folder. */
         junk: (envelope: PluginRpcEnvelope) => moveMail(envelope, "junk"),
         /** Not junk: out of Junk, back to the Inbox. */
         notJunk: (envelope: PluginRpcEnvelope) => moveMail(envelope, "inbox"),
 
-        /** Empty Trash, or Junk: everything in it deleted from the server for good (ADR 0164). */
+        /** Empty Trash, or Junk: everything in it deleted from the server for good (ADR 0164); the owner's alone (ADR 0196). */
         emptyFolder: async (envelope: PluginRpcEnvelope) => {
             const folder = await service.client.getContainer(envelope.containerId);
             if (folder.type !== "mail-folder") {
@@ -1104,7 +1119,11 @@ const rpc = serveRpc({
             }
             const account = await ancestorOfType(folder, "mail-account");
             mirror ??= new MailMirror({ client: service.client, logger });
-            return { emptied: await mirror.emptyMailbox(account.id, folder) };
+            logger.info(`emptying ${folder.title} in ${account.title}`, {
+                accountId: account.id,
+                userId: envelope.userId
+            });
+            return { emptied: await mirror.emptyMailbox(account.id, folder, envelope.userId) };
         }
     }
 });

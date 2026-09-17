@@ -1299,10 +1299,59 @@ describe("deleting mail and filing it as junk", () => {
         await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash");
         await mirror.syncAccount(account.id);
 
-        expect(await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash")).toBe(1);
+        expect(await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash", undefined, "owner")).toBe(1);
         expect(state.get("Trash")).toEqual([]);
         const trash = folderAt(platform, "Trash");
         expect(ofType(platform, "mail-thread").filter((thread) => thread.parentId === trash.id)).toEqual([]);
+    });
+
+    /**
+     * A shared account runs every call on its owner's IMAP credential (ADR 0117), so a person who may
+     * edit it, and does not own it, may move mail to Trash and may not delete it past Trash (ADR 0196).
+     */
+    it("moves to Trash for somebody who does not own the account, and refuses them deleting for good", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = mailbox();
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        expect(await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash", undefined, "grantee")).toBe(
+            1
+        );
+        expect(state.get("Trash")!.map((entry) => entry.subject)).toEqual(["Re: Hello"]);
+        await mirror.syncAccount(account.id);
+
+        await expect(
+            mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash", undefined, "grantee")
+        ).rejects.toThrow("Only the account's owner");
+        await expect(mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash")).rejects.toThrow(
+            "Only the account's owner"
+        );
+        expect(state.get("Trash")!.map((entry) => entry.subject)).toEqual(["Re: Hello"]);
+        expect(titled(platform, "Re: Hello")).toBeDefined();
+
+        await expect(mirror.emptyMailbox(account.id, folderAt(platform, "Trash"), "grantee")).rejects.toThrow(
+            "Only the account's owner"
+        );
+        expect(state.get("Trash")!.map((entry) => entry.subject)).toEqual(["Re: Hello"]);
+    });
+
+    it("refuses somebody who does not own the account deleting for good where the server has no Trash", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(1, "Hello")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        await expect(
+            mirror.moveMail(account.id, [titled(platform, "Hello")], "trash", undefined, "grantee")
+        ).rejects.toThrow("Only the account's owner");
+        expect(state.get("INBOX")).toHaveLength(1);
+        expect(await mirror.moveMail(account.id, [titled(platform, "Hello")], "trash", undefined, "owner")).toBe(1);
+        expect(state.get("INBOX")).toEqual([]);
     });
 
     it("files a mail as junk, and moves one out of Junk back to the Inbox", async () => {
@@ -1331,7 +1380,7 @@ describe("deleting mail and filing it as junk", () => {
         await mirror.moveMail(account.id, [titled(platform, "Re: Hello")], "trash");
         await mirror.syncAccount(account.id);
 
-        expect(await mirror.emptyMailbox(account.id, folderAt(platform, "Trash"))).toBe(1);
+        expect(await mirror.emptyMailbox(account.id, folderAt(platform, "Trash"), "owner")).toBe(1);
         expect(state.get("Trash")).toEqual([]);
         expect(ofType(platform, "mail-message").map((entry) => entry.title)).toEqual(["Hello", "You have won"]);
     });

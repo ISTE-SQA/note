@@ -12,6 +12,9 @@ import { readSummary, summarise, threadDates, withMessage, withSummary } from ".
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 import { randomUUID } from "node:crypto";
 
+/** What a person who may edit a shared account, but does not own it, is told when they ask to delete for good. */
+const onlyTheOwnerExpunges = "Only the account's owner can delete mail for good";
+
 /**
  * Mirroring a mailbox into the tree (§7.6): account → folder → conversation → message, all of them
  * containers created through the platform's API like anything else.
@@ -1080,6 +1083,19 @@ export class MailMirror {
     }
 
     /** A connection to the account's server, or nothing for an account that is not configured yet. */
+    /**
+     * Whether the person a call runs for owns the account (ADR 0196).
+     *
+     * The owner is read from the platform rather than from anything the caller sent, and a call that
+     * names nobody is not the owner: the safe reading of a caller this cannot identify.
+     */
+    private async isOwner(accountId: string, userId: string | undefined): Promise<boolean> {
+        if (!userId) {
+            return false;
+        }
+        return (await this.deps.client.getContainer(accountId)).ownerId === userId;
+    }
+
     private async providerFor(
         accountId: string
     ): Promise<{ provider: MailProvider; settings: ReturnType<typeof readSettings> } | undefined> {
@@ -1138,14 +1154,22 @@ export class MailMirror {
      *
      * Delete in Trash, or in an account whose server has no Trash, deletes for good. Not junk moves only
      * what is in Junk, back to the Inbox.
+     *
+     * **Deleting for good is the account owner's alone** (ADR 0196). Every call runs on the owner's IMAP
+     * credential whoever asked for it, and a mail expunged upstream is past every trash there is — the
+     * server's and this platform's. So `actingUserId`, the person the platform named in the envelope,
+     * has to be the account's owner for that branch, and the whole call is refused before anything
+     * moves when it is not. Moving to Trash, Junk and back stays open to whoever may edit the account.
      */
     async moveMail(
         accountId: string,
         messages: Container[],
         to: "trash" | "junk" | "inbox",
-        fallbackPath?: string
+        fallbackPath?: string,
+        actingUserId?: string
     ): Promise<number> {
         return this.exclusive(accountId, async () => {
+            const mayExpunge = await this.isOwner(accountId, actingUserId);
             const reached = await this.providerFor(accountId);
             if (!reached) {
                 throw new Error("This account is not configured");
@@ -1170,6 +1194,14 @@ export class MailMirror {
                     byPath.set(path, [...(byPath.get(path) ?? []), message]);
                 }
 
+                if (
+                    to === "trash" &&
+                    !mayExpunge &&
+                    [...byPath.keys()].some((path) => !destination || path === destination)
+                ) {
+                    throw new Error(onlyTheOwnerExpunges);
+                }
+
                 const moved: Container[] = [];
                 for (const [path, group] of byPath) {
                     const uids = group.map((message) => numberAt(message, "uid") ?? 0);
@@ -1190,11 +1222,19 @@ export class MailMirror {
         });
     }
 
-    /** Empty Trash, or Junk (ADR 0164): every mail in the mailbox deleted for good, there and here. */
-    async emptyMailbox(accountId: string, folder: Container): Promise<number> {
+    /**
+     * Empty Trash, or Junk (ADR 0164): every mail in the mailbox deleted for good, there and here.
+     *
+     * The account owner's alone, for the reason {@link moveMail} gives for deleting one mail for good
+     * (ADR 0196).
+     */
+    async emptyMailbox(accountId: string, folder: Container, actingUserId?: string): Promise<number> {
         const path = textAt(folder, "path");
         if (!path || !isolatedRoles.has(textAt(folder, "role") ?? "")) {
             throw new Error("Only Trash and Junk can be emptied");
+        }
+        if (!(await this.isOwner(accountId, actingUserId))) {
+            throw new Error(onlyTheOwnerExpunges);
         }
         return this.exclusive(accountId, async () => {
             const reached = await this.providerFor(accountId);

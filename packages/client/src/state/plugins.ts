@@ -13,6 +13,7 @@ import {
     setBlobSafety,
     uploadBlob
 } from "@/lib/blobs";
+import { catchUpNudges } from "@/lib/catch-up-nudges";
 import { connection } from "@/lib/connection";
 import { answeredFromCopy } from "@/lib/api";
 import { copyFirst } from "@/lib/copy-first";
@@ -30,7 +31,7 @@ import { api, currentUser, updateUserSettings, userSettings } from "@/state/auth
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
 import { registerCorner, releaseCornersOf } from "@/state/corner";
 import { activeDrag, endDrag } from "@/state/drag";
-import { openContainerIds } from "@/state/layout";
+import { openContainerIds, presentInTab } from "@/state/layout";
 import { createViewApi, registerPluginViews, releasePluginViewsOf } from "@/state/plugin-views";
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
@@ -771,6 +772,11 @@ const containerApi: ContainerApi = {
                     parentId: message.parentId,
                     change: message.change
                 });
+            } else if (message.channel === "sync" && message.type === "containers") {
+                // What changed while the desktop app's socket was down, which comes as rows alone.
+                for (const nudge of catchUpNudges(message)) {
+                    listener(nudge);
+                }
             }
         });
     }
@@ -1721,13 +1727,17 @@ export function createPluginContext(
  * and the answer is the view key, which is `tab:<id>` for a tab and something else for an embed, an
  * export or a screenshot. Those have no tab to replace, so they get the shared object unchanged.
  */
-function viewUi(viewKey: string | undefined): UiApi {
+function viewUi(viewKey: string | undefined, disposers: (() => void)[]): UiApi {
     const tabId = viewKey?.startsWith("tab:") ? viewKey.slice("tab:".length) : undefined;
     if (!tabId) {
         return ui;
     }
+    disposers.push(() => presentInTab(tabId, []));
     return {
         ...ui,
+        showing(containerIds) {
+            presentInTab(tabId, containerIds);
+        },
         open(containerId, openOptions) {
             void openContainer(containerId, {
                 exact: openOptions?.exact === true,
@@ -1794,7 +1804,7 @@ export function createContainerContext(options: ContainerContextOptions): {
         ...createPluginContext(options.pluginId, options.containerId, disposers),
         // The shared `ui` with one thing added that only a *mounted view* can answer: which tab this
         // instance is in, so that `open(id, { replace: true })` can put something in its place.
-        ui: viewUi(options.viewKey),
+        ui: viewUi(options.viewKey, disposers),
         containerId: options.containerId,
         container,
         permission: computed(() => (options.readonly === true ? "view" : container.value.permission)),

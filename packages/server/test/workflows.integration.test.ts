@@ -1057,6 +1057,47 @@ describe("a notify step decides how its notification looks", () => {
     });
 });
 
+describe("a notify step decides whether opening its container reads it", () => {
+    it("carries the choice to the centre, and only for a notification about something", async () => {
+        const about = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `${prefix}-about`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("c", "container", { container: about.id }),
+                node("about", "notify", { bindings: { title: `${prefix}-opened` }, readWhenOpened: true }),
+                node("nothing", "notify", { bindings: { title: `${prefix}-nowhere` }, readWhenOpened: true }),
+                node("plain", "notify", { bindings: { title: `${prefix}-plain` } })
+            ],
+            [
+                { from: "t", fromPort: "done", to: "about", toPort: "after" },
+                { from: "c", fromPort: "container", to: "about", toPort: "container" },
+                { from: "t", fromPort: "done", to: "nothing", toPort: "after" },
+                { from: "c", fromPort: "container", to: "plain", toPort: "container" },
+                { from: "t", fromPort: "done", to: "plain", toPort: "after" }
+            ]
+        );
+        expect((await run(workflowId)).state).toBe("done");
+
+        // Through the route, whose response schema is where a new field goes missing.
+        const token = await login(owner);
+        const listed = await app.server.inject({
+            method: "GET",
+            url: "/api/notifications?limit=50",
+            headers: { authorization: `Bearer ${token}` }
+        });
+        expect(listed.statusCode).toBe(200);
+        const items = (listed.json() as { items: { title: string; readWhenOpened?: boolean }[] }).items;
+        const flag = (title: string) => items.find((item) => item.title === title)?.readWhenOpened;
+        expect(flag(`${prefix}-opened`)).toBe(true);
+        expect(flag(`${prefix}-nowhere`)).toBe(false);
+        expect(flag(`${prefix}-plain`)).toBe(false);
+    });
+});
+
 describe("a run acts as the person who started it (ADR 0112)", () => {
     /**
      * The attack this exists for. A workflow shared at `edit` used to run as its owner, and editing

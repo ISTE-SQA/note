@@ -526,7 +526,14 @@ const store = createNotificationStore({
     subscribe: (listener) => connection.on(listener),
     connectionState: connection.state,
     enabled: () => authStatus.value === "authenticated",
-    announce: (notification, context) => announceNotification(notification, context),
+    // Held back while what it is about is on screen in a window in front (`notification-attention.ts`).
+    // Imported when it is needed, for the same two reasons as `open` below.
+    announce: (notification, context) =>
+        void import("@/state/notification-attention")
+            .then(({ announceUnlessSeen }) =>
+                announceUnlessSeen(notification, () => announceNotification(notification, context))
+            )
+            .catch((error: unknown) => logger.warn("could not decide whether to show a notification", error)),
     async open(containerId: string): Promise<void> {
         // Imported at the point of use rather than at the top of the file: `navigate` pulls in the
         // router, whose history object needs a `window` at module scope, and this module is unit

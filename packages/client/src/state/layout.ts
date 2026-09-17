@@ -858,6 +858,43 @@ export function openContainerIds(): string[] {
     return [...new Set(ids)];
 }
 
+/** Tab id → what the view in that tab says it is presenting inside itself (`ctx.ui.showing`). */
+const presentedInTabs = reactive(new Map<string, readonly string[]>());
+
+export function presentInTab(tabId: string, containerIds: readonly string[]): void {
+    if (containerIds.length === 0) {
+        presentedInTabs.delete(tabId);
+    } else {
+        presentedInTabs.set(tabId, [...containerIds]);
+    }
+}
+
+/**
+ * What is **on screen** in the active workspace: the tab in front in every pane, and whatever the view
+ * in that tab says it is presenting — the room inside a chat client. Unlike {@link openContainerIds},
+ * a tab behind another in its pane does not count, because this answers "is the person looking at it".
+ */
+export const onScreenContainerIds: ComputedRef<ReadonlySet<string>> = computed(() => {
+    const ids = new Set<string>();
+    const layout = activeLayout.value;
+    if (!layout) {
+        return ids;
+    }
+    for (const pane of tree.leaves(layout)) {
+        const tab = pane.tabs.find((candidate) => candidate.id === pane.activeTabId);
+        if (!tab) {
+            continue;
+        }
+        if (tab.containerId) {
+            ids.add(tab.containerId);
+        }
+        for (const id of presentedInTabs.get(tab.id) ?? []) {
+            ids.add(id);
+        }
+    }
+    return ids;
+});
+
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
 }

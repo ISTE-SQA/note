@@ -1132,6 +1132,8 @@ export class WorkflowRunner {
             ...(body && { body: body.slice(0, 2000) }),
             ...(icon && { icon }),
             ...(color && { color }),
+            // Only with something to open: a notification about nothing has nothing to be read by.
+            readWhenOpened: containerId !== null && node.node.config.readWhenOpened === true,
             containerId
         });
         return { state: "done", summary: title.slice(0, 120), outputs: {}, risk: "write" };

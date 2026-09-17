@@ -67,6 +67,11 @@ export const notificationSchema = z.object({
      * kind of priority scheme that survives contact with somebody else's inbox.
      */
     color: labelColorSchema.nullable(),
+    /**
+     * Read once what it is about is on screen, in a window that is in front (the workflow's notify step
+     * decides). Optional because a copy or a server older than it says nothing, which means no.
+     */
+    readWhenOpened: z.boolean().optional(),
     actions: z.array(notificationActionSchema).max(4),
     /** How many emissions this row has absorbed through its dedup key (see `NotificationService.emit`). */
     count: z.number().int().min(1),

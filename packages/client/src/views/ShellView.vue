@@ -14,6 +14,7 @@ import { noticeWhatChanged, watchForPluginChanges } from "@/state/what-changed";
 import { watchReachability } from "@/state/probe";
 import { watchDesktopServer } from "@/lib/desktop-server";
 import { watchNativeNotifications } from "@/lib/desktop-notifications";
+import { readWhenOpened } from "@/state/notification-attention";
 import { activateNotification } from "@/state/notifications";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import {
@@ -46,6 +47,8 @@ let stopProbing: (() => void) | undefined;
 let stopWatchingServer: (() => void) | undefined;
 /** Clicks on the desktop app's native notifications (ADR 0151). Nothing at all in a browser. */
 let stopWatchingNotifications: (() => void) | undefined;
+/** Notifications a workflow marked read-when-opened, read as they come on screen. */
+let stopReadingWhenOpened: (() => void) | undefined;
 
 onMounted(() => {
     void connection.connect();
@@ -63,6 +66,7 @@ onMounted(() => {
     stopProbing = watchReachability();
     stopWatchingServer = watchDesktopServer();
     stopWatchingNotifications = watchNativeNotifications((id) => void activateNotification(id));
+    stopReadingWhenOpened = readWhenOpened();
     void openDeepLink();
 });
 
@@ -71,6 +75,7 @@ onBeforeUnmount(() => {
     stopProbing?.();
     stopWatchingServer?.();
     stopWatchingNotifications?.();
+    stopReadingWhenOpened?.();
 });
 
 /**

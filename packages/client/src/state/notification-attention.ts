@@ -1,0 +1,120 @@
+import { logger } from "@/lib/logger";
+import { api } from "@/state/auth";
+import { containersById } from "@/state/containers";
+import { onScreenContainerIds } from "@/state/layout";
+import { markRead, notifications } from "@/state/notifications";
+import type { Notification } from "@note/protocol";
+import { ref, watch, type Ref } from "vue";
+
+/**
+ * Whether the person is looking at what a notification is about, which decides two things: a desktop
+ * notification about it says nothing they cannot already see, and one the workflow marked
+ * read-when-opened is read.
+ *
+ * **Looking means this window is in front.** A minimised app, a hidden tab or a window behind another
+ * application has the room "open" and nobody reading it, and a notification that stayed quiet then
+ * would be the one that mattered.
+ *
+ * **What it is about is on screen when it or its parent is.** A chat message is read in its room, a
+ * mail in its thread, and neither is ever a tab of its own: the tab in front shows the room, or — in
+ * a chat client — reports the room it is presenting (`ctx.ui.showing`).
+ */
+
+function isInFront(): boolean {
+    return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+}
+
+export const inFront: Ref<boolean> = ref(isInFront());
+
+if (typeof window !== "undefined") {
+    const update = (): void => {
+        inFront.value = isInFront();
+    };
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+}
+
+/** Parents already looked up, including the null of a container this account cannot read. */
+const parents = new Map<string, string | null>();
+
+async function parentsOf(ids: readonly string[]): Promise<Map<string, string | null>> {
+    const missing = ids.filter((id) => !parents.has(id) && !containersById.has(id));
+    if (missing.length > 0) {
+        try {
+            const found = await api.getContainers(missing);
+            for (const id of missing) {
+                parents.set(id, found.get(id)?.parentId ?? null);
+            }
+        } catch (error) {
+            // Not remembered: a network that failed says nothing about where a container lives.
+            logger.debug("could not look up what a notification is about", error);
+        }
+    }
+    return new Map(ids.map((id) => [id, containersById.get(id)?.parentId ?? parents.get(id) ?? null]));
+}
+
+/** The notifications among these whose container, or its parent, is on screen in a window in front. */
+export async function onScreen(candidates: readonly Notification[]): Promise<Notification[]> {
+    const about = candidates.filter((notification) => notification.containerId !== null);
+    if (!inFront.value || about.length === 0) {
+        return [];
+    }
+    const parentOf = await parentsOf(about.map((notification) => notification.containerId!));
+    const shown = onScreenContainerIds.value;
+    return about.filter((notification) => {
+        const parent = parentOf.get(notification.containerId!);
+        return inFront.value && (shown.has(notification.containerId!) || (parent !== null && shown.has(parent!)));
+    });
+}
+
+/**
+ * How long a desktop notification waits, when the window is in front, before deciding whether it is
+ * worth saying. Long enough for the room a message arrived in to be reported on screen, short enough
+ * that a notification that is shown is not late.
+ */
+export const HOLD_MS = 1000;
+
+/**
+ * Says a notification out loud unless its subject is on screen in a window in front. A window that is
+ * not in front says it at once: nothing is being looked at, so there is nothing to wait for.
+ */
+export async function announceUnlessSeen(notification: Notification, announce: () => void): Promise<void> {
+    if (inFront.value && notification.containerId !== null) {
+        await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+        if ((await onScreen([notification])).length > 0) {
+            return;
+        }
+    }
+    announce();
+}
+
+/**
+ * Marks read, as they come on screen, the notifications whose workflow asked for it — a chat message
+ * the moment its room is in front of somebody. Asked again whenever the list, what is on screen or
+ * the window's place changes, once for a burst. Returns the stop.
+ */
+export function readWhenOpened(): () => void {
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const check = async (): Promise<void> => {
+        const waiting = notifications.value.filter(
+            (notification) => notification.readAt === null && notification.readWhenOpened === true
+        );
+        const seen = await onScreen(waiting);
+        if (seen.length > 0) {
+            await markRead(seen.map((notification) => notification.id));
+        }
+    };
+    const stop = watch(
+        [notifications, onScreenContainerIds, inFront],
+        () => {
+            clearTimeout(soon);
+            soon = setTimeout(() => void check(), 300);
+        },
+        { immediate: true }
+    );
+    return () => {
+        stop();
+        clearTimeout(soon);
+    };
+}

@@ -469,6 +469,18 @@ export interface UiApi {
      */
     open(containerId: string, options?: { replace?: boolean; exact?: boolean }): void;
     /**
+     * The containers this view is presenting **inside itself**, besides its own — the room a chat
+     * client has open, the thread a mailbox is showing. Replaces what was said before; an empty list
+     * takes it back.
+     *
+     * The shell can see which tab is in front and nothing past it, so without this a chat message's
+     * notification could not tell that its room was already on screen (read-when-opened, and a desktop
+     * notification about something being looked at). Only a view in a tab is heard: an embed or an
+     * export is not a place anybody reads a notification's subject in. Optional, because a shell older
+     * than the plugin has no such thing.
+     */
+    showing?(containerIds: readonly string[]): void;
+    /**
      * Renders another container inline, in the `embed` mode of the container contract (§5), into an
      * element the caller owns. Resolves to a disposer.
      *

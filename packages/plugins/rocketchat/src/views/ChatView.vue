@@ -47,6 +47,12 @@ const refreshing = ref(false);
 
 /** Everything this view is *doing* lives in the view, so splitting a pane does not reset it. */
 const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
+
+/*
+ * The room on screen, told to the shell: it can see this tab and not which room is open inside it, and
+ * a notification about a message in that room is one the person is already reading.
+ */
+watch(selected, (roomId) => props.ctx.ui.showing?.(roomId ? [roomId] : []), { immediate: true });
 const filter = props.ctx.view.ref("filter", "");
 const railWidth = props.ctx.view.ref("railWidth", 260);
 const collapsed = props.ctx.view.ref<string[]>("collapsed", []);

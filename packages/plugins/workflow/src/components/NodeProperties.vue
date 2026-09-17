@@ -4,6 +4,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { Switch } from "@note/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Textarea } from "@note/ui/textarea";
 import { cn } from "@note/ui/lib/utils";
@@ -785,6 +786,29 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                         <span class="size-4 rounded-full" :style="{ backgroundColor: `var(--note-label-${name})` }" />
                     </button>
                 </div>
+            </section>
+
+            <!--
+                Whether looking at the thing is the same as reading about it. Per step, because it is
+                a property of what is being said: "a message arrived" is answered by opening the room,
+                "the meeting starts in ten minutes" is not answered by having the calendar open.
+            -->
+            <section v-if="node.kind === 'notify'" class="flex flex-col gap-2">
+                <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">When it is read</h3>
+                <div class="flex items-center justify-between gap-3">
+                    <Label for="workflow-notify-read-when-opened" class="text-xs">Mark read when opened</Label>
+                    <Switch
+                        id="workflow-notify-read-when-opened"
+                        :model-value="node.config.readWhenOpened === true"
+                        data-testid="workflow-notify-read-when-opened"
+                        @update:model-value="change({ readWhenOpened: $event === true })"
+                    />
+                </div>
+                <p class="text-muted-foreground text-xs">
+                    Read as soon as what it is about is on screen in a window in front of you — the container wired into
+                    <span class="text-foreground">About</span>, or the room or folder it is in. Its desktop notification
+                    is skipped then too.
+                </p>
             </section>
 
             <!--

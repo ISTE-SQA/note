@@ -38,6 +38,8 @@ export interface NotificationEmission {
     /** A lucide name. Absent, empty or unknown all mean "the default for this kind". */
     icon?: string;
     color?: Notification["color"];
+    /** Read once its container is on screen. See `notificationSchema.readWhenOpened`. */
+    readWhenOpened?: boolean;
 }
 
 export interface NotificationDelivery {
@@ -98,7 +100,8 @@ export class NotificationService {
                 // icon set lives in the browser and this process has no list to check a name against,
                 // so an unknown name is the client's problem to fall back from — which it does, by name.
                 icon: emission.icon || null,
-                color: emission.color ?? null
+                color: emission.color ?? null,
+                readWhenOpened: emission.readWhenOpened === true
             })
             .returning();
         if (!row) {
@@ -316,6 +319,7 @@ function toDto(row: NotificationRow): Notification {
         // `text` in the table and an enum on the wire, the same pair `container.color` is, and cast
         // the same way: the column is the palette name a validated request carried.
         color: (row.color as Notification["color"]) ?? null,
+        readWhenOpened: row.readWhenOpened,
         actions: (row.actions as Notification["actions"] | null) ?? [],
         count: row.count,
         readAt: row.readAt?.toISOString() ?? null,

@@ -943,6 +943,12 @@ export const notifications = pgTable(
          */
         icon: text("icon"),
         color: text("color"),
+        /**
+         * Read as soon as the person has what it is about on screen. The workflow's notify step
+         * decides, per step: a new chat message is read by opening the room it is in, a calendar
+         * reminder is not read by glancing at the calendar. The shell does the marking.
+         */
+        readWhenOpened: boolean("read_when_opened").notNull().default(false),
         actions: jsonb("actions").notNull().default([]),
         dedupeKey: text("dedupe_key"),
         count: integer("count").notNull().default(1),

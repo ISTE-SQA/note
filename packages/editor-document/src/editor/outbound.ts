@@ -7,6 +7,7 @@ import {
     negotiateExport,
     type ExportOffer
 } from "@note/protocol";
+import { sanitiseMessageFragment } from "./message-html.js";
 
 /**
  * What happens to an embedded container when the text it is in **leaves this product** (§7.6, §7.7).
@@ -354,7 +355,9 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
                       const title = escapeHtml(labels.get(ref.containerId)?.title ?? "A page in Note");
                       return block ? `<p>${title}</p>` : title;
                   }
-                  return inlined(ref)?.html ?? "";
+                  // A plugin's own drawing of itself, held to what a message body may contain: this
+                  // goes out of the instance, where nothing of ours is checking it any more.
+                  return sanitiseMessageFragment(inlined(ref)?.html ?? "");
               }
           })
         : undefined;

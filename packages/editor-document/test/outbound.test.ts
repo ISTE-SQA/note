@@ -260,7 +260,11 @@ describe("what a mail writes into its body", () => {
             asFiles: true,
             inline: true
         });
-        expect(outbound.html).toBe(`<p>the numbers:</p>\n${TABLE_PART.html}\n<p>after</p>`);
+        // The part as its plugin wrote it, through the sanitiser the splice goes through — which
+        // parses the fragment, so a `<table>` written without one comes back with its `<tbody>`.
+        expect(outbound.html).toBe(
+            `<p>the numbers:</p>\n<table><tbody><tr><td>1</td></tr></tbody></table>\n<p>after</p>`
+        );
         expect(outbound.text).toBe("the numbers:\n\na | b\n\nafter");
         expect(calls.rendered).toEqual([]);
         expect(outbound.attachments).toEqual([]);
@@ -310,6 +314,26 @@ describe("what a mail writes into its body", () => {
         expect(asked).toEqual([]);
         expect(calls.rendered).toEqual([{ containerId: TABLE, mimeType: "application/pdf" }]);
         expect(outbound.html).not.toContain("<table>");
+    });
+
+    /**
+     * A part is a plugin's markup going into somebody else's inbox, where nothing of ours checks it
+     * any more, so the splice sanitises it (security review 2026-09-17, L22). The two shipped types
+     * escape what they interpolate; a third-party one that concatenates a cell somebody typed does
+     * not have to be trusted to.
+     */
+    it("cleans what a plugin wrote before it goes into the body", async () => {
+        const { ctx } = withParts({
+            [TABLE]: {
+                html: '<table onclick="steal()"><tr><td><img src="https://tracker.test/p.gif">1</td></tr></table>',
+                text: "a | b"
+            }
+        });
+        const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed}`, { storeIn: "draft", inline: true });
+        expect(outbound.html).not.toContain("onclick");
+        expect(outbound.html).not.toContain("tracker.test");
+        expect(outbound.html).toContain("<table>");
+        expect(outbound.html).toContain("1");
     });
 
     it("attaches when the type cannot be asked, rather than refusing to send", async () => {

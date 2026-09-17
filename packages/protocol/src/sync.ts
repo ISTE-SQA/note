@@ -165,6 +165,16 @@ export const syncContainersSchema = z.object({
      * destroyed is part of "everything there is".
      */
     removed: z.array(idSchema),
+    /**
+     * Containers this reader **may no longer hold**, because a move or a withdrawn share took them out
+     * of what it can read. Ids only, for the same reason as `removed`: there is no row this reader may
+     * be sent. Unlike `removed` the container still exists, and something beneath it may still be
+     * readable through another grant, so a receiver forgets the id and what it holds beneath it and
+     * then asks for those descendants again through the ACL, keeping what comes back.
+     *
+     * Optional so that an app built before it parses the frame unchanged, and absent when empty.
+     */
+    unreadable: z.array(idSchema).optional(),
     /** Documents whose content moved, so a peer knows which snapshots to ask for (ADR 0124). */
     documents: z.array(z.object({ containerId: idSchema, kind: z.enum(["content", "tree"]) })),
     /**
@@ -200,7 +210,17 @@ export const syncContainersSchema = z.object({
      * `listed` claim depends on exactly this, because a level is only known in full when the set is
      * closed. It says nothing about later frames: those keep arriving, each one complete in itself.
      */
-    complete: z.boolean()
+    complete: z.boolean(),
+    /**
+     * **Somebody's change arriving live**, not a page of this reader's own catch-up.
+     *
+     * A live frame is sent to every connected reader the moment a container changes, whatever that
+     * reader has asked for, so its `watermark` and `complete` describe no position in this reader's
+     * copy. A receiver applies its rows and ids and must not take its watermark as where it stands, nor
+     * its `complete` as the end of a catch-up. Optional, and absent on every frame that answers
+     * `containersSince`.
+     */
+    live: z.literal(true).optional()
 });
 
 /**

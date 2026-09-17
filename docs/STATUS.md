@@ -38,6 +38,13 @@ page past the oldest message being written). A send in a 2,400-message room went
 right after an account was added took 5.2 s, at the read-back's 5 s cap, most likely waiting behind
 that account's first pass; that queue is not what the listing fix addresses.
 
+**2026-09-17, later — search reads the path and marks the name (ADR 0193).**
+
+`test note` finds a note in a folder called Test (`search_document.path`, migration `0007`), a name
+match is marked in every hit row, and recency decides between hits whose rank rounds to the same tenth.
+Server and shell need a release like the rest of today. **The desktop copy's half needs an installer**:
+its offline index gains the path and rebuilds its vector once, the first time the new app opens.
+
 **2026-09-16 — desktop 1.0.16 published.**
 
 Carries `d2a04c44` (a quit that has closed the copy exits, whatever else objects) on top of 1.0.15.

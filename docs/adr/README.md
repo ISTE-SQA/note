@@ -226,3 +226,4 @@ Nothing outstanding.
 | [0190](0190-a-sent-chat-message-is-its-draft.md)                               | A sent chat message is its draft, shown at once and as written                                           | accepted   |
 | [0191](0191-an-incoming-message-does-not-wait-for-a-pass.md)                   | An incoming chat message does not wait for a pass                                                        | accepted   |
 | [0192](0192-a-notification-can-be-read-by-looking.md)                          | A notification can be read by looking at what it is about                                                | accepted   |
+| [0193](0193-a-search-reads-the-path-and-marks-the-name.md)                     | A search reads the path, and marks the name                                                              | accepted   |

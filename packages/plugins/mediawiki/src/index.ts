@@ -131,11 +131,27 @@ const page: ContainerTypeImpl = {
     render(): Component {
         return PageView;
     },
-    // A wiki page embedded in a document is part of that page's argument, not a quotation of another
-    // system, so it is not boxed. The renderer already makes it look like the document around it.
-    embedChrome: "none",
-    // And the page's width with it: prose inside prose, in a narrower column and with no border to
-    // explain the narrowing, reads as a rendering fault rather than as a quotation.
+    /**
+     * A wiki page quoted in a document is **somewhere else**, and the card says so.
+     *
+     * It used to ask for none, on the argument that a page is part of the argument of the document
+     * quoting it and the renderer already makes it look like the prose around it. That argument is
+     * the one `embedChrome` exists to settle, and it comes out the other way here: a mirrored page has
+     * a life of its own on a wiki this instance does not own, and unboxed it was prose that appeared
+     * mid-document with nothing to say whose it was, which page it is, or how to get to it — a
+     * paragraph that had wandered in. `EmbeddedContainer`'s own rule is the test: a card is for a
+     * container that "exists somewhere else and has a life of its own", and nothing in the product is
+     * more that than a page of somebody's wiki. The caption strip comes with it, which is what puts
+     * the title, the type and the path back within reach.
+     */
+    embedChrome: "card",
+    /**
+     * At the page's width, inside that card.
+     *
+     * Not the embed measure: prose inside prose in a column narrower than the one containing it reads
+     * as a rendering fault, and an article is long enough that the narrowing costs real lines. The
+     * card's border is what explains the frame; the width does not have to.
+     */
     embedSize: "page",
     /**
      * The page as prose (§5's `toText`), which is what the agent is given and what search indexes.

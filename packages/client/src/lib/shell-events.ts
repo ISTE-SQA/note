@@ -1,4 +1,5 @@
 import { connection } from "@/lib/connection";
+import { desktopServerSocket } from "@/lib/desktop-server";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
 import type { EventBus, ShellEventMap } from "@note/plugin-api";
@@ -58,6 +59,17 @@ watch(theme, (value) => {
  */
 watch(connection.state, (state) => {
     if (state === "open") {
+        shellEvents.emit("shell.reconnected", {});
+    }
+});
+
+/*
+ * And the desktop app's socket to the server coming back, which the window's socket never sees: that
+ * one ends in the app on loopback and stays open through a sleep (ADR 0042). Only from `false` — the
+ * first answer the app gives is not a reconnection.
+ */
+watch(desktopServerSocket, (online, previous) => {
+    if (online === true && previous === false) {
         shellEvents.emit("shell.reconnected", {});
     }
 });

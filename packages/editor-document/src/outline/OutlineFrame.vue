@@ -329,10 +329,21 @@ onBeforeUnmount(() => {
     min-height: 0;
 }
 
+/*
+ * `min-width: 0`, and it is not tidying up: without it the column is as wide as its longest *visible*
+ * heading, and so it changes width every time a branch opens or closes under the reader as they
+ * scroll — which is a page that wiggles while being read, and with long headings a page squeezed to
+ * nothing. `min-width: auto` on a flex item is the content-based minimum, and the flex basis is
+ * clamped *up* to it: a heading is `white-space: nowrap`, and neither the `overflow: hidden` that
+ * gives it its ellipsis nor the `min-width: 0` on the row's own link reduces what it contributes —
+ * a floor is not a ceiling. So the column is a column: 15rem, whatever is in it, and a heading that
+ * does not fit is cut off with the ellipsis and the tooltip it already has.
+ */
 .note-outline {
     display: flex;
     flex: 0 0 15rem;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
     padding-block: 1.25rem;
     padding-inline: 0.25rem 0.75rem;

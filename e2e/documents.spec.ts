@@ -11,6 +11,7 @@ import {
     testsRoot,
     testsRootId,
     waitUntilFindable,
+    writeMarkdown,
     type Admin
 } from "./fixtures.js";
 
@@ -2281,6 +2282,83 @@ test.describe("the document editor", () => {
         expect(marks.length, "the pane was read while it moved").toBeGreaterThan(30);
         expect(marks[0] - marks[marks.length - 1], "the wheel took the reader a long way up").toBeGreaterThan(20);
         expect(thrown, "the reader was never sent back down the page").toEqual([]);
+    });
+
+    /**
+     * **The outline column never changes width**, however much of it is open.
+     *
+     * It expands and collapses under the reader as they scroll — that is the feature — and the column
+     * was as wide as its longest *visible* heading, so every branch that opened moved the page's left
+     * edge and the text reflowed while it was being read. `min-width: auto` on a flex item is the
+     * content-based minimum and the flex basis is clamped up to it; a heading is `white-space: nowrap`,
+     * and neither its `overflow: hidden` nor a `min-width: 0` below it reduces what it contributes.
+     * With headings long enough — these are — the column took the whole pane and the page was drawn
+     * into nothing.
+     *
+     * Written through the API rather than by typing: what is under test is the geometry of a long,
+     * deep outline, and forty headings typed into the editor is four minutes of keystrokes.
+     */
+    test("keeps the outline column the same width while it opens and closes", async ({ page }) => {
+        test.setTimeout(90_000);
+        const title = `Outline width ${Date.now()}`;
+        const admin = await adminApi();
+        try {
+            const documentId = await createContainer(admin, await testsRootId(admin), "document", title);
+            // Headings far wider than the column, at three levels, with enough text between them that
+            // scrolling moves from one to the next. A child's heading is **longer** than its parent's
+            // deliberately: a column sized by its contents only changes width when the widest row it
+            // is showing changes, so children no longer than their parents would hide the fault.
+            const source = ["# Outline width\n\nintro\n"];
+            for (let chapter = 1; chapter <= 6; chapter += 1) {
+                source.push(
+                    `## Chapter ${chapter}, whose heading is already wider than the column is\n`,
+                    "body\n".repeat(30)
+                );
+                for (let part = 1; part <= 3; part += 1) {
+                    source.push(
+                        `### Part ${chapter}.${part}, whose heading is longer again than the chapter it belongs to\n`,
+                        "body\n".repeat(30)
+                    );
+                }
+            }
+            await writeMarkdown(admin, documentId, source.join("\n"));
+
+            await signIn(page);
+            await openFixtures(page, title);
+            (await shownRow(page, title)).click();
+            await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
+
+            const outline = shown(page).locator("[data-slot=outline]").first();
+            await expect(outline).toBeVisible({ timeout: 20_000 });
+            const scroller = shown(page).locator(".note-outline-main [data-slot=scroll-area-viewport]").first();
+
+            const seen: { rows: number; width: number }[] = [];
+            for (let step = 0; step < 30; step += 1) {
+                seen.push(
+                    await outline.evaluate((nav) => ({
+                        rows: nav.querySelectorAll(".note-outline-row").length,
+                        width: Math.round(nav.getBoundingClientRect().width)
+                    }))
+                );
+                await scroller.evaluate((element) => element.scrollBy(0, 400));
+                await page.waitForTimeout(120);
+            }
+
+            // The premise: the outline really did open and close on the way down. Without this the
+            // assertion below would pass on an outline that never moved.
+            const rows = new Set(seen.map((frame) => frame.rows));
+            expect(rows.size, `the outline never expanded (rows: ${[...rows].join(", ")})`).toBeGreaterThan(1);
+
+            // Not merely unchanging — the declared width. A column that has settled on one wrong width
+            // is the same fault caught a moment later, when a longer heading than any of these opens.
+            const basis = await outline.evaluate((nav) =>
+                Math.round(Number.parseFloat(getComputedStyle(nav).flexBasis))
+            );
+            const widths = new Set(seen.map((frame) => frame.width));
+            expect([...widths], "the outline column is not the width it declares").toEqual([basis]);
+        } finally {
+            await admin.api.dispose();
+        }
     });
 });
 

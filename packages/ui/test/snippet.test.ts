@@ -1,4 +1,4 @@
-import { escapeSnippet, markWords, snippetAround } from "../src/lib/snippet.js";
+import { escapeSnippet, markWords, queryWords, snippetAround } from "../src/lib/snippet.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -51,5 +51,17 @@ describe("marking several words in one line", () => {
     it("escapes everything when there is nothing to mark", () => {
         expect(markWords("a & b", [])).toBe("a &amp; b");
         expect(markWords("a & b", ["  "])).toBe("a &amp; b");
+    });
+});
+
+describe("queryWords", () => {
+    it("keeps what was typed and drops what only steers the search", () => {
+        expect(queryWords('test "meeting notes" -draft or arch*')).toEqual(["test", "meeting", "notes", "arch"]);
+    });
+
+    it("marks a name with the words, including the one still being typed", () => {
+        expect(markWords("Tests / Meeting notes", queryWords("meeting no"))).toBe(
+            "Tests / <mark>Meeting</mark> <mark>no</mark>tes"
+        );
     });
 });

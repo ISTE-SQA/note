@@ -3,6 +3,7 @@ import MailAvatar from "./MailAvatar.vue";
 import { containerLoader, placeOfHit } from "../lib/hits";
 import { isUpstream, senderOf } from "../lib/upstream";
 import { readMessage, type MessageInfo } from "../lib/config";
+import { markWords, queryWords } from "@note/ui/lib/snippet";
 import { MarkedText } from "@note/ui/snippet";
 import { RelativeTime } from "@note/ui/time";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
@@ -33,7 +34,11 @@ const props = defineProps<{
      * The shell works it out; this row picks the levels a person would say out loud.
      */
     location: HitLocation;
+    /** What was searched for, so the words can be marked in the names this row draws. */
+    query?: string;
 }>();
+/** The query's words, marked in the names and places below; the snippet arrives marked already. */
+const words = computed(() => queryWords(props.query ?? ""));
 
 const container = shallowRef<Container>();
 
@@ -115,11 +120,15 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
                 the folder itself. The date goes to the far edge, where a mail client puts it.
             -->
             <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
-                <span v-if="sender" class="truncate font-semibold">{{ sender }}</span>
+                <MarkedText v-if="sender" :text="markWords(sender, words)" class="truncate font-semibold" />
                 <!-- Which account and which mailbox is the line's first thing to go (ADR 0064): it is
                      context beside a name that is the answer, so it ellipses rather than pushing the
                      sender out of the panel. -->
-                <span v-if="place" class="min-w-0 shrink-[9] truncate text-muted-foreground">{{ place }}</span>
+                <MarkedText
+                    v-if="place"
+                    :text="markWords(place, words)"
+                    class="min-w-0 shrink-[9] truncate text-muted-foreground"
+                />
                 <RelativeTime
                     v-if="when"
                     :value="when"
@@ -141,7 +150,7 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
             <span class="line-clamp-2 text-[0.8125rem] [overflow-wrap:anywhere]">
                 <!-- Not bold: the sender above it is what the eye lands on, and two weights in three
                      lines is a row with no shape. -->
-                <span class="text-foreground">{{ hit.title || "(no subject)" }}</span>
+                <MarkedText :text="markWords(hit.title || '(no subject)', words)" class="text-foreground" />
                 <MarkedText
                     v-if="hit.snippet"
                     :text="hit.snippet"

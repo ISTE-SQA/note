@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { MarkedText } from "@note/ui/snippet";
+import { markWords, queryWords } from "@note/ui/lib/snippet";
 import { RelativeTime } from "@note/ui/time";
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
 import { hitLocation } from "@/components/search/location";
@@ -49,7 +51,12 @@ const props = defineProps<{
     scope?: string;
     /** Whether the type answered this section itself, so its rows are places inside it (ADR 0113). */
     claimed?: boolean;
+    /** What was searched for, so the words can be marked in the name and the path as well as the snippet. */
+    query?: string;
 }>();
+
+/** The query's words, marked wherever this row draws a name. The snippet arrives marked by the server. */
+const words = computed(() => queryWords(props.query ?? ""));
 
 onMounted(ensureIcons);
 
@@ -106,16 +113,18 @@ const showIcon = computed(() => !location.value.here);
         <component :is="icon" v-if="showIcon" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div class="flex min-w-0 flex-1 flex-col">
             <div v-if="located" class="flex min-w-0 items-baseline gap-2">
-                <span v-if="name" class="truncate text-sm font-medium">{{ name }}</span>
+                <MarkedText v-if="name" :text="markWords(name, words)" class="truncate text-sm font-medium" />
                 <!--
                     Yields its width first. Side by side, two `truncate`d spans share what there is
                     evenly, and in a 340px panel that is how a row ends up reading "T… — Home /
                     Projects / The container model": the path, which is context, eats the title, which
                     is the answer.
                 -->
-                <span v-if="location.text" class="min-w-0 shrink-[9] truncate text-xs text-muted-foreground">
-                    {{ location.text }}
-                </span>
+                <MarkedText
+                    v-if="location.text"
+                    :text="markWords(location.text, words)"
+                    class="min-w-0 shrink-[9] truncate text-xs text-muted-foreground"
+                />
                 <RelativeTime
                     v-if="showDate && hit.updatedAt"
                     :value="hit.updatedAt!"

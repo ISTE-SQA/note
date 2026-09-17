@@ -44,6 +44,8 @@ const props = defineProps<{
     scope?: string;
     /** Whether the type answered this section itself, so its rows are places inside it (ADR 0113). */
     claimed?: boolean;
+    /** What was searched for, handed to the row so it can mark the words in what it draws. */
+    query?: string;
 }>();
 
 const host = useTemplateRef<HTMLElement>("host");
@@ -105,7 +107,7 @@ function mount(): void {
         name: "SearchHitBoundary",
         render: () =>
             h(ConfigProvider, { teleportTo: point }, () =>
-                h(component, { hit: props.hit, ctx: props.ctx, location: location.value })
+                h(component, { hit: props.hit, ctx: props.ctx, location: location.value, query: props.query ?? "" })
             )
     });
     // A row that throws must not take the result list with it. There is no retry card here — the row

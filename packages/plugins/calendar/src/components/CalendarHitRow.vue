@@ -2,6 +2,7 @@
 import { calendarOfHit, containerLoader } from "../lib/hits";
 import { CANCELLED_TITLE } from "../lib/chip";
 import { formatWhen, isCancelled, readEvent, startsAt, type EventFields } from "../lib/model";
+import { markWords, queryWords } from "@note/ui/lib/snippet";
 import { MarkedText } from "@note/ui/snippet";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -31,7 +32,11 @@ const props = defineProps<{
      * out; this row drops the year and the month, which are filing rather than a place.
      */
     location: HitLocation;
+    /** What was searched for, so the words can be marked in the names this row draws. */
+    query?: string;
 }>();
+/** The query's words, marked in the names and places below; the snippet arrives marked already. */
+const words = computed(() => queryWords(props.query ?? ""));
 
 const container = shallowRef<Container>();
 
@@ -113,15 +118,16 @@ const place = computed(() => calendarOfHit(props.location));
                 panel.
             -->
             <span class="flex min-w-0 items-baseline gap-2 text-[0.8125rem]">
-                <span class="truncate font-semibold" :class="cancelled ? CANCELLED_TITLE : ''">{{
-                    hit.title || "Untitled event"
-                }}</span>
-                <span
+                <MarkedText
+                    :text="markWords(hit.title || 'Untitled event', words)"
+                    :class="`truncate font-semibold ${cancelled ? CANCELLED_TITLE : ''}`"
+                />
+                <MarkedText
                     v-if="place"
+                    :text="markWords(place, words)"
                     class="min-w-0 shrink-[9] truncate text-[0.75rem] text-muted-foreground"
                     data-testid="calendar-hit-where"
-                    >{{ place }}</span
-                >
+                />
             </span>
             <!--
                 Spelled out under the block rather than only in it: the block cannot say a year, a

@@ -3,6 +3,7 @@ import { avatarColours, initialsOf } from "../lib/avatar";
 import { containerLoader, placeOfHit } from "../lib/hits";
 import { isUpstream } from "../lib/upstream";
 import { readMessage } from "../lib/config";
+import { markWords, queryWords } from "@note/ui/lib/snippet";
 import { MarkedText } from "@note/ui/snippet";
 import { RelativeTime } from "@note/ui/time";
 import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
@@ -34,7 +35,11 @@ const props = defineProps<{
      * shell works it out; this row picks the two levels of it a person would say out loud.
      */
     location: HitLocation;
+    /** What was searched for, so the words can be marked in the names this row draws. */
+    query?: string;
 }>();
+/** The query's words, marked in the names and places below; the snippet arrives marked already. */
+const words = computed(() => queryWords(props.query ?? ""));
 
 const container = shallowRef<Container>();
 
@@ -126,11 +131,15 @@ const place = computed(() => placeOfHit(props.location, showing?.value));
                 and where it stops sitting between the two things being read together.
             -->
             <span class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.75rem]">
-                <span v-if="name" class="truncate font-semibold">{{ name }}</span>
+                <MarkedText v-if="name" :text="markWords(name, words)" class="truncate font-semibold" />
                 <!-- Where it was said gives up its width first (ADR 0064): it is context beside a name
                      that is the answer, so it ellipses rather than pushing the speaker out of a 340px
                      panel. -->
-                <span v-if="place" class="min-w-0 shrink-[9] truncate text-muted-foreground">{{ place }}</span>
+                <MarkedText
+                    v-if="place"
+                    :text="markWords(place, words)"
+                    class="min-w-0 shrink-[9] truncate text-muted-foreground"
+                />
                 <!-- At the far edge, where a chat client puts it and where it is out of the way of the
                      two things being read together. -->
                 <RelativeTime

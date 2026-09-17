@@ -95,6 +95,22 @@ export function markWords(text: string, words: readonly string[]): string {
 }
 
 /**
+ * The words of a search query worth marking in a **name**: what the reader typed, less what only tells
+ * the search what to do — an exclusion (`-draft`), an operator (`or`) and the quotes around a phrase.
+ *
+ * The server marks the words in a body (`ts_headline`); a name is drawn by the row, and the row has only
+ * the query. Marked by {@link markWords}, which matches a run of characters, so the word still being
+ * typed lights up in a name that starts with it — the same prefix the search matched.
+ */
+export function queryWords(query: string): string[] {
+    return query
+        .split(/\s+/)
+        .filter((word) => word !== "" && !word.startsWith("-") && !["and", "or", "not"].includes(word.toLowerCase()))
+        .map((word) => word.replace(/["'()*:&|!<>]/g, ""))
+        .filter((word) => word !== "");
+}
+
+/**
  * The other end of the same rule: turning a snippet **back** into something that can be rendered.
  *
  * Everything above produces the string; everything below consumes one. They are in the same file

@@ -242,8 +242,9 @@ async function openFullSearch(): Promise<void> {
                                     v-if="rowContextFor(hit)"
                                     :hit="fromIndex(hit)"
                                     :ctx="rowContextFor(hit)!"
+                                    :query="term"
                                 />
-                                <SearchHitRow v-else :hit="hit" show-snippet />
+                                <SearchHitRow v-else :hit="hit" show-snippet :query="term" />
                             </CommandItem>
                         </CommandGroup>
 

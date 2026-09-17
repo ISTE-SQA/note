@@ -427,6 +427,7 @@ function onKeydown(event: KeyboardEvent): void {
                                                 :ctx="rowContext(hit)!"
                                                 :scope="part.scope.containerId"
                                                 :claimed="part.scope.answeredHere"
+                                                :query="term"
                                             />
                                             <SearchHitRow
                                                 v-else
@@ -434,6 +435,7 @@ function onKeydown(event: KeyboardEvent): void {
                                                 show-snippet
                                                 :scope="part.scope.containerId"
                                                 :claimed="part.scope.answeredHere"
+                                                :query="term"
                                             />
                                         </button>
                                     </li>

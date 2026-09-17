@@ -309,8 +309,13 @@ function pathOf(containerId: string): string {
                             data-testid="search-hit"
                             @click="openSearchHit(hit, { query: term })"
                         >
-                            <PluginHitRow v-if="rowContextFor(hit)" :hit="fromIndex(hit)" :ctx="rowContextFor(hit)!" />
-                            <SearchHitRow v-else :hit="hit" show-snippet show-date />
+                            <PluginHitRow
+                                v-if="rowContextFor(hit)"
+                                :hit="fromIndex(hit)"
+                                :ctx="rowContextFor(hit)!"
+                                :query="term"
+                            />
+                            <SearchHitRow v-else :hit="hit" show-snippet show-date :query="term" />
                         </button>
                     </li>
                 </ul>

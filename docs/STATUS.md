@@ -115,6 +115,17 @@ match is marked in every hit row, and recency decides between hits whose rank ro
 Server and shell need a release like the rest of today. **The desktop copy's half needs an installer**:
 its offline index gains the path and rebuilds its vector once, the first time the new app opens.
 
+**2026-09-17 — cluster6 on `v1.0.11`.**
+
+`v1.0.11` is `6acbf501` (the server image's revision label): the five fixes after the 1.0.16 entry
+(tree settle, mail drafts, the socket token race, cards between lines, RocketChat sending rows). The
+tag and its twelve images already existed. Planned from Git Bash — a PowerShell `terraform plan`
+fails in `image-digests.sh` on `set: pipefail`, while applying a saved plan from PowerShell is fine.
+12 Deployments in place, the five Jobs, nothing destroyed; no schema or `infra/` change. Applied by
+the user; every Deployment ready on `v1.0.11`, the five `*-v1-0-11` Jobs complete, `/api/health`
+200 through the name. **No desktop installer**: nothing in `packages/desktop` or the packages it
+bundles changed since 1.0.16, so the client and plugin fixes reach installed apps on their next launch.
+
 **2026-09-16 — desktop 1.0.16 published.**
 
 Carries `d2a04c44` (a quit that has closed the copy exits, whatever else objects) on top of 1.0.15.

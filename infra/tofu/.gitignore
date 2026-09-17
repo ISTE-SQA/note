@@ -6,3 +6,7 @@ terraform.tfstate.backup
 errored.tfstate
 *.auto.tfvars
 terraform.tfvars
+
+# The real TLS certificate, its key and the key's passphrase (2026-09-18).
+*.pem
+pass.txt
